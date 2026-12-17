@@ -2,9 +2,12 @@
 
 GBC_SESSION_SD=.state/session/aux.img python3 -I tests/test_session.py
 """
+import base64
+import json
 import os
 from pathlib import Path
 import selectors
+import socket
 import subprocess
 import tempfile
 import time
@@ -18,10 +21,12 @@ class SessionBoot(unittest.TestCase):
     def test_s31(self):
         card = Path(os.environ['GBC_SESSION_SD']).resolve(strict=True)
         trace = Path(self.enterContext(tempfile.TemporaryDirectory())) / 'gpu.trace'
+        monitor = trace.with_name('qmp')
         args = ['qemu-src/build/qemu-system-aarch64', '-M', 'gbc-cm4-aio',
                 '-d', 'trace:bcm2711_v3d_binned,trace:bcm2711_v3d_rendered', '-D', trace,
                 '-snapshot', '-display', 'none', '-monitor', 'none',
                 '-serial', 'null', '-serial', 'stdio',
+                '-qmp', f'unix:{monitor},server=on,wait=off',
                 '-drive', 'if=mtd,format=raw,file=.state/pieeprom.bin',
                 '-drive', f'if=sd,format=raw,file={card}']
         with subprocess.Popen(args, cwd=ROOT, stdin=subprocess.PIPE,
@@ -107,12 +112,61 @@ class SessionBoot(unittest.TestCase):
                 vm.stdin.flush()
                 reply = expect(b'[root@BATOCERA /userdata/system]#', 160)
                 self.assertIn(b'ES:launched:0', reply, reply[-1000:])
+                self.check_keys(vm, monitor, expect)
             finally:
                 vm.terminate()
                 try:
                     vm.wait(timeout=5)
                 except subprocess.TimeoutExpired:
                     vm.kill()
+
+    def check_keys(self, vm, monitor, expect):
+        # Hold A while traversing the D-pad to check independent pin levels.
+        keys = [('a', 31), ('right', 106), ('left', 105), ('up', 103), ('down', 108),
+                ('b', 30), ('start', 28), ('select', 57), ('nav_up', 115),
+                ('nav_down', 114), ('nav_click', 1)]
+        reader = b"""import glob, os, select, struct
+fds = [os.open(path, os.O_RDONLY) for path in glob.glob('/dev/input/event*')]
+print('evdev:ready')
+while True:
+    ready = select.select(fds, [], [], 20)[0]
+    if not ready: break
+    for fd in ready:
+        for _, _, kind, code, value in struct.iter_unpack('llHHi', os.read(fd, 24 * 64)):
+            if kind == 1: print('evdev:%d:%d' % (code, value))
+"""
+        with socket.socket(socket.AF_UNIX) as sock:
+            sock.settimeout(5)
+            sock.connect(str(monitor))
+            with sock.makefile('rb') as qmp:
+                self.assertIn('QMP', json.loads(qmp.readline()))
+
+                def command(name, **args):
+                    sock.sendall(json.dumps(dict(execute=name, arguments=args)).encode() + b'\n')
+                    while True:
+                        result = json.loads(qmp.readline())
+                        self.assertNotIn('error', result)
+                        if 'return' in result:
+                            return
+
+                command('qmp_capabilities')
+                vm.stdin.write(b'echo ' + base64.b64encode(reader) + b' | base64 -d | python -u\r')
+                vm.stdin.flush()
+                expect(b'evdev:ready', 30)
+
+                def send(pair, down):
+                    key, code = pair
+                    command('qom-set', path='/machine', property='key-' + key, value=down)
+                    expect(f'evdev:{code}:{int(down)}'.encode(), 10)
+
+                send(keys[0], True)
+                for pair in keys[1:5]:
+                    send(pair, True)
+                    send(pair, False)
+                send(keys[0], False)
+                for pair in keys[5:]:
+                    send(pair, True)
+                    send(pair, False)
 
 
 if __name__ == '__main__':
