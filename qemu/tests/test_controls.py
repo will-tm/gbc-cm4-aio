@@ -1,6 +1,7 @@
 """Exercise board controls via QMP and stereo transmission via qtest."""
 from pathlib import Path
 import json
+import select
 import socket
 import struct
 import subprocess
@@ -83,6 +84,27 @@ class Controls(unittest.TestCase):
                             packet = audio.recv(1032, socket.MSG_WAITALL)
                             self.assertEqual(packet, struct.pack('<4sI', b'PCM1', 46875) +
                                              struct.pack('<hh', 32767, -32768) * 256)
+                            # DREQ 2 paces a contiguous stereo ramp through the FIFO.
+                            qt('writel 0xfe203000 0')
+                            ramp = b''.join(struct.pack('<hh', i, -i) for i in range(768))
+                            cb = struct.pack('<8I', 0x20140, 0x200000, 0x7e203004,
+                                             len(ramp), 0, 0, 0, 0)
+                            qt(f'write 0x100000 32 0x{cb.hex()}')
+                            qt(f'write 0x200000 {len(ramp)} 0x{ramp.hex()}')
+                            qt('writel 0xfe007004 0x100000')
+                            qt('writel 0xfe007000 1')
+                            qt('writel 0xfe203000 0x205')
+                            elapsed = 0
+                            for packet in range(1, 4):
+                                due = (packet * 256 * 10**9 + 46874) // 46875
+                                qt(f'clock_step {due - elapsed - 1}')
+                                self.assertFalse(select.select([audio], [], [], 0)[0])
+                                qt('clock_step 1')
+                                elapsed = due
+                                self.assertEqual(audio.recv(1032, socket.MSG_WAITALL),
+                                                 struct.pack('<4sI', b'PCM1', 46875) +
+                                                 ramp[(packet - 1)*1024:packet*1024])
+                                self.assertFalse(qt('readl 0xfe203000') & (1 << 15))
                             command('system_reset')
                             command('query-status')
                             self.assertEqual(qt('readl 0xfe203010'), 0)
