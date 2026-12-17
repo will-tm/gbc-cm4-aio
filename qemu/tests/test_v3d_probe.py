@@ -447,6 +447,15 @@ class V3DProbe(unittest.TestCase):
             self.assertEqual(read(0x240000, 0), 0xff80007f)
             self.assertEqual(read(CORE, 0x138), 4)
             write(CORE, 0x58, 1)
+            # Straight alpha multiplies both source colour and source alpha.
+            straight = blended.replace(bytes.fromhex('60037008'), bytes.fromhex('60077008'))
+            straight = straight.replace(bytes.fromhex('541007710f'), bytes.fromhex('546007760f'))
+            put(0x565000, straight + tri + bytes([18]))
+            write(CORE, 0x16c, 0x640000 + len(rcl))
+            qt('clock_step 10000')
+            self.assertEqual(read(0x240000, 0), 0xbf40007f)
+            self.assertEqual(read(CORE, 0x138), 5)
+            write(CORE, 0x58, 1)
             # Unsupported fragment instructions cannot retire the job.
             put(0x20660, bytes(8))
             write(CORE, 0x16c, 0x640000 + len(rcl))
