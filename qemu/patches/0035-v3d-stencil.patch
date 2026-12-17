@@ -1,0 +1,166 @@
+diff --git a/hw/videocore/bcm2711-v3d.c b/hw/videocore/bcm2711-v3d.c
+index be2f3b6..31fb886 100644
+--- a/hw/videocore/bcm2711-v3d.c
++++ b/hw/videocore/bcm2711-v3d.c
+@@ -56,6 +56,7 @@ OBJECT_DECLARE_SIMPLE_TYPE(BCM2711V3D, BCM2711_V3D)
+ static const uint8_t state_size[] = {
+     [71] = 2, /* VCM cache size */
+     [74] = 2, /* transform feedback disabled, no following specs */
++    [80] = 6, /* stencil configuration */
+     [83] = 2, /* blend enables */
+     [84] = 5, /* blend configuration */
+     [86] = 9, /* blend constant */
+@@ -567,7 +568,7 @@ static bool ptb_overlap(BCM2711V3D *s, unsigned first, int32_t left,
+  */
+ static bool ptb_tile(BCM2711V3D *s, unsigned tile)
+ {
+-    static const uint8_t saved[] = { 107, 108, 96, 91, 87, 83, 84 };
++    static const uint8_t saved[] = { 107, 108, 96, 91, 87, 80, 83, 84 };
+     uint64_t clip = s->state[107 - FIRST_STATE];
+     unsigned x = (tile % s->tiles_x) * s->tile_w;
+     unsigned y = (tile / s->tiles_x) * s->tile_h;
+@@ -599,6 +600,18 @@ static bool ptb_tile(BCM2711V3D *s, unsigned tile)
+         for (unsigned k = 0; k < ARRAY_SIZE(saved); k++) {
+             unsigned op = saved[k];
+ 
++            bool stencil = s->state[96 - FIRST_STATE] & BIT(18);
++
++            if (op == 80 && !stencil) {
++                continue;
++            }
++            if (op == 91 && stencil &&
++                s->state[91 - FIRST_STATE] == 0x3f80000f) {
++                continue; /* implicit full sample coverage */
++            }
++            if (len + state_size[op] + 20 > sizeof(list)) {
++                return false;
++            }
+             if ((op == 83 || op == 84) &&
+                 !(s->state[96 - FIRST_STATE] & BIT(19))) {
+                 continue;
+@@ -720,6 +733,9 @@ typedef struct RenderTile {
+     uint64_t clip, viewport;
+     uint32_t pixels[64][64];
+     uint32_t depth[64][64];
++    uint8_t stencil[64][64];
++    uint64_t stencil_cfg;
++    bool stencil_enabled;
+     double z0, dzdx, dzdy;
+     bool write_z, invariant_z;
+     uint32_t color_mask;
+@@ -961,6 +977,70 @@ static uint32_t source_over(uint32_t src, uint32_t dst, bool straight)
+     return out;
+ }
+ 
++/* Both faces share a configuration. Depth compares are ALWAYS here. */
++static bool stencil_test(uint8_t *value, uint64_t cfg)
++{
++    uint8_t mask = cfg >> 8, write_mask = cfg >> 32;
++    uint8_t ref = cfg, a = ref & mask, b = *value & mask;
++    bool pass;
++    uint8_t next;
++
++    switch (extract64(cfg, 16, 3)) {
++    case 0:
++        pass = false;
++        break;
++    case 1:
++        pass = a < b;
++        break;
++    case 2:
++        pass = a == b;
++        break;
++    case 3:
++        pass = a <= b;
++        break;
++    case 4:
++        pass = a > b;
++        break;
++    case 5:
++        pass = a != b;
++        break;
++    case 6:
++        pass = a >= b;
++        break;
++    default:
++        pass = true;
++        break;
++    }
++    switch (extract64(cfg, pass ? 25 : 19, 3)) {
++    case 0:
++        next = 0;
++        break;
++    case 1:
++        next = *value;
++        break;
++    case 2:
++        next = ref;
++        break;
++    case 3:
++        next = MIN(*value + 1, 255);
++        break;
++    case 4:
++        next = MAX(*value - 1, 0);
++        break;
++    case 5:
++        next = ~*value;
++        break;
++    case 6:
++        next = *value + 1;
++        break;
++    default:
++        next = *value - 1;
++        break;
++    }
++    *value = (*value & ~write_mask) | (next & write_mask);
++    return pass;
++}
++
+ static bool fragment_quad(RenderTile *tile, unsigned x, unsigned y,
+                           uint16_t mask)
+ {
+@@ -1017,6 +1097,12 @@ static bool fragment_quad(RenderTile *tile, unsigned x, unsigned y,
+             uint32_t src = unorm8(rg) | (unorm8(rg >> 16) << 8) |
+                            (unorm8(ba) << 16) | (unorm8(ba >> 16) << 24);
+ 
++            if (tile->stencil_enabled &&
++                !stencil_test(&tile->stencil[t->ycd[i] - tile->y]
++                                            [t->xcd[i] - tile->x],
++                              tile->stencil_cfg)) {
++                continue;
++            }
+             if (tile->write_z) {
+                 unsigned px = t->xcd[i] - tile->x, py = t->ycd[i] - tile->y;
+                 tile->depth[py][px] = depth[i];
+@@ -1185,14 +1271,22 @@ next_block:
+             tile->viewport = ldq_le_p(arg);
+             break;
+         case 96:
++            tile->stencil_enabled = arg[2] & 4;
++            tile->stencil_cfg = 0;
+             tile->blend = arg[2] & 8;
+             tile->blend_enabled = tile->over = false;
+             tile->write_z = arg[1] & 0x80;
+             /* Forward and reverse enabled: winding does not cull. */
+             if ((arg[0] & ~4) != 3 || (arg[1] & 0x7f) != 0x70 ||
+-                (arg[2] & ~8)) {
++                (arg[2] & ~12)) {
++                return false;
++            }
++            break;
++        case 80:
++            if ((arg[3] & 0x30) != 0x30) {
+                 return false;
+             }
++            tile->stencil_cfg = ldl_le_p(arg) | ((uint64_t)arg[4] << 32);
+             break;
+         case 83:
+             tile->blend_enabled = arg[0] & 1;
+@@ -1355,6 +1449,7 @@ static bool render_supertile(BCM2711V3D *s, unsigned col, unsigned row)
+         for (unsigned x = 0; x < tile->width; x++) {
+             tile->pixels[y][x] = s->clear_color;
+             tile->depth[y][x] = s->render_cfg[2] >> 16;
++            tile->stencil[y][x] = s->render_cfg[2] >> 8;
+         }
+     }
+     while (pc < s->generic_end) {

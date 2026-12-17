@@ -508,6 +508,21 @@ class V3DProbe(unittest.TestCase):
             self.assertEqual(read(0x240000, 0), 0xbf40007f)
             self.assertEqual(read(CORE, 0x138), 5)
             write(CORE, 0x58, 1)
+            # First draw writes stencil 1 over a 32-pixel scissor with
+            # colour masked. The next draw passes only where stencil == 1.
+            mask = (bytes.fromhex('6b0000000020004000') + state[9:18] +
+                    bytes.fromhex('60037004 5001ff4f34ff 57ffff0000') + state[-5:])
+            test = state[:18] + bytes.fromhex('60037004 5001ff4a32ff') + state[22:]
+            put(0x565000, mask + tri + bytes([16]) + struct.pack('<I', 0x567000))
+            put(0x567000, test + tri + bytes([18]))
+            put(0x620000, struct.pack('<4f', 1, 0, 0, 1))
+            put(0x640000 + 11, bytes(4))
+            write(CORE, 0x16c, 0x640000 + len(rcl))
+            qt('clock_step 10000')
+            self.assertEqual(read(CORE, 0x138), 6)
+            self.assertEqual(read(0x240000, 31 * 4), 0xffff0000)
+            self.assertEqual(read(0x240000, 32 * 4), 0)
+            write(CORE, 0x58, 1)
             # Unsupported fragment instructions cannot retire the job.
             put(0x20660, bytes(8))
             write(CORE, 0x16c, 0x640000 + len(rcl))
