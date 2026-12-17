@@ -901,6 +901,57 @@ class V3DProbe(unittest.TestCase):
 
         self.run_qtest(check)
 
+    def test_parallel_tiles(self):
+        def check(qt, read, write, asserted):
+            # Two adjacent supertiles straddle a tile-list page boundary.
+            # The first may store; the second faults before its work retires.
+            generic = bytes.fromhex('7d1a3802360000000015001d00b01100b40000000000240019031b12')
+            data = bytearray(self.render_setup())
+            struct.pack_into('<I', data, 39, 0x560fc0)
+            struct.pack_into('<I', data, 11, 0xff332211)
+            data += bytes.fromhex('170000 170100 0d')
+            qt(f'write 0x640000 {len(data)} 0x{data.hex()}')
+            qt(f'write 0x6200b4 {len(generic)} 0x{generic.hex()}')
+            qt('writeb 0x560fc0 18')
+            qt('writeb 0x561000 18')
+            write(HUB, 0x1204, 0x100)
+            write(HUB, 0x1200, 0xd0001)
+            write(HUB, 0x64, 0x10)
+            for page in [0x640, 0x620, 0x560, *range(0x240, 0x270)]:
+                write(0x100000, page * 4, 0x30000000 | page)
+            write(CORE, 0x164, 0x640000)
+
+            def submit():
+                write(CORE, 0x16c, 0x640000 + len(data))
+                deadline = time.monotonic() + 3
+                while time.monotonic() < deadline:
+                    qt('clock_step 10000')
+                    if read(HUB, 0x50) or read(CORE, 0x50):
+                        return
+                self.fail('tile work did not retire or fault')
+
+            submit()
+            self.assertTrue(asserted())
+            self.assertEqual(read(HUB, 0x1234), 0x561000)
+            self.assertEqual(read(CORE, 0x114), 0x640069)
+            self.assertEqual(read(CORE, 0x138), 0)
+            self.assertEqual(read(0x240000, 0), 0xff112233)
+            self.assertEqual(read(0x240000, 256), 0)
+            write(HUB, 0x58, 0x10)
+            write(HUB, 0x1200, read(HUB, 0x1200))
+            write(0x100000, 0x561 * 4, 0x30000561)
+            submit()
+            self.assertEqual(read(CORE, 0x138), 1)
+            self.assertEqual(read(0x240000, 256), 0xff112233)
+            write(CORE, 0x16c, 0x640000 + len(data))
+            qt('clock_step 1')
+            write(0xfe100000, 0x10c, 0x5a000000)
+            qt('clock_step 10000')
+            self.assertEqual(read(CORE, 0x50), 0)
+            self.assertEqual(read(CORE, 0x138), 0)
+
+        self.run_qtest(check)
+
     def test_render_store_fault(self):
         def check(qt, read, write, asserted):
             # An empty list still stores the clear colour. Reject a read-only
