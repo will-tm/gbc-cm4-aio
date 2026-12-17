@@ -94,7 +94,7 @@
     color: var(--ink-dim); font-size: 12px;
   }
   .logs .bar b { color: var(--ink); font-weight: 600; }
-  .logs .bar .tip { margin-left: auto; }
+  #syncTerm { margin-left: auto; white-space: nowrap; }
   /* The fit addon sizes rows from #term's box; padding goes on .xterm */
   #term { flex: 1; min-height: 0; }
   #term .xterm { padding: 6px 4px 6px 10px; }
@@ -109,7 +109,6 @@
     .controls { gap:6px; }
     main { gap:8px; height:100dvh; }
     #device svg { width:100%; }
-    .logs .bar .tip { display:none; }
 
     main { display: flex; flex-direction: column; padding: 14px; }
     #device { flex: 0 1 auto; max-height: min(55dvh, calc(100dvh - 350px)); }
@@ -374,7 +373,7 @@
 <div class="side">
   <div class="logs">
     <div class="bar"><b>console</b><span id="logState">connecting&hellip;</span>
-      <span class="tip">Serial &middot; click to type</span></div>
+      <button id="syncTerm" title="At an empty shell prompt, send TERM=xterm-256color and the current rows and columns"></button></div>
     <div id="term"></div>
   </div>
   <div class="panels">
@@ -846,12 +845,19 @@ async function frames() {
 /* Interactive serial terminal */
 const term = new Terminal({
   fontSize: 12, fontFamily: "ui-monospace, Menlo, monospace", scrollback: 5000,
+  windowOptions: { getWinSizeChars: true },
   cursorBlink: true, theme: { background: "#101114", foreground: "#d7d4cc" },
 });
 const fit = new FitAddon.FitAddon();
 term.loadAddon(fit);
 term.open(document.getElementById("term"));
+const syncTerm = document.getElementById("syncTerm");
+function showSize() {
+  syncTerm.textContent = `Sync ${term.cols}×${term.rows}`;
+}
+term.onResize(showSize);
 fit.fit();
+showSize();
 new ResizeObserver(() => fit.fit()).observe(document.getElementById("term"));
 
 /* Keystrokes go out in order, batched while a request is in flight */
@@ -872,6 +878,12 @@ async function flushKeys() {
   sending = false;
   flushKeys();
 }
+// UART has no out-of-band window size. Only send shell input on request.
+syncTerm.onclick = () => {
+  keys += `export TERM=xterm-256color; stty rows ${term.rows} cols ${term.cols}\r`;
+  flushKeys();
+  term.focus();
+};
 term.onData((d) => {
   /* Terminal reports answering a replayed backlog are not typing */
   if (/^\x1b\[(?:\??\d+(?:;\d+)*[Rnt]|[?>=][\d;]*c)$/.test(d) && replaying) {
