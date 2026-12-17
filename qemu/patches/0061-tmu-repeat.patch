@@ -1,0 +1,77 @@
+diff --git a/hw/videocore/bcm2711-v3d.c b/hw/videocore/bcm2711-v3d.c
+index fd74cb4..d168435 100644
+--- a/hw/videocore/bcm2711-v3d.c
++++ b/hw/videocore/bcm2711-v3d.c
+@@ -908,20 +908,29 @@ static uint32_t tmu_texel(CoordBatch *b, uint32_t base, unsigned x, unsigned y,
+     return value;
+ }
+ 
+-static float texel_pos(float coord, unsigned size, bool linear)
++static float texel_pos(float coord, unsigned size, bool linear, bool repeat)
+ {
+-    float p = coord * size - (linear ? 0.5f : 0.0f);
++    float p;
++
++    if (repeat) {
++        coord -= floorf(coord);
++    }
++    p = coord * size - (linear ? 0.5f : 0.0f);
++    if (repeat) {
++        p = p < 0 ? p + size : p;
++        return p < size ? p : 0;
++    }
+ 
+     return !(p > 0) ? 0 : MIN(p, size - 1);
+ }
+ 
+-/* Level-zero normalized nearest or bilinear sampling with clamp-to-edge. */
++/* Level-zero normalized sampling, with independent S/T wrap modes. */
+ static bool tmu_sample(RenderTile *tile, const uint32_t *u)
+ {
+     CoordBatch *b = &tile->batch;
+     uint32_t tex = tile->param[0] & ~15u;
+     uint32_t sampler = tile->param[1] & ~7u;
+-    uint32_t base, flags;
++    uint32_t base, flags, wrap;
+     uint64_t dims, format;
+     unsigned w, h, rows, type, layout;
+     bool linear = false;
+@@ -936,6 +945,7 @@ static bool tmu_sample(RenderTile *tile, const uint32_t *u)
+     format = shader_word(b, tex + 12);
+     format |= (uint64_t)shader_word(b, tex + 16) << 32;
+     flags = shader_word(b, sampler);
++    wrap = extract32(shader_word(b, sampler + 4), 16, 6);
+     w = extract64(dims, 26, 14);
+     h = extract64(dims, 40, 14);
+     rows = DIV_ROUND_UP(h, 8) + extract64(format, 32, 4);
+@@ -955,8 +965,7 @@ static bool tmu_sample(RenderTile *tile, const uint32_t *u)
+     }
+     if (!w || !h || (base & 63) || (type != 4 && type != 2) ||
+         extract64(format, 24, 8) ||
+-        (flags & 8) ||
+-        (shader_word(b, sampler + 4) & 0x3f0000) != 0x90000 || b->failed) {
++        (flags & 8) || (wrap & ~0x09) || b->failed) {
+         return false;
+     }
+     for (unsigned i = 0; i < 16; i++) {
+@@ -971,8 +980,8 @@ static bool tmu_sample(RenderTile *tile, const uint32_t *u)
+ 
+             linear = !(flags & (minify ? BIT(1) : BIT(0)));
+         }
+-        float sx = texel_pos(gpu_float(u[i]), w, linear);
+-        float sy = texel_pos(gpu_float(tile->t[i]), h, linear);
++        float sx = texel_pos(gpu_float(u[i]), w, linear, !(wrap & 1));
++        float sy = texel_pos(gpu_float(tile->t[i]), h, linear, !(wrap & 8));
+         unsigned x = sx, y = sy;
+         float fx = sx - x, fy = sy - y;
+         uint16_t color[4];
+@@ -980,7 +989,8 @@ static bool tmu_sample(RenderTile *tile, const uint32_t *u)
+ 
+         taps[0] = tmu_texel(b, base, x, y, rows, layout, type == 2);
+         if (linear) {
+-            unsigned x1 = MIN(x + 1, w - 1), y1 = MIN(y + 1, h - 1);
++            unsigned x1 = x + 1 < w ? x + 1 : (wrap & 1 ? x : 0);
++            unsigned y1 = y + 1 < h ? y + 1 : (wrap & 8 ? y : 0);
+ 
+             taps[1] = tmu_texel(b, base, x1, y, rows, layout, type == 2);
+             taps[2] = tmu_texel(b, base, x, y1, rows, layout, type == 2);

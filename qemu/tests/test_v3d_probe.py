@@ -757,6 +757,20 @@ class V3DProbe(unittest.TestCase):
                 self.assertEqual(read(0x240000, y * 2880), 0xffabcdef)
                 write(0xa60000, offset, 0)
 
+            # 2x2 RGBA8: the first pixel straddles the top and left edges.
+            # Red is in the last column, green in the last row.
+            image = (0xa60000 | (2 << 58) | (2 << 72) | (1 << 86) |
+                     (4 << 100) | (0xa9c << 108))
+            put(0x640000, image.to_bytes(24, 'little'))
+            put(0xa60000, struct.pack('<2I', 0xff000000, 0xffff0000))
+            put(0xa60010, struct.pack('<2I', 0xff00ff00, 0xffffff00))
+            for wrap, color in [(9, 0xff000000), (8, 0xff7f0000),
+                                (1, 0xff007f00), (0, 0xff7f7f00)]:
+                put(0x20850, struct.pack('<II', 0x100004, wrap << 16))
+                write(CORE, 0x16c, 0x760000 + len(rcl))
+                qt('clock_step 10000')
+                self.assertEqual(read(0x240000, 0), color, wrap)
+
         self.run_qtest(check)
 
     def test_uif_tile_transfer(self):
