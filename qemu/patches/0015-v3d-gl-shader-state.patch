@@ -1,0 +1,102 @@
+diff --git a/hw/videocore/bcm2711-v3d.c b/hw/videocore/bcm2711-v3d.c
+index c7e263a..58aa10e 100644
+--- a/hw/videocore/bcm2711-v3d.c
++++ b/hw/videocore/bcm2711-v3d.c
+@@ -68,6 +68,10 @@ static const uint8_t state_size[] = {
+     [111] = 9, /* clip Z scale and offset */
+ };
+ 
++#define SHADER_BYTES 36
++#define ATTR_BYTES 16
++#define MAX_SHADER_RECORD (SHADER_BYTES + 31 * ATTR_BYTES)
++
+ struct BCM2711V3D {
+     SysBusDevice parent_obj;
+     MemoryRegion mmio;
+@@ -83,6 +87,8 @@ struct BCM2711V3D {
+     uint16_t layers;
+     uint64_t bin_config;
+     uint32_t query_addr;
++    uint8_t attr_count;
++    uint8_t shader[MAX_SHADER_RECORD];
+     uint64_t state[STATE_COUNT];
+     uint32_t qma, qms, qts;
+     uint32_t bpca, bpcs, tile_state;
+@@ -132,6 +138,27 @@ fault:
+     return false;
+ }
+ 
++/* GL Shader State Record followed by its V3D 4.2 attribute records. */
++static bool cle_shader(BCM2711V3D *s, uint32_t packed)
++{
++    uint32_t addr = packed & ~31u;
++    unsigned count = packed & 31;
++    unsigned len = SHADER_BYTES + count * ATTR_BYTES;
++    uint8_t record[MAX_SHADER_RECORD];
++
++    for (unsigned i = 0; i < len; i++) {
++        if (!cle_byte(s, addr + i, &record[i])) {
++            return false;
++        }
++    }
++    memcpy(s->shader, record, len);
++    s->attr_count = count;
++    trace_bcm2711_v3d_shader(count, ldl_le_p(record + 28) & ~7u,
++                             ldl_le_p(record + 20) & ~7u,
++                             ldl_le_p(record + 12) & ~7u);
++    return true;
++}
++
+ static bool cle_operand(BCM2711V3D *s, unsigned q, uint8_t *bytes, unsigned len)
+ {
+     uint32_t pc = s->pc[q];
+@@ -227,6 +254,13 @@ static bool cle_step(BCM2711V3D *s, unsigned q)
+         }
+         s->pc[q]++;
+         return true;
++    case 64: /* GL SHADER STATE */
++        if (q || !cle_operand(s, q, bytes, 4) ||
++            !cle_shader(s, ldl_le_p(bytes))) {
++            return false;
++        }
++        s->pc[q] += 5;
++        return true;
+     case 92: /* OCCLUSION QUERY COUNTER, zero disables counting */
+         if (q || !cle_operand(s, q, bytes, 4)) {
+             return false;
+@@ -475,6 +509,8 @@ static void v3d_reset(Object *obj, ResetType type)
+     s->bin_configured = false;
+     s->tile_base = s->tiles_x = s->tiles_y = 0;
+     memset(s->state, 0, sizeof(s->state));
++    s->attr_count = 0;
++    memset(s->shader, 0, sizeof(s->shader));
+     s->query_addr = 0;
+     s->qma = s->qms = s->qts = 0;
+     s->bpca = s->bpcs = s->tile_state = 0;
+@@ -492,7 +528,7 @@ static void v3d_reset(Object *obj, ResetType type)
+ 
+ static const VMStateDescription v3d_vmstate = {
+     .name = TYPE_BCM2711_V3D,
+-    .version_id = 7,
++    .version_id = 8,
+     .minimum_version_id = 1,
+     .fields = (const VMStateField[]) {
+         VMSTATE_UINT32_ARRAY(mask, BCM2711V3D, 2),
+@@ -528,6 +564,8 @@ static const VMStateDescription v3d_vmstate = {
+         VMSTATE_UINT32_V(tiles_x, BCM2711V3D, 6),
+         VMSTATE_UINT32_V(tiles_y, BCM2711V3D, 6),
+         VMSTATE_UINT64_ARRAY_V(state, BCM2711V3D, STATE_COUNT, 7),
++        VMSTATE_UINT8_V(attr_count, BCM2711V3D, 8),
++        VMSTATE_UINT8_ARRAY_V(shader, BCM2711V3D, MAX_SHADER_RECORD, 8),
+         VMSTATE_END_OF_LIST()
+     },
+ };
+diff --git a/hw/videocore/trace-events b/hw/videocore/trace-events
+index c9a5509..5fe0cd5 100644
+--- a/hw/videocore/trace-events
++++ b/hw/videocore/trace-events
+@@ -13,3 +13,4 @@ bcm2711_v3d_pool(uint32_t base, uint32_t size, uint32_t state) "pool 0x%08x size
+ bcm2711_v3d_query(uint32_t addr) "counter 0x%08x"
+ bcm2711_v3d_tiles(unsigned x, unsigned y, unsigned layers, uint32_t base, uint32_t bytes) "grid %ux%ux%u base 0x%08x reserved 0x%08x"
+ bcm2711_v3d_state(uint8_t op, uint64_t value) "state %u value 0x%016" PRIx64
++bcm2711_v3d_shader(unsigned attrs, uint32_t cs, uint32_t vs, uint32_t fs) "attrs %u cs 0x%08x vs 0x%08x fs 0x%08x"

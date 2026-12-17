@@ -197,6 +197,40 @@ class V3DProbe(unittest.TestCase):
             self.assertIn('pool 0x00410000 size 0x00080000 state 0x00500000',
                           trace.read_text())
 
+    def test_gl_shader_state(self):
+        def check(qt, read, write, asserted):
+            write(HUB, 0x1204, 0x100)
+            write(HUB, 0x1200, 0xd0001)
+            write(HUB, 0x64, 0x10)
+            write(0x100000, 4, 0x30000200)
+            write(0x100000, 8, 0x30000300)
+            # 36-byte record at GPU 0x2fe0 and one 16-byte attribute.
+            qt('write 0x200000 6 0x40e12f000000')
+            write(0x300fe0, 12, 0x510003)
+            write(0x300fe0, 20, 0x520003)
+            write(0x300fe0, 28, 0x530003)
+            write(CORE, 0x160, 0x1000)
+            write(CORE, 0x168, 0x1006)
+            qt('clock_step 10000')
+            self.assertEqual(read(CORE, 0x110), 0x1000)
+            self.assertEqual(read(HUB, 0x1234), 0x3000)
+            self.assertTrue(asserted())
+            write(HUB, 0x58, 0x10)
+            write(HUB, 0x1200, read(HUB, 0x1200))
+            write(0x100000, 12, 0x30000500)
+            write(0x500000, 0, 0x540000)
+            write(CORE, 0x168, 0x1006)
+            qt('clock_step 10000')
+            self.assertEqual(read(CORE, 0x110), 0x1005)
+            self.assertFalse(asserted())
+
+        with tempfile.TemporaryDirectory() as tmp:
+            trace = Path(tmp) / 'shader.trace'
+            self.run_qtest(check, trace)
+            lines = [line for line in trace.read_text().splitlines() if 'v3d_shader' in line]
+            self.assertEqual(len(lines), 1)
+            self.assertIn('attrs 1 cs 0x00530000 vs 0x00520000 fs 0x00510000', lines[0])
+
     def test_draw_state(self):
         def check(qt, read, write, asserted):
             # Mesa's 720x720 triangle draw through VCM cache setup.
