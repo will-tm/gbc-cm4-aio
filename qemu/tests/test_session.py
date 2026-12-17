@@ -40,7 +40,14 @@ class SessionBoot(unittest.TestCase):
                 self.fail(f'No {marker!r}: {text[-1200:]!r}')
 
             try:
-                expect(b'[root@BATOCERA /userdata/system]#', 600)
+                boot = expect(b'[root@BATOCERA /userdata/system]#', 600)
+                self.assertNotIn(b'skipping surface info', boot)
+                self.assertNotIn(b'XDG_RUNTIME_DIR is invalid', boot)
+                vm.stdin.write(b"grep -Ex '[0-9]+[.][0-9]+[.][0-9]+' "
+                               b"/var/run/vulkaninfo.version; printf 'S55:%d\\n' $?\r")
+                vm.stdin.flush()
+                reply = expect(b'[root@BATOCERA /userdata/system]#', 30)
+                self.assertIn(b'S55:0', reply, reply)
                 # S31 backgrounds sway-launch. Login may precede socket creation.
                 vm.stdin.write(b'for i in $(seq 1 60); do test -S /var/run/wayland-1 '
                                b'&& break; sleep 1; done\r')

@@ -4,12 +4,16 @@ These patches target the sibling Batocera source tree, not QEMU. The base
 for `0001` is `gbc-aio-cm4-build-fixes` at `0587d36571`. Apply it once to
 the source tree used by Buildroot. The board overlay supplies the init
 script, and the EmulationStation package installs the Wayland launcher.
-Reinstall the package before rebuilding the root filesystem.
+`0002` adds a board-specific Vulkan Tools patch and an S55 overlay. The
+init script enumerates physical device versions without creating a display
+surface or logical device. On an existing build, reinstall EmulationStation
+and run `vulkan-tools-dirclean` then `vulkan-tools` before regenerating the
+root filesystem so Buildroot applies the board patch.
 
 ```sh
 # From this project's qemu/ directory, with QEMU built and mtools installed:
-git -C ../../recalbox apply --check "$PWD/image-patches/0001-cm4-sway-startup.patch"
-git -C ../../recalbox apply "$PWD/image-patches/0001-cm4-sway-startup.patch"
+git -C ../../recalbox apply --check "$PWD"/image-patches/*.patch
+git -C ../../recalbox apply "$PWD"/image-patches/*.patch
 ```
 
 The boot regression uses an isolated diagnostic copy with serial logging

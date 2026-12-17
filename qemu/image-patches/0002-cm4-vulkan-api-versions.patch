@@ -1,0 +1,49 @@
+diff --git a/board/batocera/broadcom/gbc-aio-cm4/patches/vulkan-tools/0001-headless-api-versions.patch b/board/batocera/broadcom/gbc-aio-cm4/patches/vulkan-tools/0001-headless-api-versions.patch
+new file mode 100644
+--- /dev/null
++++ b/board/batocera/broadcom/gbc-aio-cm4/patches/vulkan-tools/0001-headless-api-versions.patch
+@@ -0,0 +1,33 @@
++--- a/vulkaninfo/vulkaninfo.cpp
+++++ b/vulkaninfo/vulkaninfo.cpp
++@@ -928,8 +928,9 @@
++ 
++ // Global configuration
++-enum class OutputCategory { text, html, profile_json, vkconfig_output, summary };
+++enum class OutputCategory { text, html, profile_json, vkconfig_output, summary, api_versions };
++ const char *help_message_body =
++     "OPTIONS:\n"
++     "[-h, --help]        Print this help.\n"
+++    "[--api-versions]    Print each physical device's API version without opening a display.\n"
++     "[--summary]         Show a summary of the instance and GPU's on a system.\n"
++     "[-o <filename>, --output <filename>]\n"
++@@ -1010,4 +1011,6 @@
++             results.default_filename = APP_SHORT_NAME ".json";
++             results.print_to_file = true;
+++        } else if (strcmp(argv[i], "--api-versions") == 0) {
+++            results.output_category = OutputCategory::api_versions;
++         } else if (strcmp(argv[i], "--summary") == 0) {
++             results.output_category = OutputCategory::summary;
++@@ -1167,4 +1170,12 @@
++     try {
++         AppInstance instance = {};
+++        if (parse_data.output_category == OutputCategory::api_versions) {
+++            for (auto device : instance.FindPhysicalDevices()) {
+++                VkPhysicalDeviceProperties props{};
+++                instance.dll.fp_vkGetPhysicalDeviceProperties(device, &props);
+++                std::cout << APIVersion(props.apiVersion) << '\n';
+++            }
+++            return 0;
+++        }
++         SetupWindowExtensions(instance);
++ 
+diff --git a/board/batocera/broadcom/gbc-aio-cm4/fsoverlay/etc/init.d/S55vulkaninfo b/board/batocera/broadcom/gbc-aio-cm4/fsoverlay/etc/init.d/S55vulkaninfo
+new file mode 100755
+--- /dev/null
++++ b/board/batocera/broadcom/gbc-aio-cm4/fsoverlay/etc/init.d/S55vulkaninfo
+@@ -0,0 +1,6 @@
++#!/bin/sh
++
++[ "$1" = start ] || exit 0
++runtime=$(mktemp -d /run/vulkaninfo.XXXXXX) || exit 1
++trap 'rmdir "$runtime"' EXIT
++XDG_RUNTIME_DIR="$runtime" vulkaninfo --api-versions > /var/run/vulkaninfo.version
