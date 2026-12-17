@@ -675,9 +675,11 @@ static void vectored_interrupt_frame_unwinds_through_rti(void)
     uint32_t sp;
 
     machine();
+    vpu->bank_sp = true;
     arm_vector(0x2000, 1, 0x3000);
     load_code(CODE, &nop, 1);
     set_reg(30, VC4_SR_IE);
+    set_reg(25, 0x5000);
     vpu->pc = CODE;
     vc4_vpu_take_interrupt(vpu, 1);
     sp = get_reg(25);
@@ -687,11 +689,10 @@ static void vectored_interrupt_frame_unwinds_through_rti(void)
     CHECK(!(m_load32(sp) & VC4_SR_SUPERVISOR), "and the user mode");
     CHECK(!vc4_vpu_irq_enabled(vpu), "entry clears IE");
     CHECK(vc4_vpu_supervisor(vpu), "entry enters supervisor mode");
-    set_reg(30, 0);
     STEP();
     STEP();
     CHECK_EQ(vpu->pc, CODE, "rti resumes");
-    CHECK_EQ(get_reg(25), STACK_TOP, "rti pops");
+    CHECK_EQ(get_reg(25), 0x5000, "rti restores the user sp");
     CHECK(vc4_vpu_irq_enabled(vpu), "rti restores IE");
     CHECK(!vc4_vpu_supervisor(vpu), "and user mode");
     set_reg(30, VC4_SR_IE | VC4_SR_SUPERVISOR);
@@ -811,9 +812,8 @@ static void ei_di_touch_only_the_enable_bit(void)
 }
 
 /*
- * Measured on silicon (pimu vpu-probe/README.md), modelled only with
- * bank_sp: entry from non-supervisor mode takes the supervisor stack and
- * leaves the interrupted sp in r28; r25 and r28 alias there.
+ * pimu vpu-probe/probes/{irqbank,irqnest}.s: only the outer interrupt
+ * switches stacks. The nested handler pushes on the current supervisor sp.
  */
 static void banked_sp_switches_to_the_supervisor_stack(void)
 {
@@ -841,6 +841,13 @@ static void banked_sp_switches_to_the_supervisor_stack(void)
     CHECK_EQ(get_reg(25), 0x7000 - 8, "frame on the supervisor stack");
     CHECK_EQ(get_reg(28), 0x5800, "interrupted sp in r28");
     CHECK_EQ(m_load32(0x7000 - 4), CODE + 2, "resume pc");
+    set_reg(30, VC4_SR_SUPERVISOR | VC4_SR_IE);
+    vc4_vpu_take_interrupt(vpu, 64);
+    CHECK_EQ(get_reg(25), 0x7000 - 16, "nested frame below the first");
+    CHECK_EQ(get_reg(28), 0x5800, "nested entry preserves user sp");
+    STEP();
+    CHECK(vc4_vpu_supervisor(vpu), "nested rti stays in supervisor mode");
+    CHECK_EQ(vpu->pc, 0x3000, "back in the outer handler");
     set_reg(28, 0x5900);
     CHECK_EQ(get_reg(25), 0x7000 - 8, "no alias in supervisor mode");
     STEP();
@@ -854,6 +861,7 @@ static void banked_sp_switches_to_the_supervisor_stack(void)
 static void without_banking_the_frame_lands_on_sp(void)
 {
     machine();
+    vpu->bank_sp = false;
     arm_vector(0x2000, 64, 0x3000);
     set_reg(30, VC4_SR_IE);
     set_reg(25, 0x5000);
