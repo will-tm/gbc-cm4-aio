@@ -48,7 +48,7 @@ class V3DProbe(unittest.TestCase):
             finally:
                 vm.kill()
 
-    def test_ident_and_irq(self):
+    def run_qtest(self, check):
         args = ['qemu-src/build/qemu-system-aarch64', '-M', 'gbc-cm4-aio',
                 '-display', 'none', '-serial', 'none', '-monitor', 'none',
                 '-accel', 'qtest', '-qtest', 'stdio', '-qtest-log', '/dev/null']
@@ -73,32 +73,98 @@ class V3DProbe(unittest.TestCase):
                 return bool(read(0xfe002000, 8) & (1 << 10))
 
             try:
-                # Linux's revision fields and Mesa's QPU count calculation.
-                ident = read(HUB, 0x0c)
-                self.assertEqual(ident & 0xfff, 0x124)
-                self.assertEqual(read(HUB, 0x14), 0xe00)
-                self.assertEqual(read(CORE, 0) >> 24, 4)
-                info = read(CORE, 4)
-                self.assertEqual(info & 15, 2)
-                self.assertEqual(((info >> 4) & 15) * ((info >> 8) & 15), 8)
-                write(HUB, 0x0c, 0)
-                self.assertEqual(read(HUB, 0x0c), ident)
-                for bank in (HUB, CORE):
-                    write(bank, 0x54, 2)
-                    self.assertEqual(read(bank, 0x50), 2)
-                self.assertFalse(asserted())
-                write(CORE, 0x64, 2)
-                self.assertTrue(asserted())
-                write(HUB, 0x64, 2)
-                write(CORE, 0x58, 2)
-                self.assertTrue(asserted())
-                write(HUB, 0x60, 2)
-                self.assertFalse(asserted())
-                self.assertEqual(read(HUB, 0x50), 2)
-                write(HUB, 0x58, 2)
-                self.assertEqual(read(HUB, 0x50), 0)
+                check(qt, read, write, asserted)
             finally:
                 vm.kill()
+
+    def test_ident_and_irq(self):
+        def check(qt, read, write, asserted):
+            # Linux's revision fields and Mesa's QPU count calculation.
+            ident = read(HUB, 0x0c)
+            self.assertEqual(ident & 0xfff, 0x124)
+            self.assertEqual(read(HUB, 0x14), 0xe00)
+            self.assertEqual(read(CORE, 0) >> 24, 4)
+            info = read(CORE, 4)
+            self.assertEqual(info & 15, 2)
+            self.assertEqual(((info >> 4) & 15) * ((info >> 8) & 15), 8)
+            write(HUB, 0x0c, 0)
+            self.assertEqual(read(HUB, 0x0c), ident)
+            for bank in (HUB, CORE):
+                write(bank, 0x54, 2)
+                self.assertEqual(read(bank, 0x50), 2)
+            self.assertFalse(asserted())
+            write(CORE, 0x64, 2)
+            self.assertTrue(asserted())
+            write(HUB, 0x64, 2)
+            write(CORE, 0x58, 2)
+            self.assertTrue(asserted())
+            write(HUB, 0x60, 2)
+            self.assertFalse(asserted())
+            self.assertEqual(read(HUB, 0x50), 2)
+            write(HUB, 0x58, 2)
+            self.assertEqual(read(HUB, 0x50), 0)
+
+        self.run_qtest(check)
+
+    def test_command_fetch(self):
+        def check(qt, read, write, asserted):
+            # Page table at 1 MiB. Consecutive virtual pages are discontiguous.
+            write(HUB, 0x1204, 0x100)
+            write(HUB, 0x1200, 0xd0001)
+            write(HUB, 0x64, 0x10)
+            for page, physical in [(1, 0x200), (2, 0x400), (3, 0x500)]:
+                write(0x100000, page * 4, 0x30000000 | physical)
+            # Branch to sub-list straddling pages. Return to an unsupported
+            # packet; the engine must stop there without faking a fence.
+            qt('write 0x200ffe 2 0x1100')
+            qt('write 0x400000 4 0x300000ff')
+            qt('write 0x500000 2 0x0112')
+            write(CORE, 0x160, 0x1ffe)
+            write(CORE, 0x168, 0x2004)
+            qt('clock_step 10000')
+            self.assertEqual(read(CORE, 0x110), 0x2003)
+            self.assertEqual(read(CORE, 0x118), 0x2003)
+            self.assertEqual(read(CORE, 0x50), 0)
+            self.assertFalse(asserted())
+            # Run the same cross-page sub-list independently on CT1.
+            write(CORE, 0x164, 0x1ffe)
+            write(CORE, 0x16c, 0x2004)
+            qt('clock_step 10000')
+            self.assertEqual(read(CORE, 0x114), 0x2003)
+            self.assertEqual(read(CORE, 0x11c), 0x2003)
+            self.assertEqual(read(CORE, 0x50), 0)
+            # CT1 starts on an unmapped page. Read fault and interrupt must
+            # not overwrite CT0's current address or move CT1 past the fault.
+            write(CORE, 0x164, 0x4080)
+            write(CORE, 0x16c, 0x4084)
+            qt('clock_step 10000')
+            self.assertEqual(read(CORE, 0x114), 0x4080)
+            self.assertEqual(read(CORE, 0x110), 0x2003)
+            self.assertEqual(read(HUB, 0x1234), 0x4080)
+            self.assertEqual(read(HUB, 0x122c) >> 5, 4)
+            self.assertTrue(read(HUB, 0x1200) & (1 << 20))
+            self.assertTrue(asserted())
+            write(HUB, 0x58, 0x10)
+            write(HUB, 0x1200, read(HUB, 0x1200))
+            self.assertFalse(asserted())
+            self.assertFalse(read(HUB, 0x1200) & (1 << 20))
+
+            # A cyclic list yields to QEMU so the other queue can progress.
+            qt('write 0x500000 5 0x1000300000')
+            write(CORE, 0x160, 0x3000)
+            write(CORE, 0x168, 0x3005)
+            qt('clock_step 5000')
+            self.assertEqual(read(CORE, 0x110), 0x3000)
+            # The second byte of CT1's branch operand is on an invalid page.
+            qt('write 0x500ffe 2 0x1012')
+            write(CORE, 0x164, 0x3ffe)
+            write(CORE, 0x16c, 0x4003)
+            qt('clock_step 2000')
+            self.assertEqual(read(HUB, 0x1234), 0x4000)
+            self.assertEqual(read(CORE, 0x114), 0x3ffe)
+            self.assertEqual(read(CORE, 0x50), 0)
+
+        self.run_qtest(check)
 
 
 if __name__ == '__main__':
