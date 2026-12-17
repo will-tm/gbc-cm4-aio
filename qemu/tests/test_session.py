@@ -98,6 +98,15 @@ class SessionBoot(unittest.TestCase):
                 else:
                     self.fail('No 720x720 modeset render: ' + gpu[-500:])
                 self.assertIn('bcm2711_v3d_binned tiles 144 triangles 2', gpu)
+                # Require the executable, not its similarly named shell wrapper.
+                vm.stdin.write(b'for i in $(seq 1 90); do pid=$(pidof emulationstation) '
+                               b'&& break; sleep 1; done; '
+                               b'tr "\\000" " " < /proc/$pid/cmdline | '
+                               b'grep -F -- "--resolution 640 576 --screenoffset 37 -90"; '
+                               b"printf 'ES:%s:%d\\n' launched $?\r")
+                vm.stdin.flush()
+                reply = expect(b'[root@BATOCERA /userdata/system]#', 160)
+                self.assertIn(b'ES:launched:0', reply, reply[-1000:])
             finally:
                 vm.terminate()
                 try:
