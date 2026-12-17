@@ -331,6 +331,27 @@ class V3DProbe(unittest.TestCase):
             self.assertEqual(qt('readb 0x600000'), 107)
             self.assertEqual(qt('readb 0x60002f'), 18)
 
+            # An index offset is in bytes, even for 16- and 32-bit elements.
+            for bits, fmt in enumerate(('B', 'H', 'I')):
+                indices = struct.pack('<3' + fmt, 3, 1, 2)
+                qt(f'write 0x206080 {len(indices)} 0x{indices.hex()}')
+                setup = bytes([44]) + struct.pack('<II', 0x3000, 128 + len(indices))
+                draw = bytes([32, 4 | (bits << 6)]) + struct.pack('<II', 3, 128)
+                data = cmd[:-11] + setup + draw + bytes([4])
+                qt(f'write 0x202000 {len(data)} 0x{data.hex()}')
+                write(CORE, 0x168, 0x1000 + len(data))
+                qt('clock_step 10000')
+                self.assertEqual(read(CORE, 0x134), 3 + bits)
+                self.assertEqual(qt('readb 0x300025'), 32)
+                self.assertEqual(qt('readb 0x300026'), 4 | (bits << 6))
+                self.assertEqual(qt('readl 0x30002b'), 0x3080)
+                write(CORE, 0x58, 2)
+                qt(f'writeb {0x202000 + len(cmd) - 6:#x} {127 + len(indices)}')
+                write(CORE, 0x168, 0x1000 + len(data))
+                qt('clock_step 10000')
+                self.assertEqual(read(CORE, 0x110), 0x1000 + len(data) - 11)
+                self.assertFalse(asserted())
+
         with tempfile.TemporaryDirectory() as tmp:
             trace = Path(tmp) / 'coords.trace'
             self.run_qtest(check, trace)
@@ -408,6 +429,14 @@ class V3DProbe(unittest.TestCase):
                 for pixel in (64, 704 * 720 + 703, 720 * 720):
                     self.assertEqual(read(0x240000, pixel * 4), 0)
                 write(CORE, 0x58, 1)
+            put(0x450080, struct.pack('<3H', 2, 0, 1))
+            put(0x565000, state + bytes.fromhex('20440300000080004500 12'))
+            put(0x620000, struct.pack('<4f', 1, 0, 0, 1))
+            write(CORE, 0x16c, 0x640000 + len(rcl))
+            qt('clock_step 10000')
+            self.assertEqual(read(0x240000, 0), 0xffff0000)
+            self.assertEqual(read(CORE, 0x138), 3)
+            write(CORE, 0x58, 1)
             # Premultiplied red at half alpha over opaque blue.
             blended = state[:18] + bytes.fromhex('60037008 530f 541007710f') + state[22:]
             put(0x565000, blended + tri + bytes([18]))
@@ -416,7 +445,7 @@ class V3DProbe(unittest.TestCase):
             write(CORE, 0x16c, 0x640000 + len(rcl))
             qt('clock_step 10000')
             self.assertEqual(read(0x240000, 0), 0xff80007f)
-            self.assertEqual(read(CORE, 0x138), 3)
+            self.assertEqual(read(CORE, 0x138), 4)
             write(CORE, 0x58, 1)
             # Unsupported fragment instructions cannot retire the job.
             put(0x20660, bytes(8))
