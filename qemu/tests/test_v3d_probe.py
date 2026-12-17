@@ -514,7 +514,7 @@ class V3DProbe(unittest.TestCase):
             self.assertEqual(read(CORE, 0x138), 4)
             write(CORE, 0x58, 1)
             # Straight alpha multiplies both source colour and source alpha.
-            straight = blended.replace(bytes.fromhex('60037008'), bytes.fromhex('60077008'))
+            straight = blended.replace(bytes.fromhex('60037008'), bytes.fromhex('6007700a'))
             straight = straight.replace(bytes.fromhex('541007710f'), bytes.fromhex('546007760f'))
             put(0x565000, straight + tri + bytes([18]))
             write(CORE, 0x16c, 0x640000 + len(rcl))
