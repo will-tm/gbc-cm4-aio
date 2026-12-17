@@ -1,0 +1,99 @@
+"""CM4 supply, core regulator and AVS tests on the firmware I2C bus."""
+import json
+from pathlib import Path
+import socket
+import subprocess
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+BSC = 0xfe205e00
+AVS = 0xfd5d2200
+
+
+class Power(unittest.TestCase):
+    def setUp(self):
+        tmp = self.enterContext(tempfile.TemporaryDirectory(dir=ROOT / '.state'))
+        vm = self.enterContext(subprocess.Popen([
+            ROOT / 'qemu-src/build/qemu-system-aarch64', '-M', 'gbc-cm4-aio',
+            '-display', 'none', '-monitor', 'none', '-serial', 'none',
+            '-accel', 'qtest', '-qtest', 'stdio', '-qtest-log', '/dev/null',
+            '-qmp', 'unix:monitor,server=on,wait=off'], cwd=tmp, stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE, text=True))
+        self.addCleanup(vm.kill)
+        self.vm = vm
+        self.qt('clock_step 1')
+        mon = self.enterContext(socket.socket(socket.AF_UNIX))
+        mon.settimeout(5)
+        mon.connect(tmp + '/monitor')
+        self.qmp = self.enterContext(mon.makefile('rwb', buffering=0))
+        self.assertIn('QMP', json.loads(self.qmp.readline()))
+        self.command('qmp_capabilities')
+        self.write(BSC + 0x14, 5000)  # 100 kHz
+
+    def command(self, name, **args):
+        self.qmp.write(json.dumps(dict(execute=name, arguments=args)).encode() + b'\n')
+        while True:
+            result = json.loads(self.qmp.readline())
+            self.assertNotIn('error', result)
+            if 'return' in result:
+                return result['return']
+
+    def qt(self, cmd):
+        self.vm.stdin.write(cmd + '\n')
+        self.vm.stdin.flush()
+        result = self.vm.stdout.readline().split()
+        self.assertEqual(result[:1], ['OK'], cmd)
+        if len(result) > 1:
+            return int(result[1], 0)
+
+    def write(self, addr, value):
+        self.qt(f'writel {addr:#x} {value:#x}')
+
+    def read(self, addr):
+        return self.qt(f'readl {addr:#x}')
+
+    def transfer(self, device, reg, value=None):
+        self.write(BSC, 0x8010)
+        self.write(BSC + 4, 0x302)
+        self.write(BSC + 12, device)
+        self.write(BSC + 8, 1 if value is None else 2)
+        self.write(BSC + 16, reg)
+        if value is not None:
+            self.write(BSC + 16, value)
+        self.write(BSC, 0x8080)
+        if value is None:
+            self.write(BSC, 0x8081)  # repeated START
+        self.qt('clock_step 369999' if value is None else 'clock_step 279999')
+        self.assertEqual(self.read(BSC + 4) & 0x303, 1)
+        self.qt('clock_step 1')
+        self.assertEqual(self.read(BSC + 4) & 0x303, 2)
+        if value is None:
+            return self.read(BSC + 16)
+
+    def test_core_rail(self):
+        for step in (85, 97, 110):
+            self.transfer(0x1e, 0x25, step)
+            self.assertEqual(self.transfer(0x1e, 0x25), step)
+            raw = self.read(AVS + 12)
+            self.assertEqual(raw & 0x10400, 0x10400)
+            self.assertAlmostEqual((raw & 1023) * 100571 / 8192, step * 100, delta=13)
+            self.assertEqual(self.transfer(0x1b, 0), 0x10)
+
+    def test_fifo_stretch(self):
+        self.write(BSC + 12, 0x1e)
+        self.write(BSC + 8, 1)
+        self.write(BSC, 0x8080)
+        self.qt('clock_step 1000000')
+        self.assertEqual(self.read(BSC + 4) & 3, 1)
+        # Address clocks elapsed, but the data byte still needs 9 clocks
+        # after the CPU supplies it, followed by a one-clock STOP.
+        self.write(BSC + 16, 5)
+        self.qt('clock_step 99999')
+        self.assertEqual(self.read(BSC + 4) & 3, 1)
+        self.qt('clock_step 1')
+        self.assertEqual(self.read(BSC + 4) & 3, 2)
+
+
+if __name__ == '__main__':
+    unittest.main()

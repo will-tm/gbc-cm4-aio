@@ -1,0 +1,96 @@
+diff --git a/hw/i2c/bcm2835_i2c.c b/hw/i2c/bcm2835_i2c.c
+index e8f5b9b..a97f211 100644
+--- a/hw/i2c/bcm2835_i2c.c
++++ b/hw/i2c/bcm2835_i2c.c
+@@ -268,8 +268,12 @@ static void bsc_arm(BCM2835I2CState *s, int bits)
+     /* CDIV is rounded down to an even number, and 0 is 32768 (3.2) */
+     int64_t cdiv = s->div & 0xfffe ? s->div & 0xfffe : 32768;
+ 
+-    timer_mod(s->timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) +
+-              bits * cdiv * NANOSECONDS_PER_SECOND / BSC_CORE_HZ);
++    /*
++     * The wire keeps clocking while the host is busy. A delayed callback
++     * must not add its scheduling latency to every byte of the transfer.
++     */
++    s->edge_ns += bits * cdiv * NANOSECONDS_PER_SECOND / BSC_CORE_HZ;
++    timer_mod_ns(s->timer, s->edge_ns);
+ }
+ 
+ /* Bytes of the transfer the shifter has still to take */
+@@ -444,6 +448,7 @@ static void bsc_start(BCM2835I2CState *s)
+         return;
+     }
+     if (!s->active) {
++        s->edge_ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+         bsc_begin(s, read, addr, len, false);
+         return;
+     }
+@@ -458,11 +463,31 @@ static void bsc_start(BCM2835I2CState *s)
+     fifo8_reset(&s->fifo);
+ }
+ 
++/* MMIO can run before the main loop dispatches an expired timer. */
++static void bsc_sync(BCM2835I2CState *s)
++{
++    int64_t now;
++
++    if (!s->active) {
++        return;
++    }
++    now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
++    while (timer_pending(s->timer) && s->edge_ns <= now) {
++        timer_del(s->timer);
++        bsc_timer(s);
++    }
++    if (s->phase == BSC_WAIT) {
++        /* No SCL edges while stretching for FIFO space or data. */
++        s->edge_ns = now;
++    }
++}
++
+ static uint64_t bcm2711_i2c_read(void *opaque, hwaddr addr, unsigned size)
+ {
+     BCM2835I2CState *s = opaque;
+     uint32_t val = 0;
+ 
++    bsc_sync(s);
+     switch (addr) {
+     case BCM2835_I2C_C:
+         val = s->c;
+@@ -509,6 +534,7 @@ static void bcm2711_i2c_write(void *opaque, hwaddr addr, uint64_t value,
+ {
+     BCM2835I2CState *s = opaque;
+ 
++    bsc_sync(s);
+     switch (addr) {
+     case BCM2835_I2C_C:
+         if ((value & BCM2835_I2C_C_CLEAR) || value == 0) {
+@@ -625,7 +651,7 @@ static bool bcm2711_i2c_needed(void *opaque)
+ 
+ static const VMStateDescription vmstate_bcm2711_i2c = {
+     .name = TYPE_BCM2835_I2C "/bcm2711",
+-    .version_id = 1,
++    .version_id = 2,
+     .minimum_version_id = 1,
+     .needed = bcm2711_i2c_needed,
+     .fields = (const VMStateField[]) {
+@@ -643,6 +669,7 @@ static const VMStateDescription vmstate_bcm2711_i2c = {
+         VMSTATE_UINT8(queued_addr, BCM2835I2CState),
+         VMSTATE_UINT32(queued_len, BCM2835I2CState),
+         VMSTATE_BOOL(wedged, BCM2835I2CState),
++        VMSTATE_INT64_V(edge_ns, BCM2835I2CState, 2),
+         VMSTATE_END_OF_LIST()
+     }
+ };
+diff --git a/include/hw/i2c/bcm2835_i2c.h b/include/hw/i2c/bcm2835_i2c.h
+index 48ef915..24387ed 100644
+--- a/include/hw/i2c/bcm2835_i2c.h
++++ b/include/hw/i2c/bcm2835_i2c.h
+@@ -93,6 +93,7 @@ struct BCM2835I2CState {
+     /* bcm2711-i2c: s holds the latched DONE / ERR / CLKT bits only */
+     bool bcm2711;
+     QEMUTimer *timer;
++    int64_t edge_ns;
+     Fifo8 fifo;
+     uint8_t phase;
+     bool active;            /* S.TA */
