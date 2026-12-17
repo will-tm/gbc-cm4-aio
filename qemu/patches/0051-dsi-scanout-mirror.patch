@@ -1,0 +1,142 @@
+diff --git a/hw/display/bcm2711_dsi.c b/hw/display/bcm2711_dsi.c
+index c617d74..afcfc31 100644
+--- a/hw/display/bcm2711_dsi.c
++++ b/hw/display/bcm2711_dsi.c
+@@ -5,6 +5,8 @@
+  */
+ #include "qemu/osdep.h"
+ #include "qemu/log.h"
++#include "qapi/error.h"
++#include "system/hostmem.h"
+ #include "qemu/timer.h"
+ #include "hw/core/irq.h"
+ #include "hw/core/qdev-properties.h"
+@@ -37,6 +39,9 @@ struct CM4DSI {
+     BCM2711HVSState *hvs;
+     MemoryRegion *ram;
+     QemuConsole *con;
++    HostMemoryBackend *mirror;
++    uint32_t *published;
++    uint32_t generation;
+     QEMUTimer frame, packet;
+     int64_t frame_epoch;
+     qemu_irq dsi_irq, pv_irq;
+@@ -190,6 +195,26 @@ static void schedule_vblank(CM4DSI *s, int64_t now)
+                  DIV_ROUND_UP(next * NANOSECONDS_PER_SECOND, 60));
+ }
+ 
++static bool scanout(CM4DSI *s, uint8_t *dst, unsigned stride);
++
++/*
++ * The optional host mirror contains two XRGB8888 frames. Publish the
++ * slot only once all pixels have been scanned out. Zero denotes blank.
++ */
++static void publish_panel(CM4DSI *s)
++{
++    uint32_t generation = s->generation + 1;
++    uint32_t *slot;
++
++    if (!generation) {
++        generation = 2;
++    }
++    slot = s->published + 1 + (generation & 1) * LCD * LCD;
++    s->scanning = scanout(s, (uint8_t *)slot, LCD * 4);
++    s->generation = generation;
++    qatomic_store_release(s->published, s->scanning ? generation : 0);
++}
++
+ static void vblank(void *opaque)
+ {
+     CM4DSI *s = opaque;
+@@ -197,6 +222,9 @@ static void vblank(void *opaque)
+     s->pv[PV_INTSTAT / 4] |= VFP_START;
+     update_irqs(s);
+     schedule_vblank(s, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL));
++    if (s->published) {
++        publish_panel(s);
++    }
+ }
+ 
+ static uint64_t pv_read(void *opaque, hwaddr off, unsigned size)
+@@ -217,6 +245,9 @@ static void pv_write(void *opaque, hwaddr off, uint64_t v, unsigned size)
+     }
+     if (!(s->pv[0] & s->pv[1] & 1)) {
+         timer_del(&s->frame);
++        if (s->published) {
++            qatomic_store_release(s->published, 0);
++        }
+     } else if (!timer_pending(&s->frame)) {
+         s->frame_epoch = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+         schedule_vblank(s, s->frame_epoch);
+@@ -225,7 +256,7 @@ static void pv_write(void *opaque, hwaddr off, uint64_t v, unsigned size)
+ }
+ 
+ /* HVS5 output 3 feeds PV1. Decode the linear, unity RGB primary plane. */
+-static bool scanout(CM4DSI *s, DisplaySurface *surface)
++static bool scanout(CM4DSI *s, uint8_t *dst, unsigned stride)
+ {
+     uint32_t *h = s->hvs->regs;
+     unsigned channel = extract32(h[0], 18, 2);
+@@ -233,7 +264,6 @@ static bool scanout(CM4DSI *s, DisplaySurface *surface)
+     unsigned index, format, order, pitch, bpp;
+     uint64_t addr;
+     const uint8_t *src;
+-    uint8_t *dst = surface_data(surface);
+ 
+     if (s->reset || s->asleep || !s->on || !s->backlight || !s->brightness ||
+         !(s->dsi[CTRL / 4] & s->dsi[DISP / 4] & 1) ||
+@@ -265,7 +295,7 @@ static bool scanout(CM4DSI *s, DisplaySurface *surface)
+     }
+     src = (uint8_t *)memory_region_get_ram_ptr(s->ram) + addr;
+     for (int y = 0; y < LCD; y++) {
+-        uint32_t *row = (uint32_t *)(dst + y * surface_stride(surface));
++        uint32_t *row = (uint32_t *)(dst + y * stride);
+         const uint8_t *line = src + y * pitch;
+ 
+         for (int x = 0; x < LCD; x++) {
+@@ -298,7 +328,7 @@ static void lcd_update(void *opaque)
+         surface_bits_per_pixel(surface) != 32) {
+         return;
+     }
+-    s->scanning = scanout(s, surface);
++    s->scanning = scanout(s, surface_data(surface), surface_stride(surface));
+     if (!s->scanning) {
+         memset(surface_data(surface), 0, surface_stride(surface) * LCD);
+     }
+@@ -326,6 +356,9 @@ static void lcd_reset(Object *obj, ResetType type)
+     memset(s->dsi, 0, sizeof(s->dsi));
+     s->used = 0;
+     s->scanning = false;
++    if (s->published) {
++        qatomic_store_release(s->published, 0);
++    }
+     panel_reset(s);
+     update_irqs(s);
+ }
+@@ -356,11 +389,26 @@ static void lcd_realize(DeviceState *dev, Error **errp)
+ {
+     CM4DSI *s = CM4_DSI(dev);
+ 
++    if (s->mirror) {
++        MemoryRegion *mr = host_memory_backend_get_memory(s->mirror);
++
++        if (!mr || host_memory_backend_is_mapped(s->mirror) ||
++            !memory_region_is_ram(mr) || memory_region_is_rom(mr) ||
++            memory_region_size(mr) < (1 + 2 * LCD * LCD) * sizeof(uint32_t)) {
++            error_setg(errp, "Panel mirror needs an unused 4 MiB RAM backend");
++            return;
++        }
++        host_memory_backend_set_mapped(s->mirror, true);
++        s->published = memory_region_get_ram_ptr(mr);
++        qatomic_store_release(s->published, 0);
++    }
+     s->con = graphic_console_init(dev, 0, &lcd_ops, s);
+     qemu_console_resize(s->con, LCD, LCD);
+ }
+ 
+ static const Property lcd_props[] = {
++    DEFINE_PROP_LINK("mirror", CM4DSI, mirror, TYPE_MEMORY_BACKEND,
++                     HostMemoryBackend *),
+     DEFINE_PROP_LINK("hvs", CM4DSI, hvs, TYPE_BCM2711_HVS, BCM2711HVSState *),
+     DEFINE_PROP_LINK("ram", CM4DSI, ram, TYPE_MEMORY_REGION, MemoryRegion *),
+ };

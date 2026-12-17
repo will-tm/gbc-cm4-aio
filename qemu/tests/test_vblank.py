@@ -1,5 +1,8 @@
 """Pixel valve 1 vertical front porch timing at the JDI panel's pixel clock."""
+import mmap
 from pathlib import Path
+import struct
+import tempfile
 import subprocess
 import unittest
 
@@ -8,8 +11,15 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class VBlank(unittest.TestCase):
     def test_panel_cadence(self):
+        tmp = self.enterContext(tempfile.TemporaryDirectory())
+        panel = Path(tmp) / 'scanout'
+        with panel.open('x+b') as f:
+            f.truncate(4 * 1024 * 1024)
+            mirror = self.enterContext(mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ))
         args = ['qemu-src/build/qemu-system-aarch64', '-M', 'gbc-cm4-aio',
                 '-display', 'none', '-serial', 'none', '-monitor', 'none',
+                '-object', f'memory-backend-file,id=panel,mem-path={panel},size=4M,share=on',
+                '-global', 'bcm2711-dsi1.mirror=panel',
                 '-accel', 'qtest', '-qtest', 'stdio', '-qtest-log', '/dev/null']
         with subprocess.Popen(args, cwd=ROOT, stdin=subprocess.PIPE,
                               stdout=subprocess.PIPE, text=True) as vm:
@@ -22,17 +32,40 @@ class VBlank(unittest.TestCase):
                     return int(words[1], 0)
 
             try:
+                qt('writel 0xfe200004 0x200')  # GPIO13 backlight
+                qt('writel 0xfe20001c 0x2000')
+                qt('writel 0xfe700000 1')
+                qt('writel 0xfe700028 1')
+                qt('writel 0xfe70004c 0x11')
+                for cmd in (0x11, 0x29):
+                    qt(f'writel 0xfe700008 {cmd << 8 | 5}')
+                    qt('writel 0xfe700004 1')
+                    qt('clock_step 10000')
+                qt('writel 0xfe400000 0x80000000')
+                qt('writel 0xfe400040 0x800002d0')
+                qt('writel 0xfe404000 0x4800c007')
+                qt('writel 0xfe40400c 0x02d002d0')
+                qt('writel 0xfe404014 0x100000')
+                qt('writel 0xfe40401c 2880')
+                qt('writel 0xfe207010 720')
+                qt('writel 0xfe207018 720')
                 epoch = qt('clock_step 1000')
                 qt('writel 0xfe207000 1')
                 qt('writel 0xfe207004 1')
                 for frame in range(1, 121):
+                    qt(f'writel 0x100000 {0xab0000 + frame}')
                     edge = epoch + (frame * 1_000_000_000 + 59) // 60
                     qt(f'clock_set {edge - 1}')
                     self.assertEqual(qt('readl 0xfe207028') & 128, 0, frame)
                     qt('clock_step 1')
                     self.assertEqual(qt('readl 0xfe207028') & 128, 128, frame)
                     qt('writel 0xfe207028 128')
+                    seq = struct.unpack_from('=I', mirror)[0]
+                    self.assertEqual(seq, frame)
+                    pixel = struct.unpack_from('=I', mirror, 4 + (seq & 1) * 720 * 720 * 4)[0]
+                    self.assertEqual(pixel, 0xab0000 + frame)
                 qt('writel 0xfe207004 0')
+                self.assertEqual(mirror[:4], bytes(4))
                 qt('clock_step 1000000000')
                 self.assertEqual(qt('readl 0xfe207028') & 128, 0)
             finally:

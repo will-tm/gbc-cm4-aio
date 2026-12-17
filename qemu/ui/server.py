@@ -20,16 +20,19 @@ import argparse
 import base64
 import codecs
 import json
+import mmap
 import os
 from pathlib import Path
 import queue
 import signal
 import socket
+import struct
 import subprocess
 import tempfile
 import sys
 import threading
 import time
+import zlib
 from http import HTTPStatus
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
@@ -38,6 +41,27 @@ BACKLOG = 256 * 1024
 INPUTS = {"up", "down", "left", "right", "a", "b", "x", "y", "start",
           "select", "nav_up", "nav_down", "nav_click", "power", "usb",
           "jack"}
+
+
+PANEL = 720
+SLOT = PANEL * PANEL * 4
+
+
+def panel_png(pixels):
+    """Encode the panel's native XRGB8888 outside the QEMU device lock."""
+    def chunk(tag, data):
+        crc = zlib.crc32(data, zlib.crc32(tag))
+        return struct.pack('>I', len(data)) + tag + data + struct.pack('>I', crc)
+
+    rgb = bytearray(PANEL * PANEL * 3)
+    order = (2, 1, 0) if sys.byteorder == 'little' else (1, 2, 3)
+    for i, channel in enumerate(order):
+        rgb[i::3] = pixels[channel::4]
+    pitch = PANEL * 3
+    rows = b''.join(b'\0' + rgb[y:y + pitch] for y in range(0, len(rgb), pitch))
+    header = struct.pack('>IIBBBBB', PANEL, PANEL, 8, 2, 0, 0, 0)
+    return (b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', header) +
+            chunk(b'IDAT', zlib.compress(rows, 1)) + chunk(b'IEND', b''))
 
 
 class Board:
@@ -49,6 +73,9 @@ class Board:
                       "battery": 80, "sound": False, "leds": {}}
         self.inputs = {}
         self.frame = None
+        self.mirror = None
+        self.pixels = None
+        self.frame_lock = threading.Lock()
         self.monitor = None
         self.qmp_lock = threading.Lock()
         self.capture_at = 0
@@ -91,6 +118,20 @@ class Board:
             return qmp_command(self.monitor, command, **kwargs)
 
     def capture(self):
+        if self.mirror is not None:
+            with self.frame_lock:
+                for _ in range(3):
+                    seq = struct.unpack_from('=I', self.mirror)[0]
+                    if not seq or not self.state['power']:
+                        return None
+                    start = 4 + (seq & 1) * SLOT
+                    pixels = self.mirror[start:start + SLOT]
+                    if seq == struct.unpack_from('=I', self.mirror)[0]:
+                        if self.frame is None or pixels != self.pixels:
+                            self.frame = panel_png(pixels)
+                            self.pixels = pixels
+                        return self.frame
+                raise ValueError('Panel changed during capture')
         requested = time.monotonic()
         with self.qmp_lock:
             if not self.monitor or not self.state["power"]:
@@ -347,7 +388,13 @@ def launch(server, args):
     with tempfile.TemporaryDirectory(dir=state, prefix='vm-') as tmp:
         args.boot_serial, args.serial, args.qmp, args.audio = (
             str(Path(tmp) / name) for name in ('boot', 'tty', 'qmp', 'pcm'))
+        panel = Path(tmp) / 'scanout'
+        with panel.open('x+b') as f:
+            f.truncate(4 * 1024 * 1024)
+            Handler.board.mirror = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
         cmd = [args.launch[0], '-display', 'none', '-monitor', 'none',
+               '-object', f'memory-backend-file,id=panel,mem-path={panel},size=4M,share=on',
+               '-global', 'bcm2711-dsi1.mirror=panel',
                '-qmp', f'unix:{args.qmp},server=on,wait=off',
                '-chardev', f'socket,id=uart0,path={args.boot_serial},server=on,wait=on',
                '-chardev', f'socket,id=pcm-out,path={args.audio},server=on,wait=off',
