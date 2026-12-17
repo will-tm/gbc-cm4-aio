@@ -1,0 +1,126 @@
+diff --git a/hw/arm/gbc-cm4-aio.c b/hw/arm/gbc-cm4-aio.c
+index 9c8c275..cc3563f 100644
+--- a/hw/arm/gbc-cm4-aio.c
++++ b/hw/arm/gbc-cm4-aio.c
+@@ -84,7 +84,7 @@ static void gbc_cm4_aio_init(MachineState *machine)
+ {
+     GBCCM4AIOMachineState *s = GBC_CM4_AIO_MACHINE(machine);
+     DriveInfo *dinfo;
+-    I2CSlave *core;
++    I2CSlave *core, *rails;
+     DeviceState *lcd, *pcm;
+ 
+     object_initialize_child(OBJECT(machine), "soc", &s->soc, TYPE_BCM2711);
+@@ -120,7 +120,10 @@ static void gbc_cm4_aio_init(MachineState *machine)
+     i2c_slave_create_simple(s->soc.bsc_vc.bus, "fxl6408", 0x43);
+ 
+     /* The CM4's PMICs on the VPU's own BSC */
+-    i2c_slave_create_simple(s->soc.bsc_vc.bus, TYPE_DA9090, DA9090_I2C_ADDR);
++    rails = i2c_slave_create_simple(s->soc.bsc_vc.bus, TYPE_DA9090,
++                                    DA9090_I2C_ADDR);
++    object_property_add_alias(OBJECT(machine), "supply-uv", OBJECT(rails),
++                              "supply-uv");
+     core = i2c_slave_create_simple(s->soc.bsc_vc.bus, TYPE_RPI_PMIC_CORE,
+                                    RPI_PMIC_CORE_I2C_ADDR);
+     qdev_connect_gpio_out_named(DEVICE(core), "rail-uv", 0,
+diff --git a/hw/misc/mxl7704.c b/hw/misc/mxl7704.c
+index 0d3b93d..87db87f 100644
+--- a/hw/misc/mxl7704.c
++++ b/hw/misc/mxl7704.c
+@@ -120,13 +120,14 @@ static void rpi_pmic_reset_hold(Object *obj, ResetType type)
+ 
+ static const VMStateDescription vmstate_rpi_pmic = {
+     .name = TYPE_RPI_PMIC,
+-    .version_id = 1,
++    .version_id = 2,
+     .minimum_version_id = 1,
+     .fields = (const VMStateField[]) {
+         VMSTATE_I2C_SLAVE(parent_obj, RPiPMICState),
+         VMSTATE_UINT8_ARRAY(regs, RPiPMICState, 256),
+         VMSTATE_UINT8(ptr, RPiPMICState),
+         VMSTATE_BOOL(pending_ptr, RPiPMICState),
++        VMSTATE_UINT32_V(supply_uv, RPiPMICState, 2),
+         VMSTATE_END_OF_LIST()
+     }
+ };
+@@ -148,9 +149,52 @@ static void rpi_pmic_class_init(ObjectClass *oc, const void *data)
+  * CM4 rev 1.1: DA9090 (Raspberry Pi PCN RP-001606-PC). The firmware
+  * selects 0x1b. Register meanings inferred from pimu pmic_rails.
+  */
++/*
++ * CM4 datasheet 5.1 specifies a regulated 5 V input above 4.75 V.
++ * Inferred: use the Pi low-voltage detector's nominal 4.63 V trip point
++ * and bit 5 of the two W1C supply fault bits tested by start4.
++ */
++#define DA9090_UV_TRIP 4630000
++#define DA9090_UV_FAULT BIT(5)
++
++static void da9090_check_supply(RPiPMICState *s)
++{
++    if (s->supply_uv < DA9090_UV_TRIP) {
++        s->regs[0] |= DA9090_UV_FAULT;
++    }
++}
++
++static void da9090_set_supply(Object *obj, Visitor *v, const char *name,
++                              void *opaque, Error **errp)
++{
++    RPiPMICState *s = RPI_PMIC(obj);
++    uint32_t uv;
++
++    if (visit_type_uint32(v, name, &uv, errp)) {
++        s->supply_uv = uv;
++        da9090_check_supply(s);
++    }
++}
++
++static void da9090_get_supply(Object *obj, Visitor *v, const char *name,
++                              void *opaque, Error **errp)
++{
++    uint32_t uv = RPI_PMIC(obj)->supply_uv;
++
++    visit_type_uint32(v, name, &uv, errp);
++}
++
++static void da9090_init(Object *obj)
++{
++    RPI_PMIC(obj)->supply_uv = 5000000;
++    object_property_add(obj, "supply-uv", "uint32", da9090_get_supply,
++                        da9090_set_supply, NULL, NULL);
++}
++
+ static void da9090_reset_regs(RPiPMICState *s)
+ {
+     s->regs[0] = 0x10; /* supplies settled */
++    da9090_check_supply(s);
+     s->regs[5] = 0x1e; /* rail gates */
+     s->regs[9] = 40;   /* SDRAM: 900 mV + 40 * 5 mV */
+ }
+@@ -159,6 +203,7 @@ static void da9090_write_reg(RPiPMICState *s, uint8_t reg, uint8_t value)
+ {
+     if (!reg) {
+         s->regs[0] &= ~(value & 0x60); /* acknowledge fault latches */
++        da9090_check_supply(s);
+     } else {
+         s->regs[reg] = value;
+     }
+@@ -262,6 +307,7 @@ static const TypeInfo rpi_pmic_types[] = {
+     },
+     {
+         .name = TYPE_DA9090,
++        .instance_init = da9090_init,
+         .parent = TYPE_RPI_PMIC,
+         .class_init = da9090_class_init,
+     },
+diff --git a/include/hw/misc/mxl7704.h b/include/hw/misc/mxl7704.h
+index 276882e..e0f2722 100644
+--- a/include/hw/misc/mxl7704.h
++++ b/include/hw/misc/mxl7704.h
+@@ -40,6 +40,7 @@ struct RPiPMICState {
+     uint8_t ptr;
+     bool pending_ptr;
+     qemu_irq core_uv;
++    uint32_t supply_uv;
+ };
+ 
+ struct RPiPMICClass {

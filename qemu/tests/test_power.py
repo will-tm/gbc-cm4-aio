@@ -94,6 +94,22 @@ class Power(unittest.TestCase):
         self.qt('clock_step 1')
         self.assertEqual(self.read(BSC + 4) & 3, 2)
 
+    def test_supply_latch(self):
+        def supply(uv):
+            self.command('qom-set', path='/machine', property='supply-uv', value=uv)
+
+        self.assertEqual(self.command('qom-get', path='/machine', property='supply-uv'), 5000000)
+        supply(4750000)
+        self.assertEqual(self.transfer(0x1b, 0), 0x10)
+        supply(4500000)
+        self.assertEqual(self.transfer(0x1b, 0), 0x30)
+        self.transfer(0x1b, 0, 0x20)
+        self.assertEqual(self.transfer(0x1b, 0), 0x30)
+        supply(5000000)
+        self.assertEqual(self.transfer(0x1b, 0), 0x30)
+        self.transfer(0x1b, 0, 0x20)
+        self.assertEqual(self.transfer(0x1b, 0), 0x10)
+
 
 if __name__ == '__main__':
     unittest.main()
