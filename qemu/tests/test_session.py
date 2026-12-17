@@ -112,6 +112,14 @@ class SessionBoot(unittest.TestCase):
                 vm.stdin.flush()
                 reply = expect(b'[root@BATOCERA /userdata/system]#', 160)
                 self.assertIn(b'ES:launched:0', reply, reply[-1000:])
+                vm.stdin.write(b'cfg=/usr/share/emulationstation/es_systems.cfg; '
+                               b'test "$(grep -c \'metadataOnly="true"\' "$cfg")" = 2 && '
+                               b'grep -A2 \'metadataOnly="true"\' "$cfg" | grep -q "<name>amiga</name>" && '
+                               b'grep -A2 \'metadataOnly="true"\' "$cfg" | grep -q "<name>msx</name>"; '
+                               b"printf 'GROUP:%d\\n' $?\r")
+                vm.stdin.flush()
+                reply = expect(b'[root@BATOCERA /userdata/system]#', 30)
+                self.assertIn(b'GROUP:0', reply, reply[-1000:])
                 self.check_keys(vm, monitor, expect)
             finally:
                 vm.terminate()

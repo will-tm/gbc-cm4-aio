@@ -1,0 +1,27 @@
+diff --git a/board/batocera/broadcom/gbc-aio-cm4/patches/batocera-emulationstation/0001-system-group-metadata.patch b/board/batocera/broadcom/gbc-aio-cm4/patches/batocera-emulationstation/0001-system-group-metadata.patch
+new file mode 100644
+--- /dev/null
++++ b/board/batocera/broadcom/gbc-aio-cm4/patches/batocera-emulationstation/0001-system-group-metadata.patch
+@@ -0,0 +1,12 @@
++--- a/es-app/src/SystemData.cpp
+++++ b/es-app/src/SystemData.cpp
++@@ -1019,4 +1019,9 @@
++ {
++ 	std::string path, cmd; // , name, fullname, themeFolder;
+++
+++	// Group metadata is read separately by loadSystem(name, false).
+++	if (fullMode && system.attribute("metadataOnly").as_bool() &&
+++		!system.child("path") && !system.child("extension") && !system.child("command"))
+++		return nullptr;
++ 
++ 	path = system.child("path").text().get();
+--- a/package/batocera/emulationstation/batocera-es-system/batocera-es-system.py
++++ b/package/batocera/emulationstation/batocera-es-system/batocera-es-system.py
+@@ -140,5 +140,6 @@
+         command        = EsSystemConf.commandName(data)
+ 
+-        systemTxt =  "  <system>\n"
++        metadata = ' metadataOnly="true"' if data.get("force") and not listExtensions else ''
++        systemTxt = f"  <system{metadata}>\n"
+         systemTxt += "        <fullname>%s</fullname>\n" % (data["name"])
+         systemTxt += "        <name>%s</name>\n"           % (system)

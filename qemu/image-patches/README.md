@@ -17,6 +17,13 @@ install both in the same build with `batocera-scripts-reinstall` and
 `rootfs-squashfs`. On Linux, run `sh tests/test_usbmount.sh ../../recalbox`
 against the patched sources to exercise the queue without mounting devices.
 
+`0005` marks extensionless, forced metadata records in `es_systems.cfg`.
+The CM4 EmulationStation build reads them for group descriptions, not as
+launchers. For an existing build, apply the board patch by rebuilding
+`batocera-emulationstation` from a clean package tree. Run
+`batocera-es-system-rebuild` in a separate make invocation before rebuilding
+SquashFS so the generated XML and the executable agree.
+
 ```sh
 # From this project's qemu/ directory, with QEMU built and mtools installed:
 git -C ../../recalbox apply --check "$PWD"/image-patches/*.patch
