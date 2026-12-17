@@ -1,6 +1,9 @@
 """CM4 reset domains and repeated serial boots using disposable media."""
 import json
+import os
 from pathlib import Path
+import re
+import selectors
 import socket
 import subprocess
 import tempfile
@@ -19,6 +22,8 @@ class Reset(unittest.TestCase):
         self.vm = self.enterContext(subprocess.Popen(QEMU + args, cwd=tmp,
                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE))
         self.addCleanup(self.vm.kill)
+        self.sel = self.enterContext(selectors.DefaultSelector())
+        self.sel.register(self.vm.stdout, selectors.EVENT_READ)
         sock = self.enterContext(socket.socket(socket.AF_UNIX))
         sock.settimeout(10)
         deadline = time.monotonic() + 10
@@ -80,6 +85,40 @@ class Reset(unittest.TestCase):
         self.expect_reset(False)
         self.assertEqual(qt('readl 0xfe100020'), 0x20)
 
+    def expect(self, marker, seconds):
+        deadline = time.monotonic() + seconds
+        data = b''
+        while time.monotonic() < deadline and self.sel.select(max(0, deadline - time.monotonic())):
+            chunk = os.read(self.vm.stdout.fileno(), 4096)
+            if not chunk:
+                break
+            data = (data + chunk)[-32768:]
+            if marker in data:
+                return data
+        self.fail(f'No {marker!r}: {data[-800:]!r}')
+
+    @unittest.skipUnless(os.getenv('GBC_SESSION_SD'), 'requires a ttyS0 review card')
+    def test_repeated_login(self):
+        card = Path(os.environ['GBC_SESSION_SD']).resolve(strict=True)
+        self.launch(['-serial', 'null', '-serial', 'stdio',
+                     '-drive', f'if=mtd,format=raw,file={ROOT}/.state/pieeprom.bin',
+                     '-drive', f'if=sd,format=raw,file={card}'])
+        prompt = b'[root@BATOCERA /userdata/system]#'
+        boots = []
+        for phase in (b'console [ttyS0] enabled', b'LCD init finished', prompt, prompt):
+            self.expect(phase, 600 if phase == prompt else 180)
+            if phase == prompt:
+                self.vm.stdin.write(b'cat /proc/sys/kernel/random/boot_id; uname -r\r')
+                self.vm.stdin.flush()
+                reply = self.expect(prompt, 30)
+                self.assertIn(b'6.6.20-v8', reply)
+                ids = re.findall(rb'[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}', reply)
+                self.assertEqual(len(ids), 1, reply[-500:])
+                boots.extend(ids)
+            if len(boots) < 2:
+                self.command('system_reset')
+                self.expect_reset(False)
+        self.assertNotEqual(*boots)
 
 
 if __name__ == '__main__':
