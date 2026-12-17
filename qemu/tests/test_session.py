@@ -43,6 +43,7 @@ class SessionBoot(unittest.TestCase):
                 boot = expect(b'[root@BATOCERA /userdata/system]#', 600)
                 self.assertNotIn(b'skipping surface info', boot)
                 self.assertNotIn(b'XDG_RUNTIME_DIR is invalid', boot)
+                self.assertNotIn(b'Exception: Bluetooth adapter not found', boot)
                 vm.stdin.write(b"grep -Ex '[0-9]+[.][0-9]+[.][0-9]+' "
                                b"/var/run/vulkaninfo.version; printf 'S55:%d\\n' $?\r")
                 vm.stdin.flush()
@@ -53,6 +54,12 @@ class SessionBoot(unittest.TestCase):
                                b'&& break; sleep 1; done\r')
                 vm.stdin.flush()
                 expect(b'[root@BATOCERA /userdata/system]#', 100)
+                vm.stdin.write(b'kill -0 "$(cat /var/run/bluetooth-agent.pid)" && '
+                               b'grep -Eq "Waiting for a Bluetooth adapter|signals set" '
+                               b"/var/log/bluetooth-agent.log; printf 'BT:%d\\n' $?\r")
+                vm.stdin.flush()
+                reply = expect(b'[root@BATOCERA /userdata/system]#', 30)
+                self.assertIn(b'BT:0', reply, reply)
                 # Look at the running compositor, not just the installed files.
                 # Split the sentinel so the tty echo cannot satisfy expect().
                 checks = [

@@ -8,7 +8,10 @@ script, and the EmulationStation package installs the Wayland launcher.
 init script enumerates physical device versions without creating a display
 surface or logical device. On an existing build, reinstall EmulationStation
 and run `vulkan-tools-dirclean` then `vulkan-tools` before regenerating the
-root filesystem so Buildroot applies the board patch.
+root filesystem so Buildroot applies the board patch. `0003` makes the
+Bluetooth agent wait for a BlueZ adapter on D-Bus. Run
+`batocera-scripts-reinstall` before rebuilding the filesystem. This does
+not supply a controller or change the kernel's HCI transport.
 
 ```sh
 # From this project's qemu/ directory, with QEMU built and mtools installed:
