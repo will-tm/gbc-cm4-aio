@@ -69,7 +69,8 @@ class Board:
 
     def __init__(self):
         self.lock = threading.Lock()
-        self.state = {"serialConnected": False, "power": False, "usb": False, "jack": False,
+        self.state = {"serialConnected": False, "power": False, "powerSwitch": False,
+                      "usb": False, "jack": False,
                       "battery": 80, "sound": False, "leds": {}}
         self.inputs = {}
         self.frame = None
@@ -146,8 +147,23 @@ class Board:
                 self.capture_at = started + 1 / 75
             return self.frame
 
+    def power_switch(self, on):
+        with self.qmp_lock:
+            if not self.monitor:
+                raise ConnectionError("monitor unavailable")
+            qmp_command(self.monitor, "qom-set", path="/machine",
+                        property="power-switch", value=on)
+            if on and qmp_command(self.monitor, "query-status")["status"] == "shutdown":
+                # Restart the firmware on the same SD overlay, not a resumed CPU.
+                self.aux_active = False
+                qmp_command(self.monitor, "system_reset")
+                qmp_command(self.monitor, "cont")
+            self.update(powerSwitch=on)
+
     def set_input(self, name, pressed):
-        if name not in ("power", "usb", "jack"):
+        if name == "power":
+            return self.power_switch(pressed)
+        if name not in ("usb", "jack"):
             self.command("qom-set", path="/machine", property="key-" + name, value=pressed)
         with self.lock:
             self.inputs[name] = pressed
@@ -324,9 +340,13 @@ def display_relay(board, path):
                         board.monitor = stream
                     try:
                         while True:
-                            running = board.command("query-status")["running"]
-                            if board.state["power"] != running:
-                                board.update(power=running, leds={"led_3v3": running})
+                            with board.qmp_lock:
+                                running = qmp_command(stream, "query-status")["running"]
+                                switch = qmp_command(stream, "qom-get", path="/machine",
+                                                     property="power-switch")
+                                if (board.state["power"], board.state["powerSwitch"]) != (running, switch):
+                                    board.update(power=running, powerSwitch=switch,
+                                                 leds={"led_3v3": running})
                             time.sleep(0.25)
                     finally:
                         with board.qmp_lock:
@@ -392,7 +412,7 @@ def launch(server, args):
         with panel.open('x+b') as f:
             f.truncate(4 * 1024 * 1024)
             Handler.board.mirror = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
-        cmd = [args.launch[0], '-display', 'none', '-monitor', 'none',
+        cmd = [args.launch[0], '-display', 'none', '-monitor', 'none', '-no-shutdown',
                '-object', f'memory-backend-file,id=panel,mem-path={panel},size=4M,share=on',
                '-global', 'bcm2711-dsi1.mirror=panel',
                '-qmp', f'unix:{args.qmp},server=on,wait=off',
