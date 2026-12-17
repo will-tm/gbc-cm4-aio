@@ -1,0 +1,5 @@
+{
+  "mcpServers": {
+    "gbc": {"command": "python3", "args": ["-I", "gbc.py", "mcp"]}
+  }
+}

@@ -1,0 +1,74 @@
+"""Exercise board controls via QMP and stereo transmission via qtest."""
+from pathlib import Path
+import json
+import socket
+import struct
+import subprocess
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class Controls(unittest.TestCase):
+    def test_controls(self):
+        with tempfile.TemporaryDirectory(dir=ROOT / '.state') as tmp:
+            args = [str(ROOT / 'qemu-src/build/qemu-system-aarch64'),
+                    '-M', 'gbc-cm4-aio', '-display', 'none', '-serial', 'none',
+                    '-accel', 'qtest', '-qtest', 'stdio', '-qtest-log', '/dev/null',
+                    '-qmp', 'unix:monitor,server=on,wait=off',
+                    '-chardev', 'socket,id=pcm-out,path=audio,server=on,wait=off']
+            with subprocess.Popen(args, cwd=tmp, stdin=subprocess.PIPE,
+                                  stdout=subprocess.PIPE, text=True) as proc:
+                try:
+                    def qt(line):
+                        proc.stdin.write(line + '\n')
+                        proc.stdin.flush()
+                        reply = proc.stdout.readline().split()
+                        self.assertTrue(reply and reply[0] == 'OK', (line, reply))
+                        return int(reply[1], 0) if len(reply) > 1 else None
+
+                    qt('clock_step 1')
+                    with socket.socket(socket.AF_UNIX) as mon, socket.socket(socket.AF_UNIX) as audio:
+                        mon.settimeout(5)
+                        audio.settimeout(5)
+                        mon.connect(tmp + '/monitor')
+                        audio.connect(tmp + '/audio')
+                        with mon.makefile('rb') as f:
+                            self.assertIn('QMP', json.loads(f.readline()))
+
+                            def command(cmd, **kw):
+                                mon.sendall(json.dumps({'execute': cmd, 'arguments': kw}).encode() + b'\n')
+                                while True:
+                                    result = json.loads(f.readline())
+                                    self.assertNotIn('error', result)
+                                    if 'return' in result:
+                                        return result['return']
+
+                            command('qmp_capabilities')
+                            qt('writel 0xfe2000e8 1')  # pull GPIO16 up
+                            for down in (True, False):
+                                command('qom-set', path='/machine', property='key-a', value=down)
+                                self.assertEqual(bool(qt('readl 0xfe200034') & (1 << 16)), not down)
+                            # 54 MHz / 36 / 32 = 46875 stereo frames/s.
+                            qt('writel 0xfe10109c 0x5a024000')
+                            qt('writel 0xfe101098 0x5a000011')
+                            qt('writel 0xfe203008 0x01007c10')
+                            qt('writel 0xfe203010 0x40184118')
+                            qt('writel 0xfe203000 0x02000005')
+                            for _ in range(16):
+                                for _ in range(16):
+                                    qt('writel 0xfe203004 0x80007fff')
+                                qt('clock_step 341334')
+                            packet = audio.recv(1032, socket.MSG_WAITALL)
+                            self.assertEqual(packet, struct.pack('<4sI', b'PCM1', 46875) +
+                                             struct.pack('<hh', 32767, -32768) * 256)
+                            command('system_reset')
+                            command('query-status')
+                            self.assertEqual(qt('readl 0xfe203010'), 0)
+                finally:
+                    proc.kill()
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -1,0 +1,108 @@
+#!/bin/sh
+#
+# Power up the GBC CM4 AIO in QEMU.
+#
+# Usage: ./run.sh [--ui] [--review] [--sd IMAGE] [-- extra QEMU arguments]
+#
+# The machine boots like the board: the BCM2711 boot ROM reads the CM4's
+# EEPROM bootloader, which runs on the VPU and loads start4.elf from the
+# microSD card. The EEPROM is Raspberry Pi's CM4 bootloader, fetched once
+# into .state/pieeprom.bin and checked against a pinned hash; the bootloader
+# keeps its writes there. The card is .state/sd.img, a working copy seeded
+# from IMAGE (a Batocera .img or .img.gz) on the first run or with
+# SD_FRESH=1; IMAGE itself is only read.
+#
+#   default  UART0 (the TX/RX test points) on this terminal; Ctrl-A X quits
+#   --ui     the board in a browser at http://127.0.0.1:8079 (UI_PORT), with
+#            PL011 boot output followed by the mini UART; Ctrl-C quits
+#   --review enable firmware logging and ttyS0 on cloned media (mtools),
+#            then start the UI in snapshot mode
+#
+# QEMU's log (-d unimp,guest_errors: registers nothing models yet) goes to
+# .state/qemu.log.
+
+set -e
+
+here="$(cd "$(dirname "$0")" && pwd)"
+qemu="$here/qemu-src/build/qemu-system-aarch64"
+state="$here/.state"
+eeprom="$state/pieeprom.bin"
+sd="$state/sd.img"
+
+EEPROM_COMMIT=14bd6c6bf3cfc717a8a7172055877a01612bd951
+EEPROM_FILE=firmware-2711/default/pieeprom-2026-11-17.bin
+EEPROM_SHA256=6b579ecce533f07526561d88da4838f77ac6e13afca3f9e75443d66403893af5
+
+ui=
+review=
+image=
+while :; do
+    case "$1" in
+        --review) ui=1; review=1; shift ;;
+        --ui) ui=1; shift ;;
+        --sd) image="$2"; shift 2 ;;
+        --) shift; break ;;
+        *) break ;;
+    esac
+done
+
+[ -x "$qemu" ] || { echo "run ./setup.sh first" >&2; exit 1; }
+mkdir -p "$state"
+
+if [ ! -f "$eeprom" ]; then
+    echo "--- Fetching the CM4 EEPROM bootloader ---"
+    curl -fsSL -o "$eeprom.tmp" \
+        "https://raw.githubusercontent.com/raspberrypi/rpi-eeprom/$EEPROM_COMMIT/$EEPROM_FILE"
+    echo "$EEPROM_SHA256  $eeprom.tmp" | shasum -a 256 -c - >/dev/null
+    mv "$eeprom.tmp" "$eeprom"
+fi
+
+if [ -n "$image" ] && { [ ! -f "$sd" ] || [ -n "$SD_FRESH" ]; }; then
+    echo "--- Seeding $sd from $image ---"
+    case "$image" in
+        *.gz) gzip -dc "$image" > "$sd.tmp" ;;
+        *) cp "$image" "$sd.tmp" ;;
+    esac
+    # A 32 GB card, sparse: QEMU's SD card model takes power-of-two sizes,
+    # and Batocera grows its userdata partition over the rest of the card.
+    truncate -s "${SD_SIZE:-32G}" "$sd.tmp"
+    mv "$sd.tmp" "$sd"
+fi
+
+# Diagnostic copies have BOOT_UART, second-stage UART and Linux earlycon.
+if [ -n "$review" ]; then
+    if [ ! -f "$state/diagnostic.bin" ] || [ ! -f "$state/aux.img" ] ||
+       [ "$sd" -nt "$state/aux.img" ] || [ "$eeprom" -nt "$state/diagnostic.bin" ]; then
+        python3 -I "$here/tools/review_media.py"
+    fi
+    eeprom="$state/diagnostic.bin"
+    sd="$state/aux.img"
+    set -- -snapshot "$@"
+fi
+
+set -- -M gbc-cm4-aio \
+    -drive if=mtd,format=raw,file="$eeprom" \
+    -d unimp,guest_errors -D "$state/qemu.log" "$@"
+if [ -f "$sd" ]; then
+    set -- -drive if=sd,format=raw,file="$sd" "$@"
+fi
+
+if [ -z "$ui" ]; then
+    exec "$qemu" -nographic -serial mon:stdio "$@"
+fi
+
+# The guest takes over GPIO14/15 with ttyS0. PL011 then carries Bluetooth.
+port="${UI_PORT:-8079}"
+sock="$state/uart0.sock"
+aux="$state/ttyS0.sock"
+qmp="$state/panel.sock"
+audio="$state/pcm.sock"
+python3 "$here/ui/server.py" --port "$port" --boot-serial "$sock" --serial "$aux" --qmp "$qmp" --audio "$audio" &
+ui_pid=$!
+trap 'kill $ui_pid 2>/dev/null' EXIT INT TERM
+echo "--- UI on http://127.0.0.1:$port ---"
+"$qemu" -display none -monitor none -qmp "unix:$qmp,server=on,wait=off" \
+    -chardev socket,id=uart0,path="$sock",server=on,wait=on \
+    -chardev socket,id=pcm-out,path="$audio",server=on,wait=off \
+    -chardev socket,id=mini,path="$aux",server=on,wait=on \
+    -serial chardev:uart0 -serial chardev:mini "$@"

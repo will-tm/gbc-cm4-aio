@@ -1,0 +1,348 @@
+#!/usr/bin/env python3
+"""Web UI for the GBC CM4 AIO machine.
+
+Serves ui/index.html, the board drawing and a small JSON API:
+
+    GET  /api/events    server-sent events: "state" (switches, battery,
+                        LEDs), "console-backlog" then "console" (serial)
+    GET  /api/frame     the panel's latest frame (204 until there is one)
+    POST /api/input     {"input": NAME, "pressed": BOOL}
+    POST /api/battery   {"percent": N}
+    POST /api/sound     {"on": BOOL}
+    POST /console/input raw bytes for serial
+
+With --serial PATH it connects to QEMU's serial on that Unix socket, shows
+the console in the page and echoes it to this terminal. Standard library
+only. Usage: python3 ui/server.py [--port 8079] [--serial PATH]
+"""
+
+import argparse
+import base64
+import codecs
+import json
+import os
+from pathlib import Path
+import queue
+import socket
+import sys
+import threading
+import time
+from http import HTTPStatus
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+BACKLOG = 256 * 1024
+INPUTS = {"up", "down", "left", "right", "a", "b", "x", "y", "start",
+          "select", "nav_up", "nav_down", "nav_click", "power", "usb",
+          "jack"}
+
+
+class Board:
+    """What the UI shows of the board; the emulator updates it."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.state = {"serialConnected": False, "power": False, "usb": False, "jack": False,
+                      "battery": 80, "sound": False, "leds": {}}
+        self.inputs = {}
+        self.frame = None
+        self.monitor = None
+        self.qmp_lock = threading.Lock()
+        self.capture_at = 0
+        self.listeners = []
+        self.backlog = ""
+        self.serial = None
+        self.aux_active = False
+
+    def snapshot(self):
+        with self.lock:
+            return json.loads(json.dumps(self.state))
+
+    def publish(self, event, data):
+        with self.lock:
+            listeners = list(self.listeners)
+        for q in listeners:
+            q.put((event, data))
+
+    def update(self, **changes):
+        with self.lock:
+            self.state.update(changes)
+        self.publish("state", self.snapshot())
+
+    def console_output(self, text):
+        with self.lock:
+            self.backlog = (self.backlog + text)[-BACKLOG:]
+            for listener in self.listeners:
+                listener.put(("console", text))
+
+    def console_input(self, data):
+        sock = self.serial
+        if sock:
+            try:
+                sock.sendall(data)
+            except OSError:
+                pass
+
+    def command(self, command, **kwargs):
+        with self.qmp_lock:
+            if not self.monitor:
+                raise ConnectionError("monitor unavailable")
+            return qmp_command(self.monitor, command, **kwargs)
+
+    def capture(self):
+        with self.qmp_lock:
+            if not self.monitor or not self.state["power"]:
+                return None
+            if time.monotonic() >= self.capture_at:
+                qmp_command(self.monitor, "screendump", filename=str(self.image), format="png")
+                active = qmp_command(self.monitor, "qom-get", path="/machine/lcd",
+                                     property="scanning")
+                self.frame = self.image.read_bytes() if active else None
+                self.capture_at = time.monotonic() + 0.055
+            return self.frame
+
+    def set_input(self, name, pressed):
+        if name not in ("power", "usb", "jack"):
+            self.command("qom-set", path="/machine", property="key-" + name, value=pressed)
+        with self.lock:
+            self.inputs[name] = pressed
+        if name in ("usb", "jack"):
+            self.update(**{name: pressed})
+
+
+class Handler(SimpleHTTPRequestHandler):
+    board = None
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, directory=HERE, **kwargs)
+
+    def log_message(self, fmt, *args):
+        pass
+
+    def _json(self):
+        length = int(self.headers.get("Content-Length", 0))
+        self._raw = self.rfile.read(length)
+        if self.path == "/console/input":
+            return {}
+        try:
+            return json.loads(self._raw or b"{}")
+        except json.JSONDecodeError:
+            return None
+
+    def _reply(self, status, body=b"", ctype="application/json"):
+        self.send_response(status)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        if self.path == "/api/events":
+            return self._events()
+        if self.path == "/api/state":
+            return self._reply(200, json.dumps(self.board.snapshot()).encode())
+        if self.path == "/api/console":
+            return self._reply(200, self.board.backlog.encode(), "text/plain; charset=utf-8")
+        if self.path == "/api/frame":
+            try:
+                frame = self.board.capture()
+            except (OSError, ValueError, RuntimeError):
+                return self._reply(503)
+            if frame is None:
+                return self._reply(HTTPStatus.NO_CONTENT)
+            return self._reply(HTTPStatus.OK, frame, "image/png")
+        if self.path == "/":
+            self.path = "/index.html"
+        return super().do_GET()
+
+    def do_POST(self):
+        if self.headers.get("Origin") not in (None, "http://" + self.headers.get("Host", "")):
+            return self._reply(403)
+        body = self._json()
+        if not isinstance(body, dict):
+            return self._reply(HTTPStatus.BAD_REQUEST)
+        if self.path == "/console/input":
+            self.board.console_input(self._raw)
+            return self._reply(HTTPStatus.NO_CONTENT)
+        if self.path in ("/api/reset", "/api/input"):
+            try:
+                if self.path == "/api/reset":
+                    self.board.aux_active = False
+                    self.board.command("system_reset")
+                    self.board.frame = None
+                else:
+                    name = body.get("input")
+                    if not isinstance(name, str) or name not in INPUTS or type(body.get("pressed")) is not bool:
+                        return self._reply(400)
+                    self.board.set_input(name, body["pressed"])
+            except (OSError, ValueError, RuntimeError) as exc:
+                return self._reply(503, str(exc).encode(), "text/plain")
+        elif self.path == "/api/battery":
+            pct = max(0, min(100, int(body.get("percent", 0))))
+            self.board.update(battery=pct)
+        elif self.path == "/api/sound":
+            self.board.update(sound=bool(body.get("on")))
+        else:
+            return self._reply(HTTPStatus.NOT_FOUND)
+        return self._reply(HTTPStatus.NO_CONTENT)
+
+    def _events(self):
+        q = queue.Queue()
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        with self.board.lock:
+            q.put(("state", self.board.state.copy()))
+            q.put(("console-backlog", self.board.backlog))
+            self.board.listeners.append(q)
+        try:
+            while True:
+                try:
+                    event, data = q.get(timeout=15)
+                    msg = f"event: {event}\ndata: {json.dumps(data)}\n\n"
+                except queue.Empty:
+                    msg = ": keepalive\n\n"
+                self.wfile.write(msg.encode())
+                self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        finally:
+            with self.board.lock:
+                self.board.listeners.remove(q)
+
+
+def serial_relay(board, path, boot=False):
+    """Relay PL011 until the mini UART takes over; never send keys to BT."""
+    while True:
+        try:
+            sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            sock.connect(path)
+        except OSError:
+            time.sleep(0.5)
+            continue
+        if not boot:
+            board.serial = sock
+            board.update(serialConnected=True)
+        decoder = codecs.getincrementaldecoder("utf-8")("replace")
+        while True:
+            try:
+                data = sock.recv(4096)
+            except OSError:
+                data = b""
+            if not data:
+                break
+            if boot and board.aux_active:
+                continue
+            if not boot:
+                board.aux_active = True
+            board.console_output(decoder.decode(data))
+            sys.stdout.buffer.write(data)
+            sys.stdout.flush()
+        if not boot:
+            board.serial = None
+            board.update(serialConnected=False)
+        sock.close()
+
+
+def qmp_command(stream, command, **arguments):
+    stream.write(json.dumps({"execute": command, "arguments": arguments}).encode() + b"\n")
+    stream.flush()
+    while True:
+        line = stream.readline()
+        if not line:
+            raise ConnectionError("QMP disconnected")
+        reply = json.loads(line)
+        if "error" in reply:
+            raise RuntimeError(reply["error"]["desc"])
+        if "return" in reply:
+            return reply["return"]
+
+
+def display_relay(board, path):
+    """Only publish a QEMU console capture if PV1 has a valid panel scanout."""
+    board.image = Path(path).with_name("panel.png").resolve()
+    while True:
+        try:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+                sock.settimeout(5)
+                sock.connect(path)
+                with sock.makefile("rwb") as stream:
+                    if "QMP" not in json.loads(stream.readline()):
+                        raise ConnectionError("Missing QMP greeting")
+                    qmp_command(stream, "qmp_capabilities")
+                    with board.qmp_lock:
+                        board.monitor = stream
+                    try:
+                        while True:
+                            running = board.command("query-status")["running"]
+                            if board.state["power"] != running:
+                                board.update(power=running, leds={"led_3v3": running})
+                            time.sleep(0.25)
+                    finally:
+                        with board.qmp_lock:
+                            board.monitor = None
+        except (OSError, ValueError, RuntimeError) as err:
+            if not isinstance(err, (FileNotFoundError, ConnectionRefusedError)):
+                print(f"Display: {err}", file=sys.stderr)
+            board.frame = None
+            if board.state["power"]:
+                board.update(power=False, leds={})
+            time.sleep(0.5)
+
+
+def audio_relay(board, path):
+    """Forward PCM1 packets to Web Audio; resync after short writes."""
+    while True:
+        try:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+                sock.connect(path)
+                data = bytearray()
+                while chunk := sock.recv(8192):
+                    data.extend(chunk)
+                    while len(data) >= 1032:
+                        start = data.find(b"PCM1")
+                        if start < 0:
+                            del data[:-3]
+                            break
+                        del data[:start]
+                        if len(data) < 1032:
+                            break
+                        if board.state["sound"]:
+                            board.publish("audio", base64.b64encode(data[4:1032]).decode())
+                        del data[:1032]
+        except OSError:
+            pass
+        time.sleep(0.5)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--port", type=int, default=8079)
+    ap.add_argument("--host", default="127.0.0.1")
+    ap.add_argument("--serial", help="Interactive serial socket")
+    ap.add_argument("--boot-serial", help="PL011 boot log socket before ttyS0")
+    ap.add_argument("--qmp", help="QEMU display monitor socket")
+    ap.add_argument("--audio", help="I2S monitor Unix socket")
+    args = ap.parse_args()
+    Handler.board = Board()
+    server = ThreadingHTTPServer((args.host, args.port), Handler)
+    if args.audio:
+        threading.Thread(target=audio_relay, args=(Handler.board, args.audio),
+                         daemon=True).start()
+    if args.qmp:
+        threading.Thread(target=display_relay, args=(Handler.board, args.qmp),
+                         daemon=True).start()
+    if args.boot_serial:
+        threading.Thread(target=serial_relay, args=(Handler.board, args.boot_serial, True),
+                         daemon=True).start()
+    if args.serial:
+        threading.Thread(target=serial_relay, args=(Handler.board, args.serial),
+                         daemon=True).start()
+    print(f"GBC CM4 AIO UI on http://{args.host}:{args.port}")
+    server.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

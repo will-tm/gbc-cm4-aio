@@ -1,0 +1,5 @@
+qemu-src/
+.state/
+.venv/
+__pycache__/
+.state-run.txt

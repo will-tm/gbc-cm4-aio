@@ -1,0 +1,880 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GBC CM4 AIO</title>
+<link rel="stylesheet" href="vendor/xterm.css">
+<script src="vendor/xterm.js"></script>
+<script src="vendor/addon-fit.js"></script>
+<style>
+  :root {
+    --bg0: #20232b;
+    --bg1: #0d0f13;
+    --ink: #c9ced8;
+    --ink-dim: #7d8491;
+    --accent: #e2b04a;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: radial-gradient(120% 90% at 30% 30%, var(--bg0), var(--bg1));
+    color: var(--ink);
+    font: 13px/1.4 -apple-system, "Segoe UI", system-ui, sans-serif;
+    overflow: hidden;
+  }
+  main {
+    display: grid;
+    grid-template-columns: minmax(320px, 560px) minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    gap: 14px 24px;
+    height: 100vh;
+    padding: 18px 24px;
+  }
+  #device { min-height: 0; display: flex; justify-content: center; user-select: none; }
+  #device svg { height: 100%; max-width: 100%; display: block; overflow: visible; }
+  .hot { cursor: pointer; }
+  .press { transition: transform 60ms ease-out, filter 60ms ease-out; }
+  .press.down { transform: translate(0, 0.35px); filter: brightness(0.88); }
+
+  .side { display: flex; flex-direction: column; gap: 14px; min-height: 0; min-width: 0; }
+  header { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  h1 { font-size: 15px; margin: 0; letter-spacing: 0.04em; }
+  h1 span { color: var(--ink-dim); font-weight: 400; }
+  .panels { display: flex; flex-wrap: wrap; gap: 12px; }
+  .card {
+    flex: 1 1 200px;
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    border-radius: 10px;
+    padding: 8px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .card h2 {
+    font-size: 11px; margin: 0 0 4px; color: var(--ink-dim); font-weight: 600;
+    text-transform: uppercase; letter-spacing: 0.06em;
+  }
+  .row { display: flex; justify-content: space-between; gap: 8px; }
+  .row b { font-weight: 500; }
+  input[type=range] { width: 100%; accent-color: var(--accent); }
+  button {
+    font: inherit; font-size: 12px;
+    color: var(--ink);
+    background: rgba(255, 255, 255, 0.07);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 10px;
+    padding: 1px 9px;
+    cursor: pointer;
+  }
+  button[aria-pressed=true] { border-color: var(--accent); color: var(--accent); }
+  .keys { color: var(--ink-dim); font-size: 12px; line-height: 1.8; }
+  kbd {
+    font: 11px ui-monospace, Menlo, monospace;
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    border-bottom-width: 2px;
+    border-radius: 4px;
+    padding: 0 4px;
+    color: var(--ink);
+  }
+  /* The serial console, always on screen, takes the rest of the column */
+  .logs {
+    flex: 1; min-height: 200px;
+    display: flex; flex-direction: column;
+    background: #101114;
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    border-radius: 10px;
+    overflow: hidden;
+  }
+  .logs .bar {
+    display: flex; align-items: center; gap: 10px;
+    padding: 7px 12px;
+    border-bottom: 1px solid #25272c;
+    color: var(--ink-dim); font-size: 12px;
+  }
+  .logs .bar b { color: var(--ink); font-weight: 600; }
+  .logs .bar .tip { margin-left: auto; }
+  /* The fit addon sizes rows from #term's box; padding goes on .xterm */
+  #term { flex: 1; min-height: 0; }
+  #term .xterm { padding: 6px 4px 6px 10px; }
+  .controls { display:flex; gap:10px; align-items:center; }
+  .controls button { padding: 4px 11px; }
+  #panel-status { color: #c9c2b7; font-size: 12px; }
+  @media (max-width: 900px), (max-height: 540px) {
+    .panels { flex-wrap:nowrap; overflow:auto; flex:none; max-height:116px; }
+    .card { flex: 1 0 195px; }
+    #panel-status { display:none; }
+    header { flex-wrap:wrap; gap:4px; }
+    .controls { gap:6px; }
+    main { gap:8px; height:100dvh; }
+    #device svg { width:100%; }
+    .logs .bar .tip { display:none; }
+
+    main { display: flex; flex-direction: column; padding: 14px; }
+    #device { flex: 0 1 auto; max-height: min(55dvh, calc(100dvh - 350px)); }
+    .side { flex: 1 0 0; }
+    .logs { min-height: 140px; contain: size; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>GBC CM4 AIO <span>&middot; QEMU</span></h1>
+    <div class="controls">
+      <span id="panel-status">DSI1 · No panel output</span>
+      <button id="sound" aria-pressed="false">Sound off</button>
+      <button id="reset" title="Reset QEMU without replacing the SD card">Soft reset</button>
+    </div>
+  </header>
+<div id="device">
+<svg id="gbc" viewBox="-6 -4 90 141.5" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <!-- The shell's outline: 78 x 133.5 mm, square-ish top, round bottom -->
+    <path id="shell-shape" d="M3.3 0 H74.7 Q78 0 78 3.5 V122.2 Q78 129.6 71 131.1 Q39 135.9 7 131.1 Q0 129.6 0 122.2 V3.5 Q0 0 3.3 0Z"/>
+    <linearGradient id="edge" x2=".85" y2="1">
+      <stop stop-color="#fff"/><stop offset=".18" stop-color="#9a9cab"/><stop offset=".39" stop-color="#f6faff"/><stop offset=".63" stop-color="#858897"/><stop offset=".83" stop-color="#ffffff"/><stop offset="1" stop-color="#9392a4"/>
+    </linearGradient>
+    <radialGradient id="post"><stop stop-color="#263342"/><stop offset=".33" stop-color="#6e849a"/><stop offset=".43" stop-color="#f9faf9"/><stop offset=".64" stop-color="#9aafc5"/><stop offset=".86" stop-color="#51617e"/><stop offset="1" stop-color="#e4e6ef"/></radialGradient>
+    <radialGradient id="boot"><stop stop-color="#ada5ba"/><stop offset=".68" stop-color="#f6f0ed"/><stop offset=".84" stop-color="#ddd6df"/><stop offset=".93" stop-color="#fffaf6"/><stop offset="1" stop-color="#c2bbc6"/></radialGradient>
+    <linearGradient id="glass" x2=".65" y2="1"><stop stop-color="#383639"/><stop offset=".52" stop-color="#222126"/><stop offset="1" stop-color="#101116"/></linearGradient>
+    <filter id="frost"><feTurbulence type="fractalNoise" baseFrequency="3.5" numOctaves="3" stitchTiles="stitch"/><feColorMatrix type="saturate" values="0"/></filter>
+    <clipPath id="shell-clip"><use href="#shell-shape"/></clipPath>
+    <clipPath id="window-clip"><rect id="window-rect" rx="0.8"/></clipPath>
+
+    <linearGradient id="plastic" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#eef3fb" stop-opacity="0.34"/>
+      <stop offset="0.45" stop-color="#dfe6f2" stop-opacity="0.16"/>
+      <stop offset="1" stop-color="#cfd7e6" stop-opacity="0.28"/>
+    </linearGradient>
+    <linearGradient id="sheen" x1="0" y1="0" x2="0.65" y2="1">
+      <stop offset="0" stop-color="#fff" stop-opacity="0.55"/>
+      <stop offset="0.18" stop-color="#fff" stop-opacity="0.06"/>
+      <stop offset="0.5" stop-color="#fff" stop-opacity="0"/>
+      <stop offset="0.8" stop-color="#fff" stop-opacity="0.05"/>
+      <stop offset="1" stop-color="#fff" stop-opacity="0.22"/>
+    </linearGradient>
+    <linearGradient id="lens-white" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fbfbf8"/>
+      <stop offset="1" stop-color="#eceae4"/>
+    </linearGradient>
+    <linearGradient id="lens-gloss" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#fff" stop-opacity="0.5"/>
+      <stop offset="0.35" stop-color="#fff" stop-opacity="0.06"/>
+      <stop offset="0.36" stop-color="#fff" stop-opacity="0"/>
+      <stop offset="1" stop-color="#fff" stop-opacity="0.08"/>
+    </linearGradient>
+    <radialGradient id="cap" cx="0.38" cy="0.32" r="0.75">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="0.55" stop-color="#f1f0f4"/>
+      <stop offset="1" stop-color="#d7d5de"/>
+    </radialGradient>
+    <linearGradient id="rubber" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fbfafd"/>
+      <stop offset="1" stop-color="#d9d7e0"/>
+    </linearGradient>
+    <radialGradient id="glow-red" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#ff2024" stop-opacity="1"/>
+      <stop offset="0.35" stop-color="#f90916" stop-opacity="0.65"/>
+      <stop offset="1" stop-color="#f90916" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glow-green" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#8dff7a" stop-opacity="1"/>
+      <stop offset="0.35" stop-color="#43e33a" stop-opacity="0.6"/>
+      <stop offset="1" stop-color="#43e33a" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glow-amber" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#ffd27a" stop-opacity="1"/>
+      <stop offset="0.35" stop-color="#ffae2b" stop-opacity="0.6"/>
+      <stop offset="1" stop-color="#ffae2b" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="soft" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="0.35"/>
+    </filter>
+    <filter id="drop" x="-10%" y="-10%" width="120%" height="125%">
+      <feDropShadow dx="0" dy="1.6" stdDeviation="2.2" flood-color="#000" flood-opacity="0.55"/>
+    </filter>
+    <filter id="cap-shadow" x="-30%" y="-30%" width="160%" height="170%">
+      <feDropShadow dx="0" dy="0.45" stdDeviation="0.35" flood-color="#0a1a3a" flood-opacity="0.55"/>
+    </filter>
+    <radialGradient id="cone" cx=".47" cy=".45" r=".57">
+      <stop stop-color="#14141a"/><stop offset=".44" stop-color="#292830"/>
+      <stop offset=".71" stop-color="#53515a"/><stop offset=".81" stop-color="#191a1e"/>
+      <stop offset=".9" stop-color="#46464c"/><stop offset="1" stop-color="#101116"/>
+    </radialGradient>
+    <radialGradient id="dome" cx=".32" cy=".22" r=".84">
+      <stop stop-color="#a09fa3"/><stop offset=".38" stop-color="#55545c"/>
+      <stop offset="1" stop-color="#191920"/>
+    </radialGradient>
+    <linearGradient id="coil" x2=".85" y2="1">
+      <stop stop-color="#8c351e"/><stop offset=".26" stop-color="#ffb275"/>
+      <stop offset=".56" stop-color="#a44326"/><stop offset=".86" stop-color="#f09762"/>
+      <stop offset="1" stop-color="#94422b"/>
+    </linearGradient>
+    <mask id="perforations" maskUnits="userSpaceOnUse" x="50" y="105" width="26" height="26">
+      <circle cx="62.9" cy="118.4" r="11.85" fill="white"/>
+      <use href="#bore-pattern" fill="black"/>
+    </mask>
+    <g id="bore-pattern" transform="rotate(-23 62.9 118.4)"/>
+  </defs>
+
+  <g filter="url(#drop)">
+    <!-- Back half of the shell, seen through the board's cut-outs -->
+    <use href="#shell-shape" fill="#c9d3e6" fill-opacity="0.22"/>
+
+    <g clip-path="url(#shell-clip)">
+      <!-- The mainboard, front side, from the KiCad layout -->
+      <image id="pcb" style="filter:brightness(.65) saturate(1.25)" href="assets/pcb-front.svg" preserveAspectRatio="none"/>
+      <!-- Light from the board's LEDs; the edge ones only show as a glow -->
+      <g id="leds"></g>
+
+      <!-- Display module behind the lens: the panel's black glass and flex -->
+      <g id="display-module">
+        <rect id="panel-frame" fill="#0a0b0d"/>
+        <rect id="panel-fpc" fill="#c8733a" fill-opacity="0.85"/>
+      </g>
+      <g clip-path="url(#window-clip)">
+        <rect id="screen-bg" fill="url(#glass)"/>
+        <image id="screen" preserveAspectRatio="none" style="image-rendering: auto"/>
+      </g>
+    </g>
+
+    <!-- Clear front shell -->
+    <use href="#shell-shape" fill="url(#plastic)"/>
+    <use href="#shell-shape" fill="none" stroke="#f7faff" stroke-opacity="0.55" stroke-width="0.45"/>
+    <use href="#shell-shape" transform="translate(1.15 1.15) scale(.9705 .982)" fill="none" stroke="url(#edge)" stroke-width="1.25" opacity=".63"/>
+    <use href="#shell-shape" transform="translate(2.25 2.25) scale(.9423 .965)" fill="none" stroke="#f6faff" stroke-width=".35" opacity=".55"/>
+    <g clip-path="url(#shell-clip)">
+      <g id="posts"/>
+      <path d="M26 132V121H52V132 M32 121V133 M45 121V133" fill="none" stroke="url(#edge)" stroke-width=".95" opacity=".44"/>
+      <rect x="8" y="63" width="62" height="10" rx=".9" fill="#a2a3aa" stroke="#dfdfef" stroke-width=".6"/>
+      <rect x="9" y="65" width="60" height="6.6" rx=".5" fill="#28272f"/>
+      <rect x="11" y="69.2" width="56" height="3.1" fill="#de7956" stroke="#efac75" stroke-width=".3"/>
+      <path d="M11 70.2H67 M11 71H67" stroke="#ac4c33" stroke-width=".13"/>
+      <g fill="none" stroke="url(#edge)" stroke-width=".6"><rect x="28" y="73" width="22" height="4.8" rx="2.4"/></g>
+      <text x="39" y="76.45" fill="#dfe5f3" opacity=".77" font-size="3.15" text-anchor="middle" font-weight="700">Nintendo</text>
+      <circle id="dpad-well" r="13.1" fill="url(#boot)" stroke="url(#edge)" stroke-width=".9"/>
+      <rect id="ab-well" width="28.3" height="13.3" rx="6.65" fill="#e5dedf" stroke="url(#edge)" stroke-width=".8"/>
+      <g id="membranes"/>
+      <!-- Speaker in the PCB cutout, underneath the perforated front wall. -->
+      <g id="speaker" transform="translate(62.9 118.4)">
+        <circle r="11.85" fill="url(#edge)" stroke="#42444a" stroke-width=".36"/>
+        <circle r="10.95" fill="#303039" stroke="#fdf4e4" stroke-width=".24"/>
+        <circle r="10.1" fill="url(#cone)" stroke="url(#edge)" stroke-width=".65"/>
+        <circle r="8.25" fill="none" stroke="#11131a" stroke-width=".24"/>
+        <circle r="7.85" fill="none" stroke="#86858e" stroke-width=".16"/>
+        <circle r="5.5" fill="none" stroke="url(#coil)" stroke-width="1.35"/>
+        <circle r="5.5" fill="none" stroke="#712415" stroke-width="1.25" stroke-dasharray=".07 .26"/>
+        <circle r="4.75" fill="url(#dome)" stroke="#100f14" stroke-width=".25"/>
+        <path d="M-3.6 -.7 Q-2.8 -3.9 .8 -3.7" fill="none" stroke="#fff" stroke-opacity=".35" stroke-width=".3"/>
+      </g>
+      <g id="speaker-grille">
+        <circle cx="62.9" cy="118.4" r="12.2" fill="none" stroke="url(#edge)" stroke-width=".9"/>
+        <circle cx="62.9" cy="118.4" r="11.85" mask="url(#perforations)" fill="#dedde7" opacity=".34"/>
+        <use href="#bore-pattern" fill="none" stroke="url(#edge)" stroke-width=".25" opacity=".87"/>
+      </g>
+      <use href="#shell-shape" filter="url(#frost)" opacity=".105"/>
+    </g>
+    <text id="label-select" font-size="1.9" fill="#e9eef8" fill-opacity="0.85"
+          text-anchor="middle" letter-spacing="0.12"
+          font-family="Helvetica, Arial, sans-serif">SELECT</text>
+    <text id="label-start" font-size="1.9" fill="#e9eef8" fill-opacity="0.85"
+          text-anchor="middle" letter-spacing="0.12"
+          font-family="Helvetica, Arial, sans-serif">START</text>
+
+    <!-- Lens: white print with the window the panel shows through -->
+    <g id="lens">
+      <path id="lens-print" fill="url(#lens-white)" fill-rule="evenodd"/>
+      <path id="lens-gloss" fill="url(#lens-gloss)" fill-rule="evenodd"/>
+      <path id="lens-edge" fill="none" stroke="url(#edge)" stroke-width="0.65"/>
+      <g id="power-indicator">
+        <radialGradient id="light-pipe" cx=".32" cy=".28" r=".76">
+          <stop stop-color="#a09b99"/><stop offset=".64" stop-color="#777270"/>
+          <stop offset="1" stop-color="#49464a"/>
+        </radialGradient>
+        <circle id="power-dot" r=".96" stroke="#c6c1bb" stroke-width=".09"/>
+        <circle id="power-glow" r="2.6" fill="url(#glow-red)" opacity="0"/>
+        <ellipse cx="-.29" cy="-.39" rx=".26" ry=".14" fill="white" opacity=".35"/>
+        <path id="crescent" d="M1.42 -1.02 A1.03 1.03 0 0 1 1.42 1.02 Q2.06 0 1.42 -1.02Z" fill="#bcb7b3"/>
+        <use href="#crescent" x="1.42"/>
+        <use href="#crescent" x="2.84"/>
+        <text x="1.66" y="4.26" font-size="2.06" fill="#aaa6a4" text-anchor="middle"
+              textLength="6.85" lengthAdjust="spacingAndGlyphs" font-family="Helvetica, Arial, sans-serif">POWER</text>
+      </g>
+      <text id="lens-title" font-size="5.2" font-weight="900" fill="#696570" font-style="italic" text-anchor="middle" letter-spacing="-.27" font-family="Arial Black, Arial, sans-serif" textLength="39" lengthAdjust="spacingAndGlyphs">GAME BOY <tspan font-family="Chalkboard SE, sans-serif" font-weight="bold" letter-spacing="-.42">COLOR</tspan></text>
+    </g>
+
+    <!-- Overall plastic sheen on top -->
+    <use href="#shell-shape" fill="url(#sheen)" pointer-events="none"/>
+  </g>
+
+  <!-- Buttons, over their contacts on the board -->
+  <g id="buttons"></g>
+  <!-- Side controls: USB-C and nav wheel on the left, power on the right, jack below -->
+  <defs>
+    <linearGradient id="side-metal" x2="0" y2="1">
+      <stop stop-color="#606674"/><stop offset=".09" stop-color="#fff"/>
+      <stop offset=".18" stop-color="#a6adba"/><stop offset=".56" stop-color="#e4e7eb"/>
+      <stop offset=".85" stop-color="#858c99"/><stop offset=".94" stop-color="#eef1f6"/>
+      <stop offset="1" stop-color="#515563"/>
+    </linearGradient>
+    <linearGradient id="wheel-face" x2="1" y2="0">
+      <stop stop-color="#474551"/><stop offset=".17" stop-color="#cdcbd2"/>
+      <stop offset=".4" stop-color="#fffdf6"/><stop offset=".78" stop-color="#a9a8b2"/>
+      <stop offset="1" stop-color="#514e5a"/>
+    </linearGradient>
+    <linearGradient id="side-well" x2="1" y2="0">
+      <stop stop-color="#24242e"/><stop offset=".55" stop-color="#0c0e16"/>
+      <stop offset="1" stop-color="#626675"/>
+    </linearGradient>
+    <clipPath id="wheel-cut"><path d="M1.25 -5.96 Q-3.75 0 1.25 5.96Z"/></clipPath>
+  </defs>
+  <g id="sides">
+    <g id="usb-port" class="hot">
+      <title>USB-C · plug or unplug charger</title>
+      <rect x="-4" y="-5.6" width="8" height="11.2" fill="transparent"/>
+      <rect x="-.18" y="-5.05" width="3.3" height="10.1" rx=".65" fill="url(#side-well)" stroke="url(#edge)" stroke-width=".38"/>
+      <path d="M2.72 -4.36H.48Q-.67 -4.36 -.67 -3.1V3.1Q-.67 4.36 .48 4.36H2.72Z" fill="url(#side-metal)" stroke="#565961" stroke-width=".13"/>
+      <rect x="-.47" y="-4.13" width="1.42" height="8.26" rx=".7" fill="#171821" stroke="#ebecef" stroke-width=".15"/>
+      <rect x=".05" y="-2.94" width=".43" height="5.88" rx=".2" fill="#88848a"/>
+      <path d="M.04 -2.5V2.5" stroke="#ebc288" stroke-width=".23" stroke-dasharray=".23 .24"/>
+      <path d="M1.44 -3.1H2.18M1.44 3.1H2.18" stroke="#555961" stroke-width=".45"/>
+      <g id="usb-plug" opacity="0">
+        <path d="M-6 0H-4" stroke="#a8a9af" stroke-width="3.2"/>
+        <rect x="-2" y="-3.65" width="2.7" height="7.3" rx=".25" fill="url(#side-metal)"/>
+        <path d="M-5.5 -2Q-5.5 -4.7 -4 -4.7H-1V4.7H-4Q-5.5 4.7 -5.5 2Z" fill="url(#rubber)"/>
+      </g>
+    </g>
+    <g id="nav-wheel" class="hot" style="touch-action:none">
+      <title>Volume · scroll or click</title>
+      <rect x="-4" y="-6.6" width="8" height="13.2" fill="transparent"/>
+      <path d="M0 -6.55H2.55V6.55H0Q-.55 0 0 -6.55Z" fill="url(#side-well)" stroke="url(#edge)" stroke-width=".35"/>
+      <path d="M1.25 -5.96 Q-3.75 0 1.25 5.96Z" fill="url(#wheel-face)" stroke="#504e58" stroke-width=".18"/>
+      <g id="knurl" clip-path="url(#wheel-cut)"/>
+      <path d="M1.52 -6.2V6.2" stroke="#f4f4fc" stroke-opacity=".64" stroke-width=".24"/>
+    </g>
+    <g id="power-switch" class="hot">
+      <title>Power switch</title>
+      <rect x="-4" y="-6.8" width="8" height="13.6" fill="transparent"/>
+      <rect x="-2.58" y="-6" width="2.8" height="12" rx=".52" fill="url(#side-well)" stroke="url(#edge)" stroke-width=".4"/>
+      <path d="M-1.95 -5.4V5.4" stroke="#a9a6af" stroke-width=".33"/>
+      <rect x="-1.49" y="-5.25" width="1.2" height="10.5" fill="#0d0e16" rx=".3"/>
+      <g id="power-knob" style="transition:transform 100ms ease-out">
+        <rect x="-1.72" y="-3.14" width="2.34" height="6.28" rx=".43" fill="#85838e" stroke="#272533" stroke-width=".2"/>
+        <rect x="-.97" y="-2.88" width="2.52" height="5.76" rx=".48" fill="url(#wheel-face)" stroke="#faf9f5" stroke-width=".14"/>
+        <path d="M-.62 -1.82H1.42M-.62 -.91H1.42M-.62 0H1.42M-.62 .91H1.42M-.62 1.82H1.42" stroke="#777583" stroke-width=".35"/>
+        <path d="M-.62 -2H1.42M-.62 -1.09H1.42M-.62 -.18H1.42M-.62 .73H1.42M-.62 1.64H1.42" stroke="#fffffa" stroke-width=".16"/>
+      </g>
+    </g>
+  </g>
+</svg>
+</div>
+
+<div class="side">
+  <div class="logs">
+    <div class="bar"><b>console</b><span id="logState">connecting&hellip;</span>
+      <span class="tip">Serial &middot; click to type</span></div>
+    <div id="term"></div>
+  </div>
+  <div class="panels">
+    <div class="card">
+      <h2>Board</h2>
+      <div class="row"><span>Serial</span><b id="st-power">waiting</b></div>
+      <div class="row"><span>USB-C</span><b id="st-usb">unplugged</b></div>
+      <div class="row"><span>Headphones</span><b id="st-jack">unplugged</b></div>
+      <div class="row"><span>Charger</span><b id="st-charger">&mdash;</b></div>
+    </div>
+    <div class="card">
+      <h2>Battery</h2>
+      <div class="row"><label for="battery">Charge</label><b id="st-battery">80%</b></div>
+      <input id="battery" type="range" min="0" max="100" value="80">
+    </div>
+    <div class="card keys">
+      <h2>Keys</h2>
+      <div><kbd>&larr;</kbd><kbd>&uarr;</kbd><kbd>&rarr;</kbd><kbd>&darr;</kbd> D-pad &nbsp;<kbd>X</kbd> A &nbsp;<kbd>Z</kbd> B &nbsp;<kbd>S</kbd> X &nbsp;<kbd>A</kbd> Y</div>
+      <div><kbd>Enter</kbd> Start &nbsp;<kbd>&#x232B;</kbd> Select &nbsp;<kbd>P</kbd> power</div>
+      <div><kbd>PgUp</kbd><kbd>PgDn</kbd> wheel &nbsp;<kbd>Home</kbd> wheel click</div>
+    </div>
+  </div>
+
+</div>
+</main>
+
+<script>
+"use strict";
+
+const NS = "http://www.w3.org/2000/svg";
+
+/* Shell layout, mm from the shell's top-left corner */
+const SHELL = { w: 78, h: 133.5 };
+/* The board's top edge is 8.3 mm below the shell's ("Case edge" in the layout) */
+const BOARD_AT = { x: (SHELL.w - 70.056) / 2, y: 8.3 };
+/* Estimated from a front photograph, not a calibrated mechanical drawing. */
+
+const WINDOW = { x: 13, y: 13.4, w: 50.7, h: 45.85 };
+/*
+ * The LT031MDZ4000: 720 x 720 on a 3.1" diagonal, 0.0773 mm pixels. It sits
+ * centred behind the window, which shows only part of it.
+ */
+const PANEL = { px: 720, mm: 3.1 * 25.4 / Math.SQRT2 };
+const PANEL_OFFSET = { x: 0, y: 0 };
+
+const KEYMAP = {
+  ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right",
+  KeyX: "a", KeyZ: "b", KeyS: "x", KeyA: "y",
+  Enter: "start", Backspace: "select", ShiftRight: "select",
+  PageUp: "nav_up", PageDown: "nav_down", Home: "nav_click",
+};
+
+const state = { power: false, usb: false, jack: false, battery: 80, leds: {} };
+let board = null;
+
+function el(name, attrs, parent) {
+  const e = document.createElementNS(NS, name);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    e.setAttribute(k, v);
+  }
+  if (parent) {
+    parent.appendChild(e);
+  }
+  return e;
+}
+
+function set(id, attrs) {
+  const e = document.getElementById(id);
+  for (const [k, v] of Object.entries(attrs)) {
+    e.setAttribute(k, v);
+  }
+  return e;
+}
+
+/* A board part's position in shell coordinates */
+function at(part) {
+  const p = board.parts[part];
+  return { x: BOARD_AT.x + p.x, y: BOARD_AT.y + p.y };
+}
+
+function roundRect(x, y, w, h, r) {
+  return `M ${x + r},${y} H ${x + w - r} A ${r},${r} 0 0 1 ${x + w},${y + r}
+    V ${y + h - r} A ${r},${r} 0 0 1 ${x + w - r},${y + h} H ${x + r}
+    A ${r},${r} 0 0 1 ${x},${y + h - r} V ${y + r} A ${r},${r} 0 0 1 ${x + r},${y} Z`;
+}
+
+function layoutStatic() {
+  set("pcb", { x: BOARD_AT.x, y: BOARD_AT.y, width: board.width, height: board.height });
+
+  const cx = WINDOW.x + WINDOW.w / 2 + PANEL_OFFSET.x;
+  const cy = WINDOW.y + WINDOW.h / 2 + PANEL_OFFSET.y;
+  const half = PANEL.mm / 2;
+  set("panel-frame", { x: cx - half - 1.6, y: cy - half - 1.4,
+                       width: PANEL.mm + 3.2, height: PANEL.mm + 4.6, rx: 0.6 });
+  set("panel-fpc", { x: cx - 9, y: cy + half + 3.2, width: 18, height: 2.6, rx: 0.3 });
+  set("screen-bg", { x: cx - half, y: cy - half, width: PANEL.mm, height: PANEL.mm });
+  set("screen", { x: cx - half, y: cy - half, width: PANEL.mm, height: PANEL.mm });
+  set("window-rect", { x: WINDOW.x, y: WINDOW.y, width: WINDOW.w, height: WINDOW.h });
+
+  const lensOuter = "M7 5.3H71Q74 5.3 74 8.3V62Q74 66 70.5 66.5Q39 70.5 7.5 66.5Q4 66 4 62V8.3Q4 5.3 7 5.3Z";
+  const lensWindow = roundRect(WINDOW.x, WINDOW.y, WINDOW.w, WINDOW.h, 0.8);
+  set("lens-print", { d: lensOuter + " " + lensWindow });
+  set("lens-gloss", { d: lensOuter });
+  set("lens-edge", { d: lensOuter });
+  set("lens-title", { x: 38.65, y: 65 });
+
+  // Lens aperture relative to the visible LCD, not the surface-mount LED.
+  set("power-indicator", { transform: `translate(${WINDOW.x - 6.15} ${WINDOW.y + 11.8})` });
+
+  const dpad = centre(["up", "down", "left", "right"]);
+  set("dpad-well", { cx: dpad.x, cy: dpad.y });
+  const a = at("a"), b = at("b");
+  const mid = centre(["a", "b"]);
+  set("ab-well", { x: mid.x - 14.15, y: mid.y - 6.65,
+                   transform: `rotate(${angle(b,a)} ${mid.x} ${mid.y})` });
+  for (const p of [a, b]) {
+    el("circle", {cx:p.x, cy:p.y, r:6.1, fill:"url(#boot)"}, document.getElementById("membranes"));
+  }
+  for (const name of ["select", "start"]) {
+    const p = at(name);
+    el("rect", {x:p.x-5.8, y:p.y-3.85, width:11.6, height:7.5, rx:3.3, fill:"url(#boot)"}, document.getElementById("membranes"));
+  }
+  for (const [x,y] of [[5.5,101.1],[26.4,102.5],[32.9,89.9],[51.7,104.2],[71.5,98],[60.2,95.2]]) {
+    el("circle", {cx:x,cy:y,r:2.5,fill:"url(#post)",opacity:.83},document.getElementById("posts"));
+  }
+  for (let i=-3; i<=3; i++) for (let j=-3; j<=3; j++) {
+    if (i*i+j*j>13) continue;
+    const x=62.9+i*2.46, y=118.4+j*2.46;
+    el("circle", { cx:x, cy:y, r:.8 }, document.getElementById("bore-pattern"));
+  }
+  const sel = at("select"), st = at("start");
+  set("label-select", { x: sel.x, y: sel.y + 6.4 });
+  set("label-start", { x: st.x, y: st.y + 6.4 });
+}
+
+function centre(parts) {
+  const ps = parts.map(at);
+  return { x: ps.reduce((s, p) => s + p.x, 0) / ps.length,
+           y: ps.reduce((s, p) => s + p.y, 0) / ps.length };
+}
+
+function angle(p, q) {
+  return Math.atan2(q.y - p.y, q.x - p.x) * 180 / Math.PI;
+}
+
+/* Buttons: caps over their contacts, pressed by pointer or keyboard */
+const pressables = {};
+
+function pressable(name, group) {
+  group.classList.add("hot", "press");
+  pressables[name] = group;
+  const down = (ev) => { ev.preventDefault(); press(name, true); };
+  const up = () => press(name, false);
+  group.addEventListener("pointerdown", (ev) => {
+    group.setPointerCapture(ev.pointerId);
+    down(ev);
+  });
+  group.addEventListener("pointerup", up);
+  group.addEventListener("pointercancel", up);
+}
+
+function buildButtons() {
+  const root = document.getElementById("buttons");
+
+  /* D-pad: one cross, four contacts under it */
+  const d = centre(["up", "down", "left", "right"]);
+  const arm = 6.5, len = 19.2;
+  const cross = `M ${d.x - arm / 2},${d.y - len / 2} H ${d.x + arm / 2} V ${d.y - arm / 2}
+    H ${d.x + len / 2} V ${d.y + arm / 2} H ${d.x + arm / 2} V ${d.y + len / 2}
+    H ${d.x - arm / 2} V ${d.y + arm / 2} H ${d.x - len / 2} V ${d.y - arm / 2}
+    H ${d.x - arm / 2} Z`;
+  el("path", { d: cross, fill: "url(#cap)", stroke: "#e6e3e8", "stroke-width": 1.1,
+               "stroke-linejoin": "round", filter: "url(#cap-shadow)" }, root);
+  el("circle", { cx: d.x, cy: d.y, r: 1.6, fill: "#e4e2ea" }, root);
+  for (const [dir, rot] of [["up", 0], ["right", 90], ["down", 180], ["left", 270]]) {
+    const g = el("g", {}, root);
+    /* The arm's hit area, and the moulded arrow on it */
+    el("rect", { x: d.x - arm / 2, y: d.y - len / 2, width: arm, height: len / 2 - 1.6,
+                 fill: "transparent", transform: `rotate(${rot} ${d.x} ${d.y})` }, g);
+    el("path", { d: `M ${d.x},${d.y - len / 2 + 1.6} l 1.1,1.6 h -2.2 Z`, fill: "#cfcdd6",
+                 transform: `rotate(${rot} ${d.x} ${d.y})` }, g);
+    pressable(dir, g);
+  }
+
+  for (const [name, letter] of [["a", "A"], ["b", "B"]]) {
+    const p = at(name);
+    const g = el("g", {}, root);
+    el("circle", { cx: p.x, cy: p.y, r: 4.6, fill: "url(#cap)", stroke: "#c7c5cf",
+                   "stroke-width": 0.25, filter: "url(#cap-shadow)" }, g);
+    el("text", { x: p.x, y: p.y + 1.7, "font-size": 4.9, "text-anchor": "middle",
+                 fill: "#bdbbc6", "font-family": "Arial Narrow, sans-serif" },
+       g).textContent = letter;
+    pressable(name, g);
+  }
+
+  /* X and Y have contacts on the board but no holes in a stock shell */
+  for (const [name, letter] of [["x", "X"], ["y", "Y"]]) {
+    const p = at(name);
+    const g = el("g", {}, root);
+    el("circle", { cx: p.x, cy: p.y, r: 3.4, fill: "#ffffff", "fill-opacity": 0.04,
+                   stroke: "#f2f6fd", "stroke-opacity": 0.35, "stroke-width": 0.3,
+                   "stroke-dasharray": "0.8 0.6" }, g);
+    el("text", { x: p.x, y: p.y + 0.8, "font-size": 2.2, "text-anchor": "middle",
+                 fill: "#e9eef8", "fill-opacity": 0.55,
+                 "font-family": "Helvetica, Arial, sans-serif" }, g).textContent = letter;
+    pressable(name, g);
+  }
+
+  for (const name of ["select", "start"]) {
+    const p = at(name);
+    const g = el("g", {}, root);
+    el("rect", { x: p.x - 3.45, y: p.y - 1.55, width: 6.9, height: 3.1, rx: 1.55,
+                 fill: "url(#rubber)", stroke: "#c4c2cc", "stroke-width": 0.22,
+                 filter: "url(#cap-shadow)" }, g);
+    pressable(name, g);
+  }
+}
+
+function buildSides() {
+  const root = document.getElementById("sides");
+
+  const gu = set("usb-port", { transform: `translate(0 ${at("usb").y})` });
+  gu.addEventListener("click", () => toggle("usb", !state.usb));
+  pressables.usb_plug = document.getElementById("usb-plug");
+
+  const gn = set("nav-wheel", { transform: `translate(0 ${at("nav").y})` });
+  const knurl = document.getElementById("knurl");
+  // Radial ribs get closer together where the wheel curves into the shell.
+  for (let i = -9; i <= 9; i++) {
+    const angle = i * 4.6;
+    el("path", { d: "M-1.4 0H1.5", transform: `rotate(${angle} 7 0)`,
+                 stroke: "#605e68", "stroke-width": .25 }, knurl);
+    el("path", { d: "M-1.4 0H1.5", transform: `rotate(${angle + 1.25} 7 0)`,
+                 stroke: "#fffdf6", "stroke-width": .14 }, knurl);
+  }
+  gn.addEventListener("wheel", (ev) => {
+    ev.preventDefault();
+    tap(ev.deltaY < 0 ? "nav_up" : "nav_down");
+  }, { passive: false });
+  gn.addEventListener("pointerdown", (ev) => {
+    ev.preventDefault();
+    gn.setPointerCapture(ev.pointerId);
+    press("nav_click", true);
+  });
+  gn.addEventListener("lostpointercapture", () => press("nav_click", false));
+
+  const gp = set("power-switch", { transform: `translate(${SHELL.w} ${at("power").y})` });
+  gp.addEventListener("click", () => toggle("power", !state.power));
+
+  /* Headphone jack on the bottom edge */
+  const jack = { x: SHELL.w / 2 };
+  const gj = el("g", { class: "hot" }, root);
+  el("ellipse", { cx: jack.x, cy: SHELL.h, rx: 2.4, ry: 0.9, fill: "#0c0d10",
+                  stroke: "#8a91a0", "stroke-width": 0.25 }, gj);
+  const jplug = el("rect", { x: jack.x - 1.8, y: SHELL.h + 0.6, width: 3.6, height: 6,
+                             rx: 0.8, fill: "#2a2d33", opacity: 0 }, gj);
+  gj.addEventListener("click", () => toggle("jack", !state.jack));
+  pressables.jack_plug = jplug;
+}
+
+/* Edge LEDs on the back: only their light reaches the front */
+const EDGE_LEDS = [
+  ["led_pwr", "glow-red"], ["led_act", "glow-green"],
+  ["led_pg", "glow-green"], ["led_chg", "glow-amber"], ["led_full", "glow-green"],
+];
+
+function buildLeds() {
+  const root = document.getElementById("leds");
+  for (const [name, glow] of EDGE_LEDS) {
+    if (!board.parts[name]) {
+      continue;
+    }
+    const p = at(name);
+    el("circle", { id: "glow-" + name, cx: p.x, cy: p.y, r: 3.2,
+                   fill: `url(#${glow})`, opacity: 0, filter: "url(#soft)" }, root);
+  }
+}
+
+function render() {
+  set("power-glow", { opacity: state.leds.led_3v3 ? 1 : 0 });
+  set("power-dot", { fill: state.leds.led_3v3 ? "#ef1018" : "url(#light-pipe)" });
+  for (const [name] of EDGE_LEDS) {
+    const g = document.getElementById("glow-" + name);
+    if (g) {
+      g.setAttribute("opacity", state.leds[name] ? 0.85 : 0);
+    }
+  }
+  set("power-knob", { transform: `translate(0 ${state.power ? -2.55 : 2.55})` });
+  pressables.usb_plug.setAttribute("opacity", state.usb ? 1 : 0);
+  pressables.jack_plug.setAttribute("opacity", state.jack ? 1 : 0);
+  document.getElementById("st-power").textContent = state.serialConnected ? "connected" : "disconnected";
+  document.getElementById("st-usb").textContent = state.usb ? "charger" : "unplugged";
+  document.getElementById("st-jack").textContent = state.jack ? "plugged" : "unplugged";
+  document.getElementById("st-charger").textContent =
+    !state.usb ? "\u2014" : state.leds.led_full ? "charged" :
+    state.leds.led_chg ? "charging" : "standby";
+  document.getElementById("st-battery").textContent = state.battery + "%";
+  if (!state.power) {
+    document.getElementById("screen").removeAttribute("href");
+  }
+}
+
+/* The emulator side: inputs out, board state and frames in */
+
+function post(path, body) {
+  return fetch(path, { method: "POST", headers: { "Content-Type": "application/json" },
+                       body: JSON.stringify(body) }).catch(() => {});
+}
+
+function press(name, down) {
+  const g = pressables[name];
+  if (g) {
+    g.classList.toggle("down", down);
+  }
+  post("/api/input", { input: name, pressed: down });
+}
+
+function tap(name) {
+  press(name, true);
+  setTimeout(() => press(name, false), 80);
+}
+
+function toggle(what, on) {
+  if (what !== "power") state[what] = on;
+  render();
+  post("/api/input", { input: what, pressed: on });
+}
+
+document.getElementById("battery").addEventListener("input", (ev) => {
+  state.battery = Number(ev.target.value);
+  render();
+  post("/api/battery", { percent: state.battery });
+});
+
+function typing() {
+  return document.activeElement && document.activeElement.closest("#term");
+}
+
+window.addEventListener("keydown", (ev) => {
+  if (ev.repeat || typing()) {
+    return;
+  }
+  if (ev.code === "KeyP") {
+    toggle("power", !state.power);
+    return;
+  }
+  const name = KEYMAP[ev.code];
+  if (name) {
+    ev.preventDefault();
+    press(name, true);
+  }
+});
+window.addEventListener("keyup", (ev) => {
+  if (typing()) {
+    return;
+  }
+  const name = KEYMAP[ev.code];
+  if (name) {
+    ev.preventDefault();
+    press(name, false);
+  }
+});
+
+let audio, nextSample = 0;
+const sound = document.getElementById("sound");
+sound.onclick = async () => {
+  audio ??= new AudioContext();
+  const on = sound.getAttribute("aria-pressed") !== "true";
+  if (on) await audio.resume(); else await audio.suspend();
+  const response = await post("/api/sound", {on});
+  if (!response?.ok) return;
+  sound.setAttribute("aria-pressed", String(on));
+  sound.textContent = on ? "Sound on" : "Sound off";
+};
+document.getElementById("reset").onclick = async function () {
+  this.disabled = true;
+  const response = await post("/api/reset", {});
+  if (!response?.ok) document.getElementById("logState").textContent = "Reset failed";
+  this.disabled = false;
+};
+function playPCM(ev) {
+  if (audio?.state !== "running") return;
+  const bytes = Uint8Array.from(atob(JSON.parse(ev.data)), c => c.charCodeAt(0));
+  const data = new DataView(bytes.buffer);
+  const rate = data.getUint32(0, true);
+  if (rate < 8000 || rate > 192000) return;
+  const buffer = audio.createBuffer(2, 256, rate);
+  for (let ch = 0; ch < 2; ch++) {
+    const out = buffer.getChannelData(ch);
+    for (let i = 0; i < 256; i++) out[i] = data.getInt16(4 + i*4 + ch*2, true) / 32768;
+  }
+  if (nextSample < audio.currentTime) nextSample = audio.currentTime + .05;
+  if (nextSample > audio.currentTime + .25) return;
+  const source = audio.createBufferSource();
+  source.buffer = buffer;
+  source.connect(audio.destination);
+  source.start(nextSample);
+  nextSample += buffer.duration;
+}
+
+function watchState() {
+  const es = new EventSource("/api/events");
+  es.addEventListener("audio", playPCM);
+  es.addEventListener("state", (ev) => {
+    Object.assign(state, JSON.parse(ev.data));
+    render();
+  });
+  let got = false;
+  es.addEventListener("open", () => {
+    got = false;
+    document.getElementById("logState").textContent = "waiting for UART";
+  });
+  es.addEventListener("console-backlog", (ev) => {
+    got = true;
+    if (JSON.parse(ev.data)) document.getElementById("logState").textContent = "serial output";
+    term.reset();
+    replaying = true;
+    term.write(JSON.parse(ev.data), () => { replaying = false; });
+  });
+  es.addEventListener("console", (ev) => {
+    if (!got) {
+      got = true;
+      term.reset();
+    }
+    document.getElementById("logState").textContent = "serial output";
+    term.write(JSON.parse(ev.data));
+  });
+  es.addEventListener("error", () => {
+    document.getElementById("logState").textContent = "waiting for the machine\u2026";
+  });
+}
+
+/* Frames: the panel's 720 x 720, fetched as fast as they come */
+let frameUrl = null;
+async function frames() {
+  for (;;) {
+    try {
+      const r = await fetch("/api/frame", { cache: "no-store" });
+      if (r.status === 200 && state.power) {
+        const url = URL.createObjectURL(await r.blob());
+        document.getElementById("screen").setAttribute("href", url);
+        if (frameUrl) {
+          URL.revokeObjectURL(frameUrl);
+        }
+        frameUrl = url;
+        document.getElementById("panel-status").textContent = "DSI1 · 720 × 720";
+        await new Promise((res) => setTimeout(res, 80));
+      } else {
+        document.getElementById("screen").removeAttribute("href");
+        document.getElementById("panel-status").textContent = "DSI1 · No panel output";
+        await new Promise((res) => setTimeout(res, 250));
+      }
+    } catch (e) {
+      await new Promise((res) => setTimeout(res, 1000));
+    }
+  }
+}
+
+/* Interactive serial terminal */
+const term = new Terminal({
+  fontSize: 12, fontFamily: "ui-monospace, Menlo, monospace", scrollback: 5000,
+  cursorBlink: true, theme: { background: "#101114", foreground: "#d7d4cc" },
+});
+const fit = new FitAddon.FitAddon();
+term.loadAddon(fit);
+term.open(document.getElementById("term"));
+fit.fit();
+new ResizeObserver(() => fit.fit()).observe(document.getElementById("term"));
+
+/* Keystrokes go out in order, batched while a request is in flight */
+let keys = "", sending = false, replaying = false;
+async function flushKeys() {
+  if (sending || !keys) {
+    return;
+  }
+  sending = true;
+  const out = keys;
+  keys = "";
+  await fetch("/console/input", { method: "POST", body: out }).catch(() => {});
+  sending = false;
+  flushKeys();
+}
+term.onData((d) => {
+  /* Terminal reports answering a replayed backlog are not typing */
+  if (/^\x1b\[(?:\??\d+(?:;\d+)*[Rnt]|[?>=][\d;]*c)$/.test(d) && replaying) {
+    return;
+  }
+  keys += d;
+  flushKeys();
+});
+fetch("assets/board.json").then((r) => r.json()).then((b) => {
+  board = b;
+  layoutStatic();
+  buildLeds();
+  buildButtons();
+  buildSides();
+  render();
+  watchState();
+  frames();
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,168 @@
+{
+ "height": 122.1736,
+ "parts": {
+  "a": {
+   "ref": "SW9",
+   "rot": 45.0,
+   "side": "front",
+   "x": 62.482,
+   "y": 77.562
+  },
+  "b": {
+   "ref": "SW8",
+   "rot": 45.0,
+   "side": "front",
+   "x": 48.482,
+   "y": 82.082
+  },
+  "down": {
+   "ref": "SW5",
+   "rot": 0.0,
+   "side": "front",
+   "x": 12.618,
+   "y": 87.682
+  },
+  "jack": {
+   "ref": "J2",
+   "rot": 90.0,
+   "side": "back",
+   "x": 40.608,
+   "y": 115.922
+  },
+  "led_3v3": {
+   "ref": "D11",
+   "rot": 90.0,
+   "side": "front",
+   "x": 4.368,
+   "y": 15.032
+  },
+  "led_5v": {
+   "ref": "D10",
+   "rot": 0.0,
+   "side": "back",
+   "x": 63.658,
+   "y": 70.162
+  },
+  "led_act": {
+   "ref": "D6",
+   "rot": 0.0,
+   "side": "back",
+   "x": 63.658,
+   "y": 71.662
+  },
+  "led_chg": {
+   "ref": "D7",
+   "rot": 0.0,
+   "side": "back",
+   "x": 63.658,
+   "y": 65.662
+  },
+  "led_full": {
+   "ref": "D4",
+   "rot": 0.0,
+   "side": "back",
+   "x": 63.658,
+   "y": 67.162
+  },
+  "led_pg": {
+   "ref": "D3",
+   "rot": 0.0,
+   "side": "back",
+   "x": 63.658,
+   "y": 68.662
+  },
+  "led_pwr": {
+   "ref": "D5",
+   "rot": 0.0,
+   "side": "back",
+   "x": 63.658,
+   "y": 73.172
+  },
+  "left": {
+   "ref": "SW7",
+   "rot": -90.0,
+   "side": "front",
+   "x": 4.848,
+   "y": 79.812
+  },
+  "nav": {
+   "ref": "SW3",
+   "rot": -90.0,
+   "side": "back",
+   "x": 3.898,
+   "y": 38.965
+  },
+  "power": {
+   "ref": "SW1",
+   "rot": -90.0,
+   "side": "back",
+   "x": 63.263,
+   "y": 27.792
+  },
+  "right": {
+   "ref": "SW6",
+   "rot": 90.0,
+   "side": "front",
+   "x": 20.478,
+   "y": 79.792
+  },
+  "rpiboot": {
+   "ref": "SW4",
+   "rot": 0.0,
+   "side": "back",
+   "x": 55.761,
+   "y": 20.28
+  },
+  "select": {
+   "ref": "SW11",
+   "rot": 0.0,
+   "side": "front",
+   "x": 29.348,
+   "y": 101.742
+  },
+  "speaker": {
+   "ref": "J7",
+   "rot": 0.0,
+   "side": "back",
+   "x": 56.878,
+   "y": 90.712
+  },
+  "start": {
+   "ref": "SW10",
+   "rot": 0.0,
+   "side": "front",
+   "x": 40.808,
+   "y": 101.742
+  },
+  "up": {
+   "ref": "SW2",
+   "rot": 0.0,
+   "side": "front",
+   "x": 12.658,
+   "y": 71.992
+  },
+  "usb": {
+   "ref": "P1",
+   "rot": 90.0,
+   "side": "back",
+   "x": 5.196,
+   "y": 24.772
+  },
+  "x": {
+   "ref": "SW13",
+   "rot": 45.0,
+   "side": "front",
+   "x": 52.602,
+   "y": 69.012
+  },
+  "y": {
+   "ref": "SW12",
+   "rot": 45.0,
+   "side": "front",
+   "x": 38.602,
+   "y": 73.502
+  }
+ },
+ "source": "PCBs/mainboard/gbc-cm4-aio.kicad_pcb",
+ "width": 70.0562
+}

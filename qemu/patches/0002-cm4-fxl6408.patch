@@ -1,0 +1,161 @@
+diff --git a/hw/arm/gbc-cm4-aio.c b/hw/arm/gbc-cm4-aio.c
+index faa4085..53abda7 100644
+--- a/hw/arm/gbc-cm4-aio.c
++++ b/hw/arm/gbc-cm4-aio.c
+@@ -68,6 +68,9 @@ static void gbc_cm4_aio_init(MachineState *machine)
+                                 qdev_get_gpio_in_named(s->eeprom,
+                                                        SSI_GPIO_CS, 0));
+ 
++    /* Firmware controls antenna and SD regulators via the expander. */
++    i2c_slave_create_simple(s->soc.bsc_vc.bus, "fxl6408", 0x43);
++
+     /* The CM4's PMICs on the VPU's own BSC */
+     i2c_slave_create_simple(s->soc.bsc_vc.bus, TYPE_DA9090, DA9090_I2C_ADDR);
+     core = i2c_slave_create_simple(s->soc.bsc_vc.bus, TYPE_RPI_PMIC_CORE,
+diff --git a/hw/gpio/fxl6408.c b/hw/gpio/fxl6408.c
+new file mode 100644
+index 0000000..aefd839
+--- /dev/null
++++ b/hw/gpio/fxl6408.c
+@@ -0,0 +1,131 @@
++/*
++ * FXL6408 eight-bit I2C GPIO expander on the CM4 firmware bus.
++ * Derived from pimu (https://github.com/rusty-pi/pimu),
++ * Copyright (c) 2026 Valtteri R, MIT License.
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++#include "qemu/osdep.h"
++#include "hw/i2c/i2c.h"
++#include "hw/core/irq.h"
++#include "migration/vmstate.h"
++
++#define TYPE_FXL6408 "fxl6408"
++OBJECT_DECLARE_SIMPLE_TYPE(FXL6408State, FXL6408)
++
++enum {
++    ID = 1, FXL_DIR = 3, OUT = 5, HIGH_Z = 7, DEFAULT_LEVEL = 9,
++    PULL_ENABLE = 11, PULL_UP = 13, INPUT = 15, MASK = 17, STATUS = 19,
++};
++
++struct FXL6408State {
++    I2CSlave parent_obj;
++    uint8_t regs[STATUS + 1];
++    uint8_t ptr;
++    bool address;
++    qemu_irq pins[8];
++};
++
++static void fxl_update(FXL6408State *s)
++{
++    uint8_t *r = s->regs;
++    uint8_t driven = r[FXL_DIR] & ~r[HIGH_Z];
++
++    r[INPUT] = (r[OUT] & driven) | (r[PULL_ENABLE] & r[PULL_UP] & ~driven);
++    r[STATUS] = (r[INPUT] ^ r[DEFAULT_LEVEL]) & ~r[FXL_DIR] & ~r[MASK];
++    for (int i = 0; i < 8; i++) {
++        qemu_set_irq(s->pins[i], (r[INPUT] >> i) & 1);
++    }
++}
++
++static void fxl_defaults(FXL6408State *s)
++{
++    memset(s->regs, 0, sizeof(s->regs));
++    s->regs[ID] = 0xa0;
++    s->regs[HIGH_Z] = 0xff;
++    s->regs[PULL_ENABLE] = 0xff;
++    fxl_update(s);
++}
++
++static void fxl_reset(Object *obj, ResetType type)
++{
++    FXL6408State *s = FXL6408(obj);
++
++    s->ptr = 0;
++    s->address = false;
++    fxl_defaults(s);
++}
++
++static int fxl_event(I2CSlave *dev, enum i2c_event event)
++{
++    FXL6408(dev)->address = event == I2C_START_SEND;
++    return 0;
++}
++
++static int fxl_send(I2CSlave *dev, uint8_t byte)
++{
++    FXL6408State *s = FXL6408(dev);
++    uint8_t reg;
++
++    if (s->address) {
++        s->address = false;
++        s->ptr = byte;
++        return 0;
++    }
++    reg = s->ptr++;
++    if (reg == ID && (byte & 1)) {
++        fxl_defaults(s);
++    } else if ((reg & 1) && reg >= FXL_DIR && reg <= MASK && reg != INPUT) {
++        s->regs[reg] = byte;
++        fxl_update(s);
++    }
++    return 0;
++}
++
++static uint8_t fxl_recv(I2CSlave *dev)
++{
++    FXL6408State *s = FXL6408(dev);
++    uint8_t reg = s->ptr++;
++
++    return reg < sizeof(s->regs) ? s->regs[reg] : 0;
++}
++
++static const VMStateDescription fxl_vmstate = {
++    .name = TYPE_FXL6408,
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .fields = (const VMStateField[]) {
++        VMSTATE_I2C_SLAVE(parent_obj, FXL6408State),
++        VMSTATE_UINT8_ARRAY(regs, FXL6408State, STATUS + 1),
++        VMSTATE_UINT8(ptr, FXL6408State),
++        VMSTATE_BOOL(address, FXL6408State),
++        VMSTATE_END_OF_LIST()
++    },
++};
++
++static void fxl_init(Object *obj)
++{
++    qdev_init_gpio_out(DEVICE(obj), FXL6408(obj)->pins, 8);
++}
++
++static void fxl_class_init(ObjectClass *oc, const void *data)
++{
++    I2CSlaveClass *ic = I2C_SLAVE_CLASS(oc);
++
++    ic->event = fxl_event;
++    ic->send = fxl_send;
++    ic->recv = fxl_recv;
++    RESETTABLE_CLASS(oc)->phases.hold = fxl_reset;
++    DEVICE_CLASS(oc)->vmsd = &fxl_vmstate;
++}
++
++static const TypeInfo fxl_types[] = {
++    {
++        .name = TYPE_FXL6408,
++        .parent = TYPE_I2C_SLAVE,
++        .instance_size = sizeof(FXL6408State),
++        .instance_init = fxl_init,
++        .class_init = fxl_class_init,
++    },
++};
++
++DEFINE_TYPES(fxl_types)
+diff --git a/hw/gpio/meson.build b/hw/gpio/meson.build
+index d06b575..45a7b72 100644
+--- a/hw/gpio/meson.build
++++ b/hw/gpio/meson.build
+@@ -19,4 +19,4 @@ system_ss.add(when: 'CONFIG_ASPEED_SOC', if_true: files('aspeed_gpio.c'))
+ system_ss.add(when: 'CONFIG_ASPEED_SOC', if_true: files('aspeed_sgpio.c'))
+ system_ss.add(when: 'CONFIG_SIFIVE_GPIO', if_true: files('sifive_gpio.c'))
+ system_ss.add(when: 'CONFIG_PCF8574', if_true: files('pcf8574.c'))
+-system_ss.add(when: 'CONFIG_BCM2711', if_true: files('bcm2711_gpio.c'))
++system_ss.add(when: 'CONFIG_BCM2711', if_true: files('bcm2711_gpio.c', 'fxl6408.c'))
