@@ -1,0 +1,87 @@
+diff --git a/hw/videocore/bcm2711-v3d.c b/hw/videocore/bcm2711-v3d.c
+index 0c498a0..76e4047 100644
+--- a/hw/videocore/bcm2711-v3d.c
++++ b/hw/videocore/bcm2711-v3d.c
+@@ -1359,6 +1359,40 @@ next_block:
+     return false;
+ }
+ 
++/* D24S8 uses bits 31:8 for depth and 7:0 for stencil. */
++static void transfer_zs(RenderTile *tile, unsigned x, unsigned y, uint8_t *ptr,
++                        unsigned buffer, bool store, bool clear)
++{
++    uint32_t packed = ldl_le_p(ptr);
++
++    if (buffer != 10) {
++        if (store) {
++            double z = gpu_float(tile->depth[y][x]);
++            uint32_t d = !(z > 0) ? 0 : z >= 1 ? 0xffffff : z * 0xffffff + 0.5;
++
++            packed = (packed & 255) | (d << 8);
++            if (clear) {
++                tile->depth[y][x] = tile->batch.s->render_cfg[2] >> 16;
++            }
++        } else {
++            tile->depth[y][x] = gpu_bits((packed >> 8) / 16777215.0f);
++        }
++    }
++    if (buffer != 9) {
++        if (store) {
++            packed = (packed & ~255u) | tile->stencil[y][x];
++            if (clear) {
++                tile->stencil[y][x] = tile->batch.s->render_cfg[2] >> 8;
++            }
++        } else {
++            tile->stencil[y][x] = packed;
++        }
++    }
++    if (store) {
++        stl_le_p(ptr, packed);
++    }
++}
++
+ static bool render_transfer(RenderTile *tile, const uint8_t *arg, bool store)
+ {
+     BCM2711V3D *s = tile->batch.s;
+@@ -1367,9 +1401,12 @@ static bool render_transfer(RenderTile *tile, const uint8_t *arg, bool store)
+     uint32_t base = ldl_le_p(arg + 8);
+     uint8_t *ram = memory_region_get_ram_ptr(s->ram);
+     unsigned fmt = extract64(cfg, 4, 3);
++    unsigned buffer = cfg & 15;
+ 
+     /* Stride is bytes for raster, padded height in blocks for UIF. */
+-    if ((cfg & 0xbff8f) != (27 << 12) || (base & 3)) {
++    if ((base & 3) || (buffer && (buffer < 9 || buffer > 11)) ||
++        (cfg & 0xbff80) != ((buffer ? 43 : 27) << 12) ||
++        (buffer && (cfg & BIT(20)))) {
+         return false;
+     }
+     if (!fmt) {
+@@ -1406,15 +1443,24 @@ static bool render_transfer(RenderTile *tile, const uint8_t *arg, bool store)
+                 return false;
+             }
+             for (unsigned i = 0; i < n; i++) {
+-                uint32_t *pixel = &tile->pixels[y][x++];
+-                uint32_t c = store ? *pixel : ldl_le_p(ram + pa + i * 4);
++                uint8_t *ptr = ram + pa + i * 4;
++                uint32_t *pixel = &tile->pixels[y][x];
++                uint32_t c;
++
++                if (buffer) {
++                    transfer_zs(tile, x++, y, ptr, buffer, store,
++                                cfg & BIT(18));
++                    continue;
++                }
++                x++;
++                c = store ? *pixel : ldl_le_p(ptr);
+ 
+                 if (cfg & BIT(20)) {
+                     c = (c & 0xff00ff00) | ((c & 255) << 16) |
+                         ((c >> 16) & 255);
+                 }
+                 if (store) {
+-                    stl_le_p(ram + pa + i * 4, c);
++                    stl_le_p(ptr, c);
+                     if (cfg & BIT(18)) {
+                         *pixel = s->clear_color;
+                     }

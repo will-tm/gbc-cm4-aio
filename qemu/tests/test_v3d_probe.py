@@ -823,6 +823,29 @@ class V3DProbe(unittest.TestCase):
 
         self.run_qtest(check)
 
+    def test_zs_transfer(self):
+        def check(qt, read, write, asserted):
+            for buf, expected in [(9, 0x123456dd), (10, 0xaabbcc78), (11, 0x12345678)]:
+                fmt = (2880 << 28) | (43 << 12)
+                generic = (bytes([125, 30]) + struct.pack('<QI', fmt | 11, 0x240000)
+                           + bytes.fromhex('1a3802360000000015001d')
+                           + struct.pack('<QI', fmt | buf, 0x340000) + bytes([27, 18]))
+                data = self.render_setup()[:-4] + struct.pack('<I', 0x6200b4 + len(generic))
+                data += bytes.fromhex('170000 0d')
+                qt(f'write 0x640000 {len(data)} 0x{data.hex()}')
+                qt(f'write 0x6200b4 {len(generic)} 0x{generic.hex()}')
+                qt('writeb 0x560000 18')
+                write(0x240000, 0, 0x12345678)
+                write(0x340000, 0, 0xaabbccdd)
+                write(CORE, 0x164, 0x640000)
+                write(CORE, 0x16c, 0x640000 + len(data))
+                qt('clock_step 10000')
+                self.assertEqual(read(CORE, 0x50), 1)
+                self.assertEqual(read(0x340000, 0), expected)
+                write(CORE, 0x58, 1)
+
+        self.run_qtest(check)
+
     def test_render_store_fault(self):
         def check(qt, read, write, asserted):
             # An empty list still stores the clear colour. Reject a read-only
