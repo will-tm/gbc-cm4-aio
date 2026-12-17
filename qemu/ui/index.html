@@ -684,12 +684,16 @@ function post(path, body) {
                        body: JSON.stringify(body) }).catch(() => {});
 }
 
+const heldKeys = new Set();
+const inputWrites = new Map();
 function press(name, down) {
   const g = pressables[name];
   if (g) {
     g.classList.toggle("down", down);
   }
-  post("/api/input", { input: name, pressed: down });
+  // A release must not overtake its press on the threaded HTTP server.
+  const pending = inputWrites.get(name) || Promise.resolve();
+  inputWrites.set(name, pending.then(() => post("/api/input", { input: name, pressed: down })));
 }
 
 function tap(name) {
@@ -724,18 +728,20 @@ window.addEventListener("keydown", (ev) => {
   const name = KEYMAP[ev.code];
   if (name) {
     ev.preventDefault();
+    heldKeys.add(ev.code);
     press(name, true);
   }
 });
 window.addEventListener("keyup", (ev) => {
-  if (typing()) {
-    return;
-  }
-  const name = KEYMAP[ev.code];
-  if (name) {
+  if (heldKeys.delete(ev.code)) {
     ev.preventDefault();
-    press(name, false);
+    const name = KEYMAP[ev.code];
+    if (![...heldKeys].some(code => KEYMAP[code] === name)) press(name, false);
   }
+});
+window.addEventListener("blur", () => {
+  for (const code of heldKeys) press(KEYMAP[code], false);
+  heldKeys.clear();
 });
 
 let audio, nextSample = 0;
