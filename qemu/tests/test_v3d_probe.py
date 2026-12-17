@@ -352,6 +352,20 @@ class V3DProbe(unittest.TestCase):
                 self.assertEqual(read(CORE, 0x110), 0x1000 + len(data) - 11)
                 self.assertFalse(asserted())
 
+            # The last triangle of a 144-vertex strip uses vertices from
+            # the ninth SIMD batch. Leading vertices coincide at the origin.
+            strip = bytes(142 * 8) + struct.pack('<4f', 1, 0, 0, 1)
+            qt(f'write 0x206000 {len(strip)} 0x{strip.hex()}')
+            write(0x204000, 48, 143)
+            data = cmd[:-11] + bytes.fromhex('24059000000000000000 04')
+            qt(f'write 0x202000 {len(data)} 0x{data.hex()}')
+            write(CORE, 0x168, 0x1000 + len(data))
+            qt('clock_step 10000')
+            self.assertEqual(read(CORE, 0x134), 6)
+            self.assertEqual(qt('readb 0x300026'), 5)
+            self.assertEqual(qt('readl 0x300027'), 4)
+            self.assertEqual(qt('readl 0x30002b'), 140)
+
         with tempfile.TemporaryDirectory() as tmp:
             trace = Path(tmp) / 'coords.trace'
             self.run_qtest(check, trace)
@@ -410,7 +424,9 @@ class V3DProbe(unittest.TestCase):
             put(0x6200b4, generic)
             put(0x560000, bytes([16]) + struct.pack('<I', 0x565000))
             put(0x565000, state + tri + bytes([18]))
-            put(0x560000 + 143 * 64, state + tri[:6] + struct.pack('<I', 3) + bytes([18]))
+            # The last corner belongs to the second triangle in a strip.
+            put(0x440018, struct.pack('<2f', 1, 1))
+            put(0x560000 + 143 * 64, state + bytes.fromhex('24050400000000000000 12'))
             put(0x640000, rcl)
             write(CORE, 0x64, 1)
             write(CORE, 0x164, 0x640000)

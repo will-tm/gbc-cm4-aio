@@ -1,0 +1,255 @@
+diff --git a/hw/videocore/bcm2711-v3d.c b/hw/videocore/bcm2711-v3d.c
+index a65726e..3cd2c14 100644
+--- a/hw/videocore/bcm2711-v3d.c
++++ b/hw/videocore/bcm2711-v3d.c
+@@ -74,6 +74,7 @@ static const uint8_t state_size[] = {
+     [111] = 9, /* clip Z scale and offset */
+ };
+ 
++#define DRAW_VERTICES 256
+ #define SHADER_BYTES 36
+ #define ATTR_BYTES 16
+ #define MAX_SHADER_RECORD (SHADER_BYTES + 31 * ATTR_BYTES)
+@@ -93,8 +94,9 @@ struct BCM2711V3D {
+     uint16_t layers;
+     uint64_t bin_config;
+     uint32_t query_addr;
+-    uint8_t coord_count;
+-    uint32_t coords[6][V3D_QPU_LANES];
++    uint32_t coord_count;
++    uint8_t primitive;
++    uint32_t coords[6][DRAW_VERTICES];
+     uint8_t attr_count;
+     uint8_t shader[MAX_SHADER_RECORD];
+     uint64_t state[STATE_COUNT];
+@@ -323,8 +325,8 @@ static bool vertex_inputs(CoordBatch *b, const uint8_t *shader, unsigned attrs,
+     return b->inputs && !b->failed;
+ }
+ 
+-static bool coord_run(BCM2711V3D *s, uint32_t first, unsigned count,
+-                      unsigned bytes)
++static bool coord_batch(BCM2711V3D *s, uint32_t first, unsigned count,
++                        unsigned bytes, unsigned offset)
+ {
+     uint32_t code = ldl_le_p(s->shader + 28);
+     uint32_t uniforms = ldl_le_p(s->shader + 32);
+@@ -342,9 +344,7 @@ static bool coord_run(BCM2711V3D *s, uint32_t first, unsigned count,
+     uint32_t indices[V3D_QPU_LANES];
+ 
+     b->s = s;
+-    if (!s->tiles_x || s->coord_count || !count || count % 3 ||
+-        count > V3D_QPU_LANES ||
+-        !vertex_indices(s, first, count, bytes, indices) ||
++    if (!vertex_indices(s, first, count, bytes, indices) ||
+         !vertex_inputs(b, s->shader, s->attr_count, indices, count, false)) {
+         return false;
+     }
+@@ -361,7 +361,28 @@ static bool coord_run(BCM2711V3D *s, uint32_t first, unsigned count,
+             return false;
+         }
+     }
+-    memcpy(s->coords, b->output, sizeof(s->coords));
++    for (unsigned row = 0; row < ARRAY_SIZE(b->output); row++) {
++        memcpy(s->coords[row] + offset, b->output[row], count * 4);
++    }
++    return true;
++}
++
++static bool coord_run(BCM2711V3D *s, uint32_t first, unsigned count,
++                      unsigned bytes, unsigned mode)
++{
++    if (!s->tiles_x || s->coord_count || count < 3 || count > DRAW_VERTICES ||
++        (mode == 4 && count % 3) ||
++        (uint64_t)first + count * MAX(bytes, 1u) > (1ULL << 32)) {
++        return false;
++    }
++    for (unsigned i = 0; i < count; i += V3D_QPU_LANES) {
++        unsigned n = MIN(count - i, V3D_QPU_LANES);
++
++        if (!coord_batch(s, first + i * MAX(bytes, 1u), n, bytes, i)) {
++            return false;
++        }
++    }
++    s->primitive = mode;
+     s->index_bytes = bytes;
+     s->first_vertex = first;
+     s->coord_count = count;
+@@ -519,44 +540,42 @@ static bool ptb_tile(BCM2711V3D *s, unsigned tile)
+     unsigned block = 64u << extract64(s->bin_config, 2, 2);
+     uint32_t addr = s->tile_base + tile * block;
+     uint8_t list[64];
+-    unsigned len = 0, run_end = 0;
++    unsigned len = 0, start = s->coord_count, end = 0;
++    unsigned step = s->primitive == 5 ? 1 : 3;
+ 
+-    for (unsigned i = 0; i < s->coord_count; i += 3) {
+-        if (left >= right || bottom >= top ||
+-            !ptb_overlap(s, i, left * 256, bottom * 256,
+-                         right * 256, top * 256)) {
+-            continue;
++    /* Conservative runs retain degenerate strip separators and winding. */
++    for (unsigned i = 0; i + 2 < s->coord_count; i += step) {
++        if (left < right && bottom < top &&
++            ptb_overlap(s, i, left * 256, bottom * 256,
++                        right * 256, top * 256)) {
++            start = MIN(start, i);
++            end = i + 3;
++        }
++    }
++    if (end) {
++        if (s->primitive == 5) {
++            start &= ~1u;
+         }
+-        if (!len) {
+-            for (unsigned k = 0; k < ARRAY_SIZE(saved); k++) {
+-                unsigned op = saved[k];
++        for (unsigned k = 0; k < ARRAY_SIZE(saved); k++) {
++            unsigned op = saved[k];
+ 
+-                if ((op == 83 || op == 84) &&
+-                    !(s->state[96 - FIRST_STATE] & BIT(19))) {
+-                    continue;
+-                }
+-                list[len] = op;
+-                stq_le_p(list + len + 1, s->state[op - FIRST_STATE]);
+-                len += state_size[op];
++            if ((op == 83 || op == 84) &&
++                !(s->state[96 - FIRST_STATE] & BIT(19))) {
++                continue;
+             }
+-            list[len++] = 64;
+-            stl_le_p(list + len, s->shader_ref);
+-            len += 4;
+-        }
+-        if (run_end && i == run_end) {
+-            stl_le_p(list + len - 8, ldl_le_p(list + len - 8) + 3);
+-            run_end += 3;
+-            continue;
+-        }
+-        run_end = i + 3;
+-        if (len + 15 > sizeof(list)) {
+-            return false;
++            list[len] = op;
++            stq_le_p(list + len + 1, s->state[op - FIRST_STATE]);
++            len += state_size[op];
+         }
++        list[len++] = 64;
++        stl_le_p(list + len, s->shader_ref);
++        len += 4;
+         list[len++] = s->index_bytes ? 32 : 36;
+-        list[len++] = 4 | (s->index_bytes == 2 ? 64 :
+-                           s->index_bytes == 4 ? 128 : 0);
+-        stl_le_p(list + len, 3);
+-        stl_le_p(list + len + 4, s->first_vertex + i * MAX(s->index_bytes, 1));
++        list[len++] = s->primitive | (s->index_bytes == 2 ? 64 :
++                                      s->index_bytes == 4 ? 128 : 0);
++        stl_le_p(list + len, end - start);
++        stl_le_p(list + len + 4, s->first_vertex +
++                 start * MAX(s->index_bytes, 1));
+         len += 8;
+     }
+     if (s->chain_draw) {
+@@ -580,8 +599,7 @@ static bool ptb_flush(BCM2711V3D *s)
+     }
+     if (!s->tiles_x || !s->tiles_y || s->layers != 1 ||
+         s->flush_tile >= (uint64_t)s->tiles_x * s->tiles_y ||
+-        s->coord_count > V3D_QPU_LANES ||
+-        s->coord_count % 3 || s->tile_base % 64 || s->query_addr) {
++        s->coord_count > DRAW_VERTICES || s->tile_base % 64 || s->query_addr) {
+         return false;
+     }
+     /* A clipped primitive needs new vertices and interpolated attributes. */
+@@ -617,7 +635,8 @@ static bool ptb_flush(BCM2711V3D *s)
+             s->chain_draw = false;
+             return true;
+         }
+-        trace_bcm2711_v3d_binned(s->flush_tile, s->coord_count / 3);
++        trace_bcm2711_v3d_binned(s->flush_tile, s->primitive == 5 ?
++                                  s->coord_count - 2 : s->coord_count / 3);
+         s->pc[0]++;
+         s->flush_tile = 0;
+         s->bfc++;
+@@ -1106,19 +1125,24 @@ next_block:
+             break;
+         case 32:
+         case 36: {
+-            uint32_t indices[V3D_QPU_LANES];
++            uint32_t indices[DRAW_VERTICES];
++            unsigned mode = arg[0] & 63;
+             unsigned bytes = op == 32 ? 1u << (arg[0] >> 6) : 0;
+             unsigned count = ldl_le_p(arg + 1);
+             uint32_t first = ldl_le_p(arg + 5);
+ 
+-            if ((arg[0] & 63) != 4 || bytes > 4 || !count || count % 3 ||
+-                count > V3D_QPU_LANES ||
++            if ((mode != 4 && mode != 5) || bytes > 4 || count < 3 ||
++                (mode == 4 && count % 3) || count > DRAW_VERTICES ||
+                 (tile->blend && tile->blend_enabled && !tile->over) ||
+                 !vertex_indices(s, first, count, bytes, indices)) {
+                 return false;
+             }
+-            for (unsigned i = 0; i < count; i += 3) {
+-                if (!raster_triangle(tile, indices + i)) {
++            for (unsigned i = 0; i + 2 < count; i += mode == 5 ? 1 : 3) {
++                unsigned flip = mode == 5 && (i & 1);
++                uint32_t tri[3] = { indices[i + flip], indices[i + !flip],
++                                    indices[i + 2] };
++
++                if (!raster_triangle(tile, tri)) {
+                     return false;
+                 }
+             }
+@@ -1475,7 +1499,8 @@ static bool cle_step(BCM2711V3D *s, unsigned q)
+         uint32_t count, first;
+         unsigned width = 0;
+ 
+-        if (q || !cle_operand(s, q, bytes, 9) || (bytes[0] & 63) != 4) {
++        if (q || !cle_operand(s, q, bytes, 9) ||
++            ((bytes[0] & 63) != 4 && (bytes[0] & 63) != 5)) {
+             return false;
+         }
+         first = ldl_le_p(bytes + 5);
+@@ -1488,10 +1513,10 @@ static bool cle_step(BCM2711V3D *s, unsigned q)
+                 return false;
+             }
+             first += s->index_base;
+-        } else if (bytes[0] != 4) {
++        } else if (bytes[0] & 0xc0) {
+             return false;
+         }
+-        if (!coord_run(s, first, count, width)) {
++        if (!coord_run(s, first, count, width, bytes[0] & 63)) {
+             return false;
+         }
+         s->pc[q] += 10;
+@@ -1767,6 +1792,7 @@ static void v3d_reset(Object *obj, ResetType type)
+     memset(s->state, 0, sizeof(s->state));
+     s->coord_count = 0;
+     s->tile_w = s->tile_h = s->first_vertex = 0;
++    s->primitive = 0;
+     s->index_base = s->index_size = s->index_bytes = 0;
+     s->shader_ref = s->flush_tile = s->bfc = 0;
+     s->chain_draw = false;
+@@ -1794,8 +1820,8 @@ static void v3d_reset(Object *obj, ResetType type)
+ 
+ static const VMStateDescription v3d_vmstate = {
+     .name = TYPE_BCM2711_V3D,
+-    .version_id = 14,
+-    .minimum_version_id = 1,
++    .version_id = 15,
++    .minimum_version_id = 15,
+     .fields = (const VMStateField[]) {
+         VMSTATE_UINT32_ARRAY(mask, BCM2711V3D, 2),
+         VMSTATE_UINT32_ARRAY(pending, BCM2711V3D, 2),
+@@ -1832,8 +1858,9 @@ static const VMStateDescription v3d_vmstate = {
+         VMSTATE_UINT64_ARRAY_V(state, BCM2711V3D, STATE_COUNT, 7),
+         VMSTATE_UINT8_V(attr_count, BCM2711V3D, 8),
+         VMSTATE_UINT8_ARRAY_V(shader, BCM2711V3D, MAX_SHADER_RECORD, 8),
+-        VMSTATE_UINT8_V(coord_count, BCM2711V3D, 9),
+-        VMSTATE_UINT32_2DARRAY_V(coords, BCM2711V3D, 6, V3D_QPU_LANES, 9),
++        VMSTATE_UINT32(coord_count, BCM2711V3D),
++        VMSTATE_UINT8(primitive, BCM2711V3D),
++        VMSTATE_UINT32_2DARRAY(coords, BCM2711V3D, 6, DRAW_VERTICES),
+         VMSTATE_UINT32_V(tile_w, BCM2711V3D, 10),
+         VMSTATE_UINT32_V(tile_h, BCM2711V3D, 10),
+         VMSTATE_UINT32_V(first_vertex, BCM2711V3D, 10),
