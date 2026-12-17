@@ -1,0 +1,58 @@
+diff --git a/hw/videocore/bcm2711-v3d.c b/hw/videocore/bcm2711-v3d.c
+index 06a38f1..a7bb785 100644
+--- a/hw/videocore/bcm2711-v3d.c
++++ b/hw/videocore/bcm2711-v3d.c
+@@ -797,15 +797,23 @@ static bool render_list(RenderTile *tile, uint32_t addr)
+ }
+ 
+ /* Mesa v3d_tiling.c: a 32-bit UIF block holds four 4x4 pixel utiles. */
+-static uint64_t uif_offset(unsigned x, unsigned y, unsigned rows, bool xor_y)
++static uint64_t tiled_offset(unsigned x, unsigned y, unsigned rows,
++                             unsigned fmt)
+ {
+     unsigned bx = x / 8, by = y / 8;
+     uint64_t block;
+ 
+-    if (xor_y && (bx & 4)) {
+-        by ^= 16;
++    if (fmt == 1) { /* single horizontal or vertical line of utiles */
++        return (x / 4 + y / 4) * 64 + (y & 3) * 16 + (x & 3) * 4;
++    }
++    if (fmt <= 3) { /* UB-linear: one or two columns of blocks */
++        block = by * (fmt - 1) + bx;
++    } else {
++        if (fmt == 5 && (bx & 4)) {
++            by ^= 16;
++        }
++        block = ((uint64_t)(bx / 4) * rows + by) * 4 + (bx & 3);
+     }
+-    block = ((uint64_t)(bx / 4) * rows + by) * 4 + (bx & 3);
+     return block * 256 + (y & 4) * 32 + (x & 4) * 16 +
+            (y & 3) * 16 + (x & 3) * 4;
+ }
+@@ -827,7 +835,15 @@ static bool render_transfer(RenderTile *tile, const uint8_t *arg, bool store)
+         if ((stride & 3) || stride < 4 * (tile->x + tile->width)) {
+             return false;
+         }
+-    } else if ((fmt != 4 && fmt != 5) || (fmt == 5 && (stride & 31)) ||
++    } else if (fmt == 1) {
++        if (tile->x + tile->width > 4 && tile->y + tile->height > 4) {
++            return false;
++        }
++    } else if (fmt <= 3) {
++        if (tile->x + tile->width > 8 * (fmt - 1)) {
++            return false;
++        }
++    } else if (fmt > 5 || (fmt == 5 && (stride & 31)) ||
+                stride * 8 < tile->y + tile->height) {
+         return false;
+     }
+@@ -837,7 +853,7 @@ static bool render_transfer(RenderTile *tile, const uint8_t *arg, bool store)
+             unsigned n = tile->width - x;
+ 
+             if (fmt) {
+-                addr += uif_offset(tile->x + x, tile->y + y, stride, fmt == 5);
++                addr += tiled_offset(tile->x + x, tile->y + y, stride, fmt);
+                 n = MIN(n, 4 - (x & 3));
+             } else {
+                 addr += (uint64_t)(tile->y + y) * stride + (tile->x + x) * 4;

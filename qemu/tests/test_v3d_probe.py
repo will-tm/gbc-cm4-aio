@@ -434,6 +434,36 @@ class V3DProbe(unittest.TestCase):
 
         self.run_qtest(check)
 
+    def test_small_tile_layouts(self):
+        def check(qt, read, write, asserted):
+            for fmt, width, height, offsets in [
+                    (1, 4, 12, [(3, 3, 60), (0, 4, 64), (0, 8, 128)]),
+                    (1, 12, 4, [(4, 0, 64), (8, 0, 128)]),
+                    (2, 8, 16, [(4, 4, 192), (0, 8, 256)]),
+                    (3, 16, 16, [(8, 0, 256), (0, 8, 512), (8, 8, 768)])]:
+                generic = (bytes.fromhex('7d1e00b00100b400000000002400 1a3802360000000015001d')
+                           + struct.pack('<QI', (27 << 12) | (fmt << 4), 0x300000)
+                           + bytes([27, 18]))
+                setup = bytearray(self.render_setup())
+                struct.pack_into('<HH', setup, 2, width, height)
+                struct.pack_into('<Q', setup, 44, 0x100101010000)
+                struct.pack_into('<I', setup, len(setup) - 4, 0x6200b4 + len(generic))
+                data = setup + bytes.fromhex('170000 0d')
+                for x, y, offset in offsets:
+                    write(0x240000, y * 2880 + x * 4, 0xff000000 + offset + width)
+                qt(f'write 0x640000 {len(data)} 0x{data.hex()}')
+                qt(f'write 0x6200b4 {len(generic)} 0x{generic.hex()}')
+                qt('writeb 0x560000 18')
+                write(CORE, 0x164, 0x640000)
+                write(CORE, 0x16c, 0x640000 + len(data))
+                qt('clock_step 10000')
+                self.assertEqual(read(CORE, 0x50), 1)
+                write(CORE, 0x58, 1)
+                for x, y, offset in offsets:
+                    self.assertEqual(read(0x300000, offset), 0xff000000 + offset + width)
+
+        self.run_qtest(check)
+
     def test_tile_reload(self):
         def check(qt, read, write, asserted):
             # A load spanning two pages must preserve every untouched pixel.
