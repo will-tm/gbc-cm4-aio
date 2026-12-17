@@ -1,0 +1,128 @@
+diff --git a/hw/videocore/bcm2711-v3d.c b/hw/videocore/bcm2711-v3d.c
+index 7f9de51..aaf4725 100644
+--- a/hw/videocore/bcm2711-v3d.c
++++ b/hw/videocore/bcm2711-v3d.c
+@@ -633,6 +633,10 @@ typedef struct RenderTile {
+     unsigned attrs, x, y, width, height;
+     uint64_t clip, viewport;
+     uint32_t pixels[64][64];
++    uint32_t depth[64][64];
++    double z0, dzdx, dzdy;
++    bool write_z, invariant_z;
++    uint32_t color_mask;
+     bool blend, blend_enabled, over;
+     int64_t origin_x, origin_y;
+     double dx[2], dy[2];
+@@ -788,6 +792,12 @@ static void fragment_write(void *opaque, V3DQPUThread *t, unsigned waddr,
+ {
+     RenderTile *tile = opaque;
+ 
++    /* Mesa nir_to_vir.c: invariant Z uses the front-end interpolant. */
++    if (waddr == V3D_QPU_WADDR_TLBU && unif == 0xffffff84 &&
++        lanes == UINT16_MAX) {
++        tile->invariant_z = true;
++        return;
++    }
+     if (waddr == V3D_QPU_WADDR_TMUT && lanes == UINT16_MAX) {
+         memcpy(tile->t, data, sizeof(tile->t));
+         tile->has_t = true;
+@@ -851,7 +861,9 @@ static bool fragment_quad(RenderTile *tile, unsigned x, unsigned y,
+     V3DQPUThread *t;
+     V3DQPUStop stop;
+     uint64_t steps, budget = 256;
++    uint32_t depth[16];
+ 
++    tile->invariant_z = false;
+     tile->pairs = tile->params = tile->vary_index = 0;
+     tile->result = 2;
+     tile->has_t = false;
+@@ -864,12 +876,18 @@ static bool fragment_quad(RenderTile *tile, unsigned x, unsigned y,
+         t->msf[i] = (mask >> i) & 1;
+         t->xcd[i] = tile->x + x + (i & 1) + ((i >> 1) & 2);
+         t->ycd[i] = tile->y + y + ((i >> 1) & 1) + ((i >> 2) & 2);
++        depth[i] = gpu_bits(tile->z0 +
++            (t->xcd[i] * 256 + 128 - tile->origin_x) * tile->dzdx +
++            (t->ycd[i] * 256 + 128 - tile->origin_y) * tile->dzdy);
++        v3d_qpu_reg(t, 2)[i] = depth[i];
+     }
+     do {
+         stop = v3d_qpu_run(t, budget, &steps);
+         budget -= steps;
+     } while (!b->failed && budget && stop == V3D_QPU_STOP_THRSW);
+-    if (b->failed || stop != V3D_QPU_STOP_END || tile->pairs != 2) {
++    if (b->failed || stop != V3D_QPU_STOP_END ||
++        (tile->pairs != 2 && !(tile->invariant_z && !tile->pairs &&
++                               tile->color_mask == UINT32_MAX))) {
+         return false;
+     }
+     for (unsigned i = 0; i < 16; i++) {
+@@ -881,8 +899,14 @@ static bool fragment_quad(RenderTile *tile, unsigned x, unsigned y,
+             uint32_t src = unorm8(rg) | (unorm8(rg >> 16) << 8) |
+                            (unorm8(ba) << 16) | (unorm8(ba >> 16) << 24);
+ 
+-            *dst = tile->blend && tile->blend_enabled ?
+-                   source_over(src, *dst) : src;
++            if (tile->write_z) {
++                unsigned px = t->xcd[i] - tile->x, py = t->ycd[i] - tile->y;
++                tile->depth[py][px] = depth[i];
++            }
++            if (tile->blend && tile->blend_enabled) {
++                src = source_over(src, *dst);
++            }
++            *dst = (*dst & tile->color_mask) | (src & ~tile->color_mask);
+         }
+     }
+     return true;
+@@ -902,6 +926,7 @@ static bool raster_triangle(RenderTile *tile, const uint32_t *indices)
+     uint32_t uniforms = ldl_le_p(tile->shader + 24);
+     V3DQPUThread *t;
+     int64_t vx[3], vy[3], area;
++    double z1, z2;
+     unsigned left = extract64(tile->clip, 0, 16);
+     unsigned bottom = extract64(tile->clip, 16, 16);
+     unsigned right = left + extract64(tile->clip, 32, 16);
+@@ -938,6 +963,12 @@ static bool raster_triangle(RenderTile *tile, const uint32_t *indices)
+     }
+     tile->origin_x = vx[0];
+     tile->origin_y = vy[0];
++    tile->z0 = gpu_float(b->output[2][0]);
++    z1 = gpu_float(b->output[2][1]) - tile->z0;
++    z2 = gpu_float(b->output[2][2]) - tile->z0;
++
++    tile->dzdx = (z1 * (vy[2] - vy[0]) - z2 * (vy[1] - vy[0])) / area;
++    tile->dzdy = (z2 * (vx[1] - vx[0]) - z1 * (vx[2] - vx[0])) / area;
+     for (unsigned n = 0; n < tile->shader[3]; n++) {
+         uint32_t *v = b->output[4 + n];
+         double d1 = gpu_float(v[1]) - gpu_float(v[0]);
+@@ -1038,7 +1069,8 @@ next_block:
+         case 96:
+             tile->blend = arg[2] & 8;
+             tile->blend_enabled = tile->over = false;
+-            if (arg[0] != 3 || arg[1] != 0x70 || (arg[2] & ~8)) {
++            tile->write_z = arg[1] & 0x80;
++            if (arg[0] != 3 || (arg[1] & 0x7f) != 0x70 || (arg[2] & ~8)) {
+                 return false;
+             }
+             break;
+@@ -1055,8 +1087,11 @@ next_block:
+             }
+             break;
+         case 87:
+-            if (ldl_le_p(arg)) {
+-                return false;
++            tile->color_mask = 0;
++            for (unsigned i = 0; i < 4; i++) {
++                if (arg[0] & BIT(i)) {
++                    tile->color_mask |= 0xffu << (8 * i);
++                }
+             }
+             break;
+         case 64:
+@@ -1192,6 +1227,7 @@ static bool render_supertile(BCM2711V3D *s, unsigned col, unsigned row)
+     for (unsigned y = 0; y < tile->height; y++) {
+         for (unsigned x = 0; x < tile->width; x++) {
+             tile->pixels[y][x] = s->clear_color;
++            tile->depth[y][x] = s->render_cfg[2] >> 16;
+         }
+     }
+     while (pc < s->generic_end) {

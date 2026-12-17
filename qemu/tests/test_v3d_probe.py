@@ -456,6 +456,57 @@ class V3DProbe(unittest.TestCase):
 
         self.run_qtest(check)
 
+    def test_depth_only_clear(self):
+        # Invariant Z writes with all colour channels masked preserve the
+        # RCL clear colour, even if both indexed triangles cover the tile.
+        code = struct.pack(
+            '<25Q',
+            0x3c203186bb800000, 0x3c203186bb800000, 0x3c003186bb800000,
+            0x3c203206bbf80140, 0x3c003186bb800000, 0x3c003186bb800000,
+            0x3de02183bc807000, 0x3de02184bc807003, 0x3c402186ba82e100,
+            0x55e02045bcb870c1, 0x559030c6bbc40180, 0x55e02087bc187142,
+            0x54403100f6c83180, 0x54403043f5bb81c0, 0x54003102f6c44180,
+            0x3de02180f881f000, 0x3c003180f583a000, 0x3c0031810582c000,
+            0x3de02180f8807001, 0x3de02180f880f002, 0x3de02180f8837183,
+            0x3c003186bb816000, 0x3c203186bb800000, 0x3c003186bb800000,
+            0x3c003186bb800000,
+        )
+        record = struct.pack('<9I', 0x40302, 0x01010101, 0, 0xd00565, 0x1560000,
+                             0xd00597, 0x1560004, 0, 0)
+        attr = struct.pack('<4I', 0x1460000, 0x4408, 32, 3)
+        vertices = b''.join(struct.pack('<4f16x', x, y, 1, 1)
+                            for x, y in [(-1, -1), (1, -1), (1, 1), (-1, 1)])
+        state = bytes.fromhex('6b00000000d002d002 6c0068010000680100 6003f000 5b0f00803f '
+                              '57ffff0000 4021005601 20040600000080004601 12')
+        generic = bytes.fromhex('7d1a3802360000000015001d40b011a0050000000000160119011b12')
+        rcl = bytearray(self.render_setup())
+        struct.pack_into('<I', rcl, 11, 0xff332211)
+        rcl += bytes.fromhex('170000 0d')
+
+        def check(qt, read, write, asserted):
+            def put(addr, data):
+                qt(f'write {addr:#x} {len(data)} 0x{data.hex()}')
+
+            put(0xd00560, code)
+            put(0x1460000, vertices + bytes([0, 1, 2, 2, 3, 0]))
+            put(0x1560000, struct.pack('<I4f', 0xffffff84, 92160, 92160, 1, 0))
+            put(0x1560020, record + attr)
+            put(0x560000, state)
+            put(0x6200b4, generic)
+            put(0x640000, rcl)
+            write(CORE, 0x164, 0x640000)
+            write(CORE, 0x16c, 0x640000 + len(rcl))
+            qt('clock_step 10000')
+            self.assertEqual(read(CORE, 0x138), 1)
+            self.assertEqual(read(0x1160000, 0), 0xff112233)
+            # A different Z specifier cannot silently reuse invariant Z.
+            write(0x1560000, 0, 0xffffff8c)
+            write(CORE, 0x16c, 0x640000 + len(rcl))
+            qt('clock_step 10000')
+            self.assertEqual(read(CORE, 0x138), 1)
+
+        self.run_qtest(check)
+
     def test_texture_sampler(self):
         # Mesa 4.2 normalized sampler2D shader: two smooth varyings, two
         # WRtmuc parameters, two packed f16 reads and a uniform opacity.
