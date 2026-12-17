@@ -402,6 +402,20 @@ class V3DProbe(unittest.TestCase):
             self.assertEqual(qt('readl 0x300027'), 144)
             self.assertEqual(qt('readl 0x30002b'), 0)
 
+            # Retain vertices 254 and 255 when the strip continues in
+            # another tile block. Only triangle 254 has nonzero area.
+            long_strip = bytes(255 * 8) + struct.pack('<2f', 1, 0) + struct.pack('<2f', 0, 1) * 8
+            qt(f'write 0x206000 {len(long_strip)} 0x{long_strip.hex()}')
+            write(0x204000, 48, 263)
+            data = cmd[:-11] + bytes.fromhex('24050801000000000000 04')
+            qt(f'write 0x202000 {len(data)} 0x{data.hex()}')
+            write(CORE, 0x168, 0x1000 + len(data))
+            qt('clock_step 100000')
+            self.assertEqual(read(CORE, 0x110), 0x1000 + len(data))
+            self.assertEqual(qt('readb 0x300000'), 16)
+            self.assertEqual(qt('readb 0x600026'), 5)
+            self.assertEqual(qt('readl 0x60002b'), 254)
+
         with tempfile.TemporaryDirectory() as tmp:
             trace = Path(tmp) / 'coords.trace'
             self.run_qtest(check, trace)
