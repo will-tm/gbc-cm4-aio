@@ -820,6 +820,43 @@ class V3DProbe(unittest.TestCase):
 
         self.run_qtest(check)
 
+    def test_tfu_raster_to_uif(self):
+        def check(qt, read, write, asserted):
+            write(HUB, 0x64, 2)  # HUB_INT_TFUC
+            write(HUB, 0x40c, 0x200000)
+            write(HUB, 0x414, 720)
+            write(HUB, 0x41c, 0x500030)
+            write(HUB, 0x420, 720 << 16 | 720)
+            samples = [(0, 0, 0), (3, 3, 60), (4, 4, 192), (32, 0, 92160),
+                       (719, 719, (22 * 360 + 89 * 4 + 1) * 256 + 252)]
+            for x, y, offset in samples:
+                write(0x200000, (y * 720 + x) * 4, 0x55000000 + offset)
+            write(HUB, 0x408, 0x3a01)  # R32F bitwise copy, IOC
+            self.assertTrue(read(HUB, 0x400) & 1)
+            self.assertFalse(asserted())
+            qt('clock_step 10000000')
+            for x, y, offset in samples:
+                self.assertEqual(read(0x500000, offset), 0x55000000 + offset)
+            self.assertEqual((read(HUB, 0x400) >> 16) & 255, 1)
+            self.assertFalse(read(HUB, 0x400) & 1)
+            self.assertEqual(read(HUB, 0x50), 2)
+            self.assertTrue(asserted())
+            write(HUB, 0x58, 2)
+            self.assertFalse(asserted())
+            # Read-only destination cannot retire a second conversion.
+            write(HUB, 0x1204, 0x100)
+            write(HUB, 0x1200, 0xd0401)
+            write(0x100000, 0x200 * 4, 0x30000200)
+            write(0x100000, 0x500 * 4, 0x10000500)
+            write(HUB, 0x408, 0x3a01)
+            qt('clock_step 10000000')
+            self.assertEqual(read(HUB, 0x1234), 0x500000)
+            self.assertEqual(read(HUB, 0x122c), 5 << 5)
+            self.assertEqual(read(HUB, 0x50), 0x20)
+            self.assertEqual((read(HUB, 0x400) >> 16) & 255, 1)
+
+        self.run_qtest(check)
+
     def test_tile_reload(self):
         def check(qt, read, write, asserted):
             # A load spanning two pages must preserve every untouched pixel.
