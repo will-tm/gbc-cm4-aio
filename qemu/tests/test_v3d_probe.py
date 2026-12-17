@@ -532,6 +532,57 @@ class V3DProbe(unittest.TestCase):
 
         self.run_qtest(check)
 
+    def test_vertex_color_strip(self):
+        # EmulationStation's XY and normalized RGBA attributes, four varyings.
+        shaders = struct.pack(
+            '<52Q',
+            0x3d103186bb800000, 0x5510b046bbc00000, 0x551120c305ca9000,
+            0x5530600405d2b000, 0x5420208505c68000, 0x3c0021860582a000,
+            0x3c2031873583e0c4, 0x3c0031873583e146, 0x3c003186bb800000,
+            0x3c403186bb800000, 0x3d903186bb800000, 0x3de02183bc807000,
+            0x55817086bbd400c0, 0x55905186bbc000c0, 0x544030c6bbc400c0,
+            0x3d913186bb800000, 0x3de02184bc807001, 0x5581f046bbd40100,
+            0x3d903186bb800000, 0x54403006bbc00100, 0x3d8231820582a000,
+            0x3d82718105811000, 0x3d82b186bb800000, 0x3c40318305833280,
+            0x5583f0c205d18100, 0x54402050baa6a000, 0x3de0218bbc807002,
+            0x3c0031800583e188, 0x3de0218cbc807003, 0x5400310205dd80c5,
+            0x55e0200dbcc47404, 0x540030c6bbf801c4, 0x5400304405eb424f,
+            0x3de0218ebc807005, 0x5400310205c63400, 0x3de02180f88372c4,
+            0x54403003f6a80000, 0x3de02180f8837305, 0x3de02180f8837346,
+            0x3c003182f6804000, 0x540030c1f5c3b400, 0x3de02180f8837387,
+            0x3c003184f583a000, 0x3de02180f880f000, 0x3c0031800582b000,
+            0x3de02180f8827001, 0x3de02180f8807002, 0x3de02180f8837403,
+            0x3c003186bb816000, 0x3c203186bb800000, 0x3c003186bb800000,
+            0x3c003186bb800000,
+        )
+        record = struct.pack('<9I', 0x04041002, 0x01010101, 0, 0xd007d5, 0x1580064,
+                             0xd0081f, 0x1580064, 0, 0)
+        attrs = struct.pack('<8I', 0x19a0000, 0x220a, 40, 3, 0x19a0010, 0x4050, 40, 3)
+        vertices = b''.join(struct.pack('<2f8x4B20x', x, y, 64, 128, 192, 255)
+                            for x, y in [(0, 0), (0, 576), (640, 0), (640, 576)])
+        uniforms = struct.pack('<16f', 2/640, 0, 0, 0, 0, -2/576, 0, 0,
+                               -1, 1, 0, 1, 81920, -73728, 0.5, 0.5)
+        state = bytes.fromhex('6b2500360080024002 6c0065010000560100 60077008 5b0f00803f '
+                              '5700000000 530f 546007760f 40e2005801 24050400000000000000 12')
+        generic = bytes.fromhex('7d1a3802360000000015001d00b01100b40000000000240019031b12')
+        rcl = self.render_setup() + bytes.fromhex('170000 0d')
+
+        def check(qt, read, write, asserted):
+            for addr, data in [(0xd007d0, shaders), (0x15800e0, record + attrs),
+                               (0x1580064, uniforms), (0x19a0000, vertices),
+                               (0x560000, state), (0x6200b4, generic), (0x640000, rcl)]:
+                qt(f'write {addr:#x} {len(data)} 0x{data.hex()}')
+            write(CORE, 0x164, 0x640000)
+            write(CORE, 0x16c, 0x640000 + len(rcl))
+            qt('clock_step 10000')
+            self.assertEqual(read(CORE, 0x138), 1)
+            for x, y in [(37, 54), (63, 63)]:
+                self.assertEqual(read(0x240000, y * 2880 + x * 4), 0xff4080c0)
+            for x, y in [(36, 54), (37, 53)]:
+                self.assertEqual(read(0x240000, y * 2880 + x * 4), 0)
+
+        self.run_qtest(check)
+
     def test_texture_sampler(self):
         # Mesa 4.2 normalized sampler2D shader: two smooth varyings, two
         # WRtmuc parameters, two packed f16 reads and a uniform opacity.
