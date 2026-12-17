@@ -403,6 +403,37 @@ class V3DProbe(unittest.TestCase):
 
         self.run_qtest(check)
 
+    def test_uif_tile_transfer(self):
+        def check(qt, read, write, asserted):
+            # 4x4 pixel utiles, 8x8 pixel blocks, 96 padded block rows.
+            samples = [(0, 0, 0), (3, 3, 60), (4, 0, 64), (0, 4, 128),
+                       (4, 4, 192), (8, 0, 256), (0, 8, 1024), (32, 0, 98304)]
+            for x, y, offset in samples:
+                write(0x240000, 2880 * y + 4 * x, 0xff000001 + offset)
+            qt('writeb 0x560000 18')
+            write(CORE, 0x164, 0x640000)
+            for fmt in (4, 5):
+                tiled = struct.pack('<QI', (96 << 28) | (27 << 12) | (fmt << 4), 0x300000)
+                for src, dst in [(struct.pack('<QI', (2880 << 28) | (27 << 12), 0x240000), tiled),
+                                 (tiled, struct.pack('<QI', (2880 << 28) | (27 << 12), 0x480000))]:
+                    generic = (bytes([125, 30]) + src + bytes.fromhex('1a3802360000000015001d')
+                               + dst + bytes([27, 18]))
+                    data = self.render_setup()[:-4] + struct.pack('<I', 0x6200b4 + len(generic))
+                    data += bytes.fromhex('170000 0d')
+                    qt(f'write 0x640000 {len(data)} 0x{data.hex()}')
+                    qt(f'write 0x6200b4 {len(generic)} 0x{generic.hex()}')
+                    write(CORE, 0x16c, 0x640000 + len(data))
+                    qt('clock_step 10000')
+                    self.assertEqual(read(CORE, 0x50), 1)
+                    write(CORE, 0x58, 1)
+                for x, y, offset in samples:
+                    dest = offset + (16384 if fmt == 5 and x == 32 else 0)
+                    self.assertEqual(read(0x300000, dest), 0xff000001 + offset)
+                    self.assertEqual(read(0x480000, y * 2880 + x * 4), 0xff000001 + offset)
+                    write(0x480000, y * 2880 + x * 4, 0)
+
+        self.run_qtest(check)
+
     def test_tile_reload(self):
         def check(qt, read, write, asserted):
             # A load spanning two pages must preserve every untouched pixel.
