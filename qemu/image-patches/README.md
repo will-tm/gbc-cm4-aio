@@ -42,6 +42,16 @@ GBC_STATE_DIR=.state/session python3 -I tools/review_media.py
 GBC_SESSION_SD=.state/session/aux.img python3 -I tests/test_session.py -v
 ```
 
+Run the optional prime step once to boot and freeze an initialized clone.
+The private `initialized.img` contains guest-generated data including SSH
+keys. Do not distribute it. Reviews use a disposable snapshot and still
+execute the complete firmware and Linux boot. If `aux.img` or the diagnostic
+EEPROM is newer, the launcher boots the fresh card instead.
+
+```sh
+GBC_STATE_DIR=.state/session python3 -I tools/prime_review.py
+```
+
 To review this build without replacing the default card or EEPROM:
 
 ```sh

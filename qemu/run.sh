@@ -16,7 +16,8 @@
 #   --ui     the board in a browser at http://127.0.0.1:8079 (UI_PORT), with
 #            PL011 boot output followed by the mini UART; Ctrl-C quits
 #   --review enable firmware logging and ttyS0 on cloned media (mtools),
-#            then start the UI in snapshot mode
+#            then boot a snapshot of the initialized card when available
+#            (tools/prime_review.py), otherwise boot the fresh UART card
 #
 # QEMU's log (-d unimp,guest_errors: registers nothing models yet) goes to
 # .state/qemu.log.
@@ -77,6 +78,10 @@ if [ -n "$review" ]; then
     fi
     eeprom="$state/diagnostic.bin"
     sd="$state/aux.img"
+    if [ "$state/initialized.img" -nt "$sd" ] &&
+       [ "$state/initialized.img" -nt "$eeprom" ]; then
+        sd="$state/initialized.img"
+    fi
     set -- -snapshot "$@"
 fi
 
