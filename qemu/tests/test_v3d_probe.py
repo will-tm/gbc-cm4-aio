@@ -391,6 +391,17 @@ class V3DProbe(unittest.TestCase):
                 qt('clock_step 10000')
                 self.assertEqual(read(CORE, 0x134), frames)
 
+            # Fan centre is vertex zero even across a SIMD batch boundary.
+            fan = bytes(142 * 8) + struct.pack('<4f', 1, 0, 0, 1)
+            qt(f'write 0x206000 {len(fan)} 0x{fan.hex()}')
+            data = cmd[:-11] + bytes.fromhex('24069000000000000000 04')
+            qt(f'write 0x202000 {len(data)} 0x{data.hex()}')
+            write(CORE, 0x168, 0x1000 + len(data))
+            qt('clock_step 10000')
+            self.assertEqual(qt('readb 0x300026'), 6)
+            self.assertEqual(qt('readl 0x300027'), 144)
+            self.assertEqual(qt('readl 0x30002b'), 0)
+
         with tempfile.TemporaryDirectory() as tmp:
             trace = Path(tmp) / 'coords.trace'
             self.run_qtest(check, trace)
