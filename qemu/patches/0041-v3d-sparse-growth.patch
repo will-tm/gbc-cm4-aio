@@ -1,0 +1,153 @@
+diff --git a/hw/videocore/bcm2711-v3d.c b/hw/videocore/bcm2711-v3d.c
+index 881d7f2..6830f20 100644
+--- a/hw/videocore/bcm2711-v3d.c
++++ b/hw/videocore/bcm2711-v3d.c
+@@ -110,7 +110,7 @@ struct BCM2711V3D {
+     uint32_t tile_w, tile_h, first_vertex, shader_ref, flush_tile;
+     uint32_t index_base, index_size;
+     uint8_t index_bytes;
+-    bool chain_draw;
++    bool chain_draw, append_tiles;
+     uint8_t bfc, rfc;
+     uint32_t stored_tiles;
+     uint64_t render_cfg[6], supertile;
+@@ -178,12 +178,13 @@ static bool gpu_byte(BCM2711V3D *s, uint32_t va, uint8_t *byte, unsigned id)
+     return true;
+ }
+ 
+-/* A 64-byte aligned initial block never spans two GPU pages. */
++/* Initial blocks, branch patches and aligned state words fit one page. */
+ static bool ptb_store(BCM2711V3D *s, uint32_t addr, uint8_t *list, unsigned len)
+ {
+     uint64_t pa;
+ 
+-    if (!gpu_translate(s, addr, 1, true, &pa) ||
++    if (len > 4096 - (addr & 4095) ||
++        !gpu_translate(s, addr, 1, true, &pa) ||
+         len > memory_region_size(s->ram) - pa) {
+         return false;
+     }
+@@ -581,6 +582,8 @@ static bool ptb_tile(BCM2711V3D *s, unsigned tile)
+     uint8_t list[64];
+     unsigned len = 0, start = s->coord_count, end = 0;
+     unsigned step = s->primitive == 4 ? 3 : 1;
++    uint32_t state = s->tile_state + tile * 256;
++    uint8_t link[5];
+ 
+     /* Conservative runs retain degenerate strip separators and winding. */
+     for (unsigned i = 0; i + 2 < s->coord_count; i += step) {
+@@ -631,14 +634,48 @@ static bool ptb_tile(BCM2711V3D *s, unsigned tile)
+                  start * MAX(s->index_bytes, 1));
+         len += 8;
+     }
++    /*
++     * Inferred TSDA layout: first word points at the terminal RETURN.
++     * Only tiles touched by another draw consume a growth block.
++     */
++    if (s->append_tiles) {
++        if (!len) {
++            return true;
++        }
++        if (s->bpcs < block || s->bpca > UINT32_MAX - block) {
++            return false;
++        }
++        addr = s->bpca;
++    }
++    list[len] = 18;
++    if (!ptb_store(s, addr, list, len + 1)) {
++        return false;
++    }
++    if (s->append_tiles) {
++        uint32_t tail;
++
++        for (unsigned i = 0; i < 4; i++) {
++            if (!gpu_byte(s, state + i, &link[i], 1)) {
++                return false;
++            }
++        }
++        tail = ldl_le_p(link);
++        if (tail < s->tile_base || tail >= addr || (tail & 63) > 59) {
++            return false;
++        }
++        link[0] = 16;
++        stl_le_p(link + 1, addr);
++        if (!ptb_store(s, tail, link, sizeof(link))) {
++            return false;
++        }
++        s->bpca += block;
++        s->bpcs -= block;
++    }
+     if (s->chain_draw) {
+-        list[len++] = 16;
+-        stl_le_p(list + len, s->bpca + tile * block);
+-        len += 4;
+-    } else {
+-        list[len++] = 18;
++        stl_le_p(link, addr + len);
++        return ptb_store(s, state, link, 4);
+     }
+-    return ptb_store(s, addr, list, len);
++    return true;
+ }
+ 
+ static float gpu_float(uint32_t word)
+@@ -667,13 +704,6 @@ static bool scissor_inside_viewport(BCM2711V3D *s, unsigned axis)
+ 
+ static bool ptb_flush(BCM2711V3D *s)
+ {
+-    unsigned block = 64u << extract64(s->bin_config, 2, 2);
+-    uint64_t bytes = QEMU_ALIGN_UP((uint64_t)s->tiles_x * s->tiles_y * block,
+-                                   4096);
+-
+-    if (s->chain_draw && (bytes > s->bpcs || bytes > UINT32_MAX - s->bpca)) {
+-        return false;
+-    }
+     if (!s->tiles_x || !s->tiles_y || s->layers != 1 ||
+         s->flush_tile >= (uint64_t)s->tiles_x * s->tiles_y ||
+         s->coord_count > DRAW_VERTICES || s->tile_base % 64 || s->query_addr) {
+@@ -708,9 +738,7 @@ static bool ptb_flush(BCM2711V3D *s)
+     }
+     if (++s->flush_tile == s->tiles_x * s->tiles_y) {
+         if (s->chain_draw) {
+-            s->tile_base = s->bpca;
+-            s->bpca += bytes;
+-            s->bpcs -= bytes;
++            s->append_tiles = true;
+             s->flush_tile = s->coord_count = 0;
+             s->chain_draw = false;
+             return true;
+@@ -1970,7 +1998,7 @@ static void v3d_write(void *opaque, hwaddr off, uint64_t value, unsigned size)
+             trace_bcm2711_v3d_pool(s->bpca, s->bpcs, s->tile_state);
+             s->layers = 1;
+             s->bin_config = 0;
+-            s->chain_draw = false;
++            s->append_tiles = s->chain_draw = false;
+             s->draw_offset = s->flush_tile = 0;
+             s->coord_count = 0;
+             s->bin_configured = false;
+@@ -2078,7 +2106,7 @@ static void v3d_reset(Object *obj, ResetType type)
+     s->primitive = 0;
+     s->index_base = s->index_size = s->index_bytes = 0;
+     s->draw_offset = s->shader_ref = s->flush_tile = s->bfc = 0;
+-    s->chain_draw = false;
++    s->append_tiles = s->chain_draw = false;
+     s->stored_tiles = s->rfc = 0;
+     memset(s->render_cfg, 0, sizeof(s->render_cfg));
+     s->supertile = s->list_base = s->list_block = 0;
+@@ -2103,7 +2131,7 @@ static void v3d_reset(Object *obj, ResetType type)
+ 
+ static const VMStateDescription v3d_vmstate = {
+     .name = TYPE_BCM2711_V3D,
+-    .version_id = 16,
++    .version_id = 17,
+     .minimum_version_id = 15,
+     .fields = (const VMStateField[]) {
+         VMSTATE_UINT32_ARRAY(mask, BCM2711V3D, 2),
+@@ -2164,6 +2192,7 @@ static const VMStateDescription v3d_vmstate = {
+         VMSTATE_UINT32_V(index_size, BCM2711V3D, 14),
+         VMSTATE_UINT8_V(index_bytes, BCM2711V3D, 14),
+         VMSTATE_UINT32_V(draw_offset, BCM2711V3D, 16),
++        VMSTATE_BOOL_V(append_tiles, BCM2711V3D, 17),
+         VMSTATE_END_OF_LIST()
+     },
+ };

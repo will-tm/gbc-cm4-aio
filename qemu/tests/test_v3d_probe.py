@@ -331,7 +331,10 @@ class V3DProbe(unittest.TestCase):
             write(CORE, 0x58, 2)
             self.assertFalse(asserted())
 
-            # A second draw requires another state snapshot for each tile.
+            # The tile state array holds 256 bytes per tile on V3D 4.2.
+            for page in range(9):
+                write(0x100000, (0x600 + page) * 4, 0x30000900 + page)
+            # A second draw requires another state snapshot for touched tiles.
             for page, phys in [(0x565, 0x600), (0x566, 0x700), (0x567, 0x800)]:
                 write(0x100000, page * 4, 0x30000000 | phys)
             multi = cmd[:-1] + cmd[-11:]
@@ -343,6 +346,9 @@ class V3DProbe(unittest.TestCase):
             self.assertEqual(qt('readl 0x300030'), 0x565000)
             self.assertEqual(qt('readb 0x600000'), 107)
             self.assertEqual(qt('readb 0x60002f'), 18)
+            self.assertEqual(read(CORE, 0x300), 0x565040)
+            self.assertEqual(read(0x900000, 0), 0x56002f)
+            self.assertEqual(qt('readb 0x300040'), 18)
 
             # An index offset is in bytes, even for 16- and 32-bit elements.
             for bits, fmt in enumerate(('B', 'H', 'I')):
