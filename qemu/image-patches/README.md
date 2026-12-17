@@ -11,7 +11,11 @@ and run `vulkan-tools-dirclean` then `vulkan-tools` before regenerating the
 root filesystem so Buildroot applies the board patch. `0003` makes the
 Bluetooth agent wait for a BlueZ adapter on D-Bus. Run
 `batocera-scripts-reinstall` before rebuilding the filesystem. This does
-not supply a controller or change the kernel's HCI transport.
+not supply a controller or change the kernel's HCI transport. `0004` pairs
+an updated `batocera-usbmount` producer with the S11 overlay consumer;
+install both in the same build with `batocera-scripts-reinstall` and
+`rootfs-squashfs`. On Linux, run `sh tests/test_usbmount.sh ../../recalbox`
+against the patched sources to exercise the queue without mounting devices.
 
 ```sh
 # From this project's qemu/ directory, with QEMU built and mtools installed:
