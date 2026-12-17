@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import selectors
+import struct
 import subprocess
 import tempfile
 import time
@@ -230,6 +231,63 @@ class V3DProbe(unittest.TestCase):
             lines = [line for line in trace.read_text().splitlines() if 'v3d_shader' in line]
             self.assertEqual(len(lines), 1)
             self.assertIn('attrs 1 cs 0x00530000 vs 0x00520000 fs 0x00510000', lines[0])
+
+    def test_coordinate_shader(self):
+        # Mesa 23.2.1 V3D 4.2: clip.xy = 2 * position.xy - 1, z = w = 1.
+        # VPM rows 4 and 5 contain viewport-relative 24.8 coordinates.
+        code = struct.pack('<27Q',
+                           0x3de02183bc807001, 0x3c403186bb800000, 0x3de02184bc807000,
+                           0x559030c6bbb80100, 0x55907086bb1800c0, 0x3c40318105811000,
+                           0x55913086bbb80100, 0x55903106bb9800c0, 0x3c40318405820000,
+                           0x558170c005b99100, 0x558191c405fa20c5, 0x3de02180f8807000,
+                           0x3d9061880583e187, 0x5440300105233200, 0x55e020c0f8b27001,
+                           0x3c403182f6800000, 0x3de02180f880f002, 0x3c003180f6803000,
+                           0x3c003184f583a000, 0x3de02180f882f003, 0x3c003181f5838000,
+                           0x3de02180f8827004, 0x3de02180f880f005, 0x3c003186bb816000,
+                           0x3c203186bb800000, 0x3c003186bb800000, 0x3c003186bb800000,
+                           )
+        uniforms = struct.pack('<14f', 2, 0, -1, 0, 2, -1, 0, 0, 1, 2560, 5120, 1, 0, 0)
+        record = struct.pack('<9I', 0x40002, 0x01010101, 0, 0, 0, 0, 0, 0x4007, 0x5000)
+        attr = struct.pack('<4I', 0x3000, 0x220a, 8, 3)
+        vertices = struct.pack('<8f', 99, 99, 0, 0, 1, 0.5, 0.25, 1)
+        cmd = bytes.fromhex('7800000000cf02cf02 06 4001200000 24040300000001000000 04')
+
+        def check(qt, read, write, asserted):
+            write(HUB, 0x1204, 0x100)
+            write(HUB, 0x1200, 0xd0001)
+            write(HUB, 0x64, 0x10)
+            for page, data in enumerate([cmd, record + attr, vertices, code, uniforms], 1):
+                dest = 0x200000 + page * 0x2000
+                qt(f'write {dest:#x} {len(data)} 0x{data.hex()}')
+                if page != 4:
+                    write(0x100000, page * 4, 0x30000000 | (dest >> 12))
+            write(CORE, 0x15c, 0x600002)
+            write(CORE, 0x170, 0x560000)
+            write(CORE, 0x174, 0x85000)
+            write(CORE, 0x160, 0x1000)
+            write(CORE, 0x168, 0x1000 + len(cmd))
+            qt('clock_step 10000')
+            self.assertEqual(read(HUB, 0x1234), 0x4000)
+            self.assertEqual(read(HUB, 0x122c), 0)  # L2T
+            self.assertTrue(asserted())
+            self.assertEqual(read(CORE, 0x110), 0x100f)
+            write(HUB, 0x58, 0x10)
+            write(HUB, 0x1200, read(HUB, 0x1200))
+            write(0x100000, 16, 0x30000208)
+            write(CORE, 0x168, 0x1000 + len(cmd))
+            qt('clock_step 10000')
+            self.assertEqual(read(CORE, 0x110), 0x1019)
+            self.assertEqual(read(CORE, 0x50), 0)
+            self.assertFalse(asserted())
+
+        with tempfile.TemporaryDirectory() as tmp:
+            trace = Path(tmp) / 'coords.trace'
+            self.run_qtest(check, trace)
+            log = trace.read_text()
+            self.assertIn('steps 27 stop 2 failed 0', log)
+            self.assertIn('screen fffff600 ffffec00', log)
+            self.assertIn('screen 00000a00 00000000', log)
+            self.assertIn('screen fffffb00 00001400', log)
 
     def test_draw_state(self):
         def check(qt, read, write, asserted):
