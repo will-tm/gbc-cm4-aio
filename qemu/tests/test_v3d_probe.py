@@ -739,6 +739,18 @@ class V3DProbe(unittest.TestCase):
             self.assertEqual(read(CORE, 0x138), 4)
             self.assertEqual(read(0x240000, 0), 0xff404040)
 
+            # Without the strict UIF bit, narrow level-zero images select
+            # linear utiles, one block column, then two block columns.
+            put(0x20850, bytes.fromhex('0700100000000900'))
+            for width, y, offset in [(2, 4, 64), (8, 8, 256), (16, 8, 512)]:
+                image = int.from_bytes(desc, 'little') & ~((1 << 134) | (0x3fff << 58))
+                put(0x640000, (image | (width << 58)).to_bytes(24, 'little'))
+                write(0xa60000, offset, 0xffabcdef)
+                write(CORE, 0x16c, 0x760000 + len(rcl))
+                qt('clock_step 10000')
+                self.assertEqual(read(0x240000, y * 2880), 0xffabcdef)
+                write(0xa60000, offset, 0)
+
         self.run_qtest(check)
 
     def test_uif_tile_transfer(self):
