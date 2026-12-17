@@ -22,7 +22,9 @@ The CM4 EmulationStation build reads them for group descriptions, not as
 launchers. For an existing build, apply the board patch by rebuilding
 `batocera-emulationstation` from a clean package tree. Run
 `batocera-es-system-rebuild` in a separate make invocation before rebuilding
-SquashFS so the generated XML and the executable agree.
+SquashFS so the generated XML and the executable agree. `0006` batches
+new ROM directories and preserves timestamps in the S12 overlay, so an
+unset real-time clock does not cause redundant copies.
 
 ```sh
 # From this project's qemu/ directory, with QEMU built and mtools installed:
