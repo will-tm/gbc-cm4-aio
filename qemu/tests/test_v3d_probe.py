@@ -727,6 +727,18 @@ class V3DProbe(unittest.TestCase):
             self.assertEqual(read(0x240000, 4), 0xff404040)
             self.assertEqual(read(0x240000, 2884), 0xff303030)
 
+            # Nearest for magnification, bilinear for minification. Changing
+            # only the image width changes the derivative in texture space.
+            put(0x20850, bytes.fromhex('0500100000000900'))
+            write(CORE, 0x16c, 0x760000 + len(rcl))
+            qt('clock_step 10000')
+            self.assertEqual(read(0x240000, 4), 0xff000000)
+            put(0x640000, (atlas + (720 << 58)).to_bytes(24, 'little'))
+            write(CORE, 0x16c, 0x760000 + len(rcl))
+            qt('clock_step 10000')
+            self.assertEqual(read(CORE, 0x138), 4)
+            self.assertEqual(read(0x240000, 0), 0xff404040)
+
         self.run_qtest(check)
 
     def test_uif_tile_transfer(self):
