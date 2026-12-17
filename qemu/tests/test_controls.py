@@ -15,7 +15,7 @@ class Controls(unittest.TestCase):
         with tempfile.TemporaryDirectory(dir=ROOT / '.state') as tmp:
             args = [str(ROOT / 'qemu-src/build/qemu-system-aarch64'),
                     '-M', 'gbc-cm4-aio', '-display', 'none', '-serial', 'none',
-                    '-accel', 'qtest', '-qtest', 'stdio', '-qtest-log', '/dev/null',
+                    '-no-shutdown', '-accel', 'qtest', '-qtest', 'stdio', '-qtest-log', '/dev/null',
                     '-qmp', 'unix:monitor,server=on,wait=off',
                     '-chardev', 'socket,id=pcm-out,path=audio,server=on,wait=off']
             with subprocess.Popen(args, cwd=tmp, stdin=subprocess.PIPE,
@@ -50,6 +50,26 @@ class Controls(unittest.TestCase):
                             for down in (True, False):
                                 command('qom-set', path='/machine', property='key-a', value=down)
                                 self.assertEqual(bool(qt('readl 0xfe200034') & (1 << 16)), not down)
+                            # SW1 grounds GPIO5; GPIO11 holds the rail after opening SW1.
+                            switch = dict(path='/machine', property='power-switch')
+                            self.assertTrue(command('qom-get', **switch))
+                            self.assertFalse(qt('readl 0xfe200034') & 32)
+                            qt('writel 0xfe200004 8')
+                            qt('writel 0xfe20001c 0x800')
+                            command('qom-set', **switch, value=False)
+                            self.assertTrue(qt('readl 0xfe200034') & 32)
+                            self.assertTrue(command('query-status')['running'])
+                            qt('writel 0xfe200028 0x800')
+                            for _ in range(20):
+                                if command('query-status')['status'] == 'shutdown':
+                                    break
+                            else:
+                                self.fail('GPIO11 did not cut power')
+                            command('qom-set', **switch, value=True)
+                            command('system_reset')
+                            command('cont')
+                            self.assertTrue(command('query-status')['running'])
+                            self.assertFalse(qt('readl 0xfe200034') & 32)
                             # 54 MHz / 36 / 32 = 46875 stereo frames/s.
                             qt('writel 0xfe10109c 0x5a024000')
                             qt('writel 0xfe101098 0x5a000011')
