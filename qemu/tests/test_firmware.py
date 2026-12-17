@@ -59,6 +59,8 @@ class FirmwareBoot(unittest.TestCase):
         args = self.machine + ['-qmp', 'stdio', '-monitor', 'none']
         with subprocess.Popen(args, cwd=ROOT, stdin=subprocess.PIPE,
                               stdout=subprocess.PIPE, text=True) as proc:
+            events = set()
+
             def command(name, **args):
                 proc.stdin.write(json.dumps({'execute': name, 'arguments': args}) + '\n')
                 proc.stdin.flush()
@@ -67,6 +69,8 @@ class FirmwareBoot(unittest.TestCase):
                     self.assertTrue(line, 'QEMU exited during ' + name)
                     reply = json.loads(line)
                     self.assertNotIn('error', reply)
+                    if 'event' in reply:
+                        events.add(reply['event'])
                     if 'return' in reply:
                         return reply['return']
 
@@ -79,30 +83,48 @@ class FirmwareBoot(unittest.TestCase):
                 # GICD_TYPER: 256 interrupt IDs and four CPU interfaces.
                 typer = int(monitor('xp /1wx 0xff841004').split()[-1], 16)
                 self.assertEqual(typer & 0xff, 0x67)
-                deadline = time.monotonic() + 90
-                while time.monotonic() < deadline:
-                    regs = monitor('info registers')
-                    if 'NS EL1h' in regs and re.search(r'PC=ffff[0-9a-f]{12}', regs):
-                        # arm64 Image magic in the kernel loaded by start4.
-                        self.assertIn('0x644d5241', monitor('xp /1wx 0x200038'))
-                        break
-                    time.sleep(1)
-                else:
-                    self.fail(regs[:1000])
-                # Only accept the driver-programmed panel path. A stock
-                # quiet boot may legitimately leave the pixels black.
-                with tempfile.TemporaryDirectory(dir=ROOT / '.state') as tmp:
-                    frame = Path(tmp) / 'panel.png'
+                def boot_to_panel():
+                    deadline = time.monotonic() + 90
                     while time.monotonic() < deadline:
-                        command('screendump', filename=str(frame), format='png')
-                        if command('qom-get', path='/machine/lcd', property='scanning'):
+                        regs = monitor('info registers')
+                        if 'NS EL1h' in regs and re.search(r'PC=ffff[0-9a-f]{12}', regs):
+                            # arm64 Image magic in the kernel loaded by start4.
+                            self.assertIn('0x644d5241', monitor('xp /1wx 0x200038'))
                             break
                         time.sleep(1)
                     else:
-                        self.fail('DSI1 not scanning a lit LT031 panel')
-                    png = frame.read_bytes()
-                    self.assertEqual(png[:8], b'\x89PNG\r\n\x1a\n')
-                    self.assertEqual(png[16:24], (720).to_bytes(4, 'big') * 2)
+                        self.fail(regs[:1000])
+                    # Only accept the driver-programmed panel path. A stock
+                    # quiet boot may legitimately leave the pixels black.
+                    with tempfile.TemporaryDirectory(dir=ROOT / '.state') as tmp:
+                        frame = Path(tmp) / 'panel.png'
+                        while time.monotonic() < deadline:
+                            command('screendump', filename=str(frame), format='png')
+                            if command('qom-get', path='/machine/lcd', property='scanning'):
+                                break
+                            time.sleep(1)
+                        else:
+                            self.fail('DSI1 not scanning a lit LT031 panel')
+                        png = frame.read_bytes()
+                        self.assertEqual(png[:8], b'\x89PNG\r\n\x1a\n')
+                        self.assertEqual(png[16:24], (720).to_bytes(4, 'big') * 2)
+
+                boot_to_panel()
+                command('stop')
+                events.discard('RESET')
+                command('system_reset')
+                deadline = time.monotonic() + 5
+                while 'RESET' not in events and time.monotonic() < deadline:
+                    command('query-status')
+                self.assertIn('RESET', events)
+                for cpu in range(4):
+                    regs = command('human-monitor-command', **{
+                        'command-line': 'info registers', 'cpu-index': cpu})
+                    self.assertIn('PC=0000000000000000', regs, regs[:160])
+                    self.assertIn('EL3h', regs)
+                self.assertFalse(command('qom-get', path='/machine/lcd', property='scanning'))
+                command('cont')
+                boot_to_panel()
                 command('quit')
                 self.assertEqual(proc.wait(timeout=5), 0)
             finally:
