@@ -318,6 +318,19 @@ class V3DProbe(unittest.TestCase):
             write(CORE, 0x58, 2)
             self.assertFalse(asserted())
 
+            # A second draw requires another state snapshot for each tile.
+            for page, phys in [(0x565, 0x600), (0x566, 0x700), (0x567, 0x800)]:
+                write(0x100000, page * 4, 0x30000000 | phys)
+            multi = cmd[:-1] + cmd[-11:]
+            qt(f'write 0x202000 {len(multi)} 0x{multi.hex()}')
+            write(CORE, 0x168, 0x1000 + len(multi))
+            qt('clock_step 10000')
+            self.assertEqual(read(CORE, 0x134), 2)
+            self.assertEqual(qt('readb 0x30002f'), 16)
+            self.assertEqual(qt('readl 0x300030'), 0x565000)
+            self.assertEqual(qt('readb 0x600000'), 107)
+            self.assertEqual(qt('readb 0x60002f'), 18)
+
         with tempfile.TemporaryDirectory() as tmp:
             trace = Path(tmp) / 'coords.trace'
             self.run_qtest(check, trace)
@@ -374,7 +387,8 @@ class V3DProbe(unittest.TestCase):
             put(0x620010, vertex_uniforms)
             put(0x620080, record + attr)
             put(0x6200b4, generic)
-            put(0x560000, state + tri + bytes([18]))
+            put(0x560000, bytes([16]) + struct.pack('<I', 0x565000))
+            put(0x565000, state + tri + bytes([18]))
             put(0x560000 + 143 * 64, state + tri[:6] + struct.pack('<I', 3) + bytes([18]))
             put(0x640000, rcl)
             write(CORE, 0x64, 1)
