@@ -98,6 +98,23 @@ class Reset(unittest.TestCase):
         self.assertEqual(cmd8(), 1)
         self.assertEqual(qt('readl 0xfe340010'), 0x1aa)
 
+    def test_compare_reset(self):
+        qt = self.qtest()
+        for channel in range(4):
+            qt(f'writel {0xfe00300c + 4 * channel} {10 + channel}')
+        qt('clock_step 11000')
+        self.assertEqual(qt('readl 0xfe003000'), 3)
+        qt('writel 0xfe003000 1')
+        self.assertEqual(qt('readl 0xfe003000'), 2)
+        self.command('system_reset')
+        self.expect_reset(False)
+        self.assertEqual(qt('readl 0xfe003000'), 0)
+        qt('clock_step 2000')
+        self.assertEqual(qt('readl 0xfe003000'), 0)
+        qt('writel 0xfe003018 14')
+        qt('clock_step 1000')
+        self.assertEqual(qt('readl 0xfe003000'), 8)
+
     def test_watchdog(self):
         qt = self.qtest()
         self.assertEqual(qt('readl 0xfe100020'), 0x20)
