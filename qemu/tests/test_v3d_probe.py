@@ -54,7 +54,8 @@ class V3DProbe(unittest.TestCase):
                 '-display', 'none', '-serial', 'none', '-monitor', 'none',
                 '-accel', 'qtest', '-qtest', 'stdio', '-qtest-log', '/dev/null']
         if trace:
-            args.extend(['-d', 'trace:bcm2711_v3d_bin_config', '-D', trace])
+            args.extend(['-d', 'trace:bcm2711_v3d_bin_config,trace:bcm2711_v3d_pool',
+                         '-D', trace])
         with subprocess.Popen(args, cwd=ROOT, stdin=subprocess.PIPE,
                               stdout=subprocess.PIPE, text=True) as vm:
             def qt(line):
@@ -138,6 +139,29 @@ class V3DProbe(unittest.TestCase):
 
         self.run_qtest(check)
 
+    def test_tile_buffers(self):
+        def check(qt, read, write, asserted):
+            write(CORE, 0x170, 0x410000)  # CT0QMA
+            write(CORE, 0x174, 0x80000)   # CT0QMS
+            write(CORE, 0x15c, 0x500002)  # CT0QTS, enabled
+            write(CORE, 0x160, 0x1000)
+            write(CORE, 0x168, 0x1004)
+            write(CORE, 0x170, 0x610000)
+            write(CORE, 0x174, 0x10000)
+            write(CORE, 0x16c, 0x2004)  # CT1 must not latch CT0 state
+            self.assertEqual(read(CORE, 0x300), 0x410000)
+            self.assertEqual(read(CORE, 0x304), 0x80000)
+            self.assertEqual(read(CORE, 0x15c), 0x500002)
+            write(0xfe100000, 0x10c, 0x5a000000)
+            for reg in (0x15c, 0x170, 0x174, 0x300, 0x304):
+                self.assertEqual(read(CORE, reg), 0)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            trace = Path(tmp) / 'pool.trace'
+            self.run_qtest(check, trace)
+            self.assertIn('pool 0x00410000 size 0x00080000 state 0x00500000',
+                          trace.read_text())
+
     def test_binning_config(self):
         def check(qt, read, write, asserted):
             write(HUB, 0x1204, 0x100)
@@ -165,7 +189,7 @@ class V3DProbe(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             trace = Path(tmp) / 'bin.trace'
             self.run_qtest(check, trace)
-            lines = trace.read_text().splitlines()
+            lines = [line for line in trace.read_text().splitlines() if 'bin_config' in line]
             self.assertEqual(len(lines), 1, lines)
             self.assertIn('layers 2 size 720x720 targets 1', lines[0])
 
