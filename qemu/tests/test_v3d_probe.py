@@ -197,6 +197,36 @@ class V3DProbe(unittest.TestCase):
             self.assertIn('pool 0x00410000 size 0x00080000 state 0x00500000',
                           trace.read_text())
 
+    def test_draw_state(self):
+        def check(qt, read, write, asserted):
+            # Mesa's 720x720 triangle draw through VCM cache setup.
+            cmd = bytes.fromhex(
+                '7700 7800000000cf02cf02 13 5c00000000 06 '
+                '6b00000000d002d002 60037000 680000803f 690000803f '
+                '6e0000b4470000b447 6f0000003f0000003f 6d000000000000803f '
+                '6c0068010000680100 5700000000 560000000000000000 '
+                '61 63 58 4a00 5c00000000 5b0f00803f 4744')
+            write(CORE, 0x15c, 0x600002)
+            write(CORE, 0x170, 0x560000)
+            write(CORE, 0x174, 0x85000)
+            write(CORE, 0x160, 0x1000)
+            qt(f'write 0x1000 {len(cmd)} 0x{cmd.hex()}')
+            write(CORE, 0x168, 0x1000 + len(cmd))
+            qt('clock_step 10000')
+            self.assertEqual(read(CORE, 0x110), 0x106c)
+            self.assertEqual(read(CORE, 0x50), 0)
+            self.assertFalse(asserted())
+
+        with tempfile.TemporaryDirectory() as tmp:
+            trace = Path(tmp) / 'draw.trace'
+            self.run_qtest(check, trace)
+            log = trace.read_text()
+            self.assertIn('grid 12x12x1', log)
+            self.assertIn('state 107 value 0x02d002d000000000', log)
+            self.assertIn('state 108 value 0x0001680000016800', log)
+            self.assertIn('state 96 value 0x0000000000007003', log)
+            self.assertIn('state 71 value 0x0000000000000044', log)
+
     def test_start_binning(self):
         def check(qt, read, write, asserted):
             write(CORE, 0x15c, 0x600002)
