@@ -40,8 +40,9 @@ class Reset(unittest.TestCase):
         self.resets = []
         self.command('qmp_capabilities')
 
-    def command(self, cmd):
-        self.qmp.write(json.dumps({'execute': cmd}).encode() + b'\n')
+    def command(self, cmd, **args):
+        request = {'execute': cmd, 'arguments': args}
+        self.qmp.write(json.dumps(request).encode() + b'\n')
         while True:
             msg = json.loads(self.qmp.readline())
             if msg.get('event') == 'RESET':
@@ -57,9 +58,9 @@ class Reset(unittest.TestCase):
         self.assertEqual([r['guest'] for r in self.resets], [guest], self.resets)
         self.resets.clear()
 
-    def test_watchdog(self):
+    def qtest(self, *args):
         self.launch(['-serial', 'none', '-accel', 'qtest', '-qtest', 'stdio',
-                     '-qtest-log', '/dev/null'])
+                     '-qtest-log', '/dev/null', *args])
 
         def qt(cmd):
             self.vm.stdin.write(cmd.encode() + b'\n')
@@ -69,6 +70,36 @@ class Reset(unittest.TestCase):
             if len(words) > 1:
                 return int(words[1], 0)
 
+        return qt
+
+    def test_sd_media(self):
+        tmp = self.enterContext(tempfile.TemporaryDirectory())
+        card = Path(tmp) / 'card.img'
+        with card.open('xb') as f:
+            f.truncate(32 * 1024 * 1024)
+        qt = self.qtest('-drive', f'if=sd,id=card,format=raw,file={card}')
+
+        def cmd8():
+            qt('writel 0xfe34002c 5')  # internal and SD clock
+            qt('writel 0xfe340034 0x10001')  # complete and timeout
+            qt('writel 0xfe340030 0xffffffff')
+            qt('writel 0xfe340008 0x1aa')
+            qt('writel 0xfe34000c 0x081a0000')
+            qt('clock_step 1000000')
+            return qt('readl 0xfe340030')
+
+        self.assertEqual(cmd8(), 1)
+        self.command('eject', device='card')
+        self.assertEqual(cmd8(), 0x18000)
+        self.command('system_reset')
+        self.expect_reset(False)
+        self.assertEqual(cmd8(), 0x18000)
+        self.command('blockdev-change-medium', device='card', filename=str(card), format='raw')
+        self.assertEqual(cmd8(), 1)
+        self.assertEqual(qt('readl 0xfe340010'), 0x1aa)
+
+    def test_watchdog(self):
+        qt = self.qtest()
         self.assertEqual(qt('readl 0xfe100020'), 0x20)
         qt('writel 0xfe100020 0x5a000557')  # partition and tryboot
         qt('writel 0xfe100024 0x5a000040')  # 64 ticks at 65536 Hz

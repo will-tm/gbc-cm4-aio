@@ -1,0 +1,56 @@
+diff --git a/hw/sd/sd.c b/hw/sd/sd.c
+index 37f6e07..4fe61e0 100644
+--- a/hw/sd/sd.c
++++ b/hw/sd/sd.c
+@@ -173,6 +173,7 @@ struct SDState {
+ 
+     int32_t state;    /* current card state, one of SDCardStates */
+     uint32_t vhs;
++    bool media_present; /* Backend state, refreshed on media changes. */
+     bool wp_switch;
+     unsigned long *wp_group_bmap;
+     int32_t wp_group_bits;
+@@ -975,6 +976,7 @@ static void sd_cardchange(void *opaque, bool load, Error **errp)
+     bool inserted = sd_get_inserted(sd);
+     bool readonly = sd_get_readonly(sd);
+ 
++    sd->media_present = inserted;
+     if (inserted) {
+         trace_sdcard_inserted(readonly);
+         sd_reset(dev);
+@@ -2492,7 +2494,8 @@ static size_t sd_do_command(SDState *sd, SDRequest *req,
+     sd_rsp_type_t rtype;
+     int rsplen;
+ 
+-    if (!sd->blk || !blk_is_inserted(sd->blk)) {
++    sd->media_present = sd_get_inserted(sd);
++    if (!sd->media_present) {
+         return 0;
+     }
+ 
+@@ -2643,7 +2646,7 @@ static void sd_write_byte(SDState *sd, uint8_t value)
+     unsigned int partition_access;
+     int i;
+ 
+-    if (!sd->blk || !blk_is_inserted(sd->blk)) {
++    if (!sd->media_present) {
+         return;
+     }
+ 
+@@ -2783,7 +2786,7 @@ static uint8_t sd_read_byte(SDState *sd)
+     uint8_t ret;
+     uint32_t io_len;
+ 
+-    if (!sd->blk || !blk_is_inserted(sd->blk)) {
++    if (!sd->media_present) {
+         return dummy_byte;
+     }
+ 
+@@ -3112,6 +3115,7 @@ static void sd_realize(DeviceState *dev, Error **errp)
+             return;
+         }
+         blk_set_dev_ops(sd->blk, &sd_block_ops, sd);
++        sd->media_present = sd_get_inserted(sd);
+     }
+     if (!QEMU_IS_ALIGNED(sd->boot_part_size, 128 * KiB) ||
+         sd->boot_part_size > 255 * 128 * KiB) {
