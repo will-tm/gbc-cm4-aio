@@ -54,7 +54,7 @@ class V3DProbe(unittest.TestCase):
                 '-display', 'none', '-serial', 'none', '-monitor', 'none',
                 '-accel', 'qtest', '-qtest', 'stdio', '-qtest-log', '/dev/null']
         if trace:
-            args.extend(['-d', 'trace:bcm2711_v3d_bin_config,trace:bcm2711_v3d_pool',
+            args.extend(['-d', 'trace:bcm2711_v3d_*',
                          '-D', trace])
         with subprocess.Popen(args, cwd=ROOT, stdin=subprocess.PIPE,
                               stdout=subprocess.PIPE, text=True) as vm:
@@ -138,6 +138,41 @@ class V3DProbe(unittest.TestCase):
             self.assertEqual(read(CORE, 0x50), 2)
 
         self.run_qtest(check)
+
+    def test_query_prefix(self):
+        def check(qt, read, write, asserted):
+            write(HUB, 0x1204, 0x100)
+            write(HUB, 0x1200, 0xd0001)
+            write(HUB, 0x64, 0x10)
+            write(0x100000, 4, 0x30000200)
+            # Empty VCD cache, counter address straddling a page, disable, HALT.
+            qt('write 0x200ffc 4 0x135c0010')
+            write(CORE, 0x160, 0x1ffc)
+            write(CORE, 0x168, 0x2008)
+            qt('clock_step 10000')
+            self.assertEqual(read(CORE, 0x110), 0x1ffd)
+            self.assertEqual(read(HUB, 0x1234), 0x2000)
+            self.assertTrue(asserted())
+            write(HUB, 0x58, 0x10)
+            write(HUB, 0x1200, read(HUB, 0x1200))
+            write(0x100000, 8, 0x30000400)
+            qt('write 0x400000 8 0x32005c0000000000')
+            write(CORE, 0x168, 0x2001)  # last operand byte beyond CT0EA
+            qt('clock_step 10000')
+            self.assertEqual(read(CORE, 0x110), 0x1ffd)
+            self.assertFalse(asserted())
+            write(CORE, 0x168, 0x2008)
+            qt('clock_step 10000')
+            self.assertEqual(read(CORE, 0x110), 0x2007)
+            self.assertFalse(asserted())
+            self.assertEqual(read(CORE, 0x50), 0)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            trace = Path(tmp) / 'query.trace'
+            self.run_qtest(check, trace)
+            addresses = [line.split()[-1] for line in trace.read_text().splitlines()
+                         if 'v3d_query' in line]
+            self.assertEqual(addresses, ['0x00321000', '0x00000000'])
 
     def test_tile_buffers(self):
         def check(qt, read, write, asserted):
