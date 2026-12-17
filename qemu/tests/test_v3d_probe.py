@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import selectors
 import subprocess
+import tempfile
 import time
 import unittest
 
@@ -48,10 +49,12 @@ class V3DProbe(unittest.TestCase):
             finally:
                 vm.kill()
 
-    def run_qtest(self, check):
+    def run_qtest(self, check, trace=None):
         args = ['qemu-src/build/qemu-system-aarch64', '-M', 'gbc-cm4-aio',
                 '-display', 'none', '-serial', 'none', '-monitor', 'none',
                 '-accel', 'qtest', '-qtest', 'stdio', '-qtest-log', '/dev/null']
+        if trace:
+            args.extend(['-d', 'trace:bcm2711_v3d_bin_config', '-D', trace])
         with subprocess.Popen(args, cwd=ROOT, stdin=subprocess.PIPE,
                               stdout=subprocess.PIPE, text=True) as vm:
             def qt(line):
@@ -134,6 +137,37 @@ class V3DProbe(unittest.TestCase):
             self.assertEqual(read(CORE, 0x50), 2)
 
         self.run_qtest(check)
+
+    def test_binning_config(self):
+        def check(qt, read, write, asserted):
+            write(HUB, 0x1204, 0x100)
+            write(HUB, 0x1200, 0xd0001)
+            write(HUB, 0x64, 0x10)
+            write(0x100000, 4, 0x30000200)
+            # Two layers, one render target, 720x720, START TILE BINNING.
+            qt('write 0x200ffa 6 0x770178000000')
+            write(CORE, 0x160, 0x1ffa)
+            write(CORE, 0x168, 0x2006)
+            qt('clock_step 10000')
+            self.assertEqual(read(CORE, 0x110), 0x1ffc)
+            self.assertEqual(read(HUB, 0x1234), 0x2000)
+            self.assertTrue(asserted())
+            write(HUB, 0x58, 0x10)
+            write(HUB, 0x1200, read(HUB, 0x1200))
+            write(0x100000, 8, 0x30000400)
+            qt('write 0x400000 6 0x00cf02cf0206')
+            write(CORE, 0x168, 0x2006)
+            qt('clock_step 10000')
+            self.assertEqual(read(CORE, 0x110), 0x2005)
+            self.assertFalse(asserted())
+            self.assertEqual(read(CORE, 0x50), 0)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            trace = Path(tmp) / 'bin.trace'
+            self.run_qtest(check, trace)
+            lines = trace.read_text().splitlines()
+            self.assertEqual(len(lines), 1, lines)
+            self.assertIn('layers 2 size 720x720 targets 1', lines[0])
 
     def test_command_fetch(self):
         def check(qt, read, write, asserted):

@@ -1,0 +1,98 @@
+diff --git a/hw/videocore/bcm2711-v3d.c b/hw/videocore/bcm2711-v3d.c
+index f7ce43f..63062f3 100644
+--- a/hw/videocore/bcm2711-v3d.c
++++ b/hw/videocore/bcm2711-v3d.c
+@@ -50,6 +50,8 @@ struct BCM2711V3D {
+     uint32_t start[2], end[2], pc[2], ret[2];
+     bool fetching[2], in_sublist[2];
+     bool held_reset;
++    uint16_t layers;
++    uint64_t bin_config;
+     QEMUTimer timer;
+ };
+ 
+@@ -101,7 +103,7 @@ fault:
+ static bool cle_step(BCM2711V3D *s, unsigned q)
+ {
+     uint32_t pc = s->pc[q];
+-    uint8_t op, bytes[4];
++    uint8_t op, bytes[8];
+ 
+     if ((!s->in_sublist[q] && pc == s->end[q]) || !cle_byte(s, pc, &op)) {
+         return false;
+@@ -113,6 +115,28 @@ static bool cle_step(BCM2711V3D *s, unsigned q)
+     case 1: /* NOP */
+         s->pc[q]++;
+         return true;
++    case 119: /* NUMBER OF LAYERS */
++        if (q || !cle_byte(s, pc + 1, bytes)) {
++            return false;
++        }
++        s->layers = bytes[0] + 1;
++        s->pc[q] += 2;
++        return true;
++    case 120: /* TILE BINNING MODE CFG */
++        if (q) {
++            return false;
++        }
++        for (int i = 0; i < 8; i++) {
++            if (!cle_byte(s, pc + 1 + i, &bytes[i])) {
++                return false;
++            }
++        }
++        s->bin_config = ldq_le_p(bytes);
++        trace_bcm2711_v3d_bin_config(s->layers, lduw_le_p(bytes + 4) + 1,
++                                     lduw_le_p(bytes + 6) + 1,
++                                     (bytes[1] & 15) + 1);
++        s->pc[q] += 9;
++        return true;
+     case 16: /* BRANCH */
+     case 17: /* BRANCH TO SUB-LIST */
+         if (op == 17 && s->in_sublist[q]) {
+@@ -218,6 +242,10 @@ static void v3d_write(void *opaque, hwaddr off, uint64_t value, unsigned size)
+     case CT_QEA ... CT_QEA + 4: {
+         unsigned q = (off - CT_QEA) / 4;
+ 
++        if (q == 0) {
++            s->layers = 1;
++            s->bin_config = 0;
++        }
+         s->pc[q] = s->start[q];
+         s->ret[q] = 0;
+         s->end[q] = value;
+@@ -307,6 +335,8 @@ static void v3d_reset(Object *obj, ResetType type)
+     BCM2711V3D *s = BCM2711_V3D(obj);
+ 
+     timer_del(&s->timer);
++    s->layers = 1;
++    s->bin_config = 0;
+     s->fault_id = s->fault_addr = 0;
+     for (int q = 0; q < 2; q++) {
+         s->start[q] = s->end[q] = s->pc[q] = s->ret[q] = 0;
+@@ -321,7 +351,7 @@ static void v3d_reset(Object *obj, ResetType type)
+ 
+ static const VMStateDescription v3d_vmstate = {
+     .name = TYPE_BCM2711_V3D,
+-    .version_id = 2,
++    .version_id = 3,
+     .minimum_version_id = 1,
+     .fields = (const VMStateField[]) {
+         VMSTATE_UINT32_ARRAY(mask, BCM2711V3D, 2),
+@@ -343,6 +373,8 @@ static const VMStateDescription v3d_vmstate = {
+         VMSTATE_BOOL_ARRAY(in_sublist, BCM2711V3D, 2),
+         VMSTATE_TIMER(timer, BCM2711V3D),
+         VMSTATE_BOOL_V(held_reset, BCM2711V3D, 2),
++        VMSTATE_UINT16_V(layers, BCM2711V3D, 3),
++        VMSTATE_UINT64_V(bin_config, BCM2711V3D, 3),
+         VMSTATE_END_OF_LIST()
+     },
+ };
+diff --git a/hw/videocore/trace-events b/hw/videocore/trace-events
+index b4da9ca..b3d979b 100644
+--- a/hw/videocore/trace-events
++++ b/hw/videocore/trace-events
+@@ -8,3 +8,4 @@ bcm2711_vpu_regs(int core, uint32_t pc, int reg, uint32_t a, uint32_t b, uint32_
+ 
+ # bcm2711-v3d.c
+ bcm2711_v3d_fetch(unsigned q, uint32_t pc, uint8_t op) "CT%u pc 0x%08x opcode 0x%02x"
++bcm2711_v3d_bin_config(unsigned layers, unsigned w, unsigned h, unsigned rt) "layers %u size %ux%u targets %u"
