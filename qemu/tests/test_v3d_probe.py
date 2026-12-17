@@ -427,6 +427,71 @@ class V3DProbe(unittest.TestCase):
 
         self.run_qtest(check)
 
+    def test_texture_sampler(self):
+        # Mesa 4.2 normalized sampler2D shader: two smooth varyings, two
+        # WRtmuc parameters, two packed f16 reads and a uniform opacity.
+        shaders = struct.pack(
+            '<49Q',
+            0x3e903186bb800000, 0x5690f046bbc00000, 0x5400310205ce9000,
+            0x3c2031800582c000, 0x3c203886bbe00000, 0x3c003846bbe80000,
+            0x3cd07186bb800000, 0x649090c6bba40000, 0x74001106bba40000,
+            0x6400114735abe0c4, 0x74001186bba80000, 0x3c2031873583e146,
+            0x3c003186bb800000, 0x3c003186bb800000, 0x3de02183bc807001,
+            0x3c403186bb800000, 0x3de02184bc807000, 0x559030c6bbb80100,
+            0x55907086bb1800c0, 0x3c40318105811000, 0x5591124105b99100,
+            0x55903106bb9800c0, 0x3d81718405820000, 0x55819286bbf80105,
+            0x5581d206bbf800c6, 0x3d90b18405834240, 0x544030400547e1c8,
+            0x5582f0c005bb810a, 0x55831346bbf800cb, 0x3c4021920583e30d,
+            0x3d83b18305833480, 0x55e02100f8a27004, 0x5583f080f6f8110e,
+            0x55841446bbf800cf, 0x3de02180f881f005, 0x3c4021930583e411,
+            0x3c003183f5838000, 0x3c003181058324c0, 0x55913002f6a44000,
+            0x3de02180f881f000, 0x3c403181f583a000, 0x3c00318205820000,
+            0x3de02180f880f001, 0x3de02180f8817002, 0x3de02180f882f003,
+            0x3c003186bb816000, 0x3c203186bb800000, 0x3c003186bb800000,
+            0x3c003186bb800000,
+        )
+        record = struct.pack('<9I', 0x02041002, 0x01010101, 0, 0x2086d, 0x6200b4,
+                             0x208df, 0x6200c0, 0, 0)
+        attr = struct.pack('<4I', 0x440000, 0x220a, 8, 5)
+        vertices = struct.pack('<12f', 0, 0, 1, 0, 0, 1, 1, 0, 1, 1, 0, 1)
+        uniforms = struct.pack('<20f', 2, 0, -1, 1, 0, 0, 0, 2, -1, 92160, 0, 1,
+                               0, 92160, 0, 0, 1, 0.5, 0.5, 1)
+        # 720x720 UIF, BGRA swizzle, clamp to edge, nearest min/mag.
+        desc = bytes.fromhex('0000a600 60810040 0bd04200 40c8a900 40000000 00000000')
+        state = bytes.fromhex('6b00000000d002d002 6c0068010000680100 60037008 5b0f00803f '
+                              '5700000000 530f 541007710f 4041016200 24040600000000000000 12')
+        generic = bytes.fromhex('7d1a3802360000000015001d00b01100b40000000000240019031b12')
+        rcl = self.render_setup()[:-8] + struct.pack('<II', 0x620200, 0x62021c)
+        rcl += bytes.fromhex('170000 0d')
+
+        def check(qt, read, write, asserted):
+            def put(addr, data):
+                qt(f'write {addr:#x} {len(data)} 0x{data.hex()}')
+
+            put(0x20850, bytes.fromhex('0700100000000900'))
+            put(0x20868, shaders)
+            put(0x440000, vertices)
+            put(0x560000, state)
+            put(0x6200b4, struct.pack('<IIf', 0x640003, 0x20850, 1.0))
+            put(0x6200c0, uniforms)
+            put(0x620140, record + attr)
+            put(0x620200, generic)
+            put(0x640000, desc)
+            put(0x760000, rcl)
+            # Horizontal and vertical neighbours on different utiles.
+            for offset, color in [(0, 0xff102030), (64, 0xff00ff00), (128, 0xffff0000)]:
+                write(0xa60000, offset, color)
+            write(CORE, 0x164, 0x760000)
+            write(CORE, 0x16c, 0x760000 + len(rcl))
+            qt('clock_step 10000')
+            self.assertEqual(read(CORE, 0x138), 1)
+            self.assertEqual(read(0x240000, 0), 0xff102030)
+            self.assertEqual(read(0x240000, 16), 0xff00ff00)
+            self.assertEqual(read(0x240000, 4 * 2880), 0xffff0000)
+            self.assertEqual(read(0x240000, 4), 0)
+
+        self.run_qtest(check)
+
     def test_uif_tile_transfer(self):
         def check(qt, read, write, asserted):
             # 4x4 pixel utiles, 8x8 pixel blocks, 96 padded block rows.
