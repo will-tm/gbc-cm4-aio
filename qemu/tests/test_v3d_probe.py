@@ -366,6 +366,18 @@ class V3DProbe(unittest.TestCase):
             self.assertEqual(qt('readl 0x300027'), 4)
             self.assertEqual(qt('readl 0x30002b'), 140)
 
+            # A vertex outside the X clip plane may be raster-clipped by
+            # the scissor only if the scissor lies inside the viewport.
+            write(0x206000, 142 * 8, 0x3fc00000)
+            setup = bytes([110]) + struct.pack('<ff', 2560, 5120)
+            for width, frames in [(21, 6), (20, 7)]:
+                bounded = bytearray(data[:-11] + setup + data[-11:])
+                struct.pack_into('<HH', bounded, 15, width, 40)
+                qt(f'write 0x202000 {len(bounded)} 0x{bounded.hex()}')
+                write(CORE, 0x168, 0x1000 + len(bounded))
+                qt('clock_step 10000')
+                self.assertEqual(read(CORE, 0x134), frames)
+
         with tempfile.TemporaryDirectory() as tmp:
             trace = Path(tmp) / 'coords.trace'
             self.run_qtest(check, trace)
