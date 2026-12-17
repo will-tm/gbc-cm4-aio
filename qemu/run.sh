@@ -91,18 +91,5 @@ if [ -z "$ui" ]; then
     exec "$qemu" -nographic -serial mon:stdio "$@"
 fi
 
-# The guest takes over GPIO14/15 with ttyS0. PL011 then carries Bluetooth.
-port="${UI_PORT:-8079}"
-sock="$state/uart0.sock"
-aux="$state/ttyS0.sock"
-qmp="$state/panel.sock"
-audio="$state/pcm.sock"
-python3 "$here/ui/server.py" --port "$port" --boot-serial "$sock" --serial "$aux" --qmp "$qmp" --audio "$audio" &
-ui_pid=$!
-trap 'kill $ui_pid 2>/dev/null' EXIT INT TERM
-echo "--- UI on http://127.0.0.1:$port ---"
-"$qemu" -display none -monitor none -qmp "unix:$qmp,server=on,wait=off" \
-    -chardev socket,id=uart0,path="$sock",server=on,wait=on \
-    -chardev socket,id=pcm-out,path="$audio",server=on,wait=off \
-    -chardev socket,id=mini,path="$aux",server=on,wait=on \
-    -serial chardev:uart0 -serial chardev:mini "$@"
+# The UI owns the child so bind failure cannot leave QEMU waiting on UART.
+exec python3 -I "$here/ui/server.py" --port "${UI_PORT:-8079}" --launch "$qemu" "$@"

@@ -23,7 +23,10 @@ import json
 import os
 from pathlib import Path
 import queue
+import signal
 import socket
+import subprocess
+import tempfile
 import sys
 import threading
 import time
@@ -317,17 +320,7 @@ def audio_relay(board, path):
         time.sleep(0.5)
 
 
-def main():
-    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--port", type=int, default=8079)
-    ap.add_argument("--host", default="127.0.0.1")
-    ap.add_argument("--serial", help="Interactive serial socket")
-    ap.add_argument("--boot-serial", help="PL011 boot log socket before ttyS0")
-    ap.add_argument("--qmp", help="QEMU display monitor socket")
-    ap.add_argument("--audio", help="I2S monitor Unix socket")
-    args = ap.parse_args()
-    Handler.board = Board()
-    server = ThreadingHTTPServer((args.host, args.port), Handler)
+def start_relays(args):
     if args.audio:
         threading.Thread(target=audio_relay, args=(Handler.board, args.audio),
                          daemon=True).start()
@@ -340,9 +333,62 @@ def main():
     if args.serial:
         threading.Thread(target=serial_relay, args=(Handler.board, args.serial),
                          daemon=True).start()
-    print(f"GBC CM4 AIO UI on http://{args.host}:{args.port}")
-    server.serve_forever()
+
+
+def launch(server, args):
+    # Use a private socket directory per instance. All Unix paths must fit
+    # sockaddr_un.sun_path, including on Darwin (104 bytes).
+    state = Path(HERE).parent / '.state'
+    state.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=state, prefix='vm-') as tmp:
+        args.boot_serial, args.serial, args.qmp, args.audio = (
+            str(Path(tmp) / name) for name in ('boot', 'tty', 'qmp', 'pcm'))
+        cmd = [args.launch[0], '-display', 'none', '-monitor', 'none',
+               '-qmp', f'unix:{args.qmp},server=on,wait=off',
+               '-chardev', f'socket,id=uart0,path={args.boot_serial},server=on,wait=on',
+               '-chardev', f'socket,id=pcm-out,path={args.audio},server=on,wait=off',
+               '-chardev', f'socket,id=mini,path={args.serial},server=on,wait=on',
+               '-serial', 'chardev:uart0', '-serial', 'chardev:mini', *args.launch[1:]]
+        stopping = threading.Event()
+        for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+            signal.signal(sig, lambda *_: stopping.set())
+        vm = subprocess.Popen(cmd, stdin=subprocess.DEVNULL)
+        try:
+            start_relays(args)
+            server.timeout = 0.2
+            while not stopping.is_set():
+                if vm.poll() is not None:
+                    return vm.returncode
+                server.handle_request()
+        finally:
+            if vm.poll() is None:
+                vm.terminate()
+                try:
+                    vm.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    vm.kill()
+                    vm.wait()
+    return 0
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--port", type=int, default=8079)
+    ap.add_argument("--host", default="127.0.0.1")
+    ap.add_argument("--serial", help="Interactive serial socket")
+    ap.add_argument("--boot-serial", help="PL011 boot log socket before ttyS0")
+    ap.add_argument("--qmp", help="QEMU display monitor socket")
+    ap.add_argument("--audio", help="I2S monitor Unix socket")
+    ap.add_argument("--launch", nargs=argparse.REMAINDER, help="QEMU executable and arguments")
+    args = ap.parse_args()
+    Handler.board = Board()
+    with ThreadingHTTPServer((args.host, args.port), Handler) as server:
+        print(f"GBC CM4 AIO UI on http://{args.host}:{server.server_port}", flush=True)
+        if args.launch:
+            return launch(server, args)
+        start_relays(args)
+        server.serve_forever()
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
