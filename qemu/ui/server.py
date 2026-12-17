@@ -80,11 +80,9 @@ class Board:
 
     def console_input(self, data):
         sock = self.serial
-        if sock:
-            try:
-                sock.sendall(data)
-            except OSError:
-                pass
+        if sock is None:
+            raise ConnectionError('UART disconnected')
+        sock.sendall(data)
 
     def command(self, command, **kwargs):
         with self.qmp_lock:
@@ -166,7 +164,10 @@ class Handler(SimpleHTTPRequestHandler):
         if not isinstance(body, dict):
             return self._reply(HTTPStatus.BAD_REQUEST)
         if self.path == "/console/input":
-            self.board.console_input(self._raw)
+            try:
+                self.board.console_input(self._raw)
+            except OSError:
+                return self._reply(HTTPStatus.SERVICE_UNAVAILABLE, b'UART unavailable', 'text/plain')
             return self._reply(HTTPStatus.NO_CONTENT)
         if self.path in ("/api/reset", "/api/input"):
             try:

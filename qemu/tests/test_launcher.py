@@ -8,6 +8,7 @@ import sys
 import tempfile
 import time
 import unittest
+from urllib.error import HTTPError
 from urllib.request import urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -17,6 +18,20 @@ SERVER = [sys.executable, '-I', 'ui/server.py']
 class Launcher(unittest.TestCase):
     def setUp(self):
         (ROOT / '.state').mkdir(exist_ok=True)
+
+    def test_disconnected_uart_rejects_input(self):
+        with subprocess.Popen([*SERVER, '--port', '0'], cwd=ROOT,
+                              stdout=subprocess.PIPE, text=True) as server:
+            try:
+                url = server.stdout.readline().strip().split()[-1]
+                with self.assertRaises(HTTPError) as error:
+                    with urlopen(url + '/console/input', data=b'pwd\r', timeout=2):
+                        pass
+                self.assertEqual(error.exception.code, 503)
+                error.exception.close()
+            finally:
+                server.terminate()
+                server.wait(timeout=5)
 
     def test_busy_port_never_starts_child(self):
         with socket.socket() as sock, tempfile.TemporaryDirectory(dir=ROOT / '.state') as tmp:
@@ -53,6 +68,8 @@ class Launcher(unittest.TestCase):
                             time.sleep(.05)
                         else:
                             self.fail('QEMU did not attach the serial socket')
+                        with urlopen(url + '/console/input', data=b'\r', timeout=2) as response:
+                            self.assertEqual(response.status, 204)
                         pid = int(pidfile.read_text())
                         os.kill(pid, 0)
                     finally:

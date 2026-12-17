@@ -853,7 +853,12 @@ async function flushKeys() {
   sending = true;
   const out = keys;
   keys = "";
-  await fetch("/console/input", { method: "POST", body: out }).catch(() => {});
+  const reply = await fetch("/console/input", { method: "POST", body: out }).catch(() => null);
+  if (!reply?.ok) {
+    // Never replay a partial command into a reconnected guest.
+    keys = "";
+    document.getElementById("logState").textContent = "UART write failed · check input";
+  }
   sending = false;
   flushKeys();
 }
