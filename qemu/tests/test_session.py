@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import selectors
 import subprocess
+import tempfile
 import time
 import unittest
 
@@ -16,7 +17,9 @@ ROOT = Path(__file__).resolve().parents[1]
 class SessionBoot(unittest.TestCase):
     def test_s31(self):
         card = Path(os.environ['GBC_SESSION_SD']).resolve(strict=True)
+        trace = Path(self.enterContext(tempfile.TemporaryDirectory())) / 'gpu.trace'
         args = ['qemu-src/build/qemu-system-aarch64', '-M', 'gbc-cm4-aio',
+                '-d', 'trace:bcm2711_v3d_binned,trace:bcm2711_v3d_rendered', '-D', trace,
                 '-snapshot', '-display', 'none', '-monitor', 'none',
                 '-serial', 'null', '-serial', 'stdio',
                 '-drive', 'if=mtd,format=raw,file=.state/pieeprom.bin',
@@ -86,6 +89,15 @@ class SessionBoot(unittest.TestCase):
                     vm.stdin.flush()
                     info = expect(b'[root@BATOCERA /userdata/system]#', 30)
                     self.fail((log + info).decode(errors='replace'))
+                deadline = time.monotonic() + 90
+                while time.monotonic() < deadline:
+                    gpu = trace.read_text()
+                    if 'bcm2711_v3d_rendered stored 144 tiles' in gpu:
+                        break
+                    time.sleep(.5)
+                else:
+                    self.fail('No 720x720 modeset render: ' + gpu[-500:])
+                self.assertIn('bcm2711_v3d_binned tiles 144 triangles 2', gpu)
             finally:
                 vm.terminate()
                 try:

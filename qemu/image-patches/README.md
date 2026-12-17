@@ -41,5 +41,6 @@ GBC_STATE_DIR=.state/session ./run.sh --review -- -D /dev/null
 
 The test checks the init script's executable bit, a running Sway process, its
 Wayland socket, the inherited lens settings, their use in the installed
-launcher, and the connected DSI output. Mesa rendering and menu input are
-separate acceptance criteria in `TODO.md`.
+launcher, and the connected DSI output. The GPU trace must include the
+initial 720 × 720 modeset draw and all 144 tile stores. Composited frames
+and menu input are separate acceptance criteria in `TODO.md`.
