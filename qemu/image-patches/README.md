@@ -24,7 +24,10 @@ launchers. For an existing build, apply the board patch by rebuilding
 `batocera-es-system-rebuild` in a separate make invocation before rebuilding
 SquashFS so the generated XML and the executable agree. `0006` batches
 new ROM directories and preserves timestamps in the S12 overlay, so an
-unset real-time clock does not cause redundant copies.
+unset real-time clock does not cause redundant copies. `0007` identifies
+SW1 by its GPIO5 input device in Triggerhappy. Opening the switch requests
+shutdown immediately; momentary power buttons retain Batocera's release
+handling. Reinstall `batocera-scripts` before rebuilding SquashFS.
 
 ```sh
 # From this project's qemu/ directory, with QEMU built and mtools installed:

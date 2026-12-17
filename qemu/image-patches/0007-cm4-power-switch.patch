@@ -1,0 +1,20 @@
+--- a/package/batocera/core/batocera-scripts/scripts/batocera-shutdown
++++ b/package/batocera/core/batocera-scripts/scripts/batocera-shutdown
+@@ -3,4 +3,13 @@
+ # Suspend or shutdown
+ #
++
++# A maintained switch has no release event until the next power-on.
++if [[ -n $BATOCERA_POWER_SWITCH && $TH_DEVICE == /dev/input/event* ]] &&
++   [[ $(cat "/sys/class/input/${TH_DEVICE##*/}/device/name") == "$BATOCERA_POWER_SWITCH" ]]; then
++    if [[ $1 == 1 ]]; then
++        exec /sbin/shutdown -h now
++    fi
++    exit 0
++fi
+ 
+ SUSPEND_MODE="$(/usr/bin/batocera-settings-get-master system.suspendmode)"
+--- /dev/null
++++ b/board/batocera/broadcom/gbc-aio-cm4/fsoverlay/etc/default/triggerhappy
+@@ -0,0 +1 @@
++export BATOCERA_POWER_SWITCH=soc:shutdown_button@5
