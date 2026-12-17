@@ -705,6 +705,8 @@ function render() {
     !state.usb ? "\u2014" : state.leds.led_full ? "charged" :
     state.leds.led_chg ? "charging" : "standby";
   document.getElementById("st-battery").textContent = state.battery + "%";
+  const slider = document.getElementById("battery");
+  if (document.activeElement !== slider) slider.value = state.battery;
   if (!state.power) {
     document.getElementById("screen").removeAttribute("href");
   }

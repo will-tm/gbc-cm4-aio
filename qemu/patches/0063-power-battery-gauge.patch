@@ -1,0 +1,1220 @@
+diff --git a/hw/arm/Kconfig b/hw/arm/Kconfig
+index 20eee07..a77280f 100644
+--- a/hw/arm/Kconfig
++++ b/hw/arm/Kconfig
+@@ -197,6 +197,7 @@ config SABRELITE
+     depends on TCG && ARM
+     select FSL_IMX6
+     select SSI_M25P80
++    select MAX17048
+ 
+ config STELLARIS
+     bool
+@@ -284,6 +285,7 @@ config ZYNQ
+     select PL330
+     select SDHCI
+     select SSI_M25P80
++    select MAX17048
+     select USB_CHIPIDEA
+     select XILINX # UART
+     select XILINX_AXI
+@@ -426,6 +428,7 @@ config XLNX_ZYNQMP_ARM
+     select SDHCI
+     select SSI
+     select SSI_M25P80
++    select MAX17048
+     select XILINX_AXI
+     select XILINX_SPIPS
+     select XLNX_CSU_DMA
+@@ -545,6 +548,7 @@ config ASPEED_SOC
+     select PCA954X
+     select SSI
+     select SSI_M25P80
++    select MAX17048
+     select TMP105
+     select TMP421
+     select EMC141X
+@@ -660,6 +664,7 @@ config EMCRAFT_SF2
+     depends on TCG && ARM
+     select MSF2
+     select SSI_M25P80
++    select MAX17048
+ 
+ config MSF2
+     bool
+@@ -711,4 +716,5 @@ config GBC_CM4_AIO
+     depends on TCG && AARCH64
+     select BCM2711
+     select SSI_M25P80
++    select MAX17048
+     select SSI
+diff --git a/hw/arm/gbc-cm4-aio.c b/hw/arm/gbc-cm4-aio.c
+index 1090d6a..cc4b9e3 100644
+--- a/hw/arm/gbc-cm4-aio.c
++++ b/hw/arm/gbc-cm4-aio.c
+@@ -26,6 +26,8 @@
+ #include "hw/sd/sd.h"
+ #include "hw/i2c/i2c.h"
+ #include "hw/misc/mxl7704.h"
++#include "hw/misc/gbc_power.h"
++#include "hw/sensor/max17048.h"
+ #include "hw/arm/bcm2711.h"
+ #include "hw/arm/machines-qom.h"
+ #include "system/block-backend.h"
+@@ -33,6 +35,7 @@
+ #include "system/reset.h"
+ #include "system/runstate.h"
+ #include "system/system.h"
++#include "qemu/main-loop.h"
+ 
+ #define TYPE_GBC_CM4_AIO_MACHINE MACHINE_TYPE_NAME("gbc-cm4-aio")
+ OBJECT_DECLARE_SIMPLE_TYPE(GBCCM4AIOMachineState, GBC_CM4_AIO_MACHINE)
+@@ -46,6 +49,29 @@ struct GBCCM4AIOMachineState {
+     BCM2711State soc;
+     DeviceState *eeprom;
+     IRQState power_hold;
++    IRQState gauge_alrt;
++    IRQState brownout;
++    IRQState pwr_led_off;
++    IRQState power_good;
++    QEMUBH *power_up;
++    MAX17048State *gauge;
++    GBCPowerState *power;
++    /* The 3.3 V and 5 V rails are up: Q1 is on */
++    bool rails_up;
++    /* Power came back with SW1 closed: run once the reset is done */
++    bool autostart;
++    bool pwr_led_off_level;
++};
++
++/* LEDs, bit by bit, for the "leds" property */
++enum {
++    LED_3V3,        /* D11 behind the lens: the 3.3 V rail */
++    LED_5V,         /* D10: the 5 V rail */
++    LED_PWR,        /* D5: CM4 nPI_LED_PWR */
++    LED_ACT,        /* D6: CM4 PI_nLED_Activity */
++    LED_PG,         /* D3: MCP73871 ~PG */
++    LED_CHG,        /* D7: STAT1, charging */
++    LED_FULL,       /* D4: STAT2, charge complete */
+ };
+ 
+ /* Board switches short their pads to ground; release restores the pull. */
+@@ -86,15 +112,98 @@ static void key_get(Object *obj, Visitor *v, const char *name,
+  * SW1 grounds D8/D9. R34 pulls PWR_SW high when the switch opens.
+  * Q3 can hold Q1 on independently until Linux releases PWR_ON.
+  */
++static void rails_down(GBCCM4AIOMachineState *s)
++{
++    s->rails_up = false;
++    gbc_power_set_system(s->power, false);
++    qemu_system_shutdown_request(SHUTDOWN_CAUSE_GUEST_SHUTDOWN);
++}
++
+ static void power_hold(void *opaque, int n, int level)
+ {
+-    BCM2711GPIOState *gpio = opaque;
++    GBCCM4AIOMachineState *s = opaque;
++
++    if (!level && s->soc.gpio.ext_level[5]) {
++        rails_down(s);
++    }
++}
++
++/*
++ * SW1 closed and a source that can hold the rails: Q1 turns on and the
++ * board comes up from reset, whatever QEMU's run state was.
++ */
++static void power_up_bh(void *opaque)
++{
++    if (!runstate_is_running()) {
++        vm_start();
++    }
++}
++
++static void try_power_up(GBCCM4AIOMachineState *s)
++{
++    if (!s->rails_up && !s->soc.gpio.ext_level[5] &&
++        gbc_power_can_run(s->power)) {
++        s->autostart = true;
++        qemu_system_reset_request(SHUTDOWN_CAUSE_GUEST_RESET);
++    }
++}
++
++static void power_good(void *opaque, int n, int level)
++{
++    if (level) {
++        try_power_up(opaque);
++    }
++}
++
++/* The cell or VBUS can no longer hold the boost converter up */
++static void brownout(void *opaque, int n, int level)
++{
++    GBCCM4AIOMachineState *s = opaque;
+ 
+-    if (!level && gpio->ext_level[5]) {
+-        qemu_system_shutdown_request(SHUTDOWN_CAUSE_GUEST_SHUTDOWN);
++    if (level && s->rails_up) {
++        rails_down(s);
+     }
+ }
+ 
++/* MAX17048 ALRT is open drain onto GPIO6 */
++static void gauge_alrt(void *opaque, int n, int level)
++{
++    GBCCM4AIOMachineState *s = opaque;
++
++    qemu_set_irq(qdev_get_gpio_in_named(DEVICE(&s->soc.gpio), "pin-in", 6),
++                 level ? BCM2711_GPIO_FLOAT : 0);
++}
++
++static void pwr_led_off(void *opaque, int n, int level)
++{
++    GBC_CM4_AIO_MACHINE(opaque)->pwr_led_off_level = level;
++}
++
++static void leds_get(Object *obj, Visitor *v, const char *name,
++                     void *opaque, Error **errp)
++{
++    GBCCM4AIOMachineState *s = GBC_CM4_AIO_MACHINE(obj);
++    bool on = s->rails_up && runstate_is_running();
++    uint32_t leds = 0;
++
++    if (on) {
++        leds |= BIT(LED_3V3) | BIT(LED_5V);
++        /* inferred: the firmware's PWR_LED_OFF is expander line 2 */
++        if (!s->pwr_led_off_level) {
++            leds |= BIT(LED_PWR);
++        }
++        /* inferred: the CM4 drives nLED_Activity low while GPIO42 is high */
++        if (bcm2711_gpio_level(&s->soc.gpio, 42)) {
++            leds |= BIT(LED_ACT);
++        }
++    }
++    /* The charger LEDs hang off VBUS, lit with the board off too */
++    leds |= gbc_power_pg(s->power) ? BIT(LED_PG) : 0;
++    leds |= gbc_power_charging(s->power) ? BIT(LED_CHG) : 0;
++    leds |= gbc_power_complete(s->power) ? BIT(LED_FULL) : 0;
++    visit_type_uint32(v, name, &leds, errp);
++}
++
+ static bool switch_get(Object *obj, Error **errp)
+ {
+     return !GBC_CM4_AIO_MACHINE(obj)->soc.gpio.ext_level[5];
+@@ -105,9 +214,17 @@ static void switch_set(Object *obj, bool on, Error **errp)
+     BCM2711GPIOState *gpio = &GBC_CM4_AIO_MACHINE(obj)->soc.gpio;
+ 
+     qemu_set_irq(qdev_get_gpio_in_named(DEVICE(gpio), "pin-in", 5), !on);
+-    power_hold(gpio, 0, bcm2711_gpio_level(gpio, 11));
++    power_hold(obj, 0, bcm2711_gpio_level(gpio, 11));
++    if (on && GBC_CM4_AIO_MACHINE(obj)->power) {
++        try_power_up(GBC_CM4_AIO_MACHINE(obj));
++    }
+ }
+ 
++/* The power model's controls and readings, on the machine for QMP */
++static const char *const power_props[] = {
++    "usb-vbus", "battery-soc", "battery-uv", "battery-ua",
++};
++
+ static void gbc_cm4_aio_init(MachineState *machine)
+ {
+     GBCCM4AIOMachineState *s = GBC_CM4_AIO_MACHINE(machine);
+@@ -126,11 +243,43 @@ static void gbc_cm4_aio_init(MachineState *machine)
+     object_property_add_alias(OBJECT(machine), "ambient-mc",
+                               OBJECT(&s->soc.clkmon.avs), "ambient-mc");
+ 
++    /* The cell, the charger and the fuel gauge on I2C1 (GPIO2/3) */
++    s->gauge = MAX17048(i2c_slave_create_simple(s->soc.bsc1.bus,
++                                                TYPE_MAX17048,
++                                                MAX17048_I2C_ADDR));
++    qemu_init_irq_child(OBJECT(machine), "gauge-alrt", &s->gauge_alrt,
++                        gauge_alrt, s, 0);
++    qdev_connect_gpio_out_named(DEVICE(s->gauge), "alrt", 0, &s->gauge_alrt);
++    s->power = GBC_POWER(qdev_new(TYPE_GBC_POWER));
++    object_property_add_child(OBJECT(machine), "power", OBJECT(s->power));
++    object_property_set_link(OBJECT(s->power), "avs",
++                             OBJECT(&s->soc.clkmon.avs), &error_abort);
++    object_property_set_link(OBJECT(s->power), "gauge", OBJECT(s->gauge),
++                             &error_abort);
++    object_property_set_link(OBJECT(s->power), "gpio", OBJECT(&s->soc.gpio),
++                             &error_abort);
++    qdev_realize_and_unref(DEVICE(s->power), NULL, &error_fatal);
++    qemu_init_irq_child(OBJECT(machine), "brownout", &s->brownout,
++                        brownout, s, 0);
++    qdev_connect_gpio_out_named(DEVICE(s->power), "brownout", 0,
++                                &s->brownout);
++    qemu_init_irq_child(OBJECT(machine), "power-good", &s->power_good,
++                        power_good, s, 0);
++    qdev_connect_gpio_out_named(DEVICE(s->power), "power-good", 0,
++                                &s->power_good);
++    s->power_up = qemu_bh_new(power_up_bh, s);
++    for (int i = 0; i < ARRAY_SIZE(power_props); i++) {
++        object_property_add_alias(OBJECT(machine), power_props[i],
++                                  OBJECT(s->power), power_props[i]);
++    }
++    object_property_add(OBJECT(machine), "leds", "uint32", leds_get, NULL,
++                        NULL, NULL);
++
+     object_property_add_bool(OBJECT(machine), "power-switch", switch_get,
+                              switch_set);
+-    switch_set(OBJECT(machine), true, &error_abort);
+     qemu_init_irq_child(OBJECT(machine), "power-hold", &s->power_hold,
+-                        power_hold, &s->soc.gpio, 0);
++                        power_hold, s, 0);
++    switch_set(OBJECT(machine), true, &error_abort);
+     qdev_connect_gpio_out_named(DEVICE(&s->soc.gpio), "pin-out", 11,
+                                 &s->power_hold);
+ 
+@@ -155,7 +304,11 @@ static void gbc_cm4_aio_init(MachineState *machine)
+                                                        SSI_GPIO_CS, 0));
+ 
+     /* Firmware controls antenna and SD regulators via the expander. */
+-    i2c_slave_create_simple(s->soc.bsc_vc.bus, "fxl6408", 0x43);
++    qemu_init_irq_child(OBJECT(machine), "pwr-led-off", &s->pwr_led_off,
++                        pwr_led_off, s, 0);
++    qdev_connect_gpio_out(DEVICE(i2c_slave_create_simple(s->soc.bsc_vc.bus,
++                                                         "fxl6408", 0x43)),
++                          2, &s->pwr_led_off);
+ 
+     /* The CM4's PMICs on the VPU's own BSC */
+     rails = i2c_slave_create_simple(s->soc.bsc_vc.bus, TYPE_DA9090,
+@@ -217,7 +370,23 @@ static void gbc_cm4_aio_reset(MachineState *machine, ResetType type)
+     GBCCM4AIOMachineState *s = GBC_CM4_AIO_MACHINE(machine);
+ 
+     qemu_devices_reset(type);
++    if (!gbc_power_can_run(s->power)) {
++        /* Nothing to bring the rails up from: nothing runs, all dark */
++        s->rails_up = false;
++        gbc_power_set_system(s->power, false);
++        return;
++    }
++    if (!s->rails_up) {
++        /* The gauge's VDD is the 3.3 V rail: it resets as the rail rises */
++        max17048_power_on(s->gauge);
++        s->rails_up = true;
++    }
++    gbc_power_set_system(s->power, true);
+     bcm2711_boot_rom(&s->soc);
++    if (s->autostart) {
++        s->autostart = false;
++        qemu_bh_schedule(s->power_up);
++    }
+ }
+ 
+ static void gbc_cm4_aio_class_init(ObjectClass *oc, const void *data)
+diff --git a/hw/misc/bcm2711_avs.c b/hw/misc/bcm2711_avs.c
+index 841b2ae..958e0f2 100644
+--- a/hw/misc/bcm2711_avs.c
++++ b/hw/misc/bcm2711_avs.c
+@@ -91,11 +91,18 @@ static void thermal_tick(void *opaque)
+         }
+     }
+     mw += (uint64_t)active * 900 * mv * mv * mhz / (970 * 970 * 1500);
++    s->power_mw = mw;
+     target = (int64_t)s->ambient_mc * 1000 + (int64_t)mw * THERMAL_UC_PER_MW;
+     s->die_uc += (target - s->die_uc) * THERMAL_MS / THERMAL_TAU_MS;
+     timer_mod(&s->thermal, qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL) + THERMAL_MS);
+ }
+ 
++uint32_t bcm2711_avs_power_mw(BCM2711AVSState *s)
++{
++    /* Idle draw until the first thermal tick */
++    return s->power_mw ? s->power_mw : 2000;
++}
++
+ static void avs_gpu_busy(void *opaque, int n, int level)
+ {
+     BCM2711AVSState *s = opaque;
+diff --git a/hw/misc/gbc_power.c b/hw/misc/gbc_power.c
+new file mode 100644
+index 0000000..690e917
+--- /dev/null
++++ b/hw/misc/gbc_power.c
+@@ -0,0 +1,348 @@
++/*
++ * GBC CM4 AIO power: the 1800 mAh cell, the MCP73871 charger on USB-C VBUS
++ * and the load the board puts on them
++ *
++ * The cell (+BATT) feeds the MCP73871 (U9), whose load-sharing output
++ * (/VBAT) runs the TPS61022 boost to the CM4's 5 V through Q1; with VBUS
++ * present the charger powers that output from VBUS and charges the cell
++ * with what is left. The charger keeps running while the board is off.
++ *
++ * Charger programming from the v1.2 schematic: R24 (PROG1) 1 kOhm, a
++ * 1000 mA fast charge; R23 (PROG3) 100 kOhm, 10 mA termination; SEL and
++ * PROG2 tied to VBUS, adapter mode with the 1.8 A input limit; THERM a
++ * fixed 10 kOhm, so temperature never holds the charge; ~TE high, no
++ * safety timer. Thresholds: MCP73871 datasheet, -2CA (4.20 V) option.
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#include "qemu/osdep.h"
++#include "qapi/error.h"
++#include "qapi/visitor.h"
++#include "hw/core/irq.h"
++#include "hw/core/qdev-properties.h"
++#include "hw/misc/bcm2711_avs.h"
++#include "hw/gpio/bcm2711_gpio.h"
++#include "hw/misc/gbc_power.h"
++#include "hw/sensor/max17048.h"
++#include "migration/vmstate.h"
++#include "system/runstate.h"
++#include "trace.h"
++
++#define TICK_MS             250
++
++#define VREG_UV             4200000     /* -2CA regulation voltage */
++#define VRECHARGE_UV        4053000     /* 96.5% of VREG */
++#define VPRECHARGE_UV       3000000     /* 71.5% of VREG, rounded */
++#define IREG_UA             1000000     /* 1000 V / 1 kOhm */
++#define IPREG_UA            100000      /* 10% of IREG */
++#define ITERM_UA            10000       /* 1000 V / 100 kOhm */
++#define INPUT_LIMIT_MW      9000        /* 1.8 A at 5 V, adapter mode */
++
++/* inferred: a typical LiPo pouch cell and the boost converter */
++#define CELL_MOHM           120
++#define BOOST_PERMILLE      900
++/* inferred: LT031 backlight through the FAN5333B, and the rest of the board */
++#define BACKLIGHT_MW        300
++#define BOARD_MW            60
++/* inferred: below this under load the board browns out */
++#define CUTOFF_UV           3000000
++
++/* inferred: open-circuit voltage of a typical LiPo cell, by SOC in 5% steps */
++static const uint32_t ocv_mv[] = {
++    3300, 3600, 3690, 3710, 3740, 3760, 3780, 3795, 3810, 3825,
++    3840, 3860, 3880, 3910, 3940, 3975, 4010, 4050, 4090, 4140, 4200,
++};
++
++static int64_t capacity_uas(GBCPowerState *s)
++{
++    return (int64_t)s->capacity_mah * 3600 * 1000;
++}
++
++static uint32_t ocv_uv(GBCPowerState *s)
++{
++    int64_t cap = capacity_uas(s);
++    int64_t pos = s->charge_uas * 20 * 1000 / cap;  /* 1/1000 of a step */
++    unsigned i = MIN(pos / 1000, ARRAY_SIZE(ocv_mv) - 2);
++    int64_t frac = pos - i * 1000;
++
++    /* mV per step times thousandths of a step: microvolts */
++    return ocv_mv[i] * 1000 + (ocv_mv[i + 1] - ocv_mv[i]) * frac;
++}
++
++/* What the board draws at the charger's output */
++static uint32_t load_mw(GBCPowerState *s)
++{
++    if (!s->system_on) {
++        return 0;
++    }
++    return ((s->avs ? bcm2711_avs_power_mw(s->avs) : 2000) + s->board_mw +
++            (s->gpio && bcm2711_gpio_level(s->gpio, 13) ? BACKLIGHT_MW : 0)) *
++           1000 / BOOST_PERMILLE;
++}
++
++static int32_t charge_current(GBCPowerState *s, uint32_t ocv, uint32_t load)
++{
++    int64_t budget_ua, i;
++
++    if (s->charge == GBC_CHARGE_COMPLETE) {
++        if (ocv >= VRECHARGE_UV) {
++            return 0;
++        }
++        s->charge = GBC_CHARGE_CONSTANT_CURRENT;
++    }
++    /* VBUS runs the board first; the cell gets the rest of the limit */
++    budget_ua = (int64_t)MAX((int64_t)INPUT_LIMIT_MW - load, 0) * 1000000000 /
++                ocv;
++    if (ocv < VPRECHARGE_UV) {
++        s->charge = GBC_CHARGE_PRECONDITION;
++        return MIN(IPREG_UA, budget_ua);
++    }
++    i = MIN(IREG_UA, budget_ua);
++    if (ocv + i * CELL_MOHM / 1000 > VREG_UV) {
++        s->charge = GBC_CHARGE_CONSTANT_VOLTAGE;
++        i = (int64_t)(VREG_UV - MIN(ocv, VREG_UV)) * 1000 / CELL_MOHM;
++        if (i < ITERM_UA) {
++            s->charge = GBC_CHARGE_COMPLETE;
++            return 0;
++        }
++        return i;
++    }
++    s->charge = GBC_CHARGE_CONSTANT_CURRENT;
++    return i;
++}
++
++static void gbc_power_step(GBCPowerState *s, int64_t dt_ns)
++{
++    uint32_t ocv = ocv_uv(s);
++    uint32_t load = load_mw(s);
++    int64_t cap = capacity_uas(s);
++
++    if (s->vbus) {
++        s->current_ua = charge_current(s, ocv, load);
++    } else {
++        s->charge = GBC_CHARGE_OFF;
++        s->current_ua = -(int64_t)load * 1000000000 / ocv;
++    }
++    s->terminal_uv = ocv + (int64_t)s->current_ua * CELL_MOHM / 1000;
++    s->charge_uas += (int64_t)s->current_ua * dt_ns / NANOSECONDS_PER_SECOND;
++    s->charge_uas = MIN(MAX(s->charge_uas, 0), cap);
++
++    if (s->gauge) {
++        /* CRATE: 0.208 %/h per LSB */
++        int32_t crate = (int64_t)s->current_ua * 100 * 1000 /
++                        ((int64_t)s->capacity_mah * 1000 * 208);
++
++        max17048_set_cell(s->gauge, s->terminal_uv,
++                          s->charge_uas * (100 << 8) / cap, crate);
++    }
++    trace_gbc_power_step(s->charge_uas / 3600000, s->terminal_uv,
++                         s->current_ua, s->charge);
++    qemu_set_irq(s->power_good, gbc_power_can_run(s));
++    if (s->system_on && !gbc_power_can_run(s)) {
++        qemu_irq_pulse(s->brownout);
++    }
++}
++
++static void gbc_power_tick(void *opaque)
++{
++    GBCPowerState *s = opaque;
++    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
++
++    gbc_power_step(s, now - s->last_ns);
++    s->last_ns = now;
++    timer_mod(&s->tick, now + TICK_MS * SCALE_MS);
++}
++
++/*
++ * The virtual clock stops with the VM, but the cell and the charger do not:
++ * account for the time the board spent off (or paused) when it resumes.
++ */
++static void gbc_power_vm_state(void *opaque, bool running, RunState state)
++{
++    GBCPowerState *s = opaque;
++    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_REALTIME);
++
++    if (!running) {
++        s->stopped_at_ns = now;
++    } else if (s->stopped_at_ns) {
++        gbc_power_step(s, now - s->stopped_at_ns);
++        s->stopped_at_ns = 0;
++    }
++}
++
++void gbc_power_set_system(GBCPowerState *s, bool on)
++{
++    s->system_on = on;
++}
++
++void gbc_power_set_board_load(GBCPowerState *s, uint32_t mw)
++{
++    s->board_mw = mw;
++}
++
++bool gbc_power_can_run(GBCPowerState *s)
++{
++    return s->vbus || (s->charge_uas > 0 && s->terminal_uv >= CUTOFF_UV);
++}
++
++bool gbc_power_pg(GBCPowerState *s)
++{
++    return s->vbus;
++}
++
++bool gbc_power_charging(GBCPowerState *s)
++{
++    return s->vbus && s->charge != GBC_CHARGE_OFF &&
++           s->charge != GBC_CHARGE_COMPLETE;
++}
++
++bool gbc_power_complete(GBCPowerState *s)
++{
++    return s->vbus && s->charge == GBC_CHARGE_COMPLETE;
++}
++
++static void soc_get(Object *obj, Visitor *v, const char *name, void *opaque,
++                    Error **errp)
++{
++    GBCPowerState *s = GBC_POWER(obj);
++    uint8_t pct = (s->charge_uas * 100 + capacity_uas(s) / 2) / capacity_uas(s);
++
++    visit_type_uint8(v, name, &pct, errp);
++}
++
++/* Fit a cell charged to this percentage */
++static void soc_set(Object *obj, Visitor *v, const char *name, void *opaque,
++                    Error **errp)
++{
++    GBCPowerState *s = GBC_POWER(obj);
++    uint8_t pct;
++
++    if (!visit_type_uint8(v, name, &pct, errp)) {
++        return;
++    }
++    if (pct > 100) {
++        error_setg(errp, "battery charge is a percentage, 0-100");
++        return;
++    }
++    s->charge_uas = capacity_uas(s) * pct / 100;
++    s->charge = GBC_CHARGE_OFF;
++    gbc_power_step(s, 0);
++}
++
++static bool vbus_get(Object *obj, Error **errp)
++{
++    return GBC_POWER(obj)->vbus;
++}
++
++static void vbus_set(Object *obj, bool on, Error **errp)
++{
++    GBCPowerState *s = GBC_POWER(obj);
++
++    s->vbus = on;
++    if (!on) {
++        s->charge = GBC_CHARGE_OFF;
++    }
++    gbc_power_step(s, 0);
++}
++
++static void cell_uv_get(Object *obj, Visitor *v, const char *name,
++                        void *opaque, Error **errp)
++{
++    uint32_t uv = GBC_POWER(obj)->terminal_uv;
++
++    visit_type_uint32(v, name, &uv, errp);
++}
++
++static void current_get(Object *obj, Visitor *v, const char *name,
++                        void *opaque, Error **errp)
++{
++    int32_t ua = GBC_POWER(obj)->current_ua;
++
++    visit_type_int32(v, name, &ua, errp);
++}
++
++static void gbc_power_realize(DeviceState *dev, Error **errp)
++{
++    GBCPowerState *s = GBC_POWER(dev);
++
++    if (!s->capacity_mah) {
++        error_setg(errp, "gbc-power: capacity-mah must be nonzero");
++        return;
++    }
++    s->board_mw = BOARD_MW;
++    s->charge_uas = capacity_uas(s) * 80 / 100;
++    s->last_ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
++    gbc_power_step(s, 0);
++    timer_mod(&s->tick, s->last_ns + TICK_MS * SCALE_MS);
++    qemu_add_vm_change_state_handler(gbc_power_vm_state, s);
++}
++
++static void gbc_power_init(Object *obj)
++{
++    GBCPowerState *s = GBC_POWER(obj);
++
++    timer_init_ns(&s->tick, QEMU_CLOCK_VIRTUAL, gbc_power_tick, s);
++    qdev_init_gpio_out_named(DEVICE(obj), &s->brownout, "brownout", 1);
++    qdev_init_gpio_out_named(DEVICE(obj), &s->power_good, "power-good", 1);
++    object_property_add(obj, "battery-soc", "uint8", soc_get, soc_set,
++                        NULL, NULL);
++    object_property_add_bool(obj, "usb-vbus", vbus_get, vbus_set);
++    object_property_add(obj, "battery-uv", "uint32", cell_uv_get, NULL,
++                        NULL, NULL);
++    object_property_add(obj, "battery-ua", "int32", current_get, NULL,
++                        NULL, NULL);
++}
++
++static const VMStateDescription vmstate_gbc_power = {
++    .name = TYPE_GBC_POWER,
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .fields = (const VMStateField[]) {
++        VMSTATE_TIMER(tick, GBCPowerState),
++        VMSTATE_INT64(last_ns, GBCPowerState),
++        VMSTATE_INT64(charge_uas, GBCPowerState),
++        VMSTATE_INT32(current_ua, GBCPowerState),
++        VMSTATE_UINT32(terminal_uv, GBCPowerState),
++        VMSTATE_BOOL(vbus, GBCPowerState),
++        VMSTATE_BOOL(system_on, GBCPowerState),
++        VMSTATE_UINT32(board_mw, GBCPowerState),
++        VMSTATE_UINT32(charge, GBCPowerState),
++        VMSTATE_END_OF_LIST()
++    },
++};
++
++static const Property gbc_power_properties[] = {
++    DEFINE_PROP_LINK("avs", GBCPowerState, avs, TYPE_BCM2711_AVS,
++                     BCM2711AVSState *),
++    DEFINE_PROP_LINK("gauge", GBCPowerState, gauge, TYPE_MAX17048,
++                     MAX17048State *),
++    DEFINE_PROP_LINK("gpio", GBCPowerState, gpio, TYPE_BCM2711_GPIO,
++                     BCM2711GPIOState *),
++    DEFINE_PROP_UINT32("capacity-mah", GBCPowerState, capacity_mah, 1800),
++};
++
++static void gbc_power_class_init(ObjectClass *klass, const void *data)
++{
++    DeviceClass *dc = DEVICE_CLASS(klass);
++
++    /* The cell is not reset with the SoC: no reset handler on purpose */
++    dc->realize = gbc_power_realize;
++    dc->vmsd = &vmstate_gbc_power;
++    dc->desc = "GBC CM4 AIO battery and MCP73871 charger";
++    device_class_set_props(dc, gbc_power_properties);
++}
++
++static const TypeInfo gbc_power_types[] = {
++    {
++        .name = TYPE_GBC_POWER,
++        .parent = TYPE_DEVICE,
++        .instance_size = sizeof(GBCPowerState),
++        .instance_init = gbc_power_init,
++        .class_init = gbc_power_class_init,
++    },
++};
++
++DEFINE_TYPES(gbc_power_types)
+diff --git a/hw/misc/meson.build b/hw/misc/meson.build
+index c914d39..29a24a6 100644
+--- a/hw/misc/meson.build
++++ b/hw/misc/meson.build
+@@ -183,3 +183,4 @@ system_ss.add(when: 'CONFIG_SBSA_REF', if_true: files('sbsa_ec.c'))
+ 
+ # HPPA devices
+ system_ss.add(when: 'CONFIG_LASI', if_true: files('lasi.c'))
++system_ss.add(when: 'CONFIG_GBC_CM4_AIO', if_true: files('gbc_power.c'))
+diff --git a/hw/misc/trace-events b/hw/misc/trace-events
+index e75132a..999e4ac 100644
+--- a/hw/misc/trace-events
++++ b/hw/misc/trace-events
+@@ -421,3 +421,6 @@ iommu_testdev_dma_armed(bool armed) "armed=%d"
+ # bcm2711_stub.c
+ bcm2711_stub_read(uint64_t addr, unsigned size, uint64_t val) "0x%08" PRIx64 " (%u) -> 0x%" PRIx64
+ bcm2711_stub_write(uint64_t addr, unsigned size, uint64_t val) "0x%08" PRIx64 " (%u) <- 0x%" PRIx64
++
++# gbc_power.c
++gbc_power_step(int64_t mah, uint32_t uv, int32_t ua, int charge) "cell %" PRId64 " mAh %u uV %d uA charger %d"
+diff --git a/hw/sensor/Kconfig b/hw/sensor/Kconfig
+index bc6331b..15357af 100644
+--- a/hw/sensor/Kconfig
++++ b/hw/sensor/Kconfig
+@@ -43,3 +43,7 @@ config ISL_PMBUS_VR
+ config MAX31785
+     bool
+     depends on PMBUS
++
++config MAX17048
++    bool
++    depends on I2C
+diff --git a/hw/sensor/max17048.c b/hw/sensor/max17048.c
+new file mode 100644
+index 0000000..edc7ea0
+--- /dev/null
++++ b/hw/sensor/max17048.c
+@@ -0,0 +1,326 @@
++/*
++ * Maxim MAX17048 ModelGauge fuel gauge
++ *
++ * A single-cell gauge on I2C (address 0x36). Registers are 16 bits, sent
++ * MSB first; a read continues into the next register. The cell voltage
++ * and the state of charge come from the battery model through
++ * max17048_set_cell(). ModelGauge's own SOC estimation from voltage
++ * relaxation is not modelled: SOC reports the cell's charge.
++ *
++ * Register map and reset values: MAX17048/MAX17049 datasheet, Register
++ * Summary; field use as in Linux drivers/power/supply/max17040_battery.c.
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#include "qemu/osdep.h"
++#include "qemu/log.h"
++#include "hw/core/irq.h"
++#include "hw/i2c/i2c.h"
++#include "hw/sensor/max17048.h"
++#include "migration/vmstate.h"
++#include "trace.h"
++
++#define REG_VCELL       0x02
++#define REG_SOC         0x04
++#define REG_MODE        0x06
++#define REG_VERSION     0x08
++#define REG_HIBRT       0x0a
++#define REG_CONFIG      0x0c
++#define REG_VALRT       0x14
++#define REG_CRATE       0x16
++#define REG_VRESET_ID   0x18
++#define REG_STATUS      0x1a
++#define REG_TABLE_LOCK  0x3e
++#define REG_TABLE       0x40
++#define REG_CMD         0xfe
++
++#define VERSION         0x0012      /* inferred: datasheet gives 0x001X */
++#define HIBRT_RESET     0x8030
++#define CONFIG_RESET    0x971c      /* RCOMP 0x97, ATHD 0x1c: 4% */
++#define VALRT_RESET     0x00ff      /* MIN 0 V, MAX 5.1 V: no alert */
++#define VRESET_RESET    0x9600      /* VRESET 3.0 V; inferred: ID 0 */
++#define TABLE_UNLOCK    0x4a57
++#define CMD_POR         0x5400
++
++#define MODE_QSTRT      (1u << 14)
++#define MODE_ENSLEEP    (1u << 13)
++
++#define CONFIG_ALSC     (1u << 6)
++#define CONFIG_ALRT     (1u << 5)
++#define CONFIG_ATHD     0x1f
++
++#define STATUS_RI       (1u << 8)
++#define STATUS_VH       (1u << 9)
++#define STATUS_VL       (1u << 10)
++#define STATUS_VR       (1u << 11)
++#define STATUS_HD       (1u << 12)
++#define STATUS_SC       (1u << 13)
++#define STATUS_ENVR     (1u << 14)
++#define STATUS_ALERTS   (STATUS_VH | STATUS_VL | STATUS_VR | STATUS_HD | \
++                         STATUS_SC)
++
++/* VCELL: 78.125 uV per LSB; VALRT and VRESET: 20 mV and 40 mV per LSB */
++#define VCELL_NV_PER_LSB    78125
++#define VALRT_UV_PER_LSB    20000
++#define VRESET_UV_PER_LSB   40000
++
++static void max17048_update_alrt(MAX17048State *s)
++{
++    /* Open drain, low while CONFIG.ALRT is set */
++    qemu_set_irq(s->alrt, !(s->config & CONFIG_ALRT));
++}
++
++/* Set alert flags for the cell as it is now; any new one raises ALRT */
++static void max17048_check_alerts(MAX17048State *s)
++{
++    uint16_t before = s->status;
++    int32_t pct = s->cell_soc >> 8;
++    int32_t threshold = 32 - (s->config & CONFIG_ATHD);
++    uint32_t vmin = (s->valrt >> 8) * VALRT_UV_PER_LSB;
++    uint32_t vmax = (s->valrt & 0xff) * VALRT_UV_PER_LSB;
++
++    if (s->cell_uv < vmin) {
++        s->status |= STATUS_VL;
++    }
++    if (s->cell_uv > vmax) {
++        s->status |= STATUS_VH;
++    }
++    if ((s->status & STATUS_ENVR) &&
++        s->cell_uv < (s->vreset >> 9) * VRESET_UV_PER_LSB) {
++        s->status |= STATUS_VR;
++    }
++    /* HD: SOC crosses below the threshold */
++    if (pct < threshold && s->last_pct >= threshold) {
++        s->status |= STATUS_HD;
++    }
++    /* SC: each 1% change, when enabled */
++    if ((s->config & CONFIG_ALSC) && pct != s->last_pct) {
++        s->status |= STATUS_SC;
++    }
++    s->last_pct = pct;
++
++    if ((s->status & ~before) & STATUS_ALERTS) {
++        s->config |= CONFIG_ALRT;
++    }
++    max17048_update_alrt(s);
++}
++
++void max17048_set_cell(MAX17048State *s, uint32_t uv, uint32_t soc_256,
++                       int32_t crate)
++{
++    s->cell_uv = uv;
++    s->cell_soc = MIN(soc_256, 100u << 8);
++    s->cell_crate = crate;
++    /* inferred: a sleeping gauge does not update its alerts */
++    if (!((s->mode & MODE_ENSLEEP) && (s->config & (1u << 7)))) {
++        max17048_check_alerts(s);
++    }
++}
++
++void max17048_power_on(MAX17048State *s)
++{
++    s->ptr = 0;
++    s->nbytes = 0;
++    s->mode = 0;
++    s->hibrt = HIBRT_RESET;
++    s->config = CONFIG_RESET;
++    s->valrt = VALRT_RESET;
++    s->vreset = VRESET_RESET;
++    s->status = STATUS_RI;
++    s->unlock = 0;
++    memset(s->table, 0, sizeof(s->table));
++    s->last_pct = s->cell_soc >> 8;
++    max17048_update_alrt(s);
++}
++
++static uint16_t max17048_read_reg(MAX17048State *s, uint8_t reg)
++{
++    switch (reg) {
++    case REG_VCELL:
++        return MIN((uint64_t)s->cell_uv * 1000 / VCELL_NV_PER_LSB, 0xffff);
++    case REG_SOC:
++        return s->cell_soc;
++    case REG_MODE:
++        /* Write-only bits read back as zero; HibStat is never set */
++        return 0;
++    case REG_VERSION:
++        return VERSION;
++    case REG_HIBRT:
++        return s->hibrt;
++    case REG_CONFIG:
++        return s->config;
++    case REG_VALRT:
++        return s->valrt;
++    case REG_CRATE:
++        return (uint16_t)(int16_t)s->cell_crate;
++    case REG_VRESET_ID:
++        return s->vreset;
++    case REG_STATUS:
++        return s->status;
++    case REG_TABLE ... REG_TABLE + 0x3e:
++        /* inferred: the table is write-only and reads back 0xffff */
++        return 0xffff;
++    default:
++        qemu_log_mask(LOG_GUEST_ERROR, "max17048: read of register 0x%02x\n",
++                      reg);
++        return 0xffff;
++    }
++}
++
++static void max17048_write_reg(MAX17048State *s, uint8_t reg, uint16_t val)
++{
++    switch (reg) {
++    case REG_MODE:
++        /* Quick-start restarts the estimate; the reported SOC is exact */
++        s->mode = val & MODE_ENSLEEP;
++        break;
++    case REG_HIBRT:
++        s->hibrt = val;
++        break;
++    case REG_CONFIG:
++        /* Clearing ALRT releases the pin; the host can also raise it */
++        s->config = val;
++        max17048_update_alrt(s);
++        break;
++    case REG_VALRT:
++        s->valrt = val;
++        break;
++    case REG_VRESET_ID:
++        /* The ID byte is OTP */
++        s->vreset = (val & 0xff00) | (s->vreset & 0xff);
++        break;
++    case REG_STATUS:
++        /* Flags only clear; EnVr is read-write */
++        s->status = (s->status & val & 0x3f00) | (val & STATUS_ENVR);
++        break;
++    case REG_TABLE_LOCK:
++        s->unlock = val;
++        break;
++    case REG_TABLE ... REG_TABLE + 0x3e:
++        if (s->unlock == TABLE_UNLOCK) {
++            s->table[reg - REG_TABLE] = val >> 8;
++            s->table[reg - REG_TABLE + 1] = val;
++        }
++        break;
++    case REG_CMD:
++        if (val == CMD_POR) {
++            max17048_power_on(s);
++        }
++        break;
++    default:
++        qemu_log_mask(LOG_GUEST_ERROR,
++                      "max17048: write of 0x%04x to register 0x%02x\n",
++                      val, reg);
++        break;
++    }
++}
++
++static uint8_t max17048_recv(I2CSlave *i2c)
++{
++    MAX17048State *s = MAX17048(i2c);
++    uint16_t val = max17048_read_reg(s, s->ptr & ~1);
++    uint8_t byte = (s->ptr & 1) ? val : val >> 8;
++
++    trace_max17048_read(s->ptr, byte);
++    s->ptr++;
++    return byte;
++}
++
++static int max17048_send(I2CSlave *i2c, uint8_t data)
++{
++    MAX17048State *s = MAX17048(i2c);
++
++    if (s->nbytes == 0) {
++        s->ptr = data;
++        s->nbytes = 1;
++        return 0;
++    }
++    s->wbuf[(s->nbytes - 1) & 1] = data;
++    s->nbytes++;
++    if (s->nbytes == 3) {
++        uint16_t val = (s->wbuf[0] << 8) | s->wbuf[1];
++
++        trace_max17048_write(s->ptr, val);
++        max17048_write_reg(s, s->ptr, val);
++        s->ptr += 2;
++        s->nbytes = 1;
++    }
++    return 0;
++}
++
++static int max17048_event(I2CSlave *i2c, enum i2c_event event)
++{
++    MAX17048State *s = MAX17048(i2c);
++
++    if (event == I2C_START_SEND) {
++        s->nbytes = 0;
++    }
++    return 0;
++}
++
++static const VMStateDescription vmstate_max17048 = {
++    .name = TYPE_MAX17048,
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .fields = (const VMStateField[]) {
++        VMSTATE_I2C_SLAVE(parent_obj, MAX17048State),
++        VMSTATE_UINT8(ptr, MAX17048State),
++        VMSTATE_UINT8(nbytes, MAX17048State),
++        VMSTATE_UINT8_ARRAY(wbuf, MAX17048State, 2),
++        VMSTATE_UINT32(cell_uv, MAX17048State),
++        VMSTATE_UINT32(cell_soc, MAX17048State),
++        VMSTATE_INT32(cell_crate, MAX17048State),
++        VMSTATE_UINT16(mode, MAX17048State),
++        VMSTATE_UINT16(hibrt, MAX17048State),
++        VMSTATE_UINT16(config, MAX17048State),
++        VMSTATE_UINT16(valrt, MAX17048State),
++        VMSTATE_UINT16(vreset, MAX17048State),
++        VMSTATE_UINT16(status, MAX17048State),
++        VMSTATE_UINT16(unlock, MAX17048State),
++        VMSTATE_UINT8_ARRAY(table, MAX17048State, 64),
++        VMSTATE_INT32(last_pct, MAX17048State),
++        VMSTATE_END_OF_LIST()
++    },
++};
++
++static void max17048_init(Object *obj)
++{
++    MAX17048State *s = MAX17048(obj);
++
++    qdev_init_gpio_out_named(DEVICE(obj), &s->alrt, "alrt", 1);
++    /* A full, rested cell until the battery model says otherwise */
++    s->cell_uv = 4190000;
++    s->cell_soc = 100 << 8;
++    max17048_power_on(s);
++}
++
++static void max17048_class_init(ObjectClass *klass, const void *data)
++{
++    DeviceClass *dc = DEVICE_CLASS(klass);
++    I2CSlaveClass *k = I2C_SLAVE_CLASS(klass);
++
++    /*
++     * VDD comes from the board's 3.3 V rail, so the gauge resets when the
++     * rail comes up (max17048_power_on), not on a SoC reset.
++     */
++    dc->vmsd = &vmstate_max17048;
++    dc->desc = "Maxim MAX17048 fuel gauge";
++    k->event = max17048_event;
++    k->recv = max17048_recv;
++    k->send = max17048_send;
++}
++
++static const TypeInfo max17048_types[] = {
++    {
++        .name = TYPE_MAX17048,
++        .parent = TYPE_I2C_SLAVE,
++        .instance_size = sizeof(MAX17048State),
++        .instance_init = max17048_init,
++        .class_init = max17048_class_init,
++    },
++};
++
++DEFINE_TYPES(max17048_types)
+diff --git a/hw/sensor/meson.build b/hw/sensor/meson.build
+index 420fdc3..892bb47 100644
+--- a/hw/sensor/meson.build
++++ b/hw/sensor/meson.build
+@@ -8,3 +8,4 @@ system_ss.add(when: 'CONFIG_MAX34451', if_true: files('max34451.c'))
+ system_ss.add(when: 'CONFIG_LSM303DLHC_MAG', if_true: files('lsm303dlhc_mag.c'))
+ system_ss.add(when: 'CONFIG_ISL_PMBUS_VR', if_true: files('isl_pmbus_vr.c'))
+ system_ss.add(when: 'CONFIG_MAX31785', if_true: files('max31785.c'))
++system_ss.add(when: 'CONFIG_MAX17048', if_true: files('max17048.c'))
+diff --git a/hw/sensor/trace-events b/hw/sensor/trace-events
+index a3fe54f..7253416 100644
+--- a/hw/sensor/trace-events
++++ b/hw/sensor/trace-events
+@@ -4,3 +4,7 @@
+ tmp105_read(uint8_t dev, uint8_t addr) "device: 0x%02x, addr: 0x%02x"
+ tmp105_write(uint8_t dev, uint8_t addr) "device: 0x%02x, addr 0x%02x"
+ tmp105_write_shutdown(uint8_t dev) "device: 0x%02x"
++
++# max17048.c
++max17048_read(uint8_t ptr, uint8_t byte) "register byte 0x%02x -> 0x%02x"
++max17048_write(uint8_t reg, uint16_t val) "register 0x%02x <- 0x%04x"
+diff --git a/include/hw/misc/bcm2711_avs.h b/include/hw/misc/bcm2711_avs.h
+index 9db1cbe..5adb2aa 100644
+--- a/include/hw/misc/bcm2711_avs.h
++++ b/include/hw/misc/bcm2711_avs.h
+@@ -50,6 +50,8 @@ struct BCM2711AVSState {
+     int32_t ambient_mc;
+     int32_t die_uc;
+     bool gpu_busy;
++    /* The estimate thermal_tick last made of the CM4's draw at 5 V */
++    uint32_t power_mw;
+ };
+ 
+ struct BCM2711PVTState {
+@@ -69,4 +71,7 @@ struct BCM2711ClkmonState {
+     uint32_t regs[BCM2711_CLKMON_NREG];
+ };
+ 
++/* The CM4's estimated power draw at its 5 V input, in milliwatts */
++uint32_t bcm2711_avs_power_mw(BCM2711AVSState *s);
++
+ #endif
+diff --git a/include/hw/misc/gbc_power.h b/include/hw/misc/gbc_power.h
+new file mode 100644
+index 0000000..e9879e4
+--- /dev/null
++++ b/include/hw/misc/gbc_power.h
+@@ -0,0 +1,66 @@
++/*
++ * GBC CM4 AIO power: the 1800 mAh cell, the MCP73871 charger on USB-C VBUS
++ * and the load the board puts on them
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#ifndef HW_MISC_GBC_POWER_H
++#define HW_MISC_GBC_POWER_H
++
++#include "hw/core/qdev.h"
++#include "qemu/timer.h"
++#include "qom/object.h"
++
++#define TYPE_GBC_POWER "gbc-power"
++OBJECT_DECLARE_SIMPLE_TYPE(GBCPowerState, GBC_POWER)
++
++typedef enum GBCChargeState {
++    GBC_CHARGE_OFF,             /* no VBUS */
++    GBC_CHARGE_PRECONDITION,
++    GBC_CHARGE_CONSTANT_CURRENT,
++    GBC_CHARGE_CONSTANT_VOLTAGE,
++    GBC_CHARGE_COMPLETE,
++} GBCChargeState;
++
++struct GBCPowerState {
++    DeviceState parent_obj;
++
++    /* Links: the CM4's power estimate, the gauge on the cell */
++    struct BCM2711AVSState *avs;
++    struct MAX17048State *gauge;
++    /* GPIO13 enables the FAN5333B backlight driver */
++    struct BCM2711GPIOState *gpio;
++    /* Named output "brownout": raised when the cell can no longer run us */
++    qemu_irq brownout;
++    /* Named output "power-good": a source can hold the rails up */
++    qemu_irq power_good;
++
++    QEMUTimer tick;
++    int64_t last_ns;            /* QEMU_CLOCK_VIRTUAL of the last step */
++    int64_t stopped_at_ns;      /* QEMU_CLOCK_REALTIME the VM stopped */
++
++    uint32_t capacity_mah;
++    int64_t charge_uas;         /* in the cell, microamp-seconds */
++    int32_t current_ua;         /* into the cell: + charging */
++    uint32_t terminal_uv;
++    bool vbus;
++    bool system_on;
++    uint32_t board_mw;          /* carrier loads beside the CM4 */
++    GBCChargeState charge;
++};
++
++/* The board's rails came up (true) or went down (false) */
++void gbc_power_set_system(GBCPowerState *s, bool on);
++/* Loads on the carrier other than the CM4: backlight, amplifier */
++void gbc_power_set_board_load(GBCPowerState *s, uint32_t mw);
++/* Whether the cell, or VBUS, can bring the board up */
++bool gbc_power_can_run(GBCPowerState *s);
++/* MCP73871 status: ~PG, STAT1, STAT2 LEDs lit */
++bool gbc_power_pg(GBCPowerState *s);
++bool gbc_power_charging(GBCPowerState *s);
++bool gbc_power_complete(GBCPowerState *s);
++
++#endif
+diff --git a/include/hw/sensor/max17048.h b/include/hw/sensor/max17048.h
+new file mode 100644
+index 0000000..1344f47
+--- /dev/null
++++ b/include/hw/sensor/max17048.h
+@@ -0,0 +1,54 @@
++/*
++ * Maxim MAX17048 ModelGauge fuel gauge
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#ifndef HW_SENSOR_MAX17048_H
++#define HW_SENSOR_MAX17048_H
++
++#include "hw/i2c/i2c.h"
++#include "qom/object.h"
++
++#define TYPE_MAX17048 "max17048"
++OBJECT_DECLARE_SIMPLE_TYPE(MAX17048State, MAX17048)
++
++#define MAX17048_I2C_ADDR   0x36
++
++struct MAX17048State {
++    I2CSlave parent_obj;
++
++    /* Named GPIO output "alrt": 0 while ALRT pulls the line low */
++    qemu_irq alrt;
++
++    uint8_t ptr;
++    uint8_t nbytes;
++    uint8_t wbuf[2];
++
++    /* What the cell presents: microvolts, 1/256 %, CRATE LSBs */
++    uint32_t cell_uv;
++    uint32_t cell_soc;
++    int32_t cell_crate;
++
++    uint16_t mode;
++    uint16_t hibrt;
++    uint16_t config;
++    uint16_t valrt;
++    uint16_t vreset;
++    uint16_t status;
++    uint16_t unlock;
++    uint8_t table[64];
++    /* SOC in whole percent when the 1% change and threshold were last seen */
++    int32_t last_pct;
++};
++
++/* What the cell presents to the CELL pin, and the SOC ModelGauge reports */
++void max17048_set_cell(MAX17048State *s, uint32_t uv, uint32_t soc_256,
++                       int32_t crate);
++
++/* VDD came up: the IC resets, as at power-on */
++void max17048_power_on(MAX17048State *s);
++
++#endif

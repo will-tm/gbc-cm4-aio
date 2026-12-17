@@ -38,6 +38,8 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BACKLOG = 256 * 1024
+# The machine's "leds" bits: D11, D10, D5, D6, then the MCP73871's D3, D7, D4
+LEDS = ("led_3v3", "led_5v", "led_pwr", "led_act", "led_pg", "led_chg", "led_full")
 INPUTS = {"up", "down", "left", "right", "a", "b", "x", "y", "start",
           "select", "nav_up", "nav_down", "nav_click", "power", "usb",
           "jack"}
@@ -163,7 +165,9 @@ class Board:
     def set_input(self, name, pressed):
         if name == "power":
             return self.power_switch(pressed)
-        if name not in ("usb", "jack"):
+        if name == "usb":
+            self.command("qom-set", path="/machine", property="usb-vbus", value=pressed)
+        elif name != "jack":
             self.command("qom-set", path="/machine", property="key-" + name, value=pressed)
         with self.lock:
             self.inputs[name] = pressed
@@ -244,6 +248,11 @@ class Handler(SimpleHTTPRequestHandler):
                 return self._reply(503, str(exc).encode(), "text/plain")
         elif self.path == "/api/battery":
             pct = max(0, min(100, int(body.get("percent", 0))))
+            try:
+                # Fit a cell charged to pct; the model then drains or charges it
+                self.board.command("qom-set", path="/machine", property="battery-soc", value=pct)
+            except (OSError, ValueError, RuntimeError) as exc:
+                return self._reply(503, str(exc).encode(), "text/plain")
             self.board.update(battery=pct)
         elif self.path == "/api/sound":
             self.board.update(sound=bool(body.get("on")))
@@ -344,9 +353,17 @@ def display_relay(board, path):
                                 running = qmp_command(stream, "query-status")["running"]
                                 switch = qmp_command(stream, "qom-get", path="/machine",
                                                      property="power-switch")
-                                if (board.state["power"], board.state["powerSwitch"]) != (running, switch):
-                                    board.update(power=running, powerSwitch=switch,
-                                                 leds={"led_3v3": running})
+                                bits = qmp_command(stream, "qom-get", path="/machine",
+                                                   property="leds")
+                                battery = qmp_command(stream, "qom-get", path="/machine",
+                                                      property="battery-soc")
+                                usb = qmp_command(stream, "qom-get", path="/machine",
+                                                  property="usb-vbus")
+                                leds = {name: bool(bits >> i & 1) for i, name in enumerate(LEDS)}
+                                now = dict(power=running, powerSwitch=switch, leds=leds,
+                                           battery=battery, usb=usb)
+                                if any(board.state[k] != v for k, v in now.items()):
+                                    board.update(**now)
                             time.sleep(0.25)
                     finally:
                         with board.qmp_lock:
