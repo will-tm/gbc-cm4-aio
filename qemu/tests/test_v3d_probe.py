@@ -327,6 +327,31 @@ class V3DProbe(unittest.TestCase):
             self.assertIn('screen 00000a00 00000000', log)
             self.assertIn('screen fffffb00 00001400', log)
 
+    @staticmethod
+    def render_setup():
+        # RGBA8, 12x12 tiles, two initial clear passes, generic tile list.
+        return bytes.fromhex(
+            '7900d002d002400000 790300000000000000 798100000000000000 '
+            '790200000000000000 7e04 7b00005600 7a00000c0c0cc00000 '
+            '7c000000 1a 1d080000000000000000000000 1903 1b '
+            '7c000000 1a 1d080000000000000000000000 1b 13 14b4006200d0006200')
+
+    def test_render_setup(self):
+        def check(qt, read, write, asserted):
+            data = self.render_setup() + bytes([0])
+            qt(f'write 0x4000 {len(data)} 0x{data.hex()}')
+            write(CORE, 0x164, 0x4000)
+            write(CORE, 0x16c, 0x4000 + len(data))
+            qt('clock_step 10000')
+            self.assertEqual(read(CORE, 0x114), 0x4066)
+            self.assertEqual(read(CORE, 0x50), 0)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            trace = Path(tmp) / 'render.trace'
+            self.run_qtest(check, trace)
+            self.assertIn('720x720 base 0x00560000 generic 0x006200b4..0x006200d0',
+                          trace.read_text())
+
     def test_draw_state(self):
         def check(qt, read, write, asserted):
             # Mesa's 720x720 triangle draw through VCM cache setup.
