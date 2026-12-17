@@ -658,6 +658,22 @@ class V3DProbe(unittest.TestCase):
             self.assertEqual(read(0x240000, 4 * 2880), 0xffff0000)
             self.assertEqual(read(0x240000, 4), 0)
 
+            # A half-resolution RG8 atlas returns R as luminance, G as
+            # alpha. Pixel (1,1) samples a quarter texel along both axes.
+            atlas = (0xa60000 | (360 << 58) | (360 << 72) | (1 << 86) |
+                     (2 << 100) | (2 << 108) | (2 << 111) | (2 << 114) |
+                     (3 << 117) | (1 << 134))
+            put(0x640000, atlas.to_bytes(24, 'little'))
+            put(0x20850, bytes.fromhex('0400100000000900'))
+            put(0xa60000, bytes.fromhex('00ff ffff'))
+            put(0xa60010, bytes.fromhex('00ff 00ff'))
+            write(CORE, 0x16c, 0x760000 + len(rcl))
+            qt('clock_step 10000')
+            self.assertEqual(read(CORE, 0x138), 2)
+            self.assertEqual(read(0x240000, 0), 0xff000000)
+            self.assertEqual(read(0x240000, 4), 0xff404040)
+            self.assertEqual(read(0x240000, 2884), 0xff303030)
+
         self.run_qtest(check)
 
     def test_uif_tile_transfer(self):
