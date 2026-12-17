@@ -71,6 +71,49 @@ class Power(unittest.TestCase):
         if value is None:
             return self.read(BSC + 16)
 
+    def test_temperature(self):
+        def temp():
+            raw = self.read(AVS)
+            self.assertEqual(raw & 0x10400, 0x10400)
+            return 410040 - 487 * (raw & 0x3ff)
+
+        cold = temp()
+        self.assertAlmostEqual(cold, 25000, delta=244)
+        self.qt('clock_step 30000000000')
+        idle = temp()
+        self.assertGreater(idle, cold)
+        self.assertLess(idle, 44000)
+        self.command('qom-set', path='/machine', property='ambient-mc', value=70000)
+        self.assertEqual(temp(), idle)
+        self.qt('clock_step 120000000000')
+        hot = temp()
+        self.assertGreater(hot, 80000)
+        self.command('qom-set', path='/machine', property='ambient-mc', value=20000)
+        self.qt('clock_step 60000000000')
+        self.assertLess(temp(), hot)
+        self.assertGreater(temp(), idle)
+        self.write(AVS - 0x200 + 0x3c, 1)
+        self.assertEqual(self.read(AVS), 0)
+        self.write(AVS - 0x200 + 0x3c, 0)
+        self.assertGreater(temp(), idle)
+
+    def test_thermal_load(self):
+        def temp():
+            return 410040 - 487 * (self.read(AVS) & 0x3ff)
+
+        self.qt('clock_step 240000000000')
+        idle = temp()
+        self.assertAlmostEqual(idle, 43800, delta=487)
+        self.qt('set_irq_in /machine/soc/clkmon/avs gpu-busy 0 1')
+        self.qt('clock_step 40000000000')
+        active = temp()
+        self.assertGreater(active, idle + 7000)
+        self.assertLess(active, idle + 10000)
+        self.qt('set_irq_in /machine/soc/clkmon/avs gpu-busy 0 0')
+        self.qt('clock_step 40000000000')
+        self.assertLess(temp(), active)
+        self.assertGreater(temp(), idle)
+
     def test_core_rail(self):
         for step in (85, 97, 110):
             self.transfer(0x1e, 0x25, step)
