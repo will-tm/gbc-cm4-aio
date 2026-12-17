@@ -336,6 +336,100 @@ class V3DProbe(unittest.TestCase):
             '7c000000 1a 1d080000000000000000000000 1903 1b '
             '7c000000 1a 1d080000000000000000000000 1b 13 14b4006200d0006200')
 
+    def test_render_triangles(self):
+        # Mesa solid colour FS followed by the matching XY transform VS.
+        shaders = struct.pack(
+            '<35Q',
+            0x3da0f186bb800000, 0x3da13186bb800000, 0x3d817186bb800000,
+            0x3d81b1873583e0c4, 0x3c2031873583e146, 0x3c003186bb800000,
+            0x3c003186bb800000, 0x3de02183bc807001, 0x3c403186bb800000,
+            0x3de02184bc807000, 0x559030c6bbb80100, 0x55907086bb1800c0,
+            0x3c40318105811000, 0x55911146bbb80100, 0x55903106bb9800c0,
+            0x3d90b18405820000, 0x3c40318005819000, 0x5590700405434140,
+            0x5590f046bb380100, 0x5581b0c6bb7800c0, 0x544030c205b33180,
+            0x3c003184f6800000, 0x3c00318005811000, 0x54003102f5a3c000,
+            0x3d90f181f6803000, 0x3de02180f8817000, 0x3c403180f5839000,
+            0x3c00318105823000, 0x3de02180f8807001, 0x3de02180f880f002,
+            0x3de02180f882f003, 0x3c003186bb816000, 0x3c203186bb800000,
+            0x3c003186bb800000, 0x3c003186bb800000,
+        )
+        vertex_uniforms = struct.pack('<14f', 2, 0, -1, 0, 2, -1, 92160, 92160,
+                                      0, 0, 1, 0.5, 0.5, 1)
+        record = struct.pack('<9I', 0x40002, 0x01010101, 0, 0x20665, 0x620000,
+                             0x2069f, 0x620010, 0, 0)
+        attr = struct.pack('<4I', 0x440000, 0x220a, 8, 5)
+        vertices = struct.pack('<12f', 0, 0, 1, 0, 0, 1, 1, 0, 1, 1, 0, 1)
+        generic = bytes.fromhex('7d1a3802360000000015001d00b01100b40000000000240019031b12')
+        state = bytes.fromhex('6b00000000d002d002 6c0068010000680100 60037000 '
+                              '5b0f00803f 5700000000 4081006200')
+        tri = bytes.fromhex('24040300000000000000')
+        rcl = self.render_setup() + bytes.fromhex('170000 170b0b 0d')
+
+        def check(qt, read, write, asserted):
+            def put(addr, data):
+                qt(f'write {addr:#x} {len(data)} 0x{data.hex()}')
+
+            put(0x20660, shaders)
+            put(0x440000, vertices)
+            put(0x620010, vertex_uniforms)
+            put(0x620080, record + attr)
+            put(0x6200b4, generic)
+            put(0x560000, state + tri + bytes([18]))
+            put(0x560000 + 143 * 64, state + tri[:6] + struct.pack('<I', 3) + bytes([18]))
+            put(0x640000, rcl)
+            write(CORE, 0x64, 1)
+            write(CORE, 0x164, 0x640000)
+            for n, (red, expected) in enumerate([(1.0, 0xffff8040), (0.0, 0xff008040)], 1):
+                put(0x620000, struct.pack('<4f', red, 0.5, 0.25, 1.0))
+                write(CORE, 0x16c, 0x640000 + len(rcl))
+                qt('clock_step 1')
+                self.assertFalse(asserted())
+                qt('clock_step 10000')
+                self.assertEqual(read(CORE, 0x114), 0x640000 + len(rcl))
+                self.assertEqual(read(CORE, 0x138), n)
+                self.assertEqual(read(CORE, 0x50), 1)
+                self.assertTrue(asserted())
+                for x, y in [(0, 0), (63, 63), (704, 704), (719, 719)]:
+                    self.assertEqual(read(0x240000, (y * 720 + x) * 4), expected)
+                for pixel in (64, 704 * 720 + 703, 720 * 720):
+                    self.assertEqual(read(0x240000, pixel * 4), 0)
+                write(CORE, 0x58, 1)
+            # Unsupported fragment instructions cannot retire the job.
+            put(0x20660, bytes(8))
+            write(CORE, 0x16c, 0x640000 + len(rcl))
+            qt('clock_step 10000')
+            self.assertEqual(read(CORE, 0x114), 0x640066)
+            self.assertFalse(asserted())
+
+        self.run_qtest(check)
+
+    def test_render_store_fault(self):
+        def check(qt, read, write, asserted):
+            # An empty list still stores the clear colour. Reject a read-only
+            # render target before it is modified or FRDONE reaches the CPU.
+            rcl = self.render_setup() + bytes.fromhex('170000 0d')
+            generic = bytes.fromhex('7d1a3802360000000015001d00b01100b40000000000240019031b12')
+            qt(f'write 0x200000 {len(rcl)} 0x{rcl.hex()}')
+            qt(f'write 0x3000b4 {len(generic)} 0x{generic.hex()}')
+            qt('writeb 0x400000 18')
+            write(0x500000, 0, 0xdeadbeef)
+            write(HUB, 0x1204, 0x100)
+            write(HUB, 0x1200, 0xd0401)
+            write(HUB, 0x64, 0x20)
+            for va, pa in [(0x640, 0x200), (0x620, 0x300), (0x560, 0x400), (0x240, 0x500)]:
+                write(0x100000, va * 4, 0x10000000 | pa)
+            write(CORE, 0x164, 0x640000)
+            write(CORE, 0x16c, 0x640000 + len(rcl))
+            qt('clock_step 10000')
+            self.assertTrue(asserted())
+            self.assertEqual(read(HUB, 0x1234), 0x240000)
+            self.assertEqual(read(HUB, 0x122c), 3 << 5)  # TLB
+            self.assertEqual(read(0x500000, 0), 0xdeadbeef)
+            self.assertEqual(read(CORE, 0x50), 0)
+            self.assertEqual(read(CORE, 0x138), 0)
+
+        self.run_qtest(check)
+
     def test_render_setup(self):
         def check(qt, read, write, asserted):
             data = self.render_setup() + bytes([0])

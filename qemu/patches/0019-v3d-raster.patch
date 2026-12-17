@@ -1,0 +1,554 @@
+diff --git a/hw/videocore/bcm2711-v3d.c b/hw/videocore/bcm2711-v3d.c
+index 0d2427d..684e001 100644
+--- a/hw/videocore/bcm2711-v3d.c
++++ b/hw/videocore/bcm2711-v3d.c
+@@ -101,7 +101,8 @@ struct BCM2711V3D {
+     bool bin_configured;
+     uint32_t tile_base, tiles_x, tiles_y;
+     uint32_t tile_w, tile_h, first_vertex, shader_ref, flush_tile;
+-    uint8_t bfc;
++    uint8_t bfc, rfc;
++    uint32_t stored_tiles;
+     uint64_t render_cfg[6], supertile;
+     uint32_t list_base, list_block, generic_start, generic_end, clear_color;
+     QEMUTimer timer;
+@@ -258,18 +259,17 @@ static void coord_vpm(void *opaque, V3DQPUThread *t, unsigned op,
+     }
+ }
+ 
+-static bool coord_inputs(CoordBatch *b, uint32_t first, unsigned count)
++static bool vertex_inputs(CoordBatch *b, const uint8_t *shader, unsigned attrs,
++                          uint32_t first, unsigned count, bool render)
+ {
+-    BCM2711V3D *s = b->s;
+-
+     /* No system value rows, divisors, format conversion or default values. */
+-    if (!s->attr_count || s->attr_count > 31 || (s->shader[0] & 0x1d)) {
++    if (!attrs || attrs > 31 || (shader[0] & 0x1d)) {
+         return false;
+     }
+-    for (unsigned n = 0; n < s->attr_count; n++) {
+-        const uint8_t *a = s->shader + SHADER_BYTES + n * ATTR_BYTES;
++    for (unsigned n = 0; n < attrs; n++) {
++        const uint8_t *a = shader + SHADER_BYTES + n * ATTR_BYTES;
+         unsigned size = a[4] & 3;
+-        unsigned rows = a[5] & 15;
++        unsigned rows = render ? a[5] >> 4 : a[5] & 15;
+         uint32_t stride = ldl_le_p(a + 8);
+ 
+         if (!rows) {
+@@ -313,7 +313,8 @@ static bool coord_run(BCM2711V3D *s, uint32_t first, unsigned count)
+ 
+     b->s = s;
+     if (!s->tiles_x || s->coord_count || !count || count % 3 ||
+-        count > V3D_QPU_LANES || !coord_inputs(b, first, count)) {
++        count > V3D_QPU_LANES ||
++        !vertex_inputs(b, s->shader, s->attr_count, first, count, false)) {
+         return false;
+     }
+     v3d_qpu_init(&b->qpu, &bus, 0);
+@@ -341,18 +342,29 @@ static bool coord_run(BCM2711V3D *s, uint32_t first, unsigned count)
+ }
+ 
+ /* GL Shader State Record followed by its V3D 4.2 attribute records. */
+-static bool cle_shader(BCM2711V3D *s, uint32_t packed)
++static bool read_shader(BCM2711V3D *s, uint32_t packed, uint8_t *record)
+ {
+     uint32_t addr = packed & ~31u;
+     unsigned count = packed & 31;
+     unsigned len = SHADER_BYTES + count * ATTR_BYTES;
+-    uint8_t record[MAX_SHADER_RECORD];
+ 
+     for (unsigned i = 0; i < len; i++) {
+         if (!cle_byte(s, addr + i, &record[i])) {
+             return false;
+         }
+     }
++    return true;
++}
++
++static bool cle_shader(BCM2711V3D *s, uint32_t packed)
++{
++    unsigned count = packed & 31;
++    unsigned len = SHADER_BYTES + count * ATTR_BYTES;
++    uint8_t record[MAX_SHADER_RECORD];
++
++    if (!read_shader(s, packed, record)) {
++        return false;
++    }
+     memcpy(s->shader, record, len);
+     s->shader_ref = packed;
+     s->attr_count = count;
+@@ -551,6 +563,367 @@ static bool ptb_flush(BCM2711V3D *s)
+     return true;
+ }
+ 
++typedef struct RenderTile {
++    CoordBatch batch;
++    uint8_t shader[MAX_SHADER_RECORD];
++    unsigned attrs, x, y, width, height;
++    uint64_t clip, viewport;
++    uint32_t pixels[64][64];
++    unsigned pairs;
++    uint32_t rgba[2][V3D_QPU_LANES];
++} RenderTile;
++
++/* Mesa nir_to_vir.c: default TLB colour writes are packed f16 RG and BA. */
++static void fragment_write(void *opaque, V3DQPUThread *t, unsigned waddr,
++                           const uint32_t *data, uint16_t lanes, uint32_t unif)
++{
++    RenderTile *tile = opaque;
++
++    if (waddr != V3D_QPU_WADDR_TLB || lanes != UINT16_MAX ||
++        tile->pairs >= ARRAY_SIZE(tile->rgba)) {
++        tile->batch.failed = true;
++        return;
++    }
++    memcpy(tile->rgba[tile->pairs++], data, sizeof(tile->rgba[0]));
++}
++
++static unsigned unorm8(uint16_t half)
++{
++    union { uint32_t u; float f; } bits = { .u = v3d_qpu_f16_to_f32(half) };
++    float value = bits.f;
++
++    if (!(value > 0)) {
++        return 0;
++    }
++    return value >= 1 ? 255 : (unsigned)(value * 255 + 0.5f);
++}
++
++static bool fragment_quad(RenderTile *tile, unsigned x, unsigned y,
++                          uint16_t mask)
++{
++    CoordBatch *b = &tile->batch;
++    V3DQPUBus bus = {
++        .opaque = tile,
++        .fetch = shader_fetch,
++        .load_uniform = shader_word,
++        .write = fragment_write,
++    };
++    uint32_t code = ldl_le_p(tile->shader + 12);
++    uint32_t uniforms = ldl_le_p(tile->shader + 16);
++    V3DQPUThread *t;
++    V3DQPUStop stop;
++    uint64_t steps, budget = 256;
++
++    tile->pairs = 0;
++    v3d_qpu_init(&b->qpu, &bus, 0);
++    t = v3d_qpu_thread_start(&b->qpu, 0, code & 1 ? 4 : 2,
++                             code & ~7u, uniforms, code & 2);
++    for (unsigned i = 0; i < 16; i++) {
++        t->msf[i] = (mask >> i) & 1;
++        t->xcd[i] = tile->x + x + (i & 1) + ((i >> 1) & 2);
++        t->ycd[i] = tile->y + y + ((i >> 1) & 1) + ((i >> 2) & 2);
++    }
++    do {
++        stop = v3d_qpu_run(t, budget, &steps);
++        budget -= steps;
++    } while (!b->failed && budget && stop == V3D_QPU_STOP_THRSW);
++    if (b->failed || stop != V3D_QPU_STOP_END || tile->pairs != 2) {
++        return false;
++    }
++    for (unsigned i = 0; i < 16; i++) {
++        if (mask & BIT(i)) {
++            uint32_t rg = tile->rgba[0][i], ba = tile->rgba[1][i];
++
++            tile->pixels[t->ycd[i] - tile->y][t->xcd[i] - tile->x] =
++                unorm8(rg) | (unorm8(rg >> 16) << 8) |
++                (unorm8(ba) << 16) | (unorm8(ba >> 16) << 24);
++        }
++    }
++    return true;
++}
++
++static bool raster_triangle(RenderTile *tile, uint32_t first)
++{
++    CoordBatch *b = &tile->batch;
++    V3DQPUBus bus = {
++        .opaque = b,
++        .fetch = shader_fetch,
++        .load_uniform = shader_word,
++        .write = coord_write,
++        .vpm = coord_vpm,
++    };
++    uint32_t code = ldl_le_p(tile->shader + 20);
++    uint32_t uniforms = ldl_le_p(tile->shader + 24);
++    V3DQPUThread *t;
++    int64_t vx[3], vy[3], area;
++    unsigned left = extract64(tile->clip, 0, 16);
++    unsigned bottom = extract64(tile->clip, 16, 16);
++    unsigned right = left + extract64(tile->clip, 32, 16);
++    unsigned top = bottom + extract64(tile->clip, 48, 16);
++
++    /* No system values or fragment varyings on this path. */
++    b->inputs = 0;
++    memset(b->written, 0, sizeof(b->written));
++    if (tile->shader[3] || (tile->shader[0] & 0xe1) ||
++        !vertex_inputs(b, tile->shader, tile->attrs, first, 3, true)) {
++        return false;
++    }
++    v3d_qpu_init(&b->qpu, &bus, 0);
++    t = v3d_qpu_thread_start(&b->qpu, 0, code & 1 ? 4 : 2,
++                             code & ~7u, uniforms, code & 2);
++    if (v3d_qpu_run(t, 256, NULL) != V3D_QPU_STOP_END || b->failed ||
++        (b->written[0] & b->written[1] & 7) != 7) {
++        return false;
++    }
++    for (unsigned i = 0; i < 3; i++) {
++        int32_t x = b->output[0][i], y = b->output[1][i];
++
++        if (x < -0x800000 || x >= 0x800000 || y < -0x800000 || y >= 0x800000) {
++            return false;
++        }
++        vx[i] = x + viewport_origin(tile->viewport);
++        vy[i] = y + viewport_origin(tile->viewport >> 32);
++    }
++    area = (vx[1] - vx[0]) * (vy[2] - vy[0]) -
++           (vx[2] - vx[0]) * (vy[1] - vy[0]);
++    if (!area) {
++        return true;
++    }
++    for (unsigned y = 0; y < tile->height; y += 4) {
++        for (unsigned x = 0; x < tile->width; x += 4) {
++            uint16_t mask = 0;
++
++            for (unsigned i = 0; i < 16; i++) {
++                unsigned px = x + (i & 1) + ((i >> 1) & 2);
++                unsigned py = y + ((i >> 1) & 1) + ((i >> 2) & 2);
++                unsigned sx = tile->x + px, sy = tile->y + py;
++
++                if (px >= tile->width || py >= tile->height || sx < left ||
++                    sx >= right || sy < bottom || sy >= top) {
++                    continue;
++                }
++                mask |= BIT(i);
++                for (unsigned k = 0; k < 3; k++) {
++                    unsigned j = (k + 1) % 3;
++                    int64_t dx = (vx[j] - vx[k]) * (area > 0 ? 1 : -1);
++                    int64_t dy = (vy[j] - vy[k]) * (area > 0 ? 1 : -1);
++                    int64_t edge = dx * (sy * 256 + 128 - vy[k]) -
++                                   dy * (sx * 256 + 128 - vx[k]);
++
++                    if (edge < 0 || (!edge && (dy > 0 || (!dy && dx < 0)))) {
++                        mask &= ~BIT(i);
++                        break;
++                    }
++                }
++            }
++            if (mask && !fragment_quad(tile, x, y, mask)) {
++                return false;
++            }
++        }
++    }
++    return true;
++}
++
++static bool render_list(RenderTile *tile, uint32_t addr)
++{
++    BCM2711V3D *s = tile->batch.s;
++    uint8_t list[64];
++
++    for (unsigned i = 0; i < sizeof(list); i++) {
++        if (!cle_byte(s, addr + i, &list[i])) {
++            return false;
++        }
++    }
++    for (unsigned pos = 0; pos < sizeof(list);) {
++        unsigned op = list[pos++];
++        const uint8_t *arg = list + pos;
++        unsigned len;
++
++        if (op == 18) {
++            return true;
++        }
++        if (op == 64) {
++            len = 4;
++        } else if (op == 36) {
++            len = 9;
++        } else if (op < ARRAY_SIZE(state_size) && state_size[op]) {
++            len = state_size[op] - 1;
++        } else {
++            return false;
++        }
++        if (pos + len > sizeof(list)) {
++            return false;
++        }
++        switch (op) {
++        case 107:
++            tile->clip = ldq_le_p(arg);
++            break;
++        case 108:
++            tile->viewport = ldq_le_p(arg);
++            break;
++        case 96:
++            if (arg[0] != 3 || arg[1] != 0x70 || arg[2]) {
++                return false;
++            }
++            break;
++        case 91:
++            if (ldl_le_p(arg) != 0x3f80000f) {
++                return false;
++            }
++            break;
++        case 87:
++            if (ldl_le_p(arg)) {
++                return false;
++            }
++            break;
++        case 64:
++            tile->attrs = arg[0] & 31;
++            if (!read_shader(s, ldl_le_p(arg), tile->shader)) {
++                return false;
++            }
++            break;
++        case 36:
++            if (arg[0] != 4 || ldl_le_p(arg + 1) != 3 ||
++                !raster_triangle(tile, ldl_le_p(arg + 5))) {
++                return false;
++            }
++            break;
++        default:
++            return false;
++        }
++        pos += len;
++    }
++    return false;
++}
++
++static bool render_store(RenderTile *tile, const uint8_t *arg)
++{
++    BCM2711V3D *s = tile->batch.s;
++    uint64_t cfg = ldq_le_p(arg);
++    unsigned stride = extract64(cfg, 28, 20);
++    uint32_t base = ldl_le_p(arg + 8);
++    uint8_t *ram = memory_region_get_ram_ptr(s->ram);
++
++    /* Raster RGBA8, sample zero, optional red/blue swap. */
++    if ((cfg & 0xfffff) != (27 << 12) || (stride | base) & 3 ||
++        stride < 4 * (tile->x + tile->width)) {
++        return false;
++    }
++    for (unsigned y = 0; y < tile->height; y++) {
++        uint64_t addr = base + (uint64_t)(tile->y + y) * stride + tile->x * 4;
++
++        for (unsigned x = 0; x < tile->width;) {
++            uint64_t pa;
++            unsigned n = MIN(tile->width - x, (4096 - (addr & 4095)) / 4);
++
++            if (addr > UINT32_MAX || !gpu_translate(s, addr, 3, true, &pa) ||
++                4 * n > memory_region_size(s->ram) - pa) {
++                return false;
++            }
++            for (unsigned i = 0; i < n; i++) {
++                uint32_t c = tile->pixels[y][x++];
++
++                if (cfg & BIT(20)) {
++                    c = (c & 0xff00ff00) | ((c & 255) << 16) |
++                        ((c >> 16) & 255);
++                }
++                stl_le_p(ram + pa + i * 4, c);
++            }
++            memory_region_set_dirty(s->ram, pa, n * 4);
++            addr += n * 4;
++        }
++    }
++    return true;
++}
++
++/* One tile per supertile, single RGBA8 target, no loads or MSAA. */
++static bool render_supertile(BCM2711V3D *s, unsigned col, unsigned row)
++{
++    unsigned width = extract64(s->render_cfg[0], 8, 16);
++    unsigned height = extract64(s->render_cfg[0], 24, 16);
++    unsigned nx = extract64(s->supertile, 32, 12);
++    unsigned ny = extract64(s->supertile, 44, 12);
++    uint64_t addr = s->list_base + (uint64_t)(row * nx + col) * s->list_block;
++    g_autofree RenderTile *tile = g_new0(RenderTile, 1);
++    bool loaded = false, stored = false, ended = false;
++    uint32_t pc = s->generic_start;
++
++    if ((s->supertile & 0xffff) || (s->supertile >> 61) ||
++        extract64(s->render_cfg[0], 40, 4) ||
++        (s->render_cfg[1] & 0xfff) != 0x81 ||
++        nx != DIV_ROUND_UP(width, 64) || ny != DIV_ROUND_UP(height, 64) ||
++        col >= nx || row >= ny || addr > UINT32_MAX || !s->list_block ||
++        s->generic_end <= pc || s->generic_end - pc > 256) {
++        return false;
++    }
++    tile->batch.s = s;
++    tile->x = col * 64;
++    tile->y = row * 64;
++    tile->width = MIN(width - tile->x, 64);
++    tile->height = MIN(height - tile->y, 64);
++    for (unsigned y = 0; y < tile->height; y++) {
++        for (unsigned x = 0; x < tile->width; x++) {
++            tile->pixels[y][x] = s->clear_color;
++        }
++    }
++    while (pc < s->generic_end) {
++        uint8_t op, arg[12];
++        unsigned len;
++
++        if (!cle_byte(s, pc++, &op)) {
++            return false;
++        }
++        switch (op) {
++        case 125: /* TILE COORDINATES IMPLICIT */
++            continue;
++        case 26: /* END OF LOADS */
++            loaded = true;
++            continue;
++        case 56: /* PRIM LIST FORMAT */
++        case 21: /* BRANCH TO IMPLICIT TILE LIST */
++        case 25: /* CLEAR TILE BUFFERS */
++            len = 1;
++            break;
++        case 54: /* SET INSTANCEID */
++            len = 4;
++            break;
++        case 29: /* STORE TILE BUFFER GENERAL */
++            len = 12;
++            break;
++        case 27:
++            ended = stored;
++            continue;
++        case 18:
++            return ended && pc == s->generic_end;
++        default:
++            return false;
++        }
++        if (s->generic_end - pc < len) {
++            return false;
++        }
++        for (unsigned i = 0; i < len; i++) {
++            if (!cle_byte(s, pc++, &arg[i])) {
++                return false;
++            }
++        }
++        if ((op == 56 && arg[0] != 2) || (op == 54 && ldl_le_p(arg)) ||
++            (op == 21 && (!loaded || arg[0] || !render_list(tile, addr)))) {
++            return false;
++        }
++        if (op == 29) {
++            if (!loaded || !render_store(tile, arg)) {
++                return false;
++            }
++            stored = true;
++        }
++        /* Each tile starts clear; only post-store clears are supported. */
++        if (op == 25 && !stored) {
++            return false;
++        }
++    }
++    return false;
++}
++
+ /* V3D 4.2 RCL setup. Keep it independent of concurrent CT0 work. */
+ static bool render_step(BCM2711V3D *s, uint8_t op)
+ {
+@@ -567,6 +940,9 @@ static bool render_step(BCM2711V3D *s, uint8_t op)
+     case 126: /* TILE LIST INITIAL BLOCK SIZE */
+         len = 1;
+         break;
++    case 23: /* SUPERTILE COORDINATES */
++        len = 2;
++        break;
+     case 124: /* TILE COORDINATES */
+         len = 3;
+         break;
+@@ -588,6 +964,12 @@ static bool render_step(BCM2711V3D *s, uint8_t op)
+         return false;
+     }
+     switch (op) {
++    case 23:
++        if (!render_supertile(s, bytes[0], bytes[1])) {
++            return false;
++        }
++        s->stored_tiles++;
++        break;
+     case 121: {
+         unsigned sub = bytes[0] & 15;
+ 
+@@ -690,6 +1072,16 @@ static bool cle_step(BCM2711V3D *s, unsigned q)
+         }
+         s->pc[q]++;
+         return true;
++    case 13: /* END OF RENDERING */
++        if (!q || !s->stored_tiles || pc + 1 != s->end[q]) {
++            return false;
++        }
++        trace_bcm2711_v3d_rendered(s->stored_tiles);
++        s->pc[q]++;
++        s->rfc++;
++        s->pending[1] |= BIT(0); /* FRDONE */
++        v3d_irq(s);
++        return true;
+     case 19: /* FLUSH VCD CACHE */
+         /* No vertex data can be resident before the first draw. */
+         if (q) {
+@@ -772,7 +1164,12 @@ static void cle_run(void *opaque)
+     /* Bound work under the BQL even when a list branches to itself. */
+     for (int q = 0; q < 2; q++) {
+         for (int i = 0; i < 64 && s->fetching[q]; i++) {
++            uint32_t before = s->stored_tiles;
++
+             s->fetching[q] = cle_step(s, q);
++            if (before != s->stored_tiles) {
++                break; /* yield after a tile */
++            }
+         }
+     }
+     if (s->fetching[0] || s->fetching[1]) {
+@@ -807,6 +1204,7 @@ static uint64_t v3d_read(void *opaque, hwaddr off, unsigned size)
+     case CT0_QMS: return s->qms;
+     case CT0_QTS: return s->qts;
+     case CORE + 0x134: return s->bfc;
++    case CORE + 0x138: return s->rfc;
+     case PTB_BPCA: return s->bpca;
+     case PTB_BPCS: return s->bpcs;
+     case CT_QBA ... CT_QBA + 4: return s->start[(off - CT_QBA) / 4];
+@@ -867,6 +1265,8 @@ static void v3d_write(void *opaque, hwaddr off, uint64_t value, unsigned size)
+             s->coord_count = 0;
+             s->bin_configured = false;
+             s->tile_base = s->tiles_x = s->tiles_y = 0;
++        } else {
++            s->stored_tiles = 0;
+         }
+         s->pc[q] = s->start[q];
+         s->ret[q] = 0;
+@@ -966,6 +1366,7 @@ static void v3d_reset(Object *obj, ResetType type)
+     s->coord_count = 0;
+     s->tile_w = s->tile_h = s->first_vertex = 0;
+     s->shader_ref = s->flush_tile = s->bfc = 0;
++    s->stored_tiles = s->rfc = 0;
+     memset(s->render_cfg, 0, sizeof(s->render_cfg));
+     s->supertile = s->list_base = s->list_block = 0;
+     s->generic_start = s->generic_end = s->clear_color = 0;
+@@ -989,7 +1390,7 @@ static void v3d_reset(Object *obj, ResetType type)
+ 
+ static const VMStateDescription v3d_vmstate = {
+     .name = TYPE_BCM2711_V3D,
+-    .version_id = 11,
++    .version_id = 12,
+     .minimum_version_id = 1,
+     .fields = (const VMStateField[]) {
+         VMSTATE_UINT32_ARRAY(mask, BCM2711V3D, 2),
+@@ -1042,6 +1443,8 @@ static const VMStateDescription v3d_vmstate = {
+         VMSTATE_UINT32_V(generic_start, BCM2711V3D, 11),
+         VMSTATE_UINT32_V(generic_end, BCM2711V3D, 11),
+         VMSTATE_UINT32_V(clear_color, BCM2711V3D, 11),
++        VMSTATE_UINT8_V(rfc, BCM2711V3D, 12),
++        VMSTATE_UINT32_V(stored_tiles, BCM2711V3D, 12),
+         VMSTATE_END_OF_LIST()
+     },
+ };
+diff --git a/hw/videocore/trace-events b/hw/videocore/trace-events
+index d2c646f..a2d7270 100644
+--- a/hw/videocore/trace-events
++++ b/hw/videocore/trace-events
+@@ -18,3 +18,4 @@ bcm2711_v3d_coord_run(uint32_t pc, uint64_t steps, unsigned stop, bool failed) "
+ bcm2711_v3d_coord(unsigned lane, uint32_t x, uint32_t y, uint32_t z, uint32_t w, uint32_t xs, uint32_t ys) "lane %u clip %08x %08x %08x %08x screen %08x %08x"
+ bcm2711_v3d_binned(unsigned tiles, unsigned primitives) "tiles %u triangles %u"
+ bcm2711_v3d_render(unsigned w, unsigned h, uint32_t base, uint32_t start, uint32_t end) "%ux%u base 0x%08x generic 0x%08x..0x%08x"
++bcm2711_v3d_rendered(unsigned tiles) "stored %u tiles"
