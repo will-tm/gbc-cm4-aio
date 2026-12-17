@@ -1,0 +1,241 @@
+diff --git a/hw/arm/bcm2711.c b/hw/arm/bcm2711.c
+index 5dd3c2f..6f15507 100644
+--- a/hw/arm/bcm2711.c
++++ b/hw/arm/bcm2711.c
+@@ -207,6 +207,7 @@ static void bcm2711_realize(DeviceState *dev, Error **errp)
+     BCM2711State *s = BCM2711(dev);
+     MemoryRegion *sysmem = get_system_memory();
+     Object *obj = OBJECT(dev);
++    DeviceState *v3d;
+ 
+     if (!s->sdram) {
+         error_setg(errp, "bcm2711: 'sdram' link not set");
+@@ -434,6 +435,14 @@ static void bcm2711_realize(DeviceState *dev, Error **errp)
+     memory_region_add_subregion(&s->peri, BCM2711_VC(0x7f140000),
+                     sysbus_mmio_get_region(SYS_BUS_DEVICE(&s->vce), 1));
+ 
++    /* BCM2711 V3D hub/core share GIC SPI 74 (VC 10). */
++    v3d = qdev_new("bcm2711-v3d");
++    object_property_add_child(obj, "v3d", OBJECT(v3d));
++    object_unref(OBJECT(v3d));
++    if (!bcm2711_map(s, SYS_BUS_DEVICE(v3d), 0, 0x7ec00000, 10, errp)) {
++        return;
++    }
++
+     /* HDMI AON, both unplugged HDMI ports and the display scaler. */
+     if (!bcm2711_map(s, SYS_BUS_DEVICE(&s->hdmi), 0, 0x7ef00100, 32, errp) ||
+         !bcm2711_map(s, SYS_BUS_DEVICE(&s->hvs), 0, 0x7e400000, 33, errp)) {
+diff --git a/hw/videocore/bcm2711-v3d.c b/hw/videocore/bcm2711-v3d.c
+new file mode 100644
+index 0000000..259c82c
+--- /dev/null
++++ b/hw/videocore/bcm2711-v3d.c
+@@ -0,0 +1,197 @@
++/*
++ * BCM2711 V3D 4.2 hub and core register interface.
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++#include "qemu/osdep.h"
++#include "qemu/log.h"
++#include "hw/core/irq.h"
++#include "hw/core/sysbus.h"
++#include "migration/vmstate.h"
++
++#define TYPE_BCM2711_V3D "bcm2711-v3d"
++OBJECT_DECLARE_SIMPLE_TYPE(BCM2711V3D, BCM2711_V3D)
++
++/* Linux drivers/gpu/drm/v3d/v3d_regs.h: two consecutive 16 KiB banks. */
++#define CORE 0x4000
++#define INT_STS 0x50
++#define INT_SET 0x54
++#define INT_CLR 0x58
++#define INT_MASK 0x5c
++#define INT_MASK_SET 0x60
++#define INT_MASK_CLR 0x64
++#define MMUC_CONTROL 0x1000
++#define MMU_CTL 0x1200
++#define MMU_PT_PA_BASE 0x1204
++#define MMU_ILLEGAL_ADDR 0x1230
++#define MMU_DEBUG_INFO 0x1238
++
++struct BCM2711V3D {
++    SysBusDevice parent_obj;
++    MemoryRegion mmio;
++    qemu_irq irq;
++    uint32_t pending[2], mask[2];
++    uint32_t mmuc, mmu, pt, illegal;
++    uint32_t misc, flush_start, flush_end;
++};
++
++static void v3d_irq(BCM2711V3D *s)
++{
++    qemu_set_irq(s->irq, !!((s->pending[0] & ~s->mask[0]) |
++                            (s->pending[1] & ~s->mask[1])));
++}
++
++static uint64_t v3d_read(void *opaque, hwaddr off, unsigned size)
++{
++    BCM2711V3D *s = opaque;
++    unsigned bank = off / CORE;
++
++    /*
++     * Mesa 23.2.1 v3d42_reg_map; Pi 4 v3d_ident reports 4.2.14.0,
++     * one core, two slices of four QPUs and one TMU each.
++     */
++    switch (off) {
++    case 0x04: return 0x45; /* UIFCFG */
++    case 0x0c: return 0x000e1124;
++    case 0x10: return 0x100;
++    case 0x14: return 0xe00;
++    case CORE: return 0x04443356;
++    case CORE + 4: return 0x81001422;
++    case CORE + 8: return 0x40078121;
++    case MMU_DEBUG_INFO:
++        /* Inferred: 36-bit PA, 32-bit VA, widths relative to 30. */
++        return (6 << 8) | (2 << 4);
++    case MMU_CTL: return s->mmu;
++    case MMUC_CONTROL: return s->mmuc;
++    case MMU_PT_PA_BASE: return s->pt;
++    case MMU_ILLEGAL_ADDR: return s->illegal;
++    case CORE + 0x18: return s->misc;
++    case CORE + 0x34: return s->flush_start;
++    case CORE + 0x38: return s->flush_end;
++    case INT_STS:
++    case CORE + INT_STS:
++        return s->pending[bank];
++    case INT_MASK:
++    case CORE + INT_MASK:
++        return s->mask[bank];
++    default:
++        qemu_log_mask(LOG_UNIMP, "v3d: read +0x%04" HWADDR_PRIx "\n", off);
++        return 0;
++    }
++}
++
++static void v3d_write(void *opaque, hwaddr off, uint64_t value, unsigned size)
++{
++    BCM2711V3D *s = opaque;
++    unsigned bank = off / CORE;
++
++    switch (off) {
++    case INT_SET:
++    case CORE + INT_SET:
++        s->pending[bank] |= value;
++        break;
++    case INT_CLR:
++    case CORE + INT_CLR:
++        s->pending[bank] &= ~value;
++        break;
++    case INT_MASK_SET:
++    case CORE + INT_MASK_SET:
++        s->mask[bank] |= value;
++        break;
++    case INT_MASK_CLR:
++    case CORE + INT_MASK_CLR:
++        s->mask[bank] &= ~value;
++        break;
++    case MMUC_CONTROL:
++        s->mmuc = value & 1;
++        return;
++    case MMU_CTL:
++        /* No cached translations: CLEAR has no persistent state. */
++        s->mmu = value & 0x070f0e03;
++        return;
++    case MMU_PT_PA_BASE:
++        s->pt = value;
++        return;
++    case MMU_ILLEGAL_ADDR:
++        s->illegal = value;
++        return;
++    case CORE + 0x18:
++        s->misc = value & 15;
++        return;
++    case CORE + 0x34:
++        s->flush_start = value;
++        return;
++    case CORE + 0x38:
++        s->flush_end = value;
++        return;
++    default:
++        /* Never synthesize completion for an unexecuted GPU job. */
++        qemu_log_mask(LOG_UNIMP, "v3d: write +0x%04" HWADDR_PRIx
++                      " = 0x%08" PRIx64 "\n", off, value);
++        return;
++    }
++    v3d_irq(s);
++}
++
++static const MemoryRegionOps ops = {
++    .read = v3d_read,
++    .write = v3d_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++    .valid.min_access_size = 4,
++    .valid.max_access_size = 4,
++};
++
++static void v3d_init(Object *obj)
++{
++    BCM2711V3D *s = BCM2711_V3D(obj);
++
++    memory_region_init_io(&s->mmio, obj, &ops, s, TYPE_BCM2711_V3D, 2 * CORE);
++    sysbus_init_mmio(SYS_BUS_DEVICE(obj), &s->mmio);
++    sysbus_init_irq(SYS_BUS_DEVICE(obj), &s->irq);
++}
++
++static void v3d_reset(Object *obj, ResetType type)
++{
++    BCM2711V3D *s = BCM2711_V3D(obj);
++
++    s->mask[0] = s->mask[1] = UINT32_MAX;
++    s->pending[0] = s->pending[1] = 0;
++    s->mmu = s->mmuc = s->pt = s->illegal = 0;
++    s->misc = s->flush_start = s->flush_end = 0;
++    v3d_irq(s);
++}
++
++static const VMStateDescription v3d_vmstate = {
++    .name = TYPE_BCM2711_V3D,
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .fields = (const VMStateField[]) {
++        VMSTATE_UINT32_ARRAY(mask, BCM2711V3D, 2),
++        VMSTATE_UINT32_ARRAY(pending, BCM2711V3D, 2),
++        VMSTATE_UINT32(mmu, BCM2711V3D),
++        VMSTATE_UINT32(mmuc, BCM2711V3D),
++        VMSTATE_UINT32(pt, BCM2711V3D),
++        VMSTATE_UINT32(illegal, BCM2711V3D),
++        VMSTATE_UINT32(misc, BCM2711V3D),
++        VMSTATE_UINT32(flush_start, BCM2711V3D),
++        VMSTATE_UINT32(flush_end, BCM2711V3D),
++        VMSTATE_END_OF_LIST()
++    },
++};
++
++static void v3d_class_init(ObjectClass *oc, const void *data)
++{
++    DEVICE_CLASS(oc)->user_creatable = false;
++    DEVICE_CLASS(oc)->vmsd = &v3d_vmstate;
++    RESETTABLE_CLASS(oc)->phases.hold = v3d_reset;
++}
++
++static const TypeInfo types[] = {
++    {
++        .name = TYPE_BCM2711_V3D,
++        .parent = TYPE_SYS_BUS_DEVICE,
++        .instance_size = sizeof(BCM2711V3D),
++        .instance_init = v3d_init,
++        .class_init = v3d_class_init,
++    },
++};
++DEFINE_TYPES(types)
+diff --git a/hw/videocore/meson.build b/hw/videocore/meson.build
+index ff48ff5..c1e1c07 100644
+--- a/hw/videocore/meson.build
++++ b/hw/videocore/meson.build
+@@ -3,5 +3,6 @@ system_ss.add(when: 'CONFIG_BCM2711_VPU', if_true: files(
+   'vc4-vpu.c',
+   'vc4-vpu-vector.c',
+   'vc4-vpu-disas.c',
++  'bcm2711-v3d.c',
+   'v3d-qpu.c',
+ ))

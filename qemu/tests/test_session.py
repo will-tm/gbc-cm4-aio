@@ -56,7 +56,7 @@ class SessionBoot(unittest.TestCase):
                     '"BATOCERA_ES_DISPLAY_ARGS=--resolution 640 576 --screenoffset 37 -90"',
                     "grep -F 'emulationstation ${GAMELAUNCHOPT} --exit-on-reboot-required "
                     "${BATOCERA_ES_DISPLAY_ARGS}' /usr/bin/emulationstation-standalone",
-                    'grep -Fx connected /sys/class/drm/card0-DSI-1/status',
+                    'grep -Fx connected /sys/class/drm/card*-DSI-1/status',
                 ]
                 cmd = ' && '.join(checks) + "; printf 'S31:%s:%d\\n' session $?\r"
                 vm.stdin.write(cmd.encode())
@@ -67,7 +67,7 @@ class SessionBoot(unittest.TestCase):
                                    b'pidof sway; batocera-settings-get system.es.atstartup; '
                                    b'tail -14 /userdata/system/logs/sway.log; '
                                    b'grep S31 /var/run/boot.log; '
-                                   b'cat /sys/class/drm/card0-DSI-1/status; '
+                                   b'cat /sys/class/drm/card*-DSI-1/status; '
                                    b'ps -ef | grep -E "sway|emulationstation"\r')
                     vm.stdin.flush()
                     info = expect(b'[root@BATOCERA /userdata/system]#', 30)

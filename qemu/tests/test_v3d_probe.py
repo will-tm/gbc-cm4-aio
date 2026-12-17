@@ -1,0 +1,105 @@
+"""BCM2711 identity registers and shared hub/core interrupt line."""
+import os
+from pathlib import Path
+import selectors
+import subprocess
+import time
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+HUB = 0xfec00000
+CORE = HUB + 0x4000
+
+
+class V3DProbe(unittest.TestCase):
+    @unittest.skipUnless(os.getenv('GBC_SESSION_SD'), 'needs a review card')
+    def test_render_node(self):
+        card = Path(os.environ['GBC_SESSION_SD']).resolve(strict=True)
+        args = ['qemu-src/build/qemu-system-aarch64', '-M', 'gbc-cm4-aio',
+                '-display', 'none', '-monitor', 'none', '-snapshot',
+                '-serial', 'null', '-serial', 'stdio',
+                '-drive', 'if=mtd,format=raw,file=.state/pieeprom.bin',
+                '-drive', f'if=sd,format=raw,file={card}']
+        with subprocess.Popen(args, cwd=ROOT, stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE) as vm, selectors.DefaultSelector() as sel:
+            sel.register(vm.stdout, selectors.EVENT_READ)
+            deadline = time.monotonic() + 600
+            sent = False
+            text = b''
+            try:
+                while sel.select(max(0, deadline - time.monotonic())):
+                    data = os.read(vm.stdout.fileno(), 8192)
+                    if not data:
+                        break
+                    text = (text + data)[-65536:]
+                    if b'probe of fec00000.v3d failed' in text:
+                        self.fail(text[-600:])
+                    if not sent and b'[root@BATOCERA /userdata/system]#' in text:
+                        vm.stdin.write(b'test -c /dev/dri/renderD128 && '
+                                       b'readlink /sys/class/drm/renderD128/device/driver '
+                                       b'| grep -q /v3d$; printf "probe:%s:%d\\n" v3d $?\r')
+                        vm.stdin.flush()
+                        sent = True
+                    if b'probe:v3d:0' in text:
+                        return
+                    if b'probe:v3d:1' in text:
+                        break
+                self.fail(text[-850:])
+            finally:
+                vm.kill()
+
+    def test_ident_and_irq(self):
+        args = ['qemu-src/build/qemu-system-aarch64', '-M', 'gbc-cm4-aio',
+                '-display', 'none', '-serial', 'none', '-monitor', 'none',
+                '-accel', 'qtest', '-qtest', 'stdio', '-qtest-log', '/dev/null']
+        with subprocess.Popen(args, cwd=ROOT, stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, text=True) as vm:
+            def qt(line):
+                vm.stdin.write(line + '\n')
+                vm.stdin.flush()
+                reply = vm.stdout.readline().split()
+                self.assertEqual(reply[:1], ['OK'], line)
+                if len(reply) > 1:
+                    return int(reply[1], 0)
+
+            def read(base, offset):
+                return qt(f'readl {base + offset:#x}')
+
+            def write(base, offset, value):
+                qt(f'writel {base + offset:#x} {value:#x}')
+
+            def asserted():
+                # VPU raw interrupt register, VC source 10 = SPI 74.
+                return bool(read(0xfe002000, 8) & (1 << 10))
+
+            try:
+                # Linux's revision fields and Mesa's QPU count calculation.
+                ident = read(HUB, 0x0c)
+                self.assertEqual(ident & 0xfff, 0x124)
+                self.assertEqual(read(HUB, 0x14), 0xe00)
+                self.assertEqual(read(CORE, 0) >> 24, 4)
+                info = read(CORE, 4)
+                self.assertEqual(info & 15, 2)
+                self.assertEqual(((info >> 4) & 15) * ((info >> 8) & 15), 8)
+                write(HUB, 0x0c, 0)
+                self.assertEqual(read(HUB, 0x0c), ident)
+                for bank in (HUB, CORE):
+                    write(bank, 0x54, 2)
+                    self.assertEqual(read(bank, 0x50), 2)
+                self.assertFalse(asserted())
+                write(CORE, 0x64, 2)
+                self.assertTrue(asserted())
+                write(HUB, 0x64, 2)
+                write(CORE, 0x58, 2)
+                self.assertTrue(asserted())
+                write(HUB, 0x60, 2)
+                self.assertFalse(asserted())
+                self.assertEqual(read(HUB, 0x50), 2)
+                write(HUB, 0x58, 2)
+                self.assertEqual(read(HUB, 0x50), 0)
+            finally:
+                vm.kill()
+
+
+if __name__ == '__main__':
+    unittest.main()
