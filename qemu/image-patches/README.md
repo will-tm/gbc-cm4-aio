@@ -18,11 +18,17 @@ Supply a decompressed, power-of-two-sized card with the rebuilt rootfs as
 `.state/session/sd.img` and the stock EEPROM as `.state/session/pieeprom.bin`.
 
 ```sh
-python3 -I -c 'from pathlib import Path; import runpy; runpy.run_path("tools/review_media.py")["prepare"](Path(".state/session"))'
+GBC_STATE_DIR=.state/session python3 -I tools/review_media.py
 GBC_SESSION_SD=.state/session/aux.img python3 -I tests/test_session.py -v
 ```
 
-This checks the init script's executable bit, a running Sway process, its
+To review this build without replacing the default card or EEPROM:
+
+```sh
+GBC_STATE_DIR=.state/session ./run.sh --review -- -D /dev/null
+```
+
+The test checks the init script's executable bit, a running Sway process, its
 Wayland socket, the inherited lens settings, their use in the installed
 launcher, and the connected DSI output. Mesa rendering and menu input are
 separate acceptance criteria in `TODO.md`.

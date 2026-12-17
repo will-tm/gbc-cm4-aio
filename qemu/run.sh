@@ -25,7 +25,7 @@ set -e
 
 here="$(cd "$(dirname "$0")" && pwd)"
 qemu="$here/qemu-src/build/qemu-system-aarch64"
-state="$here/.state"
+state="${GBC_STATE_DIR:-$here/.state}"
 eeprom="$state/pieeprom.bin"
 sd="$state/sd.img"
 

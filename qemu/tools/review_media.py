@@ -41,4 +41,4 @@ def prepare(state):
 
 
 if __name__ == '__main__':
-    prepare(Path(__file__).resolve().parents[1] / '.state')
+    prepare(Path(os.environ.get('GBC_STATE_DIR') or Path(__file__).resolve().parents[1] / '.state'))
