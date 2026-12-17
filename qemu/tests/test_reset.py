@@ -98,6 +98,48 @@ class Reset(unittest.TestCase):
         self.assertEqual(cmd8(), 1)
         self.assertEqual(qt('readl 0xfe340010'), 0x1aa)
 
+    def test_sd_adma_yield(self):
+        tmp = self.enterContext(tempfile.TemporaryDirectory())
+        card = Path(tmp) / 'card.img'
+        with card.open('xb') as f:
+            f.write(b'A' * 512 + b'B' * 512)
+            f.truncate(32 * 1024 * 1024)
+        qt = self.qtest('-drive', f'if=sd,format=raw,file={card}')
+
+        def cmd(index, arg=0, flags=0x1a):
+            qt('writel 0xfe340030 0xffffffff')
+            qt(f'writel 0xfe340008 {arg}')
+            qt(f'writel 0xfe34000c {(index << 24) | (flags << 16)}')
+            qt('clock_step 1000000')
+            self.assertEqual(qt('readl 0xfe340030'), 1)
+            return qt('readl 0xfe340010')
+
+        qt('writel 0xfe34002c 5')
+        qt('writel 0xfe340034 0xffffffff')
+        cmd(0, flags=0)
+        cmd(8, 0x1aa)
+        cmd(55)
+        cmd(41, 0x40ff8000, 2)
+        cmd(2, flags=9)
+        cmd(7, cmd(3) & 0xffff0000)
+        cmd(16, 512)
+        qt('writel 0xfe340028 0xf10')  # ADMA2, 32-bit addresses
+        qt('writel 0xfe340004 0x20200')  # two 512-byte blocks
+        qt('writel 0xfe340058 0x10000')
+        qt('writel 0x10000 0x2000021')
+        qt('writel 0x10004 0x20000')
+        qt('writel 0x10008 0x2000023')
+        qt('writel 0x1000c 0x30000')
+        qt('writel 0xfe340030 0xffffffff')
+        qt('writel 0xfe340008 0')
+        qt('writel 0xfe34000c 0x123a0033')  # CMD18, multiblock DMA
+        qt('clock_step')  # command response and first descriptor
+        self.assertEqual(qt('readl 0x201fc'), 0x41414141)
+        self.assertEqual(qt('readl 0x30000'), 0)
+        qt('clock_step 100')
+        self.assertEqual(qt('readl 0x301fc'), 0x42424242)
+        self.assertEqual(qt('readl 0xfe340030'), 3)
+
     def test_compare_reset(self):
         qt = self.qtest()
         for channel in range(4):
