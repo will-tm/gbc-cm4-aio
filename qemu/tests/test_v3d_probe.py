@@ -197,6 +197,40 @@ class V3DProbe(unittest.TestCase):
             self.assertIn('pool 0x00410000 size 0x00080000 state 0x00500000',
                           trace.read_text())
 
+    def test_start_binning(self):
+        def check(qt, read, write, asserted):
+            write(CORE, 0x15c, 0x600002)
+            write(CORE, 0x170, 0x560000)
+            write(CORE, 0x160, 0x1000)
+            for layers, flags, block, pool_used in [
+                    (1, 0, 0, 0x5000),       # 12x12, 64 bytes per tile
+                    (2, 0, 1, 0xb000),       # two layers, 128 bytes per tile
+                    (1, 0x40, 0, 0xb000),    # 4x MSAA, 23x23
+                    (1, 0x80, 0, 0x7000),    # double buffered, 12x23
+                    (1, 0x11, 0, 0xb000)]:   # two 64-bit targets
+                cmd = bytes([119, layers - 1, 120, block << 2, flags, 0, 0,
+                             0xcf, 2, 0xcf, 2, 19, 92, 0, 0, 0, 0, 6, 0])
+                qt(f'write 0x1000 {len(cmd)} 0x{cmd.hex()}')
+                write(CORE, 0x174, 0x85000)
+                write(CORE, 0x168, 0x1000 + len(cmd))
+                qt('clock_step 10000')
+                self.assertEqual(read(CORE, 0x110), 0x1012)
+                self.assertEqual(read(CORE, 0x300), 0x560000 + pool_used)
+                self.assertEqual(read(CORE, 0x304), 0x85000 - pool_used)
+                self.assertEqual(read(CORE, 0x50), 0)
+            # Insufficient or wrapping pools cannot consume memory or retire.
+            for base, size in [(0x560000, 4096), (0xfffff000, 0x85000)]:
+                write(CORE, 0x170, base)
+                write(CORE, 0x174, size)
+                write(CORE, 0x168, 0x1013)
+                qt('clock_step 10000')
+                self.assertEqual(read(CORE, 0x110), 0x1011)
+                self.assertEqual(read(CORE, 0x300), base)
+                self.assertEqual(read(CORE, 0x304), size)
+                self.assertEqual(read(CORE, 0x50), 0)
+
+        self.run_qtest(check)
+
     def test_binning_config(self):
         def check(qt, read, write, asserted):
             write(HUB, 0x1204, 0x100)
