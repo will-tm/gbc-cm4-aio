@@ -408,6 +408,16 @@ class V3DProbe(unittest.TestCase):
                 for pixel in (64, 704 * 720 + 703, 720 * 720):
                     self.assertEqual(read(0x240000, pixel * 4), 0)
                 write(CORE, 0x58, 1)
+            # Premultiplied red at half alpha over opaque blue.
+            blended = state[:18] + bytes.fromhex('60037008 530f 541007710f') + state[22:]
+            put(0x565000, blended + tri + bytes([18]))
+            put(0x620000, struct.pack('<4f', 0.5, 0, 0, 0.5))
+            put(0x640000 + 11, struct.pack('<I', 0xffff0000))
+            write(CORE, 0x16c, 0x640000 + len(rcl))
+            qt('clock_step 10000')
+            self.assertEqual(read(0x240000, 0), 0xff80007f)
+            self.assertEqual(read(CORE, 0x138), 3)
+            write(CORE, 0x58, 1)
             # Unsupported fragment instructions cannot retire the job.
             put(0x20660, bytes(8))
             write(CORE, 0x16c, 0x640000 + len(rcl))
