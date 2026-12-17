@@ -1,0 +1,41 @@
+diff --git a/hw/videocore/bcm2711-v3d.c b/hw/videocore/bcm2711-v3d.c
+index 80b8848..82b0294 100644
+--- a/hw/videocore/bcm2711-v3d.c
++++ b/hw/videocore/bcm2711-v3d.c
+@@ -1904,6 +1904,9 @@ static void cle_run(void *opaque)
+             uint32_t before = s->stored_tiles;
+ 
+             s->fetching[q] = cle_step(s, q);
++            if (!s->fetching[q] && s->pc[q] != s->end[q]) {
++                trace_bcm2711_v3d_stop(q, s->pc[q], s->end[q], s->fault_addr);
++            }
+             if (before != s->stored_tiles) {
+                 break; /* yield after a tile */
+             }
+@@ -2057,6 +2060,7 @@ static void v3d_write(void *opaque, hwaddr off, uint64_t value, unsigned size)
+         s->flush_end = value;
+         return;
+     default:
++        trace_bcm2711_v3d_unhandled(off, value);
+         /* Never synthesize completion for an unexecuted GPU job. */
+         qemu_log_mask(LOG_UNIMP, "v3d: write +0x%04" HWADDR_PRIx
+                       " = 0x%08" PRIx64 "\n", off, value);
+@@ -2099,6 +2103,7 @@ static void v3d_reset(Object *obj, ResetType type)
+ {
+     BCM2711V3D *s = BCM2711_V3D(obj);
+ 
++    trace_bcm2711_v3d_reset(s->pc[0], s->end[0], s->pc[1], s->end[1]);
+     timer_del(&s->timer);
+     qemu_irq_lower(s->busy);
+     s->layers = 1;
+diff --git a/hw/videocore/trace-events b/hw/videocore/trace-events
+index a2d7270..79d344b 100644
+--- a/hw/videocore/trace-events
++++ b/hw/videocore/trace-events
+@@ -19,3 +19,6 @@ bcm2711_v3d_coord(unsigned lane, uint32_t x, uint32_t y, uint32_t z, uint32_t w,
+ bcm2711_v3d_binned(unsigned tiles, unsigned primitives) "tiles %u triangles %u"
+ bcm2711_v3d_render(unsigned w, unsigned h, uint32_t base, uint32_t start, uint32_t end) "%ux%u base 0x%08x generic 0x%08x..0x%08x"
+ bcm2711_v3d_rendered(unsigned tiles) "stored %u tiles"
++bcm2711_v3d_stop(unsigned q, uint32_t pc, uint32_t end, uint32_t fault) "CT%u pc 0x%08x end 0x%08x fault 0x%08x"
++bcm2711_v3d_unhandled(uint32_t off, uint32_t value) "offset 0x%04x value 0x%08x"
++bcm2711_v3d_reset(uint32_t ca0, uint32_t ea0, uint32_t ca1, uint32_t ea1) "CT0 0x%08x/0x%08x CT1 0x%08x/0x%08x"
