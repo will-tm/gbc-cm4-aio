@@ -1,0 +1,137 @@
+diff --git a/hw/arm/bcm2711.c b/hw/arm/bcm2711.c
+index bd10cec..5fe05e2 100644
+--- a/hw/arm/bcm2711.c
++++ b/hw/arm/bcm2711.c
+@@ -451,6 +451,9 @@ static void bcm2711_realize(DeviceState *dev, Error **errp)
+         return;
+     }
+ 
++    qdev_connect_gpio_out_named(DEVICE(&s->pm), "v3d-reset", 0,
++                                qdev_get_gpio_in_named(v3d, "reset", 0));
++
+     /* HDMI AON, both unplugged HDMI ports and the display scaler. */
+     if (!bcm2711_map(s, SYS_BUS_DEVICE(&s->hdmi), 0, 0x7ef00100, 32, errp) ||
+         !bcm2711_map(s, SYS_BUS_DEVICE(&s->hvs), 0, 0x7e400000, 33, errp)) {
+diff --git a/hw/misc/bcm2711_pm.c b/hw/misc/bcm2711_pm.c
+index 5dd4aae..d8f4228 100644
+--- a/hw/misc/bcm2711_pm.c
++++ b/hw/misc/bcm2711_pm.c
+@@ -29,6 +29,7 @@
+ #include "qemu/osdep.h"
+ #include "qemu/log.h"
+ #include "qemu/host-utils.h"
++#include "hw/core/irq.h"
+ #include "hw/misc/bcm2711_pm.h"
+ #include "migration/vmstate.h"
+ #include "system/runstate.h"
+@@ -53,6 +54,7 @@
+ #define PM_REG_FC           0x0fc
+ #define PM_IMAGE            0x108
+ #define PM_GRAFX            0x10c
++#define PM_V3DRSTN          BIT(6) /* Linux bcm2835-power.c */
+ #define PM_PROC             0x110
+ 
+ #define RSTC_WRCFG_FULL_RESET   BIT(5)
+@@ -194,6 +196,10 @@ static void pm_write(void *opaque, hwaddr offset, uint64_t value,
+     value &= PM_VALUE_MASK;
+ 
+     switch (offset) {
++    case PM_GRAFX:
++        s->regs[offset >> 2] = value;
++        qemu_set_irq(s->v3d_reset, !(value & PM_V3DRSTN));
++        return;
+     case PM_RSTC:
+         /*
+          * WRCFG full reset arms the dog from the last WDOG value; any
+@@ -249,6 +255,7 @@ static void pm_reset_hold(Object *obj, ResetType type)
+     }
+     pm_wdog_stop(s);
+     memset(s->regs, 0, sizeof(s->regs));
++    qemu_irq_raise(s->v3d_reset);
+     s->regs[PM_RSTS >> 2] = rsts;
+     s->regs[PM_PADS2 >> 2] = PM_PADS_RESET;
+     s->regs[PM_PADS3 >> 2] = PM_PADS_RESET;
+@@ -265,6 +272,7 @@ static void pm_init(Object *obj)
+     memory_region_init_io(&s->iomem, obj, &pm_ops, s, "bcm2711-pm",
+                           BCM2711_PM_SIZE);
+     sysbus_init_mmio(SYS_BUS_DEVICE(obj), &s->iomem);
++    qdev_init_gpio_out_named(DEVICE(obj), &s->v3d_reset, "v3d-reset", 1);
+     timer_init_ns(&s->wdog_timer, QEMU_CLOCK_VIRTUAL, pm_wdog_expired, s);
+     s->wdog_deadline = -1;
+ }
+diff --git a/hw/videocore/bcm2711-v3d.c b/hw/videocore/bcm2711-v3d.c
+index 248c5b7..f7ce43f 100644
+--- a/hw/videocore/bcm2711-v3d.c
++++ b/hw/videocore/bcm2711-v3d.c
+@@ -49,6 +49,7 @@ struct BCM2711V3D {
+     uint32_t fault_addr, fault_id;
+     uint32_t start[2], end[2], pc[2], ret[2];
+     bool fetching[2], in_sublist[2];
++    bool held_reset;
+     QEMUTimer timer;
+ };
+ 
+@@ -207,6 +208,9 @@ static void v3d_write(void *opaque, hwaddr off, uint64_t value, unsigned size)
+     BCM2711V3D *s = opaque;
+     unsigned bank = off / CORE;
+ 
++    if (s->held_reset) {
++        return;
++    }
+     switch (off) {
+     case CT_QBA ... CT_QBA + 4:
+         s->start[(off - CT_QBA) / 4] = value;
+@@ -277,6 +281,16 @@ static const MemoryRegionOps ops = {
+     .valid.max_access_size = 4,
+ };
+ 
++static void v3d_reset_line(void *opaque, int n, int level)
++{
++    BCM2711V3D *s = opaque;
++
++    s->held_reset = level;
++    if (level && !device_is_in_reset(DEVICE(s))) {
++        device_cold_reset(DEVICE(s));
++    }
++}
++
+ static void v3d_init(Object *obj)
+ {
+     BCM2711V3D *s = BCM2711_V3D(obj);
+@@ -284,6 +298,7 @@ static void v3d_init(Object *obj)
+     memory_region_init_io(&s->mmio, obj, &ops, s, TYPE_BCM2711_V3D, 2 * CORE);
+     sysbus_init_mmio(SYS_BUS_DEVICE(obj), &s->mmio);
+     sysbus_init_irq(SYS_BUS_DEVICE(obj), &s->irq);
++    qdev_init_gpio_in_named(DEVICE(obj), v3d_reset_line, "reset", 1);
+     timer_init_ns(&s->timer, QEMU_CLOCK_VIRTUAL, cle_run, s);
+ }
+ 
+@@ -306,7 +321,7 @@ static void v3d_reset(Object *obj, ResetType type)
+ 
+ static const VMStateDescription v3d_vmstate = {
+     .name = TYPE_BCM2711_V3D,
+-    .version_id = 1,
++    .version_id = 2,
+     .minimum_version_id = 1,
+     .fields = (const VMStateField[]) {
+         VMSTATE_UINT32_ARRAY(mask, BCM2711V3D, 2),
+@@ -327,6 +342,7 @@ static const VMStateDescription v3d_vmstate = {
+         VMSTATE_BOOL_ARRAY(fetching, BCM2711V3D, 2),
+         VMSTATE_BOOL_ARRAY(in_sublist, BCM2711V3D, 2),
+         VMSTATE_TIMER(timer, BCM2711V3D),
++        VMSTATE_BOOL_V(held_reset, BCM2711V3D, 2),
+         VMSTATE_END_OF_LIST()
+     },
+ };
+diff --git a/include/hw/misc/bcm2711_pm.h b/include/hw/misc/bcm2711_pm.h
+index 73057e1..af8cc4e 100644
+--- a/include/hw/misc/bcm2711_pm.h
++++ b/include/hw/misc/bcm2711_pm.h
+@@ -25,6 +25,7 @@ struct BCM2711PMState {
+     SysBusDevice parent_obj;
+ 
+     MemoryRegion iomem;
++    qemu_irq v3d_reset;
+     QEMUTimer wdog_timer;
+ 
+     /* Every word as last written, the password byte dropped */

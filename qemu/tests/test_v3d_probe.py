@@ -73,6 +73,7 @@ class V3DProbe(unittest.TestCase):
                 return bool(read(0xfe002000, 8) & (1 << 10))
 
             try:
+                write(0xfe100000, 0x10c, 0x5a000040)  # PM_GRAFX.V3DRSTN
                 check(qt, read, write, asserted)
             finally:
                 vm.kill()
@@ -103,6 +104,34 @@ class V3DProbe(unittest.TestCase):
             self.assertEqual(read(HUB, 0x50), 2)
             write(HUB, 0x58, 2)
             self.assertEqual(read(HUB, 0x50), 0)
+
+        self.run_qtest(check)
+
+    def test_grafx_reset(self):
+        def check(qt, read, write, asserted):
+            write(0xfe700000, 0x34, 0x20)  # DSI1 interrupt mask
+            write(HUB, 0x1204, 0x100)
+            write(HUB, 0x1200, 0xd0001)
+            write(HUB, 0x64, 0x10)
+            write(CORE, 0x160, 0x1000)
+            write(CORE, 0x168, 0x1004)
+            qt('clock_step 10000')
+            self.assertEqual(read(HUB, 0x1234), 0x1000)
+            self.assertTrue(asserted())
+            write(CORE, 0x164, 0x3000)
+            write(CORE, 0x16c, 0x3004)
+            write(0xfe100000, 0x10c, 0x5a000000)
+            self.assertFalse(asserted())
+            write(CORE, 0x54, 2)  # held in reset
+            write(0xfe100000, 0x10c, 0x5a000040)
+            qt('clock_step 10000')
+            for reg in (0x50, 0x1200, 0x1204, 0x1234):
+                self.assertEqual(read(HUB, reg), 0)
+            for reg in (0x50, 0x110, 0x114, 0x160, 0x164):
+                self.assertEqual(read(CORE, reg), 0)
+            self.assertEqual(read(0xfe700000, 0x34), 0x20)
+            write(CORE, 0x54, 2)
+            self.assertEqual(read(CORE, 0x50), 2)
 
         self.run_qtest(check)
 
