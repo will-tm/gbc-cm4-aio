@@ -250,7 +250,8 @@ class V3DProbe(unittest.TestCase):
         record = struct.pack('<9I', 0x40002, 0x01010101, 0, 0, 0, 0, 0, 0x4007, 0x5000)
         attr = struct.pack('<4I', 0x3000, 0x220a, 8, 3)
         vertices = struct.pack('<8f', 99, 99, 0, 0, 1, 0.5, 0.25, 1)
-        cmd = bytes.fromhex('7800000000cf02cf02 06 4001200000 24040300000001000000 04')
+        cmd = bytes.fromhex('7800000000cf02cf02 06 6b00000000d002d002 60037000 '
+                            '6c000a000000140000 4001200000 24040300000001000000 04')
 
         def check(qt, read, write, asserted):
             write(HUB, 0x1204, 0x100)
@@ -270,14 +271,51 @@ class V3DProbe(unittest.TestCase):
             self.assertEqual(read(HUB, 0x1234), 0x4000)
             self.assertEqual(read(HUB, 0x122c), 0)  # L2T
             self.assertTrue(asserted())
-            self.assertEqual(read(CORE, 0x110), 0x100f)
+            self.assertEqual(read(CORE, 0x110), 0x1000 + len(cmd) - 11)
             write(HUB, 0x58, 0x10)
             write(HUB, 0x1200, read(HUB, 0x1200))
             write(0x100000, 16, 0x30000208)
             write(CORE, 0x168, 0x1000 + len(cmd))
             qt('clock_step 10000')
-            self.assertEqual(read(CORE, 0x110), 0x1019)
+            # A missing PTB page cannot complete binning.
+            self.assertEqual(read(CORE, 0x110), 0x1000 + len(cmd) - 1)
+            self.assertEqual(read(HUB, 0x1234), 0x560000)
+            self.assertEqual(read(HUB, 0x122c), 1 << 5)
             self.assertEqual(read(CORE, 0x50), 0)
+            self.assertTrue(asserted())
+            write(HUB, 0x58, 0x10)
+            write(HUB, 0x1200, 0xd0401 | 1 << 20)
+            write(HUB, 0x64, 0x20)
+            write(CORE, 0x64, 2)
+            # Three discontiguous pages. The middle page is read-only.
+            write(0x100000, 0x560 * 4, 0x30000300)
+            write(0x100000, 0x561 * 4, 0x10000400)
+            write(0x100000, 0x562 * 4, 0x30000500)
+            write(0x400000, 0, 0x12345678)
+            write(CORE, 0x168, 0x1000 + len(cmd))
+            qt('clock_step 10000')
+            self.assertEqual(read(HUB, 0x1234), 0x561000)
+            self.assertEqual(read(HUB, 0x50), 0x20)
+            self.assertTrue(read(HUB, 0x1200) & (1 << 12))
+            self.assertEqual(read(0x400000, 0), 0x12345678)
+            self.assertEqual(read(CORE, 0x134), 0)
+            self.assertEqual(read(CORE, 0x50), 0)
+            write(HUB, 0x58, 0x20)
+            write(HUB, 0x1200, read(HUB, 0x1200))
+            write(0x100000, 0x561 * 4, 0x30000400)
+            write(CORE, 0x168, 0x1000 + len(cmd))
+            qt('clock_step 10000')
+            self.assertEqual(read(CORE, 0x110), 0x1000 + len(cmd))
+            self.assertEqual(read(CORE, 0x134), 1)
+            self.assertEqual(read(CORE, 0x50), 2)
+            self.assertTrue(asserted())
+            # Only the bottom-left tile overlaps this 20x40 triangle.
+            self.assertEqual(qt('readb 0x300000'), 107)
+            self.assertEqual(qt('readb 0x300025'), 36)
+            self.assertEqual(qt('readb 0x30002f'), 18)
+            for addr in (0x300040, 0x400000, 0x5003c0):
+                self.assertEqual(qt(f'readb {addr:#x}'), 18)
+            write(CORE, 0x58, 2)
             self.assertFalse(asserted())
 
         with tempfile.TemporaryDirectory() as tmp:
