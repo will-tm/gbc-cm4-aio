@@ -403,6 +403,27 @@ class V3DProbe(unittest.TestCase):
 
         self.run_qtest(check)
 
+    def test_tile_reload(self):
+        def check(qt, read, write, asserted):
+            # A load spanning two pages must preserve every untouched pixel.
+            generic = bytes.fromhex('7d 1e00b01100b4000000800f3000 1a 3802 3600000000 '
+                                    '1500 1d00b00100b400000000002400 1b12')
+            data = self.render_setup()[:-4] + struct.pack('<I', 0x6200b4 + len(generic))
+            data += bytes.fromhex('170000 0d')
+            qt(f'write 0x640000 {len(data)} 0x{data.hex()}')
+            qt(f'write 0x6200b4 {len(generic)} 0x{generic.hex()}')
+            qt('writeb 0x560000 18')
+            for x in (0, 31, 32, 63):
+                write(0x300f80, x * 4, 0x7f112200 | x)
+            write(CORE, 0x164, 0x640000)
+            write(CORE, 0x16c, 0x640000 + len(data))
+            qt('clock_step 10000')
+            self.assertEqual(read(CORE, 0x138), 1)
+            for x in (0, 31, 32, 63):
+                self.assertEqual(read(0x240000, x * 4), 0x7f002211 | (x << 16))
+
+        self.run_qtest(check)
+
     def test_render_store_fault(self):
         def check(qt, read, write, asserted):
             # An empty list still stores the clear colour. Reject a read-only

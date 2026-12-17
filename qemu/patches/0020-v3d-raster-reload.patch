@@ -1,0 +1,86 @@
+diff --git a/hw/videocore/bcm2711-v3d.c b/hw/videocore/bcm2711-v3d.c
+index 684e001..87cf440 100644
+--- a/hw/videocore/bcm2711-v3d.c
++++ b/hw/videocore/bcm2711-v3d.c
+@@ -796,7 +796,7 @@ static bool render_list(RenderTile *tile, uint32_t addr)
+     return false;
+ }
+ 
+-static bool render_store(RenderTile *tile, const uint8_t *arg)
++static bool render_transfer(RenderTile *tile, const uint8_t *arg, bool store)
+ {
+     BCM2711V3D *s = tile->batch.s;
+     uint64_t cfg = ldq_le_p(arg);
+@@ -805,7 +805,7 @@ static bool render_store(RenderTile *tile, const uint8_t *arg)
+     uint8_t *ram = memory_region_get_ram_ptr(s->ram);
+ 
+     /* Raster RGBA8, sample zero, optional red/blue swap. */
+-    if ((cfg & 0xfffff) != (27 << 12) || (stride | base) & 3 ||
++    if ((cfg & 0xbffff) != (27 << 12) || ((stride | base) & 3) ||
+         stride < 4 * (tile->x + tile->width)) {
+         return false;
+     }
+@@ -816,27 +816,37 @@ static bool render_store(RenderTile *tile, const uint8_t *arg)
+             uint64_t pa;
+             unsigned n = MIN(tile->width - x, (4096 - (addr & 4095)) / 4);
+ 
+-            if (addr > UINT32_MAX || !gpu_translate(s, addr, 3, true, &pa) ||
++            if (addr > UINT32_MAX || !gpu_translate(s, addr, 3, store, &pa) ||
+                 4 * n > memory_region_size(s->ram) - pa) {
+                 return false;
+             }
+             for (unsigned i = 0; i < n; i++) {
+-                uint32_t c = tile->pixels[y][x++];
++                uint32_t *pixel = &tile->pixels[y][x++];
++                uint32_t c = store ? *pixel : ldl_le_p(ram + pa + i * 4);
+ 
+                 if (cfg & BIT(20)) {
+                     c = (c & 0xff00ff00) | ((c & 255) << 16) |
+                         ((c >> 16) & 255);
+                 }
+-                stl_le_p(ram + pa + i * 4, c);
++                if (store) {
++                    stl_le_p(ram + pa + i * 4, c);
++                    if (cfg & BIT(18)) {
++                        *pixel = s->clear_color;
++                    }
++                } else {
++                    *pixel = (cfg & BIT(18)) ? c | 0xff000000 : c;
++                }
++            }
++            if (store) {
++                memory_region_set_dirty(s->ram, pa, n * 4);
+             }
+-            memory_region_set_dirty(s->ram, pa, n * 4);
+             addr += n * 4;
+         }
+     }
+     return true;
+ }
+ 
+-/* One tile per supertile, single RGBA8 target, no loads or MSAA. */
++/* One tile per supertile, single RGBA8 target, no MSAA. */
+ static bool render_supertile(BCM2711V3D *s, unsigned col, unsigned row)
+ {
+     unsigned width = extract64(s->render_cfg[0], 8, 16);
+@@ -887,6 +897,7 @@ static bool render_supertile(BCM2711V3D *s, unsigned col, unsigned row)
+         case 54: /* SET INSTANCEID */
+             len = 4;
+             break;
++        case 30: /* LOAD TILE BUFFER GENERAL */
+         case 29: /* STORE TILE BUFFER GENERAL */
+             len = 12;
+             break;
+@@ -910,8 +921,11 @@ static bool render_supertile(BCM2711V3D *s, unsigned col, unsigned row)
+             (op == 21 && (!loaded || arg[0] || !render_list(tile, addr)))) {
+             return false;
+         }
++        if (op == 30 && (loaded || !render_transfer(tile, arg, false))) {
++            return false;
++        }
+         if (op == 29) {
+-            if (!loaded || !render_store(tile, arg)) {
++            if (!loaded || !render_transfer(tile, arg, true)) {
+                 return false;
+             }
+             stored = true;
