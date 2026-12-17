@@ -813,10 +813,11 @@ function watchState() {
   });
 }
 
-/* Frames: the panel's 720 x 720, fetched as fast as they come */
+/* One panel request at a time, paced by the browser's refresh. */
 let frameUrl = null;
 async function frames() {
   for (;;) {
+    await new Promise(requestAnimationFrame);
     try {
       const r = await fetch("/api/frame", { cache: "no-store" });
       if (r.status === 200 && state.power) {
@@ -824,11 +825,13 @@ async function frames() {
         document.getElementById("screen").setAttribute("href", url);
         if (frameUrl) {
           URL.revokeObjectURL(frameUrl);
+        } else {
+          document.getElementById("panel-status").textContent = "DSI1 · 720 × 720";
         }
         frameUrl = url;
-        document.getElementById("panel-status").textContent = "DSI1 · 720 × 720";
-        await new Promise((res) => setTimeout(res, 80));
       } else {
+        if (frameUrl) URL.revokeObjectURL(frameUrl);
+        frameUrl = null;
         document.getElementById("screen").removeAttribute("href");
         document.getElementById("panel-status").textContent = "DSI1 · No panel output";
         await new Promise((res) => setTimeout(res, 250));

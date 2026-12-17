@@ -91,15 +91,18 @@ class Board:
             return qmp_command(self.monitor, command, **kwargs)
 
     def capture(self):
+        requested = time.monotonic()
         with self.qmp_lock:
             if not self.monitor or not self.state["power"]:
                 return None
-            if time.monotonic() >= self.capture_at:
+            if requested >= self.capture_at:
+                started = time.monotonic()
                 qmp_command(self.monitor, "screendump", filename=str(self.image), format="png")
                 active = qmp_command(self.monitor, "qom-get", path="/machine/lcd",
                                      property="scanning")
                 self.frame = self.image.read_bytes() if active else None
-                self.capture_at = time.monotonic() + 0.055
+                # Share captures across clients, allowing jitter at 60 Hz.
+                self.capture_at = started + 1 / 75
             return self.frame
 
     def set_input(self, name, pressed):
