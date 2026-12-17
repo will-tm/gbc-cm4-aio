@@ -413,12 +413,10 @@ const BOARD_AT = { x: (SHELL.w - 70.056) / 2, y: 8.3 };
 /* Estimated from a front photograph, not a calibrated mechanical drawing. */
 
 const WINDOW = { x: 13, y: 13.4, w: 50.7, h: 45.85 };
-/*
- * The LT031MDZ4000: 720 x 720 on a 3.1" diagonal, 0.0773 mm pixels. It sits
- * centred behind the window, which shows only part of it.
- */
+/* The guest places the lens area at (37, -90) from the lower left.
+ * SVG uses top-left coordinates; the full DSI capture remains 720 square. */
 const PANEL = { px: 720, mm: 3.1 * 25.4 / Math.SQRT2 };
-const PANEL_OFFSET = { x: 0, y: 0 };
+const ACTIVE = { x: 37, y: PANEL.px - 576 - 90, w: 640, h: 576 };
 
 const KEYMAP = {
   ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right",
@@ -464,14 +462,17 @@ function roundRect(x, y, w, h, r) {
 function layoutStatic() {
   set("pcb", { x: BOARD_AT.x, y: BOARD_AT.y, width: board.width, height: board.height });
 
-  const cx = WINDOW.x + WINDOW.w / 2 + PANEL_OFFSET.x;
-  const cy = WINDOW.y + WINDOW.h / 2 + PANEL_OFFSET.y;
+  const sx = WINDOW.w / ACTIVE.w, sy = WINDOW.h / ACTIVE.h;
+  const panel = { x: WINDOW.x - ACTIVE.x * sx, y: WINDOW.y - ACTIVE.y * sy,
+                  width: PANEL.px * sx, height: PANEL.px * sy };
+  const cx = panel.x + panel.width / 2;
+  const cy = panel.y + panel.height / 2;
   const half = PANEL.mm / 2;
   set("panel-frame", { x: cx - half - 1.6, y: cy - half - 1.4,
                        width: PANEL.mm + 3.2, height: PANEL.mm + 4.6, rx: 0.6 });
   set("panel-fpc", { x: cx - 9, y: cy + half + 3.2, width: 18, height: 2.6, rx: 0.3 });
-  set("screen-bg", { x: cx - half, y: cy - half, width: PANEL.mm, height: PANEL.mm });
-  set("screen", { x: cx - half, y: cy - half, width: PANEL.mm, height: PANEL.mm });
+  set("screen-bg", panel);
+  set("screen", panel);
   set("window-rect", { x: WINDOW.x, y: WINDOW.y, width: WINDOW.w, height: WINDOW.h });
 
   const lensOuter = "M7 5.3H71Q74 5.3 74 8.3V62Q74 66 70.5 66.5Q39 70.5 7.5 66.5Q4 66 4 62V8.3Q4 5.3 7 5.3Z";
