@@ -275,6 +275,19 @@ class V3DProbe(unittest.TestCase):
             write(HUB, 0x58, 0x10)
             write(HUB, 0x1200, read(HUB, 0x1200))
             write(0x100000, 16, 0x30000208)
+            # The first uniform spans discontiguous GPU pages. A fault on
+            # the continuation is attributed to L2T, not the command reader.
+            write(0x204000, 32, 0x5ffe)
+            qt(f'write 0x20affe 2 0x{uniforms[:2].hex()}')
+            write(CORE, 0x168, 0x1000 + len(cmd))
+            qt('clock_step 10000')
+            self.assertEqual(read(HUB, 0x1234), 0x6000)
+            self.assertEqual(read(HUB, 0x122c), 0)
+            self.assertTrue(asserted())
+            write(HUB, 0x58, 0x10)
+            write(HUB, 0x1200, read(HUB, 0x1200))
+            write(0x100000, 24, 0x30000220)
+            qt(f'write 0x220000 {len(uniforms) - 2} 0x{uniforms[2:].hex()}')
             write(CORE, 0x168, 0x1000 + len(cmd))
             qt('clock_step 10000')
             # A missing PTB page cannot complete binning.
