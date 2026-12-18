@@ -1,4 +1,4 @@
-From 3d8cce2603b271914f54dd9e9b8000b8e81eb4f8 Mon Sep 17 00:00:00 2001
+From 6749fd383bae977f6b476ba9433296d69b9add21 Mon Sep 17 00:00:00 2001
 From: will <will-tm@users.noreply.github.com>
 Date: Fri, 18 Dec 2026 13:39:34 -0500
 Subject: [PATCH 3/5] labwc: keep windows inside per-output margins

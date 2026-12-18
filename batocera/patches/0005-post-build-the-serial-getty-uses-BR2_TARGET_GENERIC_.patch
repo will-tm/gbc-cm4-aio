@@ -1,4 +1,4 @@
-From 95c9769b2d3c18a7fadc2a202a0945a7cb18909b Mon Sep 17 00:00:00 2001
+From d53a143863834d156aac1412fd447bde2b9aa97b Mon Sep 17 00:00:00 2001
 From: will <will-tm@users.noreply.github.com>
 Date: Fri, 18 Dec 2026 13:41:09 -0500
 Subject: [PATCH 5/5] post-build: the serial getty uses
