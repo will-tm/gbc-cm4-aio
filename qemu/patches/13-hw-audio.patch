@@ -1,0 +1,344 @@
+hw/audio: BCM2711 PCM/I2S
+
+diff --git a/hw/audio/bcm2711_pcm.c b/hw/audio/bcm2711_pcm.c
+new file mode 100644
+index 0000000..8a0c75c
+--- /dev/null
++++ b/hw/audio/bcm2711_pcm.c
+@@ -0,0 +1,281 @@
++/*
++ * BCM2711 PCM TX: stereo I2S to the board's PCM5102A.
++ * Register fields: BCM2711 ARM Peripherals, PCM/I2S, and bcm2835-i2s.c.
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++#include "qemu/osdep.h"
++#include "hw/audio/bcm2711_pcm.h"
++#include "hw/core/qdev-clock.h"
++#include "hw/core/qdev-properties-system.h"
++#include "hw/core/irq.h"
++#include "migration/vmstate.h"
++#include "qemu/log.h"
++#include "trace.h"
++
++enum { CS, FIFO, MODE, RXC, TXC, DREQ, INTEN, INTSTC, GRAY };
++#define TXERR BIT(15)
++#define TXON BIT(2)
++#define DMAEN BIT(9)
++#define SYNC BIT(24)
++#define PACKED_TX BIT(24)
++#define PCM_GRACE_NS (4 * SCALE_MS)
++
++static void pcm_update(BCM2711PCMState *s)
++{
++    uint32_t *r = s->regs;
++    bool dma = (r[CS] & (DMAEN | 1)) == (DMAEN | 1);
++    unsigned level = extract32(r[DREQ], 8, 7);
++
++    qemu_set_irq(s->dreq, dma && s->count < MIN(level, 64));
++    qemu_set_irq(s->irq, !!(r[INTSTC] & r[INTEN]));
++}
++
++static unsigned pcm_rate(BCM2711PCMState *s)
++{
++    unsigned len = extract32(s->regs[MODE], 10, 10) + 1;
++
++    if ((s->regs[CS] & (TXON | 1)) != (TXON | 1) ||
++        (s->regs[MODE] & (BIT(28) | BIT(23) | BIT(21))) ||
++        (s->regs[TXC] & 0x40004000) != 0x40004000) {
++        return 0;
++    }
++    return clock_get_hz(s->clk) / len;
++}
++
++static uint32_t pcm_pop(BCM2711PCMState *s)
++{
++    uint32_t v = s->fifo[s->head];
++
++    s->head = (s->head + 1) % 64;
++    s->count--;
++    return v;
++}
++
++static uint16_t pcm_sample(uint32_t word, uint16_t channel)
++{
++    unsigned bits = 8 + (channel & 15) + ((channel & BIT(15)) ? 16 : 0);
++
++    return bits > 16 ? word >> (bits - 16) : word << (16 - bits);
++}
++
++/* Frame slots of the bit clock that have passed by @when */
++static uint64_t pcm_slots(BCM2711PCMState *s, int64_t when)
++{
++    return when > s->tx_epoch ?
++           muldiv64(when - s->tx_epoch, s->rate, NANOSECONDS_PER_SECOND) : 0;
++}
++
++static int64_t pcm_slot_time(BCM2711PCMState *s, uint64_t slot)
++{
++    return s->tx_epoch + muldiv64_round_up(slot, NANOSECONDS_PER_SECOND,
++                                           s->rate);
++}
++
++static void pcm_send(BCM2711PCMState *s, bool packed)
++{
++    uint8_t *out = s->packet + 8 + s->frames * 4;
++    uint32_t l = pcm_pop(s);
++    uint32_t r = packed ? l >> 16 : pcm_pop(s);
++
++    stw_le_p(out, pcm_sample(l, s->regs[TXC] >> 16));
++    stw_le_p(out + 2, pcm_sample(r, s->regs[TXC]));
++    if (++s->frames == 256) {
++        /* PCM1, sample rate, then 256 stereo signed 16-bit frames. */
++        memcpy(s->packet, "PCM1", 4);
++        stl_le_p(s->packet + 4, s->rate);
++        if (qemu_chr_fe_backend_connected(&s->output)) {
++            qemu_chr_fe_write(&s->output, s->packet, sizeof(s->packet));
++        }
++        s->frames = 0;
++    }
++}
++
++/*
++ * The FIFO drains one frame per slot of the bit clock. Every access and
++ * timer sends the frames whose slots have passed, so data that arrives
++ * after its slot, from a DMA channel the main loop has yet to run, still
++ * goes out in order; on the SoC the DMA keeps up with the FIFO. A slot
++ * the FIFO cannot fill within PCM_GRACE_NS is an underrun and is lost.
++ */
++static void pcm_transmit(BCM2711PCMState *s, int64_t now)
++{
++    bool packed = s->regs[MODE] & PACKED_TX;
++    uint64_t due = pcm_slots(s, now);
++    uint64_t lost;
++
++    while (s->tx_frames < due && s->count >= (packed ? 1 : 2)) {
++        pcm_send(s, packed);
++        s->tx_frames++;
++    }
++    lost = pcm_slots(s, now - PCM_GRACE_NS);
++    if (s->tx_frames < lost) {
++        trace_bcm2711_pcm_underrun(lost - s->tx_frames, s->count);
++        s->tx_frames = lost;
++        s->regs[CS] |= TXERR;
++        s->regs[INTSTC] |= BIT(2);
++    }
++    if (s->count < 16) {
++        s->regs[INTSTC] |= 1;
++    }
++}
++
++static void pcm_schedule(BCM2711PCMState *s)
++{
++    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
++    unsigned rate = pcm_rate(s);
++    int64_t when;
++
++    if (rate != s->rate) {
++        s->frames = 0;
++        s->rate = rate;
++        s->tx_epoch = now;
++        s->tx_frames = 0;
++    }
++    if (rate < 8000 || rate > 192000) {
++        timer_del(&s->timer);
++        pcm_update(s);
++        return;
++    }
++    pcm_transmit(s, now);
++    pcm_update(s);
++    if (s->tx_frames < pcm_slots(s, now)) {
++        /* Starved: wait for data, or for the oldest slot to be lost */
++        when = pcm_slot_time(s, s->tx_frames + 1) + PCM_GRACE_NS;
++    } else {
++        when = pcm_slot_time(s, s->tx_frames + 16);
++    }
++    when = MAX(when, now + 1);
++    if (timer_expire_time_ns(&s->timer) != when) {
++        timer_mod_ns(&s->timer, when);
++    }
++}
++
++static void pcm_drain(void *opaque)
++{
++    pcm_schedule(opaque);
++}
++
++static uint64_t pcm_read(void *opaque, hwaddr off, unsigned size)
++{
++    BCM2711PCMState *s = opaque;
++    uint32_t v;
++
++    pcm_schedule(s);
++    v = s->regs[off / 4];
++    if (off == 0) {
++        if (qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) < s->sync_at) {
++            v ^= SYNC;
++        }
++        v |= !s->count ? BIT(21) : 0;
++        v |= s->count < 64 ? BIT(19) : 0;
++        v |= s->count < 16 ? BIT(17) : 0;
++        v |= (v & TXON) ? BIT(13) : 0;
++    }
++    return v;
++}
++
++static void pcm_write(void *opaque, hwaddr off, uint64_t value, unsigned size)
++{
++    BCM2711PCMState *s = opaque;
++    uint32_t *r = s->regs;
++
++    switch (off / 4) {
++    case CS:
++        if (value & BIT(3)) {
++            s->count = s->head = s->frames = 0;
++        }
++        if ((r[CS] ^ value) & SYNC) {
++            s->sync_at = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) +
++                         clock_ticks_to_ns(s->clk, 2);
++        }
++        r[CS] = (value & 0x03801fe7) | (r[CS] & TXERR & ~value);
++        break;
++    case FIFO:
++        if (s->count < 64) {
++            s->fifo[(s->head + s->count++) % 64] = value;
++        }
++        break;
++    case INTSTC:
++        r[INTSTC] &= ~value;
++        break;
++    default:
++        r[off / 4] = value;
++    }
++    pcm_schedule(s);
++}
++
++static const MemoryRegionOps pcm_ops = {
++    .read = pcm_read, .write = pcm_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++    .valid.min_access_size = 4, .valid.max_access_size = 4,
++};
++
++static void pcm_clock(void *opaque, ClockEvent event)
++{
++    pcm_schedule(opaque);
++}
++
++static void pcm_init(Object *obj)
++{
++    BCM2711PCMState *s = BCM2711_PCM(obj);
++
++    memory_region_init_io(&s->iomem, obj, &pcm_ops, s, TYPE_BCM2711_PCM, 36);
++    sysbus_init_mmio(SYS_BUS_DEVICE(obj), &s->iomem);
++    sysbus_init_irq(SYS_BUS_DEVICE(obj), &s->irq);
++    qdev_init_gpio_out_named(DEVICE(obj), &s->dreq, "dreq", 1);
++    timer_init_ns(&s->timer, QEMU_CLOCK_VIRTUAL, pcm_drain, s);
++    s->clk = qdev_init_clock_in(DEVICE(obj), "clk", pcm_clock, s, ClockUpdate);
++}
++
++static void pcm_reset(Object *obj, ResetType type)
++{
++    BCM2711PCMState *s = BCM2711_PCM(obj);
++
++    memset(s->regs, 0, sizeof(s->regs));
++    s->regs[DREQ] = 0x10303020;
++    s->head = s->count = s->frames = s->rate = s->sync_at = 0;
++    pcm_schedule(s);
++}
++
++static const Property pcm_props[] = {
++    DEFINE_PROP_CHR("chardev", BCM2711PCMState, output),
++};
++
++static const VMStateDescription pcm_vmstate = {
++    .name = TYPE_BCM2711_PCM,
++    .version_id = 2,
++    .minimum_version_id = 2,
++    .fields = (const VMStateField[]) {
++        VMSTATE_UINT32_ARRAY(regs, BCM2711PCMState, 9),
++        VMSTATE_UINT32_ARRAY(fifo, BCM2711PCMState, 64),
++        VMSTATE_UINT32(head, BCM2711PCMState),
++        VMSTATE_UINT32(count, BCM2711PCMState),
++        VMSTATE_UINT32(rate, BCM2711PCMState),
++        VMSTATE_INT64(sync_at, BCM2711PCMState),
++        VMSTATE_INT64(tx_epoch, BCM2711PCMState),
++        VMSTATE_UINT64(tx_frames, BCM2711PCMState),
++        VMSTATE_TIMER(timer, BCM2711PCMState),
++        VMSTATE_END_OF_LIST()
++    },
++};
++
++static void pcm_class_init(ObjectClass *oc, const void *data)
++{
++    DeviceClass *dc = DEVICE_CLASS(oc);
++
++    dc->user_creatable = false;
++    dc->vmsd = &pcm_vmstate;
++    RESETTABLE_CLASS(oc)->phases.hold = pcm_reset;
++    device_class_set_props(dc, pcm_props);
++}
++
++static const TypeInfo pcm_types[] = {
++    {
++        .name = TYPE_BCM2711_PCM,
++        .parent = TYPE_SYS_BUS_DEVICE,
++        .instance_size = sizeof(BCM2711PCMState),
++        .instance_init = pcm_init,
++        .class_init = pcm_class_init,
++    },
++};
++DEFINE_TYPES(pcm_types)
+diff --git a/hw/audio/meson.build b/hw/audio/meson.build
+index 2154cbd..384ecb9 100644
+--- a/hw/audio/meson.build
++++ b/hw/audio/meson.build
+@@ -15,3 +15,4 @@ system_ss.add(when: 'CONFIG_VT82C686', if_true: files('via-ac97.c'))
+ system_ss.add(when: 'CONFIG_WM8750', if_true: files('wm8750.c'))
+ system_ss.add(when: ['CONFIG_VIRTIO_SND', 'CONFIG_VIRTIO'], if_true: files('virtio-snd.c'))
+ system_ss.add(when: ['CONFIG_VIRTIO_SND', 'CONFIG_VIRTIO', 'CONFIG_VIRTIO_PCI'], if_true: files('virtio-snd-pci.c'))
++system_ss.add(when: 'CONFIG_BCM2711', if_true: files('bcm2711_pcm.c'))
+diff --git a/hw/audio/trace-events b/hw/audio/trace-events
+index 30f5921..f672b49 100644
+--- a/hw/audio/trace-events
++++ b/hw/audio/trace-events
+@@ -61,3 +61,6 @@ virtio_snd_handle_event(void) "event queue callback called"
+ virtio_snd_pcm_stream_flush(uint32_t stream) "flushing stream %"PRIu32
+ virtio_snd_handle_tx_xfer(void) "tx queue callback called"
+ virtio_snd_handle_rx_xfer(void) "rx queue callback called"
++
++# bcm2711_pcm.c
++bcm2711_pcm_underrun(uint64_t frames, unsigned count) "lost %" PRIu64 " frames, %u words in the FIFO"
+diff --git a/include/hw/audio/bcm2711_pcm.h b/include/hw/audio/bcm2711_pcm.h
+new file mode 100644
+index 0000000..15214af
+--- /dev/null
++++ b/include/hw/audio/bcm2711_pcm.h
+@@ -0,0 +1,29 @@
++/*
++ * BCM2711 PCM transmitter and PCM5102A stereo output.
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++#ifndef HW_AUDIO_BCM2711_PCM_H
++#define HW_AUDIO_BCM2711_PCM_H
++
++#include "hw/core/sysbus.h"
++#include "chardev/char-fe.h"
++#include "qemu/timer.h"
++
++#define TYPE_BCM2711_PCM "bcm2711-pcm"
++OBJECT_DECLARE_SIMPLE_TYPE(BCM2711PCMState, BCM2711_PCM)
++
++struct BCM2711PCMState {
++    SysBusDevice parent_obj;
++    MemoryRegion iomem;
++    Clock *clk;
++    QEMUTimer timer;
++    qemu_irq irq, dreq;
++    CharFrontend output;
++    uint32_t regs[9];
++    uint32_t fifo[64];
++    unsigned head, count, frames, rate;
++    int64_t sync_at, tx_epoch;
++    uint64_t tx_frames;
++    uint8_t packet[8 + 256 * 4];
++};
++#endif

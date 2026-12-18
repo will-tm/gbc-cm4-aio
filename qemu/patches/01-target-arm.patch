@@ -1,0 +1,230 @@
+target/arm: the BCM2711 54 MHz generic timer, lock-free counter reads
+
+diff --git a/target/arm/cpregs.h b/target/arm/cpregs.h
+index f5ec748..a70899e 100644
+--- a/target/arm/cpregs.h
++++ b/target/arm/cpregs.h
+@@ -149,6 +149,8 @@ enum {
+      * should not trap to EL2 when HCR_EL2.NV is set.
+      */
+     ARM_CP_NV_NO_TRAP            = 1 << 22,
++    /* 64-bit clock read: retain the I/O boundary but no device lock. */
++    ARM_CP_CLOCK_READ            = 1 << 23,
+ };
+ 
+ /*
+diff --git a/target/arm/cpu.c b/target/arm/cpu.c
+index ccc47c8..90cf18b 100644
+--- a/target/arm/cpu.c
++++ b/target/arm/cpu.c
+@@ -166,6 +166,7 @@ void arm_register_pre_el_change_hook(ARMCPU *cpu, ARMELChangeHookFn *hook,
+ 
+     entry->hook = hook;
+     entry->opaque = opaque;
++    cpu->el_change_hooks_locked |= hook != pmu_pre_el_change;
+ 
+     QLIST_INSERT_HEAD(&cpu->pre_el_change_hooks, entry, node);
+ }
+@@ -177,6 +178,7 @@ void arm_register_el_change_hook(ARMCPU *cpu, ARMELChangeHookFn *hook,
+ 
+     entry->hook = hook;
+     entry->opaque = opaque;
++    cpu->el_change_hooks_locked |= hook != pmu_post_el_change;
+ 
+     QLIST_INSERT_HEAD(&cpu->el_change_hooks, entry, node);
+ }
+diff --git a/target/arm/cpu.h b/target/arm/cpu.h
+index 657ff4a..59e4e9b 100644
+--- a/target/arm/cpu.h
++++ b/target/arm/cpu.h
+@@ -1139,6 +1139,8 @@ struct ArchCPU {
+ 
+     QLIST_HEAD(, ARMELChangeHook) pre_el_change_hooks;
+     QLIST_HEAD(, ARMELChangeHook) el_change_hooks;
++    /* A hook other than the PMU's is registered: they need the BQL */
++    bool el_change_hooks_locked;
+ 
+     int32_t node_id; /* NUMA node this CPU belongs to */
+ 
+diff --git a/target/arm/helper.c b/target/arm/helper.c
+index 7389f29..931aab4 100644
+--- a/target/arm/helper.c
++++ b/target/arm/helper.c
+@@ -1339,8 +1339,13 @@ static CPAccessResult gt_sel2timer_access(CPUARMState *env,
+ uint64_t gt_get_countervalue(CPUARMState *env)
+ {
+     ARMCPU *cpu = env_archcpu(env);
++    uint64_t ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+ 
+-    return qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) / gt_cntfrq_period_ns(cpu);
++    /* BCM2711: exactly 27 ticks per 500 ns, not an integer ns scale. */
++    if (cpu->gt_cntfrq_hz == 54000000) {
++        return muldiv64(ns, 27, 500);
++    }
++    return ns / gt_cntfrq_period_ns(cpu);
+ }
+ 
+ static void gt_update_irq(ARMCPU *cpu, int timeridx)
+@@ -1510,7 +1515,15 @@ static void gt_recalc_timer(ARMCPU *cpu, int timeridx)
+          * set the timer for as far in the future as possible. When the
+          * timer expires we will reset the timer for any remaining period.
+          */
+-        if (nexttick > INT64_MAX / gt_cntfrq_period_ns(cpu)) {
++        if (cpu->gt_cntfrq_hz == 54000000) {
++            /* First whole ns at which the counter reaches nexttick. */
++            int64_t ns = INT64_MAX;
++
++            if (nexttick <= muldiv64(INT64_MAX, 27, 500)) {
++                ns = muldiv64_round_up(nexttick, 500, 27);
++            }
++            timer_mod_ns(cpu->gt_timer[timeridx], ns);
++        } else if (nexttick > INT64_MAX / gt_cntfrq_period_ns(cpu)) {
+             timer_mod_ns(cpu->gt_timer[timeridx], INT64_MAX);
+         } else {
+             timer_mod(cpu->gt_timer[timeridx], nexttick);
+@@ -2128,23 +2141,25 @@ static const ARMCPRegInfo generic_timer_cp_reginfo[] = {
+     },
+     /* The counter itself */
+     { .name = "CNTPCT", .cp = 15, .crm = 14, .opc1 = 0,
+-      .access = PL0_R, .type = ARM_CP_64BIT | ARM_CP_NO_RAW | ARM_CP_IO,
++      .access = PL0_R,
++      .type = ARM_CP_64BIT | ARM_CP_NO_RAW | ARM_CP_IO | ARM_CP_CLOCK_READ,
+       .accessfn = gt_pct_access,
+       .readfn = gt_cnt_read, .resetfn = arm_cp_reset_ignore,
+     },
+     { .name = "CNTPCT_EL0", .state = ARM_CP_STATE_AA64,
+       .opc0 = 3, .opc1 = 3, .crn = 14, .crm = 0, .opc2 = 1,
+-      .access = PL0_R, .type = ARM_CP_NO_RAW | ARM_CP_IO,
++      .access = PL0_R, .type = ARM_CP_NO_RAW | ARM_CP_IO | ARM_CP_CLOCK_READ,
+       .accessfn = gt_pct_access, .readfn = gt_cnt_read,
+     },
+     { .name = "CNTVCT", .cp = 15, .crm = 14, .opc1 = 1,
+-      .access = PL0_R, .type = ARM_CP_64BIT | ARM_CP_NO_RAW | ARM_CP_IO,
++      .access = PL0_R,
++      .type = ARM_CP_64BIT | ARM_CP_NO_RAW | ARM_CP_IO | ARM_CP_CLOCK_READ,
+       .accessfn = gt_vct_access,
+       .readfn = gt_virt_cnt_read, .resetfn = arm_cp_reset_ignore,
+     },
+     { .name = "CNTVCT_EL0", .state = ARM_CP_STATE_AA64,
+       .opc0 = 3, .opc1 = 3, .crn = 14, .crm = 0, .opc2 = 2,
+-      .access = PL0_R, .type = ARM_CP_NO_RAW | ARM_CP_IO,
++      .access = PL0_R, .type = ARM_CP_NO_RAW | ARM_CP_IO | ARM_CP_CLOCK_READ,
+       .accessfn = gt_vct_access, .readfn = gt_virt_cnt_read,
+     },
+     /* Comparison value, indicating when the timer goes off */
+diff --git a/target/arm/internals.h b/target/arm/internals.h
+index 85980f0..805685f 100644
+--- a/target/arm/internals.h
++++ b/target/arm/internals.h
+@@ -1020,6 +1020,16 @@ void arm_cpu_do_transaction_failed(CPUState *cs, hwaddr physaddr,
+ #endif
+ 
+ /* Call any registered EL change hooks */
++/*
++ * Whether the EL change hooks must run under the BQL. The PMU's touch only
++ * this CPU's registers unless a counter is enabled, when they can raise
++ * the overflow interrupt and move its timer; other hooks always may.
++ */
++static inline bool arm_el_change_hooks_need_bql(ARMCPU *cpu)
++{
++    return cpu->el_change_hooks_locked || cpu->env.cp15.c9_pmcnten;
++}
++
+ static inline void arm_call_pre_el_change_hook(ARMCPU *cpu)
+ {
+     ARMELChangeHook *hook, *next;
+diff --git a/target/arm/tcg/helper-a64.c b/target/arm/tcg/helper-a64.c
+index 2dec587..267186a 100644
+--- a/target/arm/tcg/helper-a64.c
++++ b/target/arm/tcg/helper-a64.c
+@@ -690,9 +690,13 @@ void HELPER(exception_return)(CPUARMState *env, uint64_t new_pc)
+         goto illegal_return;
+     }
+ 
+-    bql_lock();
+-    arm_call_pre_el_change_hook(cpu);
+-    bql_unlock();
++    if (arm_el_change_hooks_need_bql(cpu)) {
++        bql_lock();
++        arm_call_pre_el_change_hook(cpu);
++        bql_unlock();
++    } else {
++        arm_call_pre_el_change_hook(cpu);
++    }
+ 
+     if (!return_to_aa64) {
+         env->aarch64 = false;
+@@ -757,9 +761,13 @@ void HELPER(exception_return)(CPUARMState *env, uint64_t new_pc)
+      */
+     aarch64_sve_change_el(env, cur_el, new_el, return_to_aa64);
+ 
+-    bql_lock();
+-    arm_call_el_change_hook(cpu);
+-    bql_unlock();
++    if (arm_el_change_hooks_need_bql(cpu)) {
++        bql_lock();
++        arm_call_el_change_hook(cpu);
++        bql_unlock();
++    } else {
++        arm_call_el_change_hook(cpu);
++    }
+ 
+     return;
+ 
+diff --git a/target/arm/tcg/op_helper.c b/target/arm/tcg/op_helper.c
+index aa14f15..acd59e5 100644
+--- a/target/arm/tcg/op_helper.c
++++ b/target/arm/tcg/op_helper.c
+@@ -20,6 +20,7 @@
+ #include "qemu/main-loop.h"
+ #include "cpu.h"
+ #include "exec/target_page.h"
++#include "exec/icount.h"
+ #include "helper.h"
+ #include "internals.h"
+ #include "cpu-features.h"
+@@ -584,9 +585,13 @@ void HELPER(cpsr_write_eret)(CPUARMState *env, uint32_t val)
+ {
+     uint32_t mask;
+ 
+-    bql_lock();
+-    arm_call_pre_el_change_hook(env_archcpu(env));
+-    bql_unlock();
++    if (arm_el_change_hooks_need_bql(env_archcpu(env))) {
++        bql_lock();
++        arm_call_pre_el_change_hook(env_archcpu(env));
++        bql_unlock();
++    } else {
++        arm_call_pre_el_change_hook(env_archcpu(env));
++    }
+ 
+     mask = aarch32_cpsr_valid_mask(env->features, &env_archcpu(env)->isar);
+     cpsr_write(env, val, mask, CPSRWriteExceptionReturn);
+@@ -599,9 +604,13 @@ void HELPER(cpsr_write_eret)(CPUARMState *env, uint32_t val)
+     env->regs[15] &= (env->thumb ? ~1 : ~3);
+     arm_rebuild_hflags(env);
+ 
+-    bql_lock();
+-    arm_call_el_change_hook(env_archcpu(env));
+-    bql_unlock();
++    if (arm_el_change_hooks_need_bql(env_archcpu(env))) {
++        bql_lock();
++        arm_call_el_change_hook(env_archcpu(env));
++        bql_unlock();
++    } else {
++        arm_call_el_change_hook(env_archcpu(env));
++    }
+ }
+ 
+ /* Access to user mode registers from privileged modes.  */
+@@ -1057,6 +1066,10 @@ uint64_t HELPER(get_cp_reg64)(CPUARMState *env, const void *rip)
+     const ARMCPRegInfo *ri = rip;
+     uint64_t res;
+ 
++    /* The virtual clock uses a seqlock and the offsets are CPU-local. */
++    if ((ri->type & ARM_CP_CLOCK_READ) && !icount_enabled()) {
++        return ri->readfn(env, ri);
++    }
+     if (ri->type & ARM_CP_IO) {
+         bql_lock();
+         res = ri->readfn(env, ri);

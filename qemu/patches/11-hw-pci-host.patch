@@ -1,0 +1,674 @@
+hw/pci-host: BCM2711 PCIe root complex
+
+diff --git a/hw/pci-host/bcm2711_pcie.c b/hw/pci-host/bcm2711_pcie.c
+new file mode 100644
+index 0000000..2d55ebe
+--- /dev/null
++++ b/hw/pci-host/bcm2711_pcie.c
+@@ -0,0 +1,595 @@
++/*
++ * BCM2711 PCIe root complex (Linux pcie-brcmstb, "brcm,bcm2711-pcie")
++ *
++ * At VC 0x7d500000 (ARM 0xfd500000), 0x9310 bytes. +0x0000..+0x0fff is the
++ * root port's own configuration space, which pcie-brcmstb reaches directly
++ * for the root bus (brcm_pcie_map_bus); the MISC block, the level-2
++ * interrupt controllers, the configuration window for the buses below and
++ * the reset register follow.
++ *
++ * On the GBC CM4 AIO nothing is on the CM4's PCIe lanes, and that is the
++ * model: releasing PERST# never trains a link, because the LTSSM detects no
++ * receiver and stays in Detect. MISC_PCIE_STATUS keeps PHYLINKUP and
++ * DL_ACTIVE clear, so the bootloader's link poll times out ("PCIe timeout")
++ * and Linux takes brcm_pcie_start_link's "link down" path, fails its probe
++ * with -ENODEV and turns the block off again. There is no event to time,
++ * so nothing here runs on a timer. The outbound window (ARM 0x6_0000_0000)
++ * is not modelled: with no link silicon aborts there, as QEMU does on an
++ * unmapped address.
++ *
++ * The root port's configuration space is pimu's dump of a Raspberry Pi 4B
++ * root port (the same SoC), with the fields firmware and Linux write back at
++ * their power-on values.
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ * Derived from pimu (https://github.com/rusty-pi/pimu),
++ * Copyright (c) 2026 Valtteri R, MIT License.
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#include "qemu/osdep.h"
++#include "qemu/log.h"
++#include "qemu/bitops.h"
++#include "hw/core/irq.h"
++#include "hw/core/resettable.h"
++#include "hw/pci-host/bcm2711_pcie.h"
++#include "migration/vmstate.h"
++
++/* Root port configuration space */
++#define RC_CFG_SIZE             0x1000
++#define RC_CFG_CLASS_REV        0x008
++#define RC_LNKCTL               0x0bc       /* BRCM_PCIE_CAP_REGS + LNKCTL */
++#define  LNKSTA_SLOTCLK         0x1000
++#define PRIV1_ID_VAL3           0x43c
++
++/* SerDes MDIO port */
++#define MDIO_ADDR               0x1100
++#define  MDIO_REGAD_MASK        0xffff
++#define  MDIO_CMD_READ          (1u << 20)
++#define MDIO_WR_DATA            0x1104
++#define MDIO_RD_DATA            0x1108
++#define  MDIO_DATA_DONE         (1u << 31)
++#define MDIO_BLOCK_SELECT       0x1f
++#define SSC_REGS_ADDR           0x1100
++#define SSC_STATUS              0x1
++#define  SSC_STATUS_SSC         0x0400
++#define  SSC_STATUS_PLL_LOCK    0x0800
++#define SSC_CNTL                0x2
++#define  SSC_CNTL_OVRD          0xc000
++
++/* MISC */
++#define MISC_PCIE_STATUS        0x4068
++#define  STATUS_PORT_RC         (1u << 7)
++#define MISC_REVISION           0x406c
++#define  HW_REV_33              0x0303
++
++/* Level-2 interrupt controllers */
++#define INTR2_CPU               0x4300
++#define MSI_INTR2               0x4500
++#define L2_STATUS               0x00
++#define L2_SET                  0x04
++#define L2_CLR                  0x08
++#define L2_MASK_STATUS          0x0c
++#define L2_MASK_SET             0x10
++#define L2_MASK_CLR             0x14
++#define L2_SIZE                 0x18
++
++/* Configuration of the buses below, and resets */
++#define EXT_CFG_DATA            0x8000
++#define EXT_CFG_INDEX           0x9000
++#define EXT_CFG_DATA_INDIRECT   0x9004
++#define RGR1_SW_INIT_1          0x9210
++#define  SW_INIT_PERST          (1u << 0)
++#define  SW_INIT_BRIDGE         (1u << 1)
++
++#define REG(s, off)             ((s)->regs[(off) / 4])
++
++/*
++ * The root port's configuration space, measured on a Raspberry Pi 4B d03115
++ * (pimu): a type-1 header, PM, PCIe v2 root port, AER, a vendor capability
++ * and L1 PM substates, and the Broadcom PRIV1 registers from 0x400. The
++ * header word at 0x08 is a view of PRIV1_ID_VAL3.
++ */
++static const struct {
++    uint16_t off;
++    uint32_t val;
++} rc_cfg_seed[] = {
++    { 0x000, 0x271114e4 },      /* vendor 14e4, device 2711 */
++    { 0x004, 0x00100000 },      /* status: capability list */
++    { 0x00c, 0x00010000 },      /* header type 1 */
++    { 0x024, 0x00010001 },      /* prefetchable window: 64-bit */
++    { 0x034, 0x00000048 },      /* capabilities -> 0x48 */
++    { 0x03c, 0x00000100 },      /* interrupt pin A */
++    { 0x048, 0x4813ac01 },      /* PM v3, next -> 0xac */
++    { 0x04c, 0x00002008 },
++    { 0x0ac, 0x00420010 },      /* PCIe v2 root port, last */
++    { 0x0b0, 0x00008002 },      /* DevCap */
++    { 0x0b4, 0x00002c10 },      /* DevCtl */
++    { 0x0b8, 0x0064cc12 },      /* LnkCap: 5 GT/s x1, port 0 */
++    { 0x0c4, 0x00400000 },      /* SltSta: presence detect (no slot) */
++    { 0x0c8, 0x00010000 },      /* RootCap: CRS software visibility */
++    { 0x0d0, 0x0008081f },      /* DevCap2 */
++    { 0x0d8, 0x80000006 },      /* LnkCap2: 2.5 and 5 GT/s */
++    { 0x0dc, 0x00000002 },      /* LnkCtl2: target 5 GT/s */
++    { 0x100, 0x18010001 },      /* AER, next -> 0x180 */
++    { 0x10c, 0x00062030 },      /* AER uncorrectable severity */
++    { 0x114, 0x00002000 },      /* AER correctable mask */
++    { 0x180, 0x2401000b },      /* vendor-specific, next -> 0x240 */
++    { 0x184, 0x02800000 },
++    { 0x240, 0x0001001e },      /* L1 PM substates, last */
++    { 0x244, 0x0028081f },
++    { 0x248, 0x00000100 },
++    { 0x24c, 0x00000028 },
++    { 0x408, 0x00010010 },
++    { 0x40c, 0x80000000 },
++    { 0x434, 0x14e42711 },
++    { 0x438, 0x271114e4 },
++    { PRIV1_ID_VAL3, 0x20060400 },  /* revision 0x20, class 060400 */
++    { 0x440, 0x00003048 },
++    { 0x444, 0x00000ae4 },
++    { 0x4d0, 0x00000040 },
++    { 0x4d4, 0x00008002 },
++    { 0x4dc, 0x00315e12 },      /* PRIV1_LINK_CAPABILITY: x1 */
++    { 0x4e4, 0x0008001f },
++    { 0x4e8, 0x80000000 },
++    { 0x4f0, 0x00000002 },
++    { 0x4f8, 0x0000000f },      /* PRIV1_ROOT_CAP */
++    { 0x500, 0x40010003 },
++    { 0x540, 0x0028081f },
++    { 0x544, 0x0001001e },
++    { 0x554, 0x02800000 },
++    { 0x558, 0x0000000f },
++    { 0x560, 0x0000000f },
++};
++
++/*
++ * pimu: the header bits software may change. The rest of the header reads
++ * what it holds, which gives the bridge no BARs, no I/O window and no
++ * expansion ROM. Past the header the space is plain storage.
++ */
++static uint32_t rc_cfg_write_mask(hwaddr off)
++{
++    switch (off) {
++    case 0x04:
++        return 0x00000547;      /* command */
++    case 0x0c:
++        return 0x000000ff;      /* cache line size */
++    case 0x18:
++        return 0x00ffffff;      /* primary, secondary, subordinate bus */
++    case 0x20:
++    case 0x24:
++        return 0xfff0fff0;      /* memory and prefetchable windows */
++    case 0x28:
++    case 0x2c:
++        return 0xffffffff;      /* prefetchable window, upper halves */
++    case 0x3c:
++        return 0xffff00ff;      /* interrupt line, bridge control */
++    default:
++        return off < 0x40 ? 0 : 0xffffffff;
++    }
++}
++
++/*
++ * pimu: status bits software clears by writing ones. Linux clears the PME
++ * status with a read-modify-write, which plain storage would set for good.
++ */
++static uint32_t rc_cfg_w1c_mask(hwaddr off)
++{
++    switch (off) {
++    case 0x0b4:
++        return 0x000f0000;      /* DevSta errors */
++    case 0x0bc:
++        return 0xc0000000;      /* LnkSta LBMS, LABS */
++    case 0x0c4:
++        return 0x011f0000;      /* SltSta */
++    case 0x0cc:
++        return 0x00010000;      /* RootSta PME status */
++    case 0x104:
++    case 0x110:
++        return 0xffffffff;      /* AER status */
++    case 0x130:
++        return 0x0000007f;      /* AER root error status */
++    default:
++        return 0;
++    }
++}
++
++static const struct {
++    uint32_t first, last;
++} pcie_known[] = {
++    { 0x0000, RC_CFG_SIZE - 1 },
++    { MDIO_ADDR, MDIO_RD_DATA + 3 },
++    { 0x4008, 0x4170 },         /* MISC: pcie-brcmstb's PCIE_MISC_* */
++    { 0x4204, 0x4207 },         /* HARD_DEBUG */
++    { INTR2_CPU, INTR2_CPU + L2_SIZE - 1 },
++    { MSI_INTR2, MSI_INTR2 + L2_SIZE - 1 },
++    { EXT_CFG_DATA, EXT_CFG_DATA_INDIRECT + 3 },
++    { RGR1_SW_INIT_1, RGR1_SW_INIT_1 + 3 },
++};
++
++static void pcie_log_unknown(hwaddr off, bool write, uint32_t val)
++{
++    for (int i = 0; i < ARRAY_SIZE(pcie_known); i++) {
++        if (off >= pcie_known[i].first && off <= pcie_known[i].last) {
++            return;
++        }
++    }
++    qemu_log_mask(LOG_UNIMP, "bcm2711-pcie: %s of unknown register 0x%04"
++                  HWADDR_PRIx " (0x%08x)\n", write ? "write" : "read",
++                  off, val);
++}
++
++static void pcie_update_irq(BCM2711PCIeState *s)
++{
++    /*
++     * inferred: the "pcie" line is the INTR2_CPU block's output, as the
++     * brcmstb binding's main interrupt; no source of its own is known.
++     */
++    qemu_set_irq(s->irq[BCM2711_PCIE_IRQ_PCIE],
++                 s->intr2_stat & ~s->intr2_mask);
++    qemu_set_irq(s->irq[BCM2711_PCIE_IRQ_MSI], s->msi_stat & ~s->msi_mask);
++    /* INTA..INTD: no endpoint to assert them */
++}
++
++/* SerDes registers, by block and register */
++static uint16_t *pcie_serdes_reg(BCM2711PCIeState *s, uint16_t regad,
++                                 bool create)
++{
++    uint32_t key = (uint32_t)s->mdio_block << 16 | regad;
++
++    for (uint32_t i = 0; i < s->serdes_count; i++) {
++        if (s->serdes_key[i] == key) {
++            return &s->serdes_val[i];
++        }
++    }
++    if (!create) {
++        return NULL;
++    }
++    if (s->serdes_count == BCM2711_PCIE_SERDES_REGS) {
++        qemu_log_mask(LOG_UNIMP, "bcm2711-pcie: SerDes register 0x%04x "
++                      "in block 0x%04x not kept\n", regad, s->mdio_block);
++        return NULL;
++    }
++    s->serdes_key[s->serdes_count] = key;
++    s->serdes_val[s->serdes_count] = 0;
++    return &s->serdes_val[s->serdes_count++];
++}
++
++/*
++ * MDIO_RD_DATA: the register the last packet addressed, done at once
++ * (pimu). The only register with behaviour is the SSC status: spread
++ * spectrum on once both override bits of SSC control are set, the PLL
++ * locked (brcm_pcie_set_ssc wants both).
++ */
++static uint32_t pcie_mdio_read(BCM2711PCIeState *s)
++{
++    uint16_t regad = s->mdio_pkt & MDIO_REGAD_MASK;
++    uint16_t *r;
++    uint16_t v;
++
++    if (regad == MDIO_BLOCK_SELECT) {
++        v = s->mdio_block;
++    } else if (s->mdio_block == SSC_REGS_ADDR && regad == SSC_STATUS) {
++        r = pcie_serdes_reg(s, SSC_CNTL, false);
++        v = SSC_STATUS_PLL_LOCK;
++        if (r && (*r & SSC_CNTL_OVRD) == SSC_CNTL_OVRD) {
++            v |= SSC_STATUS_SSC;
++        }
++    } else {
++        r = pcie_serdes_reg(s, regad, false);
++        v = r ? *r : 0;
++    }
++    return MDIO_DATA_DONE | v;
++}
++
++/* MDIO_WR_DATA with DONE set writes; DONE reads back clear (written) */
++static void pcie_mdio_write(BCM2711PCIeState *s, uint32_t value)
++{
++    uint16_t regad = s->mdio_pkt & MDIO_REGAD_MASK;
++    uint16_t *r;
++
++    s->mdio_wr = value & ~MDIO_DATA_DONE;
++    if (!(value & MDIO_DATA_DONE) || (s->mdio_pkt & MDIO_CMD_READ)) {
++        return;
++    }
++    if (regad == MDIO_BLOCK_SELECT) {
++        s->mdio_block = value;
++    } else {
++        r = pcie_serdes_reg(s, regad, true);
++        if (r) {
++            *r = value;
++        }
++    }
++}
++
++static uint32_t pcie_l2_read(uint32_t stat, uint32_t mask, hwaddr off)
++{
++    switch (off) {
++    case L2_STATUS:
++        return stat;
++    case L2_MASK_STATUS:
++        return mask;
++    default:
++        return 0;
++    }
++}
++
++static void pcie_l2_write(uint32_t *stat, uint32_t *mask, hwaddr off,
++                          uint32_t v)
++{
++    switch (off) {
++    case L2_SET:
++        *stat |= v;
++        break;
++    case L2_CLR:
++        *stat &= ~v;
++        break;
++    case L2_MASK_SET:
++        *mask |= v;
++        break;
++    case L2_MASK_CLR:
++        *mask &= ~v;
++        break;
++    default:
++        break;
++    }
++}
++
++static uint32_t pcie_rc_cfg_word(BCM2711PCIeState *s, hwaddr off)
++{
++    switch (off) {
++    case RC_CFG_CLASS_REV:
++        /*
++         * A view of PRIV1_ID_VAL3 (revision in 31:24, class in 23:0): how
++         * brcm_pcie_setup turns the port into a PCI-to-PCI bridge.
++         */
++        return rol32(REG(s, PRIV1_ID_VAL3), 8);
++    case RC_LNKCTL:
++        /*
++         * LnkSta: slot clock, and no speed or width without a link
++         * (pimu: 0x1012, 5 GT/s x1, with the VL805 trained).
++         */
++        return (REG(s, off) & 0xffff) | (LNKSTA_SLOTCLK << 16);
++    default:
++        return REG(s, off);
++    }
++}
++
++static void pcie_rc_cfg_write(BCM2711PCIeState *s, hwaddr offset,
++                              uint32_t value, unsigned size)
++{
++    hwaddr off = offset & ~3;
++    unsigned shift = (offset & 3) * 8;
++    uint32_t mask = MAKE_64BIT_MASK(shift, size * 8) & rc_cfg_write_mask(off);
++    uint32_t w1c = rc_cfg_w1c_mask(off) & mask;
++    uint32_t ones = (value << shift) & mask;
++    uint32_t old = REG(s, off);
++
++    REG(s, off) = (old & ~mask) | (ones & ~w1c) | (old & w1c & ~ones);
++}
++
++static MemTxResult pcie_read(void *opaque, hwaddr offset, uint64_t *data,
++                             unsigned size, MemTxAttrs attrs)
++{
++    BCM2711PCIeState *s = opaque;
++    hwaddr off = offset & ~3;
++    uint32_t word;
++
++    switch (off) {
++    case 0 ... RC_CFG_SIZE - 1:
++        word = pcie_rc_cfg_word(s, off);
++        break;
++    case MDIO_WR_DATA:
++        word = s->mdio_wr;
++        break;
++    case MDIO_RD_DATA:
++        word = pcie_mdio_read(s);
++        break;
++    case MISC_PCIE_STATUS:
++        /*
++         * The port-mode strap (root complex) alone: no receiver on the
++         * lanes, so PHYLINKUP (bit 4) and DL_ACTIVE (bit 5) never set,
++         * whatever RGR1_SW_INIT_1.PERST does. A live link reads 0xb0.
++         */
++        word = STATUS_PORT_RC;
++        break;
++    case MISC_REVISION:
++        /*
++         * pimu (measured, medium): the MSI domain is 32 wide, so 3.3 or
++         * later; Linux then uses the MSI block at +0x4500.
++         */
++        word = HW_REV_33;
++        break;
++    case INTR2_CPU ... INTR2_CPU + L2_SIZE - 1:
++        word = pcie_l2_read(s->intr2_stat, s->intr2_mask, off - INTR2_CPU);
++        break;
++    case MSI_INTR2 ... MSI_INTR2 + L2_SIZE - 1:
++        word = pcie_l2_read(s->msi_stat, s->msi_mask, off - MSI_INTR2);
++        break;
++    case EXT_CFG_DATA ... EXT_CFG_DATA + 0xfff:
++    case EXT_CFG_DATA_INDIRECT:
++        /*
++         * pcie-brcmstb: "An access to our HW w/o link-up will cause a CPU
++         * Abort". The link is never up.
++         */
++        qemu_log_mask(LOG_GUEST_ERROR, "bcm2711-pcie: configuration read "
++                      "at 0x%04" HWADDR_PRIx " with the link down\n", offset);
++        return MEMTX_DECODE_ERROR;
++    case EXT_CFG_INDEX:
++        /*
++         * pimu (measured on a 4B): reads 0 whatever was written, so
++         * firmware writes it again before every access.
++         */
++        word = 0;
++        break;
++    default:
++        word = REG(s, off);
++        pcie_log_unknown(off, false, word);
++        break;
++    }
++    *data = extract32(word, (offset & 3) * 8, size * 8);
++    return MEMTX_OK;
++}
++
++static void pcie_sw_init(BCM2711PCIeState *s, uint32_t v)
++{
++    REG(s, RGR1_SW_INIT_1) = v;
++    if (v & SW_INIT_BRIDGE) {
++        /*
++         * pimu: the bridge soft reset returns the MSI block to its reset
++         * state, nothing pending and every vector masked. Linux relies on
++         * it: brcm_msi_set_regs unmasks before it clears.
++         */
++        s->msi_stat = 0;
++        s->msi_mask = UINT32_MAX;
++        pcie_update_irq(s);
++    }
++    /*
++     * PERST# released or asserted: with no endpoint the LTSSM stays in
++     * Detect and the link never comes up.
++     */
++}
++
++static MemTxResult pcie_write(void *opaque, hwaddr offset, uint64_t value,
++                              unsigned size, MemTxAttrs attrs)
++{
++    BCM2711PCIeState *s = opaque;
++    hwaddr off = offset & ~3;
++    uint32_t v = value;
++
++    if (off < RC_CFG_SIZE) {
++        /* Byte-addressable: the bootloader writes halfwords of the header */
++        pcie_rc_cfg_write(s, offset, value, size);
++        return MEMTX_OK;
++    }
++    if (size < 4) {
++        v = deposit32(REG(s, off), (offset & 3) * 8, size * 8, value);
++    }
++    switch (off) {
++    case MISC_PCIE_STATUS:
++    case MISC_REVISION:
++    case MDIO_RD_DATA:
++        return MEMTX_OK;
++    case MDIO_ADDR:
++        s->mdio_pkt = v;
++        break;
++    case MDIO_WR_DATA:
++        pcie_mdio_write(s, v);
++        return MEMTX_OK;
++    case INTR2_CPU ... INTR2_CPU + L2_SIZE - 1:
++        pcie_l2_write(&s->intr2_stat, &s->intr2_mask, off - INTR2_CPU, v);
++        pcie_update_irq(s);
++        return MEMTX_OK;
++    case MSI_INTR2 ... MSI_INTR2 + L2_SIZE - 1:
++        pcie_l2_write(&s->msi_stat, &s->msi_mask, off - MSI_INTR2, v);
++        pcie_update_irq(s);
++        return MEMTX_OK;
++    case EXT_CFG_DATA ... EXT_CFG_DATA + 0xfff:
++    case EXT_CFG_DATA_INDIRECT:
++        qemu_log_mask(LOG_GUEST_ERROR, "bcm2711-pcie: configuration write "
++                      "at 0x%04" HWADDR_PRIx " with the link down\n", offset);
++        return MEMTX_DECODE_ERROR;
++    case RGR1_SW_INIT_1:
++        pcie_sw_init(s, v);
++        return MEMTX_OK;
++    default:
++        pcie_log_unknown(off, true, v);
++        break;
++    }
++    REG(s, off) = v;
++    return MEMTX_OK;
++}
++
++static const MemoryRegionOps pcie_ops = {
++    .read_with_attrs = pcie_read,
++    .write_with_attrs = pcie_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++    .impl.min_access_size = 1,
++    .impl.max_access_size = 4,
++    .valid.min_access_size = 1,
++    .valid.max_access_size = 4,
++};
++
++static void pcie_reset_hold(Object *obj, ResetType type)
++{
++    BCM2711PCIeState *s = BCM2711_PCIE(obj);
++
++    memset(s->regs, 0, sizeof(s->regs));
++    for (int i = 0; i < ARRAY_SIZE(rc_cfg_seed); i++) {
++        REG(s, rc_cfg_seed[i].off) = rc_cfg_seed[i].val;
++    }
++    /* inferred (pimu): RGR1_SW_INIT_1 resets to 0 */
++    s->intr2_stat = 0;
++    /* inferred: masked until software unmasks, as the MSI block */
++    s->intr2_mask = UINT32_MAX;
++    s->msi_stat = 0;
++    s->msi_mask = UINT32_MAX;
++    s->mdio_pkt = 0;
++    s->mdio_wr = 0;
++    s->mdio_block = 0;
++    s->serdes_count = 0;
++    memset(s->serdes_key, 0, sizeof(s->serdes_key));
++    memset(s->serdes_val, 0, sizeof(s->serdes_val));
++    pcie_update_irq(s);
++    for (int i = BCM2711_PCIE_IRQ_INTA; i <= BCM2711_PCIE_IRQ_INTD; i++) {
++        qemu_irq_lower(s->irq[i]);
++    }
++}
++
++static void pcie_init(Object *obj)
++{
++    BCM2711PCIeState *s = BCM2711_PCIE(obj);
++    SysBusDevice *sbd = SYS_BUS_DEVICE(obj);
++
++    memory_region_init_io(&s->iomem, obj, &pcie_ops, s, TYPE_BCM2711_PCIE,
++                          BCM2711_PCIE_SIZE);
++    sysbus_init_mmio(sbd, &s->iomem);
++    for (int i = 0; i < BCM2711_PCIE_NUM_IRQS; i++) {
++        sysbus_init_irq(sbd, &s->irq[i]);
++    }
++}
++
++static const VMStateDescription vmstate_pcie = {
++    .name = TYPE_BCM2711_PCIE,
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .fields = (const VMStateField[]) {
++        VMSTATE_UINT32_ARRAY(regs, BCM2711PCIeState, BCM2711_PCIE_SIZE / 4),
++        VMSTATE_UINT32(intr2_stat, BCM2711PCIeState),
++        VMSTATE_UINT32(intr2_mask, BCM2711PCIeState),
++        VMSTATE_UINT32(msi_stat, BCM2711PCIeState),
++        VMSTATE_UINT32(msi_mask, BCM2711PCIeState),
++        VMSTATE_UINT32(mdio_pkt, BCM2711PCIeState),
++        VMSTATE_UINT32(mdio_wr, BCM2711PCIeState),
++        VMSTATE_UINT16(mdio_block, BCM2711PCIeState),
++        VMSTATE_UINT32(serdes_count, BCM2711PCIeState),
++        VMSTATE_UINT32_ARRAY(serdes_key, BCM2711PCIeState,
++                             BCM2711_PCIE_SERDES_REGS),
++        VMSTATE_UINT16_ARRAY(serdes_val, BCM2711PCIeState,
++                             BCM2711_PCIE_SERDES_REGS),
++        VMSTATE_END_OF_LIST()
++    }
++};
++
++static void pcie_class_init(ObjectClass *klass, const void *data)
++{
++    DeviceClass *dc = DEVICE_CLASS(klass);
++    ResettableClass *rc = RESETTABLE_CLASS(klass);
++
++    rc->phases.hold = pcie_reset_hold;
++    dc->vmsd = &vmstate_pcie;
++    dc->desc = "BCM2711 PCIe root complex (no endpoint)";
++}
++
++static const TypeInfo pcie_types[] = {
++    {
++        .name = TYPE_BCM2711_PCIE,
++        .parent = TYPE_SYS_BUS_DEVICE,
++        .instance_size = sizeof(BCM2711PCIeState),
++        .instance_init = pcie_init,
++        .class_init = pcie_class_init,
++    },
++};
++
++DEFINE_TYPES(pcie_types)
+diff --git a/hw/pci-host/meson.build b/hw/pci-host/meson.build
+index 86b754d..d37ddb6 100644
+--- a/hw/pci-host/meson.build
++++ b/hw/pci-host/meson.build
+@@ -46,3 +46,4 @@ specific_ss.add(when: 'CONFIG_PCI_POWERNV', if_true: files(
+   'pnv_phb4_pec.c',
+   'pnv_phb.c',
+ ))
++system_ss.add(when: 'CONFIG_BCM2711', if_true: files('bcm2711_pcie.c'))
+diff --git a/include/hw/pci-host/bcm2711_pcie.h b/include/hw/pci-host/bcm2711_pcie.h
+new file mode 100644
+index 0000000..eb2374d
+--- /dev/null
++++ b/include/hw/pci-host/bcm2711_pcie.h
+@@ -0,0 +1,56 @@
++/*
++ * BCM2711 PCIe root complex (Linux pcie-brcmstb, "brcm,bcm2711-pcie")
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ * Derived from pimu (https://github.com/rusty-pi/pimu),
++ * Copyright (c) 2026 Valtteri R, MIT License.
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#ifndef HW_PCI_HOST_BCM2711_PCIE_H
++#define HW_PCI_HOST_BCM2711_PCIE_H
++
++#include "hw/core/sysbus.h"
++#include "qom/object.h"
++
++#define TYPE_BCM2711_PCIE "bcm2711-pcie"
++OBJECT_DECLARE_SIMPLE_TYPE(BCM2711PCIeState, BCM2711_PCIE)
++
++/* VC bus 0x7d500000, ARM 0xfd500000 (reg = <0x0 0x7d500000 0x0 0x9310>) */
++#define BCM2711_PCIE_SIZE       0x9310
++
++/* Sysbus IRQs, in device-tree order, then the four INTx of the port */
++enum {
++    BCM2711_PCIE_IRQ_PCIE,      /* "pcie", GIC SPI 147 */
++    BCM2711_PCIE_IRQ_MSI,       /* "msi", GIC SPI 148 */
++    BCM2711_PCIE_IRQ_INTA,      /* interrupt-map: GIC SPI 143..146 */
++    BCM2711_PCIE_IRQ_INTB,
++    BCM2711_PCIE_IRQ_INTC,
++    BCM2711_PCIE_IRQ_INTD,
++    BCM2711_PCIE_NUM_IRQS,
++};
++
++/* SerDes registers written over the root complex's MDIO port */
++#define BCM2711_PCIE_SERDES_REGS 32
++
++struct BCM2711PCIeState {
++    SysBusDevice parent_obj;
++
++    MemoryRegion iomem;
++    qemu_irq irq[BCM2711_PCIE_NUM_IRQS];
++
++    uint32_t regs[BCM2711_PCIE_SIZE / 4];
++    uint32_t intr2_stat;
++    uint32_t intr2_mask;
++    uint32_t msi_stat;
++    uint32_t msi_mask;
++    uint32_t mdio_pkt;
++    uint32_t mdio_wr;
++    uint16_t mdio_block;
++    uint32_t serdes_count;
++    uint32_t serdes_key[BCM2711_PCIE_SERDES_REGS];     /* block << 16 | reg */
++    uint16_t serdes_val[BCM2711_PCIE_SERDES_REGS];
++};
++
++#endif

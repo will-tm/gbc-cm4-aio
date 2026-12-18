@@ -1,0 +1,1609 @@
+hw/arm: the BCM2711 SoC and the gbc-cm4-aio board
+
+diff --git a/hw/arm/Kconfig b/hw/arm/Kconfig
+index 4e50fb1..a77280f 100644
+--- a/hw/arm/Kconfig
++++ b/hw/arm/Kconfig
+@@ -197,6 +197,7 @@ config SABRELITE
+     depends on TCG && ARM
+     select FSL_IMX6
+     select SSI_M25P80
++    select MAX17048
+ 
+ config STELLARIS
+     bool
+@@ -284,6 +285,7 @@ config ZYNQ
+     select PL330
+     select SDHCI
+     select SSI_M25P80
++    select MAX17048
+     select USB_CHIPIDEA
+     select XILINX # UART
+     select XILINX_AXI
+@@ -426,6 +428,7 @@ config XLNX_ZYNQMP_ARM
+     select SDHCI
+     select SSI
+     select SSI_M25P80
++    select MAX17048
+     select XILINX_AXI
+     select XILINX_SPIPS
+     select XLNX_CSU_DMA
+@@ -545,6 +548,7 @@ config ASPEED_SOC
+     select PCA954X
+     select SSI
+     select SSI_M25P80
++    select MAX17048
+     select TMP105
+     select TMP421
+     select EMC141X
+@@ -660,6 +664,7 @@ config EMCRAFT_SF2
+     depends on TCG && ARM
+     select MSF2
+     select SSI_M25P80
++    select MAX17048
+ 
+ config MSF2
+     bool
+@@ -691,3 +696,25 @@ config ARMSSE
+     select UNIMP
+     select SSE_COUNTER
+     select SSE_TIMER
++
++config BCM2711
++    bool
++    select ARM_GIC
++    select SPLIT_IRQ
++    select OR_IRQ
++    select PL011 # UART
++    select SDHCI
++    select USB_DWC2
++    select BCM2835_SPI
++    select BCM2835_I2C
++    select BCM2711_VPU
++    select RASPI # bcm2835-sys-timer
++
++config GBC_CM4_AIO
++    bool
++    default y
++    depends on TCG && AARCH64
++    select BCM2711
++    select SSI_M25P80
++    select MAX17048
++    select SSI
+diff --git a/hw/arm/bcm2711.c b/hw/arm/bcm2711.c
+new file mode 100644
+index 0000000..7a15bab
+--- /dev/null
++++ b/hw/arm/bcm2711.c
+@@ -0,0 +1,690 @@
++/*
++ * BCM2711 SoC: four Cortex-A72 cores, the VideoCore VI VPU and the
++ * peripherals they share
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ * Boot ROM hand-off state from pimu (https://github.com/rusty-pi/pimu),
++ * Copyright (c) 2026 Valtteri R, MIT License.
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#include "qemu/osdep.h"
++#include "qemu/log.h"
++#include "qemu/units.h"
++#include "qapi/error.h"
++#include "hw/core/qdev-properties.h"
++#include "hw/core/qdev-clock.h"
++#include "hw/core/irq.h"
++#include "hw/ssi/ssi.h"
++#include "hw/arm/bcm2711.h"
++#include "system/address-spaces.h"
++#include "system/reset.h"
++#include "target/arm/cpu-qom.h"
++
++/* BCM2711 GICD_TYPER: 256 IDs including the SGIs and PPIs. */
++#define GIC_NUM_IRQS        (256 - GIC_INTERNAL)
++#define GIC_DIST_OFS        0x1000
++#define GIC_CPU_OFS         0x2000
++#define GIC_VIFACE_THIS_OFS 0x4000
++#define GIC_VIFACE_OTHER_OFS(cpu)  (0x5000 + (cpu) * 0x200)
++#define GIC_VCPU_OFS        0x6000
++
++#define PPI(cpu, irq) (GIC_NUM_IRQS + (cpu) * GIC_INTERNAL + GIC_NR_SGIS + (irq))
++#define GIC400_MAINTENANCE_IRQ      9
++#define GIC400_TIMER_NS_EL2_IRQ     10
++#define GIC400_TIMER_VIRT_IRQ       11
++#define GIC400_TIMER_S_EL1_IRQ      13
++#define GIC400_TIMER_NS_EL1_IRQ     14
++#define VIRTUAL_PMU_IRQ             7
++
++/* Boot ROM hand-off */
++#define BOOTCODE_LOAD_ADDR          0x80000000
++#define BOOTCODE_ENTRY_OFFSET       0x200
++#define EEPROM_MAGIC_BOOTCODE       0x55aaf00f
++#define MCSYNC_MBOX6                0x7e0000b8
++#define MCSYNC_MBOX7                0x7e0000bc
++#define MCSYNC_BOOT_MODE_EEPROM     0x0a060000
++#define CM_BASE                     0x7e101000
++#define CM_PASSWD                   0x5a000000
++#define CM_EMMCCTL                  0x1c0
++#define CM_EMMCDIV                  0x1c4
++#define CM_TIMERCTL                 0x0e8
++#define CM_TIMERDIV                 0x0ec
++
++qemu_irq bcm2711_vc_irq(BCM2711State *s, int n)
++{
++    return qdev_get_gpio_in(DEVICE(&s->vc_irq[n]), 0);
++}
++
++static void bcm2711_init(Object *obj)
++{
++    BCM2711State *s = BCM2711(obj);
++
++    for (int n = 0; n < BCM2711_NCPUS; n++) {
++        object_initialize_child(obj, "cpu[*]", &s->cpu[n],
++                                ARM_CPU_TYPE_NAME("cortex-a72"));
++    }
++    object_initialize_child(obj, "gic", &s->gic, TYPE_ARM_GIC);
++    for (int n = 0; n < BCM2711_NUM_VC_IRQS; n++) {
++        object_initialize_child(obj, "vc-irq[*]", &s->vc_irq[n],
++                                TYPE_SPLIT_IRQ);
++    }
++    object_initialize_child(obj, "stub", &s->stub, TYPE_BCM2711_STUB);
++    object_initialize_child(obj, "vpu", &s->vpu, TYPE_BCM2711_VPU);
++    object_initialize_child(obj, "systimer", &s->systmr,
++                            TYPE_BCM2835_SYSTIMER);
++    object_initialize_child(obj, "uart0", &s->uart0, TYPE_PL011);
++    object_initialize_child(obj, "spi0", &s->spi0, TYPE_BCM2711_SPI);
++    object_initialize_child(obj, "gpio", &s->gpio, TYPE_BCM2711_GPIO);
++    object_initialize_child(obj, "flash-pads", &s->flash_pads,
++                            TYPE_BCM2711_FLASH_PADS);
++    object_initialize_child(obj, "bsc0", &s->bsc0, TYPE_BCM2711_I2C);
++    object_initialize_child(obj, "bsc1", &s->bsc1, TYPE_BCM2711_I2C);
++    object_initialize_child(obj, "bsc-vc", &s->bsc_vc, TYPE_BCM2711_I2C);
++    object_initialize_child(obj, "aux", &s->aux, TYPE_BCM2711_AUX);
++    object_initialize_child(obj, "emmc", &s->emmc, TYPE_BCM2711_EMMC);
++    object_initialize_child(obj, "emmc2", &s->emmc2, TYPE_BCM2711_EMMC2);
++    object_initialize_child(obj, "emmc-irq", &s->emmc_irq, TYPE_OR_IRQ);
++    object_initialize_child(obj, "cprman", &s->cprman, TYPE_BCM2711_CPRMAN);
++    object_initialize_child(obj, "pcie", &s->pcie, TYPE_BCM2711_PCIE);
++    object_initialize_child(obj, "phy", &s->phy, TYPE_BCM54210PE);
++    object_initialize_child(obj, "genet", &s->genet, TYPE_BCM2711_GENET);
++    object_initialize_child(obj, "vce", &s->vce, TYPE_BCM2711_VCE);
++    object_initialize_child(obj, "hdmi", &s->hdmi, TYPE_BCM2711_HDMI);
++    object_initialize_child(obj, "hvs", &s->hvs, TYPE_BCM2711_HVS);
++    for (int i = 0; i < 2; i++) {
++        object_initialize_child(obj, "pwm[*]", &s->pwm[i], TYPE_BCM2711_PWM);
++    }
++    object_initialize_child(obj, "pm", &s->pm, TYPE_BCM2711_PM);
++    object_initialize_child(obj, "clkmon", &s->clkmon, TYPE_BCM2711_CLKMON);
++    object_initialize_child(obj, "asb", &s->asb, TYPE_BCM2711_ASB);
++    object_initialize_child(obj, "asb-rpivid", &s->asb_rpivid,
++                            TYPE_BCM2711_ASB);
++    object_initialize_child(obj, "pactl", &s->pactl, TYPE_BCM2711_PACTL);
++    object_initialize_child(obj, "usbr", &s->usbr, TYPE_BCM2711_USBR);
++    object_initialize_child(obj, "dma", &s->dma, TYPE_BCM2711_DMA);
++    object_initialize_child(obj, "rng", &s->rng, TYPE_BCM2711_RNG200);
++    object_initialize_child(obj, "mcsync", &s->mcsync, TYPE_BCM2711_MCSYNC);
++    object_initialize_child(obj, "bootbox", &s->bootbox, TYPE_BCM2711_BOOTBOX);
++    object_initialize_child(obj, "sdc", &s->sdc, TYPE_BCM2711_SDC);
++    object_initialize_child(obj, "sdramc", &s->sdramc, TYPE_BCM2711_SDRAMC);
++    object_initialize_child(obj, "otp", &s->otp, TYPE_BCM2711_OTP);
++    object_initialize_child(obj, "armctrl", &s->armctrl, TYPE_BCM2711_ARMCTRL);
++    object_initialize_child(obj, "armlocal", &s->armlocal,
++                            TYPE_BCM2711_ARMLOCAL);
++    object_initialize_child(obj, "mbox", &s->mbox, TYPE_BCM2711_MBOX);
++    object_initialize_child(obj, "arm-irq", &s->arm_irq, TYPE_OR_IRQ);
++}
++
++static bool bcm2711_map(BCM2711State *s, SysBusDevice *dev, int n,
++                        uint32_t vc_addr, int vc_irq, Error **errp)
++{
++    if (!sysbus_realize(dev, errp)) {
++        return false;
++    }
++    memory_region_add_subregion(&s->peri, BCM2711_VC(vc_addr),
++                                sysbus_mmio_get_region(dev, n));
++    if (vc_irq >= 0) {
++        sysbus_connect_irq(dev, 0, bcm2711_vc_irq(s, vc_irq));
++    }
++    return true;
++}
++
++static bool bcm2711_realize_cpus(BCM2711State *s, Error **errp)
++{
++    MemoryRegion *sysmem = get_system_memory();
++    DeviceState *gicdev = DEVICE(&s->gic);
++    SysBusDevice *gicsbd = SYS_BUS_DEVICE(&s->gic);
++    static const unsigned gic_offsets[] = {
++        GIC_DIST_OFS, GIC_CPU_OFS, GIC_VIFACE_THIS_OFS, GIC_VCPU_OFS,
++        GIC_VIFACE_OTHER_OFS(0), GIC_VIFACE_OTHER_OFS(1),
++        GIC_VIFACE_OTHER_OFS(2), GIC_VIFACE_OTHER_OFS(3),
++    };
++
++    for (int n = 0; n < BCM2711_NCPUS; n++) {
++        Object *cpu = OBJECT(&s->cpu[n]);
++
++        object_property_set_int(cpu, "mp-affinity", n, &error_abort);
++        /* The generic timer runs off the 54 MHz crystal */
++        object_property_set_int(cpu, "cntfrq", 54000000, &error_abort);
++        object_property_set_int(cpu, "reset-cbar", BCM2711_ARM_LOCAL_LOW,
++                                &error_abort);
++        /* Held in reset until start4.elf releases them through armctrl */
++        object_property_set_bool(cpu, "start-powered-off", true,
++                                 &error_abort);
++        if (!qdev_realize(DEVICE(cpu), NULL, errp)) {
++            return false;
++        }
++        /*
++         * The VPU boots the machine, so arm_load_kernel() does not
++         * register the off-bus A72s for reset. Hold each for ARMCTRL.
++         */
++        qemu_register_resettable(cpu);
++    }
++
++    qdev_prop_set_uint32(gicdev, "revision", 2);
++    qdev_prop_set_uint32(gicdev, "num-cpu", BCM2711_NCPUS);
++    qdev_prop_set_uint32(gicdev, "num-irq", GIC_NUM_IRQS + GIC_INTERNAL);
++    qdev_prop_set_bit(gicdev, "has-security-extensions", true);
++    qdev_prop_set_bit(gicdev, "has-virtualization-extensions", true);
++    if (!sysbus_realize(gicsbd, errp)) {
++        return false;
++    }
++    for (int i = 0; i < ARRAY_SIZE(gic_offsets); i++) {
++        memory_region_add_subregion(&s->arm_local,
++            BCM2711_GIC_OFFSET + gic_offsets[i],
++            sysbus_mmio_get_region(gicsbd, i));
++    }
++
++    for (int n = 0; n < BCM2711_NCPUS; n++) {
++        DeviceState *cpudev = DEVICE(&s->cpu[n]);
++
++        sysbus_connect_irq(gicsbd, n,
++                           qdev_get_gpio_in(cpudev, ARM_CPU_IRQ));
++        sysbus_connect_irq(gicsbd, n + BCM2711_NCPUS,
++                           qdev_get_gpio_in(cpudev, ARM_CPU_FIQ));
++        sysbus_connect_irq(gicsbd, n + 2 * BCM2711_NCPUS,
++                           qdev_get_gpio_in(cpudev, ARM_CPU_VIRQ));
++        sysbus_connect_irq(gicsbd, n + 3 * BCM2711_NCPUS,
++                           qdev_get_gpio_in(cpudev, ARM_CPU_VFIQ));
++        sysbus_connect_irq(gicsbd, n + 4 * BCM2711_NCPUS,
++                           qdev_get_gpio_in(gicdev,
++                                            PPI(n, GIC400_MAINTENANCE_IRQ)));
++        qdev_connect_gpio_out(cpudev, GTIMER_PHYS,
++                qdev_get_gpio_in(gicdev, PPI(n, GIC400_TIMER_NS_EL1_IRQ)));
++        qdev_connect_gpio_out(cpudev, GTIMER_VIRT,
++                qdev_get_gpio_in(gicdev, PPI(n, GIC400_TIMER_VIRT_IRQ)));
++        qdev_connect_gpio_out(cpudev, GTIMER_HYP,
++                qdev_get_gpio_in(gicdev, PPI(n, GIC400_TIMER_NS_EL2_IRQ)));
++        qdev_connect_gpio_out(cpudev, GTIMER_SEC,
++                qdev_get_gpio_in(gicdev, PPI(n, GIC400_TIMER_S_EL1_IRQ)));
++        qdev_connect_gpio_out_named(cpudev, "pmu-interrupt", 0,
++                qdev_get_gpio_in(gicdev, PPI(n, VIRTUAL_PMU_IRQ)));
++    }
++    /* Over the top of the peripheral window, which it overlaps */
++    memory_region_add_subregion_overlap(sysmem, BCM2711_ARM_LOCAL_LOW,
++                                        &s->arm_local, 2);
++    return true;
++}
++
++static void bcm2711_realize(DeviceState *dev, Error **errp)
++{
++    BCM2711State *s = BCM2711(dev);
++    MemoryRegion *sysmem = get_system_memory();
++    Object *obj = OBJECT(dev);
++    DeviceState *v3d;
++
++    if (!s->sdram) {
++        error_setg(errp, "bcm2711: 'sdram' link not set");
++        return;
++    }
++
++    /* The VC peripheral window and the catch-all under it */
++    memory_region_init(&s->peri, obj, "bcm2711-peri", BCM2711_VC_PERI_SIZE);
++    qdev_prop_set_uint64(DEVICE(&s->stub), "base", BCM2711_VC_PERI_BASE);
++    qdev_prop_set_uint64(DEVICE(&s->stub), "size", BCM2711_VC_PERI_SIZE);
++    if (!sysbus_realize(SYS_BUS_DEVICE(&s->stub), errp)) {
++        return;
++    }
++    memory_region_add_subregion_overlap(&s->peri, 0,
++                    sysbus_mmio_get_region(SYS_BUS_DEVICE(&s->stub), 0), -1000);
++
++    /* The ARM view: SDRAM from 0, the window over its top 64 MiB */
++    memory_region_add_subregion(sysmem, 0, s->sdram);
++    memory_region_init_alias(&s->arm_peri, obj, "bcm2711-arm-peri", &s->peri,
++                             0, BCM2711_VC_PERI_SIZE);
++    memory_region_add_subregion_overlap(sysmem, BCM2711_ARM_PERI_LOW,
++                                        &s->arm_peri, 1);
++    memory_region_init(&s->arm_local, obj, "bcm2711-arm-local",
++                       BCM2711_ARM_LOCAL_SIZE);
++
++    /*
++     * The VPU view: the first GiB of SDRAM at each of the four cache
++     * aliases, the peripheral window at 0x7c000000 on top.
++     */
++    memory_region_init(&s->vpu_bus, obj, "bcm2711-vpu-bus", 4 * GiB);
++    for (int i = 0; i < 4; i++) {
++        memory_region_init_alias(&s->vpu_sdram[i], obj, "bcm2711-vpu-sdram",
++                                 s->sdram, 0, BCM2711_VC_ALIAS_SIZE);
++        memory_region_add_subregion(&s->vpu_bus, i * BCM2711_VC_ALIAS_SIZE,
++                                    &s->vpu_sdram[i]);
++    }
++    memory_region_init_alias(&s->vpu_peri, obj, "bcm2711-vpu-peri", &s->peri,
++                             0, BCM2711_VC_PERI_SIZE);
++    memory_region_add_subregion_overlap(&s->vpu_bus, BCM2711_VC_PERI_BASE,
++                                        &s->vpu_peri, 1);
++
++    /* The 35-bit system bus */
++    memory_region_init(&s->sys_bus, obj, "bcm2711-sys-bus",
++                       BCM2711_SYS_BUS_SIZE);
++    memory_region_init_alias(&s->sys_sdram, obj, "bcm2711-sys-sdram",
++                             s->sdram, 0, memory_region_size(s->sdram));
++    memory_region_add_subregion(&s->sys_bus, 0, &s->sys_sdram);
++    memory_region_init_alias(&s->sys_vc, obj, "bcm2711-sys-vc", &s->vpu_bus,
++                             0, BCM2711_SYS_VC_SIZE);
++    memory_region_add_subregion(&s->sys_bus, BCM2711_SYS_VC_BASE, &s->sys_vc);
++    memory_region_init_alias(&s->sys_local, obj, "bcm2711-sys-arm-local",
++                             &s->arm_local, 0, BCM2711_ARM_LOCAL_SIZE);
++    memory_region_add_subregion(&s->sys_bus, BCM2711_SYS_ARM_LOCAL,
++                                &s->sys_local);
++
++    if (!bcm2711_realize_cpus(s, errp)) {
++        return;
++    }
++
++    /* Each VC interrupt reaches the VPU's controllers and the GIC */
++    object_property_set_link(OBJECT(&s->vpu), "bus", OBJECT(&s->vpu_bus),
++                             &error_abort);
++    if (!sysbus_realize(SYS_BUS_DEVICE(&s->vpu), errp)) {
++        return;
++    }
++    memory_region_add_subregion(&s->peri, BCM2711_VC(BCM2711_VPU_INTC),
++                    sysbus_mmio_get_region(SYS_BUS_DEVICE(&s->vpu), 0));
++    for (int n = 0; n < BCM2711_NUM_VC_IRQS; n++) {
++        DeviceState *split = DEVICE(&s->vc_irq[n]);
++
++        qdev_prop_set_uint16(split, "num-lines", 2);
++        if (!qdev_realize(split, NULL, errp)) {
++            return;
++        }
++        qdev_connect_gpio_out(split, 0, qdev_get_gpio_in(DEVICE(&s->vpu), n));
++        qdev_connect_gpio_out(split, 1, qdev_get_gpio_in(DEVICE(&s->gic),
++                                          BCM2711_GIC_VC_IRQ_BASE + n));
++    }
++
++    /* The system timer's four compares are VC interrupts 0..3 */
++    if (!sysbus_realize(SYS_BUS_DEVICE(&s->systmr), errp)) {
++        return;
++    }
++    memory_region_add_subregion(&s->peri, BCM2711_VC(BCM2711_SYSTIMER),
++                    sysbus_mmio_get_region(SYS_BUS_DEVICE(&s->systmr), 0));
++    for (int n = 0; n < 4; n++) {
++        sysbus_connect_irq(SYS_BUS_DEVICE(&s->systmr), n,
++                           bcm2711_vc_irq(s, BCM2711_IRQ_TIMER0 + n));
++    }
++
++    /* Clocks, power, monitors and bus bridges */
++    qdev_connect_clock_in(DEVICE(&s->clkmon.avs), "arm-clk",
++                          qdev_get_clock_out(DEVICE(&s->cprman), "arm-clk"));
++    if (!bcm2711_map(s, SYS_BUS_DEVICE(&s->cprman), 0, BCM2711_CPRMAN, -1,
++                     errp) ||
++        !bcm2711_map(s, SYS_BUS_DEVICE(&s->pm), 0, BCM2711_PM, -1, errp) ||
++        !bcm2711_map(s, SYS_BUS_DEVICE(&s->clkmon), 0, BCM2711_CLKMON, -1,
++                     errp) ||
++        !bcm2711_map(s, SYS_BUS_DEVICE(&s->asb), 0, BCM2711_ASB, -1, errp) ||
++        !bcm2711_map(s, SYS_BUS_DEVICE(&s->asb_rpivid), 0, BCM2711_ASB_RPIVID,
++                     -1, errp) ||
++        !bcm2711_map(s, SYS_BUS_DEVICE(&s->usbr), 0, BCM2711_USBR, -1,
++                     errp) ||
++        !bcm2711_map(s, SYS_BUS_DEVICE(&s->pactl), 0, BCM2711_PACTL, -1,
++                     errp)) {
++        return;
++    }
++    /* PACTL ORs every BSC, SPI and PL011 onto one VC interrupt each */
++    sysbus_connect_irq(SYS_BUS_DEVICE(&s->pactl), 0,
++                       bcm2711_vc_irq(s, BCM2711_IRQ_I2C));
++    sysbus_connect_irq(SYS_BUS_DEVICE(&s->pactl), 1,
++                       bcm2711_vc_irq(s, BCM2711_IRQ_SPI));
++    sysbus_connect_irq(SYS_BUS_DEVICE(&s->pactl), 2,
++                       bcm2711_vc_irq(s, BCM2711_IRQ_UART));
++
++    qdev_connect_clock_in(DEVICE(&s->uart0), "clk",
++                          qdev_get_clock_out(DEVICE(&s->cprman), "uart-clk"));
++    if (!bcm2711_map(s, SYS_BUS_DEVICE(&s->uart0), 0, BCM2711_UART0, -1,
++                     errp)) {
++        return;
++    }
++    sysbus_connect_irq(SYS_BUS_DEVICE(&s->uart0), 0,
++                       qdev_get_gpio_in_named(DEVICE(&s->pactl), "uart-irq", 0));
++    if (!bcm2711_map(s, SYS_BUS_DEVICE(&s->spi0), 0, BCM2711_SPI0, -1, errp)) {
++        return;
++    }
++    sysbus_connect_irq(SYS_BUS_DEVICE(&s->spi0), 0,
++                       qdev_get_gpio_in_named(DEVICE(&s->pactl), "spi-irq", 0));
++
++    /* DMA: channels 0-14 at 0x7e007000, channel 15 at 0x7ee05000 */
++    object_property_set_link(OBJECT(&s->dma), "vc-bus", OBJECT(&s->vpu_bus),
++                             &error_abort);
++    object_property_set_link(OBJECT(&s->dma), "sys-bus", OBJECT(&s->sys_bus),
++                             &error_abort);
++    if (!bcm2711_map(s, SYS_BUS_DEVICE(&s->dma), 0, BCM2711_DMA, -1, errp)) {
++        return;
++    }
++    memory_region_add_subregion(&s->peri, BCM2711_VC(BCM2711_DMA15),
++                    sysbus_mmio_get_region(SYS_BUS_DEVICE(&s->dma), 1));
++    for (int i = 0; i < BCM2711_DMA_NUM_IRQS; i++) {
++        sysbus_connect_irq(SYS_BUS_DEVICE(&s->dma), i,
++                           bcm2711_vc_irq(s, BCM2711_DMA_VC_IRQ(i)));
++    }
++    if (!bcm2711_map(s, SYS_BUS_DEVICE(&s->rng), 0, BCM2711_RNG,
++                     BCM2711_IRQ_RNG, errp)) {
++        return;
++    }
++
++    /* Boot handshake, memory controllers, OTP */
++    object_property_set_link(OBJECT(&s->bootbox), "vpu", OBJECT(&s->vpu),
++                             &error_abort);
++    qdev_prop_set_uint64(DEVICE(&s->sdc), "ram-size",
++                         memory_region_size(s->sdram));
++    qdev_prop_set_uint32(DEVICE(&s->otp), "board-rev", s->board_rev);
++    if (!bcm2711_map(s, SYS_BUS_DEVICE(&s->mcsync), 0, BCM2711_MCSYNC,
++                     BCM2711_IRQ_MCSYNC0, errp) ||
++        !bcm2711_map(s, SYS_BUS_DEVICE(&s->bootbox), 0, BCM2711_BOOTBOX, -1,
++                     errp) ||
++        !bcm2711_map(s, SYS_BUS_DEVICE(&s->sdc), 0, BCM2711_SDC, -1, errp) ||
++        !bcm2711_map(s, SYS_BUS_DEVICE(&s->sdramc), 0, BCM2711_SDRAMC, -1,
++                     errp) ||
++        !bcm2711_map(s, SYS_BUS_DEVICE(&s->otp), 0, BCM2711_OTP, -1, errp)) {
++        return;
++    }
++    /* IRQs 0 and 1: Multicore Sync 0 and 1; 2 and 3: VC 14 and 15 */
++    for (int i = 1; i < 4; i++) {
++        sysbus_connect_irq(SYS_BUS_DEVICE(&s->mcsync), i,
++                           bcm2711_vc_irq(s, BCM2711_IRQ_MCSYNC0 + i));
++    }
++
++    /*
++     * ARM control, the mailboxes and the doorbells: both raise the VPU's
++     * "ARM" interrupt, so it is the OR of the two.
++     */
++    qdev_prop_set_uint16(DEVICE(&s->arm_irq), "num-lines", 2);
++    if (!qdev_realize(DEVICE(&s->arm_irq), NULL, errp)) {
++        return;
++    }
++    qdev_connect_gpio_out(DEVICE(&s->arm_irq), 0,
++                          bcm2711_vc_irq(s, BCM2711_IRQ_ARM));
++    if (!bcm2711_map(s, SYS_BUS_DEVICE(&s->armctrl), 0, BCM2711_ARMCTRL, -1,
++                     errp) ||
++        !bcm2711_map(s, SYS_BUS_DEVICE(&s->mbox), 0, BCM2711_MBOX, -1, errp)) {
++        return;
++    }
++    memory_region_add_subregion_overlap(&s->peri,
++                    BCM2711_VC(BCM2711_ARMCTRL_VPU_BELLS),
++                    sysbus_mmio_get_region(SYS_BUS_DEVICE(&s->armctrl), 1), 1);
++    sysbus_connect_irq(SYS_BUS_DEVICE(&s->armctrl), 0,
++                       qdev_get_gpio_in(DEVICE(&s->arm_irq), 0));
++    sysbus_connect_irq(SYS_BUS_DEVICE(&s->armctrl), 1,
++                       qdev_get_gpio_in(DEVICE(&s->gic), BCM2711_GIC_BELL0));
++    sysbus_connect_irq(SYS_BUS_DEVICE(&s->armctrl), 2,
++                       qdev_get_gpio_in(DEVICE(&s->gic), BCM2711_GIC_BELL1));
++    sysbus_connect_irq(SYS_BUS_DEVICE(&s->mbox), 0,
++                       qdev_get_gpio_in(DEVICE(&s->arm_irq), 1));
++    sysbus_connect_irq(SYS_BUS_DEVICE(&s->mbox), 1,
++                       qdev_get_gpio_in(DEVICE(&s->gic), BCM2711_GIC_MBOX));
++    if (!sysbus_realize(SYS_BUS_DEVICE(&s->armlocal), errp)) {
++        return;
++    }
++    memory_region_add_subregion(&s->arm_local, 0,
++                    sysbus_mmio_get_region(SYS_BUS_DEVICE(&s->armlocal), 0));
++
++    /* CM4 Ethernet has no cable on this carrier. PCIe has no endpoint. */
++    if (!sysbus_realize(SYS_BUS_DEVICE(&s->phy), errp)) {
++        return;
++    }
++    object_property_set_link(OBJECT(&s->genet), "phy", OBJECT(&s->phy),
++                             &error_abort);
++    object_property_set_link(OBJECT(&s->genet), "dma-memory",
++                             OBJECT(&s->sys_bus), &error_abort);
++    if (!bcm2711_map(s, SYS_BUS_DEVICE(&s->genet), 0, 0x7d580000, -1, errp) ||
++        !bcm2711_map(s, SYS_BUS_DEVICE(&s->pcie), 0, 0x7d500000, -1, errp)) {
++        return;
++    }
++    for (int i = 0; i < 2; i++) {
++        sysbus_connect_irq(SYS_BUS_DEVICE(&s->genet), i,
++                           qdev_get_gpio_in(DEVICE(&s->gic), 157 + i));
++    }
++    for (int i = 0; i < BCM2711_PCIE_NUM_IRQS; i++) {
++        static const int spi[] = { 147, 148, 143, 144, 145, 146 };
++
++        sysbus_connect_irq(SYS_BUS_DEVICE(&s->pcie), i,
++                           qdev_get_gpio_in(DEVICE(&s->gic), spi[i]));
++    }
++    if (!bcm2711_map(s, SYS_BUS_DEVICE(&s->vce), 0, 0x7f100000, 4, errp)) {
++        return;
++    }
++    memory_region_add_subregion(&s->peri, BCM2711_VC(0x7f140000),
++                    sysbus_mmio_get_region(SYS_BUS_DEVICE(&s->vce), 1));
++
++    /* BCM2711 V3D hub/core share GIC SPI 74 (VC 10). */
++    v3d = qdev_new("bcm2711-v3d");
++    object_property_add_child(obj, "v3d", OBJECT(v3d));
++    object_property_set_link(OBJECT(v3d), "ram", OBJECT(s->sdram),
++                             &error_abort);
++    object_unref(OBJECT(v3d));
++    if (!bcm2711_map(s, SYS_BUS_DEVICE(v3d), 0, 0x7ec00000, 10, errp)) {
++        return;
++    }
++
++    qdev_connect_gpio_out_named(v3d, "busy", 0,
++        qdev_get_gpio_in_named(DEVICE(&s->clkmon.avs), "gpu-busy", 0));
++    qdev_connect_gpio_out_named(DEVICE(&s->pm), "v3d-reset", 0,
++                                qdev_get_gpio_in_named(v3d, "reset", 0));
++
++    /* HDMI AON, both unplugged HDMI ports and the display scaler. */
++    if (!bcm2711_map(s, SYS_BUS_DEVICE(&s->hdmi), 0, 0x7ef00100, 32, errp) ||
++        !bcm2711_map(s, SYS_BUS_DEVICE(&s->hvs), 0, 0x7e400000, 33, errp)) {
++        return;
++    }
++    for (int port = 0; port < BCM2711_HDMI_PORTS; port++) {
++        static const uint32_t bases[BCM2711_HDMI_WINDOWS] = {
++            [BCM2711_HDMI_CORE] = 0x7ef00700,
++            [BCM2711_HDMI_AUTOI2C] = 0x7ef00b00,
++            [BCM2711_HDMI_CEC] = 0x7ef04300,
++            [BCM2711_HDMI_DDC] = 0x7ef04500,
++        };
++        for (int w = 0; w < BCM2711_HDMI_WINDOWS; w++) {
++            int idx = BCM2711_HDMI_MMIO(port, w);
++            MemoryRegion *mr = sysbus_mmio_get_region(
++                SYS_BUS_DEVICE(&s->hdmi), idx);
++
++            memory_region_add_subregion(&s->peri,
++                BCM2711_VC(bases[w] + port * 0x5000), mr);
++        }
++    }
++    for (int i = 0; i < 2; i++) {
++        DeviceState *pwm = DEVICE(&s->pwm[i]);
++
++        qdev_connect_clock_in(pwm, "clk",
++            qdev_get_clock_out(DEVICE(&s->cprman), "pwm-clk"));
++        if (!bcm2711_map(s, SYS_BUS_DEVICE(pwm), 0, 0x7e20c000 + i * 0x800,
++                         -1, errp)) {
++            return;
++        }
++        qdev_connect_gpio_out_named(pwm, "dreq", 0,
++            qdev_get_gpio_in_named(DEVICE(&s->dma), "dreq", i ? 1 : 5));
++    }
++
++    /* The two SD hosts share one interrupt line */
++    qdev_prop_set_uint16(DEVICE(&s->emmc_irq), "num-lines", 2);
++    if (!qdev_realize(DEVICE(&s->emmc_irq), NULL, errp)) {
++        return;
++    }
++    qdev_connect_gpio_out(DEVICE(&s->emmc_irq), 0,
++                          bcm2711_vc_irq(s, BCM2711_IRQ_EMMC));
++    qdev_connect_clock_in(DEVICE(&s->emmc), "clk",
++                          qdev_get_clock_out(DEVICE(&s->cprman), "emmc-clk"));
++    qdev_connect_clock_in(DEVICE(&s->emmc2), "clk",
++                          qdev_get_clock_out(DEVICE(&s->cprman), "emmc2-clk"));
++    if (!bcm2711_map(s, SYS_BUS_DEVICE(&s->emmc), 0, BCM2711_EMMC, -1, errp) ||
++        !bcm2711_map(s, SYS_BUS_DEVICE(&s->emmc2), 0, BCM2711_EMMC2, -1,
++                     errp)) {
++        return;
++    }
++    sysbus_connect_irq(SYS_BUS_DEVICE(&s->emmc), 0,
++                       qdev_get_gpio_in(DEVICE(&s->emmc_irq), 0));
++    sysbus_connect_irq(SYS_BUS_DEVICE(&s->emmc2), 0,
++                       qdev_get_gpio_in(DEVICE(&s->emmc_irq), 1));
++
++    qdev_connect_gpio_out_named(DEVICE(&s->emmc), "dreq", 0,
++            qdev_get_gpio_in_named(DEVICE(&s->dma), "dreq", 11));
++
++    /* GPIO: PIN_MUX (+0xd0) can move the card between the two SD hosts */
++    object_property_set_link(OBJECT(&s->gpio), "sdbus-emmc2",
++                    OBJECT(qdev_get_child_bus(DEVICE(&s->emmc2), "sd-bus")),
++                    &error_abort);
++    object_property_set_link(OBJECT(&s->gpio), "sdbus-legacy",
++                    OBJECT(qdev_get_child_bus(DEVICE(&s->emmc), "sd-bus")),
++                    &error_abort);
++    if (!bcm2711_map(s, SYS_BUS_DEVICE(&s->gpio), 0, BCM2711_GPIO, -1,
++                     errp)) {
++        return;
++    }
++    for (int i = 0; i < BCM2711_GPIO_NIRQS; i++) {
++        sysbus_connect_irq(SYS_BUS_DEVICE(&s->gpio), i,
++                           bcm2711_vc_irq(s, BCM2711_IRQ_GPIO0 + i));
++    }
++
++    /*
++     * The boot flash hangs off SPI0 through GPIO 40-43: the pads pass SPI0's
++     * bytes while those pins are on ALT4 and drive its chip select from 43.
++     */
++    object_property_set_link(OBJECT(&s->flash_pads), "gpio",
++                             OBJECT(&s->gpio), &error_abort);
++    if (!qdev_realize(DEVICE(&s->flash_pads), BUS(s->spi0.bus), errp)) {
++        return;
++    }
++    qdev_connect_gpio_out_named(DEVICE(&s->spi0), "ce", 0,
++            qdev_get_gpio_in_named(DEVICE(&s->flash_pads), "spi-ce0", 0));
++    qdev_connect_gpio_out_named(DEVICE(&s->gpio), "pin-out", 43,
++            qdev_get_gpio_in_named(DEVICE(&s->flash_pads), "pin43", 0));
++
++    /* BSC masters, ORed by PACTL; 0x7e205e00 is the bus with the PMICs */
++    if (!bcm2711_map(s, SYS_BUS_DEVICE(&s->bsc0), 0, BCM2711_BSC0, -1,
++                     errp) ||
++        !bcm2711_map(s, SYS_BUS_DEVICE(&s->bsc1), 0, BCM2711_BSC1, -1,
++                     errp) ||
++        !bcm2711_map(s, SYS_BUS_DEVICE(&s->bsc_vc), 0, BCM2711_BSC_VC, -1,
++                     errp)) {
++        return;
++    }
++    sysbus_connect_irq(SYS_BUS_DEVICE(&s->bsc0), 0,
++                       qdev_get_gpio_in_named(DEVICE(&s->pactl), "i2c-irq", 0));
++    sysbus_connect_irq(SYS_BUS_DEVICE(&s->bsc1), 0,
++                       qdev_get_gpio_in_named(DEVICE(&s->pactl), "i2c-irq", 1));
++    sysbus_connect_irq(SYS_BUS_DEVICE(&s->bsc_vc), 0,
++                       qdev_get_gpio_in_named(DEVICE(&s->pactl), "i2c-irq", 7));
++
++    /* AUX: the mini UART and SPI1/2 */
++    if (!bcm2711_map(s, SYS_BUS_DEVICE(&s->aux), 0, BCM2711_AUX,
++                     BCM2711_IRQ_AUX, errp)) {
++        return;
++    }
++}
++
++/* Bus accesses as the VPU makes them */
++static void bcm2711_vpu_store32(BCM2711State *s, uint32_t addr, uint32_t val)
++{
++    uint32_t le = cpu_to_le32(val);
++
++    address_space_write(&s->vpu.bus_as, addr, MEMTXATTRS_UNSPECIFIED, &le, 4);
++}
++
++/*
++ * The ROM reads the boot flash through SPI0, on GPIO 40-43 (ALT4), with
++ * READ (0x03): one transfer, the FIFO a byte at a time.
++ */
++#define GPIO_GPFSEL4                0x7e200010
++#define GPFSEL4_SPI0_ALT4           0x6db       /* GPIO 40..43 on ALT4 */
++#define SPI0_CS                     0x7e204000
++#define SPI0_FIFO                   0x7e204004
++#define SPI0_CS_TA                  (1u << 7)
++#define SPI0_CS_CLEAR               (3u << 4)
++#define SPI0_CS_RXD                 (1u << 17)
++
++static uint32_t bcm2711_vpu_load32(BCM2711State *s, uint32_t addr)
++{
++    uint32_t le = 0;
++
++    address_space_read(&s->vpu.bus_as, addr, MEMTXATTRS_UNSPECIFIED, &le, 4);
++    return le32_to_cpu(le);
++}
++
++static uint8_t bcm2711_rom_spi_byte(BCM2711State *s, uint8_t out)
++{
++    bcm2711_vpu_store32(s, SPI0_FIFO, out);
++    if (!(bcm2711_vpu_load32(s, SPI0_CS) & SPI0_CS_RXD)) {
++        return 0xff;
++    }
++    return bcm2711_vpu_load32(s, SPI0_FIFO);
++}
++
++static void bcm2711_rom_flash_read(BCM2711State *s, uint32_t addr,
++                                   uint8_t *buf, size_t len)
++{
++    bcm2711_vpu_store32(s, GPIO_GPFSEL4, GPFSEL4_SPI0_ALT4);
++    bcm2711_vpu_store32(s, SPI0_CS, SPI0_CS_CLEAR);
++    bcm2711_vpu_store32(s, SPI0_CS, SPI0_CS_TA);
++    bcm2711_rom_spi_byte(s, 0x03);
++    bcm2711_rom_spi_byte(s, (addr >> 16) & 0xff);
++    bcm2711_rom_spi_byte(s, (addr >> 8) & 0xff);
++    bcm2711_rom_spi_byte(s, addr & 0xff);
++    for (size_t i = 0; i < len; i++) {
++        buf[i] = bcm2711_rom_spi_byte(s, 0);
++    }
++    bcm2711_vpu_store32(s, SPI0_CS, 0);
++    bcm2711_vpu_store32(s, GPIO_GPFSEL4, 0);
++}
++
++void bcm2711_boot_rom(BCM2711State *s)
++{
++    uint8_t hdr[8];
++    uint32_t magic, len;
++    g_autofree uint8_t *body = NULL;
++
++    bcm2711_rom_flash_read(s, 0, hdr, sizeof(hdr));
++    magic = ldl_be_p(hdr);
++    len = ldl_be_p(hdr + 4);
++    if (magic != EEPROM_MAGIC_BOOTCODE || len == 0 || len > 128 * KiB) {
++        qemu_log_mask(LOG_GUEST_ERROR,
++                      "bcm2711: boot ROM: no bootcode in the SPI flash "
++                      "(magic 0x%08x, length 0x%x)\n", magic, len);
++        return;
++    }
++    body = g_malloc(len);
++    bcm2711_rom_flash_read(s, sizeof(hdr), body, len);
++    /* Into the L2, which is all the memory there is until SDRAM is trained */
++    bcm2711_vpu_l2_hold(&s->vpu, BOOTCODE_LOAD_ADDR & 0x3fffffff, len);
++    address_space_write(&s->vpu.bus_as, BOOTCODE_LOAD_ADDR,
++                        MEMTXATTRS_UNSPECIFIED, body, len);
++
++    /* What the ROM leaves behind for the bootcode */
++    bcm2711_vpu_store32(s, MCSYNC_MBOX7, MCSYNC_BOOT_MODE_EEPROM);
++    bcm2711_vpu_store32(s, MCSYNC_MBOX6, 0);
++    bcm2711_vpu_store32(s, CM_BASE + CM_TIMERDIV, CM_PASSWD | 0x00036000);
++    bcm2711_vpu_store32(s, CM_BASE + CM_TIMERCTL, CM_PASSWD | 0x00000001);
++    bcm2711_vpu_store32(s, CM_BASE + CM_TIMERCTL, CM_PASSWD | 0x00000011);
++    bcm2711_vpu_store32(s, CM_BASE + CM_EMMCDIV, CM_PASSWD | 0x00001000);
++    bcm2711_vpu_store32(s, CM_BASE + CM_EMMCCTL, CM_PASSWD | 0x00000001);
++    bcm2711_vpu_store32(s, CM_BASE + CM_EMMCCTL, CM_PASSWD | 0x00000011);
++
++    bcm2711_vpu_start(&s->vpu, BOOTCODE_LOAD_ADDR + BOOTCODE_ENTRY_OFFSET);
++}
++
++static const Property bcm2711_properties[] = {
++    DEFINE_PROP_LINK("sdram", BCM2711State, sdram, TYPE_MEMORY_REGION,
++                     MemoryRegion *),
++    DEFINE_PROP_UINT32("board-rev", BCM2711State, board_rev, 0),
++};
++
++static void bcm2711_class_init(ObjectClass *oc, const void *data)
++{
++    DeviceClass *dc = DEVICE_CLASS(oc);
++
++    dc->realize = bcm2711_realize;
++    device_class_set_props(dc, bcm2711_properties);
++    /* Reason: the board wires the SoC into its address space itself */
++    dc->user_creatable = false;
++}
++
++static const TypeInfo bcm2711_types[] = {
++    {
++        .name = TYPE_BCM2711,
++        .parent = TYPE_DEVICE,
++        .instance_size = sizeof(BCM2711State),
++        .instance_init = bcm2711_init,
++        .class_init = bcm2711_class_init,
++    },
++};
++
++DEFINE_TYPES(bcm2711_types)
+diff --git a/hw/arm/gbc-cm4-aio.c b/hw/arm/gbc-cm4-aio.c
+new file mode 100644
+index 0000000..6f1700b
+--- /dev/null
++++ b/hw/arm/gbc-cm4-aio.c
+@@ -0,0 +1,616 @@
++/*
++ * GBC CM4 AIO: a Game Boy Color replacement mainboard carrying a Compute
++ * Module 4 Lite (4 GB, wireless)
++ *
++ * The machine powers up like the board: the BCM2711's boot ROM reads the
++ * bootloader out of the CM4's SPI EEPROM (-drive if=mtd), and the VPU runs
++ * it and then start4.elf off the microSD card, which release the ARM cores.
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#include "qemu/osdep.h"
++#include "qemu/units.h"
++#include "qapi/error.h"
++#include "qapi/visitor.h"
++#include "hw/core/irq.h"
++#include "hw/core/qdev-clock.h"
++#include "hw/audio/bcm2711_pcm.h"
++#include "chardev/char.h"
++#include "chardev/char-fe.h"
++#include "hw/net/cyw43455_bt.h"
++#include "hw/net/cyw43455.h"
++#include "hw/core/split-irq.h"
++#include "net/net.h"
++#include "qemu/fifo8.h"
++#include "hw/core/boards.h"
++#include "hw/core/qdev-properties.h"
++#include "hw/core/qdev-properties-system.h"
++#include "hw/ssi/ssi.h"
++#include "hw/sd/sd.h"
++#include "hw/i2c/i2c.h"
++#include "hw/misc/mxl7704.h"
++#include "hw/misc/gbc_power.h"
++#include "hw/sensor/max17048.h"
++#include "hw/arm/bcm2711.h"
++#include "hw/arm/machines-qom.h"
++#include "system/block-backend.h"
++#include "system/blockdev.h"
++#include "system/reset.h"
++#include "system/runstate.h"
++#include "system/system.h"
++#include "qemu/main-loop.h"
++
++#define TYPE_GBC_CM4_AIO_MACHINE MACHINE_TYPE_NAME("gbc-cm4-aio")
++OBJECT_DECLARE_SIMPLE_TYPE(GBCCM4AIOMachineState, GBC_CM4_AIO_MACHINE)
++
++/* CM4 rev 1.1, 4 GB, Sony UK; the firmware reads it from OTP */
++#define GBC_CM4_BOARD_REV   0xc03141
++
++struct GBCCM4AIOMachineState {
++    MachineState parent_obj;
++
++    BCM2711State soc;
++    DeviceState *eeprom;
++    IRQState power_hold;
++    IRQState gauge_alrt;
++    IRQState brownout;
++    IRQState pwr_led_off;
++    IRQState power_good;
++    QEMUBH *power_up;
++    MAX17048State *gauge;
++    GBCPowerState *power;
++    /* The 3.3 V and 5 V rails are up: Q1 is on */
++    bool rails_up;
++    /* Power came back with SW1 closed: run once the reset is done */
++    bool autostart;
++    bool pwr_led_off_level;
++    CYW43455BTState *bt;
++    Notifier uart0_pins;
++};
++
++/*
++ * UART0's pads. Its TXD0/RXD0 reach the TX/RX test points on GPIO14/15
++ * (ALT0) and the CM4's CYW43455 Bluetooth UART on GPIO32/33 (ALT3), as
++ * GPFSEL selects; a pad on another function carries nothing of UART0's.
++ */
++#define TYPE_CHARDEV_GBC_UART0 "chardev-gbc-uart0"
++OBJECT_DECLARE_SIMPLE_TYPE(GBCUart0Chardev, CHARDEV_GBC_UART0)
++
++struct GBCUart0Chardev {
++    Chardev parent;
++    CharFrontend pads;          /* the test points' serial port */
++    BCM2711GPIOState *gpio;
++    CYW43455BTState *bt;
++    Fifo8 from_bt;
++};
++
++static bool uart0_on(GBCUart0Chardev *u, unsigned pin, int fsel)
++{
++    return bcm2711_gpio_fsel(u->gpio, pin) == fsel;
++}
++
++static int uart0_write(Chardev *chr, const uint8_t *buf, int len)
++{
++    GBCUart0Chardev *u = CHARDEV_GBC_UART0(chr);
++
++    if (uart0_on(u, 14, BCM2711_FSEL_ALT0) && qemu_chr_fe_backend_connected(
++            &u->pads)) {
++        qemu_chr_fe_write_all(&u->pads, buf, len);
++    }
++    if (uart0_on(u, 32, BCM2711_FSEL_ALT3)) {
++        cyw43455_bt_receive(u->bt, buf, len);
++    }
++    return len;
++}
++
++/* The Bluetooth chip's bytes into UART0's receive FIFO, as it has room */
++static void uart0_accept_input(Chardev *chr)
++{
++    GBCUart0Chardev *u = CHARDEV_GBC_UART0(chr);
++
++    while (!fifo8_is_empty(&u->from_bt) && qemu_chr_be_can_write(chr)) {
++        uint32_t n = MIN(qemu_chr_be_can_write(chr),
++                         fifo8_num_used(&u->from_bt));
++        uint8_t buf[64];
++
++        n = MIN(n, sizeof(buf));
++        for (uint32_t i = 0; i < n; i++) {
++            buf[i] = fifo8_pop(&u->from_bt);
++        }
++        qemu_chr_be_write(chr, buf, n);
++    }
++}
++
++static void uart0_from_bt(void *opaque, const uint8_t *buf, int len)
++{
++    GBCUart0Chardev *u = opaque;
++
++    if (!uart0_on(u, 33, BCM2711_FSEL_ALT3)) {
++        return;
++    }
++    fifo8_push_all(&u->from_bt, buf,
++                   MIN((uint32_t)len, fifo8_num_free(&u->from_bt)));
++    uart0_accept_input(CHARDEV(u));
++}
++
++/* The test points: bytes reach RXD0 only while GPIO15 is on ALT0 */
++static int uart0_pads_can_read(void *opaque)
++{
++    GBCUart0Chardev *u = opaque;
++
++    if (!uart0_on(u, 15, BCM2711_FSEL_ALT0)) {
++        return 4096;
++    }
++    return qemu_chr_be_can_write(CHARDEV(u));
++}
++
++static void uart0_pads_read(void *opaque, const uint8_t *buf, int size)
++{
++    GBCUart0Chardev *u = opaque;
++
++    if (uart0_on(u, 15, BCM2711_FSEL_ALT0)) {
++        qemu_chr_be_write(CHARDEV(u), buf, size);
++    }
++}
++
++static void uart0_finalize(Object *obj)
++{
++    GBCUart0Chardev *u = CHARDEV_GBC_UART0(obj);
++
++    qemu_chr_fe_deinit(&u->pads, false);
++    fifo8_destroy(&u->from_bt);
++}
++
++static void uart0_class_init(ObjectClass *oc, const void *data)
++{
++    ChardevClass *cc = CHARDEV_CLASS(oc);
++
++    cc->chr_write = uart0_write;
++    cc->chr_accept_input = uart0_accept_input;
++}
++
++/* A pad changed function: input held back for it may flow now */
++static void uart0_pins_changed(Notifier *n, void *data)
++{
++    GBCCM4AIOMachineState *s = container_of(n, GBCCM4AIOMachineState,
++                                            uart0_pins);
++    Chardev *chr = qemu_chr_fe_get_driver(&s->soc.uart0.chr);
++    GBCUart0Chardev *u = CHARDEV_GBC_UART0(chr);
++
++    qemu_chr_fe_accept_input(&u->pads);
++    uart0_accept_input(chr);
++}
++
++/*
++ * The CM4's CYW43455 WLAN on the legacy EMMC ("mmcnr"): an SDIO card whose
++ * functions are the chip, both powered by WL_REG_ON. -nic
++ * user,model=cyw43455 is the network behind the access point.
++ */
++static DeviceState *wlan_init(GBCCM4AIOMachineState *s)
++{
++    DeviceState *card = qdev_new(TYPE_SDIO_CARD);
++    DeviceState *chip = qdev_new(TYPE_CYW43455);
++    DeviceState *reg_on = qdev_new(TYPE_SPLIT_IRQ);
++
++    object_property_add_child(OBJECT(s), "wlan", OBJECT(chip));
++    qemu_configure_nic_device(chip, false, NULL);
++    qdev_realize_and_unref(chip, NULL, &error_fatal);
++
++    /* Broadcom's vendor ID and the 4345's device ID on both functions */
++    qdev_prop_set_uint8(card, "class", 0);
++    qdev_prop_set_uint16(card, "vendor-id", 0x02d0);
++    qdev_prop_set_uint16(card, "device-id", 0x4345);
++    qdev_prop_set_uint16(card, "device-id-f2", 0x4345);
++    object_property_set_link(OBJECT(card), "function-device", OBJECT(chip),
++                             &error_fatal);
++    qdev_realize_and_unref(card, qdev_get_child_bus(DEVICE(&s->soc.emmc),
++                                                    "sd-bus"),
++                           &error_fatal);
++    qdev_connect_gpio_out_named(chip, "card-int", 0,
++                                qdev_get_gpio_in_named(card, "card-int", 0));
++
++    object_property_add_child(OBJECT(s), "wl-reg-on", OBJECT(reg_on));
++    qdev_prop_set_uint32(reg_on, "num-lines", 2);
++    qdev_realize_and_unref(reg_on, NULL, &error_fatal);
++    qdev_connect_gpio_out(reg_on, 0, qdev_get_gpio_in_named(card, "power", 0));
++    qdev_connect_gpio_out(reg_on, 1, qdev_get_gpio_in_named(chip, "power", 0));
++    return reg_on;
++}
++
++static Chardev *uart0_pads_new(GBCCM4AIOMachineState *s)
++{
++    ChardevCommon common = {};
++    ChardevBackend backend = {
++        .type = CHARDEV_BACKEND_KIND_NULL,
++        .u.null.data = &common,
++    };
++    Chardev *chr = qemu_chardev_new("gbc-uart0", TYPE_CHARDEV_GBC_UART0,
++                                    &backend, NULL, &error_fatal);
++    GBCUart0Chardev *u = CHARDEV_GBC_UART0(chr);
++
++    u->gpio = &s->soc.gpio;
++    u->bt = s->bt;
++    fifo8_create(&u->from_bt, 4096);
++    if (serial_hd(0)) {
++        qemu_chr_fe_init(&u->pads, serial_hd(0), &error_fatal);
++        qemu_chr_fe_set_handlers(&u->pads, uart0_pads_can_read,
++                                 uart0_pads_read, NULL, NULL, u, NULL, true);
++    }
++    cyw43455_bt_attach(s->bt, uart0_from_bt, u);
++    return chr;
++}
++
++/* LEDs, bit by bit, for the "leds" property */
++enum {
++    LED_3V3,        /* D11 behind the lens: the 3.3 V rail */
++    LED_5V,         /* D10: the 5 V rail */
++    LED_PWR,        /* D5: CM4 nPI_LED_PWR */
++    LED_ACT,        /* D6: CM4 PI_nLED_Activity */
++    LED_PG,         /* D3: MCP73871 ~PG */
++    LED_CHG,        /* D7: STAT1, charging */
++    LED_FULL,       /* D4: STAT2, charge complete */
++};
++
++/* Board switches short their pads to ground; release restores the pull. */
++static const struct {
++    const char *name;
++    unsigned pin;
++} keys[] = {
++    { "up", 23 }, { "down", 25 }, { "left", 24 }, { "right", 8 },
++    { "a", 16 }, { "b", 12 }, { "x", 9 }, { "y", 7 },
++    { "start", 17 }, { "select", 4 }, { "nav_up", 10 },
++    { "nav_down", 27 }, { "nav_click", 22 },
++};
++
++static void key_set(Object *obj, Visitor *v, const char *name,
++                    void *opaque, Error **errp)
++{
++    BCM2711GPIOState *gpio = &GBC_CM4_AIO_MACHINE(obj)->soc.gpio;
++    unsigned pin = GPOINTER_TO_UINT(opaque);
++    bool down;
++
++    if (visit_type_bool(v, name, &down, errp)) {
++        qemu_set_irq(qdev_get_gpio_in_named(DEVICE(gpio), "pin-in", pin),
++                     down ? 0 : BCM2711_GPIO_FLOAT);
++    }
++}
++
++static void key_get(Object *obj, Visitor *v, const char *name,
++                    void *opaque, Error **errp)
++{
++    BCM2711GPIOState *gpio = &GBC_CM4_AIO_MACHINE(obj)->soc.gpio;
++    unsigned pin = GPOINTER_TO_UINT(opaque);
++    bool down = gpio->ext_driven[pin] && !gpio->ext_level[pin];
++
++    visit_type_bool(v, name, &down, errp);
++}
++
++/*
++ * SW1 grounds D8/D9. R34 pulls PWR_SW high when the switch opens.
++ * Q3 can hold Q1 on independently until Linux releases PWR_ON.
++ */
++static void rails_down(GBCCM4AIOMachineState *s)
++{
++    s->rails_up = false;
++    gbc_power_set_system(s->power, false);
++    qemu_system_shutdown_request(SHUTDOWN_CAUSE_GUEST_SHUTDOWN);
++}
++
++static void power_hold(void *opaque, int n, int level)
++{
++    GBCCM4AIOMachineState *s = opaque;
++
++    if (!level && s->soc.gpio.ext_level[5]) {
++        rails_down(s);
++    }
++}
++
++/*
++ * SW1 closed and a source that can hold the rails: Q1 turns on and the
++ * board comes up from reset, whatever QEMU's run state was.
++ */
++static void power_up_bh(void *opaque)
++{
++    if (!runstate_is_running()) {
++        vm_start();
++    }
++}
++
++static void try_power_up(GBCCM4AIOMachineState *s)
++{
++    if (!s->rails_up && !s->soc.gpio.ext_level[5] &&
++        gbc_power_can_run(s->power)) {
++        s->autostart = true;
++        qemu_system_reset_request(SHUTDOWN_CAUSE_GUEST_RESET);
++    }
++}
++
++static void power_good(void *opaque, int n, int level)
++{
++    if (level) {
++        try_power_up(opaque);
++    }
++}
++
++/* The cell or VBUS can no longer hold the boost converter up */
++static void brownout(void *opaque, int n, int level)
++{
++    GBCCM4AIOMachineState *s = opaque;
++
++    if (level && s->rails_up) {
++        rails_down(s);
++    }
++}
++
++/* MAX17048 ALRT is open drain onto GPIO6 */
++static void gauge_alrt(void *opaque, int n, int level)
++{
++    GBCCM4AIOMachineState *s = opaque;
++
++    qemu_set_irq(qdev_get_gpio_in_named(DEVICE(&s->soc.gpio), "pin-in", 6),
++                 level ? BCM2711_GPIO_FLOAT : 0);
++}
++
++static void pwr_led_off(void *opaque, int n, int level)
++{
++    GBC_CM4_AIO_MACHINE(opaque)->pwr_led_off_level = level;
++}
++
++static void leds_get(Object *obj, Visitor *v, const char *name,
++                     void *opaque, Error **errp)
++{
++    GBCCM4AIOMachineState *s = GBC_CM4_AIO_MACHINE(obj);
++    bool on = s->rails_up && runstate_is_running();
++    uint32_t leds = 0;
++
++    if (on) {
++        leds |= BIT(LED_3V3) | BIT(LED_5V);
++        /* inferred: the firmware's PWR_LED_OFF is expander line 2 */
++        if (!s->pwr_led_off_level) {
++            leds |= BIT(LED_PWR);
++        }
++        /* inferred: the CM4 drives nLED_Activity low while GPIO42 is high */
++        if (bcm2711_gpio_level(&s->soc.gpio, 42)) {
++            leds |= BIT(LED_ACT);
++        }
++    }
++    /* The charger LEDs hang off VBUS, lit with the board off too */
++    leds |= gbc_power_pg(s->power) ? BIT(LED_PG) : 0;
++    leds |= gbc_power_charging(s->power) ? BIT(LED_CHG) : 0;
++    leds |= gbc_power_complete(s->power) ? BIT(LED_FULL) : 0;
++    visit_type_uint32(v, name, &leds, errp);
++}
++
++static bool switch_get(Object *obj, Error **errp)
++{
++    return !GBC_CM4_AIO_MACHINE(obj)->soc.gpio.ext_level[5];
++}
++
++static void switch_set(Object *obj, bool on, Error **errp)
++{
++    BCM2711GPIOState *gpio = &GBC_CM4_AIO_MACHINE(obj)->soc.gpio;
++
++    qemu_set_irq(qdev_get_gpio_in_named(DEVICE(gpio), "pin-in", 5), !on);
++    power_hold(obj, 0, bcm2711_gpio_level(gpio, 11));
++    if (on && GBC_CM4_AIO_MACHINE(obj)->power) {
++        try_power_up(GBC_CM4_AIO_MACHINE(obj));
++    }
++}
++
++/* The power model's controls and readings, on the machine for QMP */
++static const char *const power_props[] = {
++    "usb-vbus", "battery-soc", "battery-uv", "battery-ua",
++};
++
++static void gbc_cm4_aio_init(MachineState *machine)
++{
++    GBCCM4AIOMachineState *s = GBC_CM4_AIO_MACHINE(machine);
++    DriveInfo *dinfo;
++    I2CSlave *core, *rails;
++    DeviceState *lcd, *pcm, *expander;
++
++    object_initialize_child(OBJECT(machine), "soc", &s->soc, TYPE_BCM2711);
++    object_property_set_link(OBJECT(&s->soc), "sdram", OBJECT(machine->ram),
++                             &error_abort);
++    qdev_prop_set_uint32(DEVICE(&s->soc), "board-rev", GBC_CM4_BOARD_REV);
++    s->bt = CYW43455_BT(qdev_new(TYPE_CYW43455_BT));
++    object_property_add_child(OBJECT(machine), "bt", OBJECT(s->bt));
++    qdev_realize_and_unref(DEVICE(s->bt), NULL, &error_fatal);
++    qemu_register_resettable(OBJECT(s->bt));
++    qdev_prop_set_chr(DEVICE(&s->soc.uart0), "chardev", uart0_pads_new(s));
++    qdev_prop_set_chr(DEVICE(&s->soc.aux), "chardev", serial_hd(1));
++
++    qdev_realize(DEVICE(&s->soc), NULL, &error_fatal);
++    s->uart0_pins.notify = uart0_pins_changed;
++    bcm2711_gpio_add_fsel_notifier(&s->soc.gpio, &s->uart0_pins);
++    object_property_add_alias(OBJECT(machine), "ambient-mc",
++                              OBJECT(&s->soc.clkmon.avs), "ambient-mc");
++
++    /* The cell, the charger and the fuel gauge on I2C1 (GPIO2/3) */
++    s->gauge = MAX17048(i2c_slave_create_simple(s->soc.bsc1.bus,
++                                                TYPE_MAX17048,
++                                                MAX17048_I2C_ADDR));
++    qemu_init_irq_child(OBJECT(machine), "gauge-alrt", &s->gauge_alrt,
++                        gauge_alrt, s, 0);
++    qdev_connect_gpio_out_named(DEVICE(s->gauge), "alrt", 0, &s->gauge_alrt);
++    s->power = GBC_POWER(qdev_new(TYPE_GBC_POWER));
++    object_property_add_child(OBJECT(machine), "power", OBJECT(s->power));
++    object_property_set_link(OBJECT(s->power), "avs",
++                             OBJECT(&s->soc.clkmon.avs), &error_abort);
++    object_property_set_link(OBJECT(s->power), "gauge", OBJECT(s->gauge),
++                             &error_abort);
++    object_property_set_link(OBJECT(s->power), "gpio", OBJECT(&s->soc.gpio),
++                             &error_abort);
++    qdev_realize_and_unref(DEVICE(s->power), NULL, &error_fatal);
++    qemu_init_irq_child(OBJECT(machine), "brownout", &s->brownout,
++                        brownout, s, 0);
++    qdev_connect_gpio_out_named(DEVICE(s->power), "brownout", 0,
++                                &s->brownout);
++    qemu_init_irq_child(OBJECT(machine), "power-good", &s->power_good,
++                        power_good, s, 0);
++    qdev_connect_gpio_out_named(DEVICE(s->power), "power-good", 0,
++                                &s->power_good);
++    s->power_up = qemu_bh_new(power_up_bh, s);
++    for (int i = 0; i < ARRAY_SIZE(power_props); i++) {
++        object_property_add_alias(OBJECT(machine), power_props[i],
++                                  OBJECT(s->power), power_props[i]);
++    }
++    object_property_add(OBJECT(machine), "leds", "uint32", leds_get, NULL,
++                        NULL, NULL);
++
++    object_property_add_bool(OBJECT(machine), "power-switch", switch_get,
++                             switch_set);
++    qemu_init_irq_child(OBJECT(machine), "power-hold", &s->power_hold,
++                        power_hold, s, 0);
++    switch_set(OBJECT(machine), true, &error_abort);
++    qdev_connect_gpio_out_named(DEVICE(&s->soc.gpio), "pin-out", 11,
++                                &s->power_hold);
++
++    for (int i = 0; i < ARRAY_SIZE(keys); i++) {
++        g_autofree char *name = g_strdup_printf("key-%s", keys[i].name);
++
++        object_property_add(OBJECT(machine), name, "bool", key_get, key_set,
++                            NULL, GUINT_TO_POINTER(keys[i].pin));
++    }
++
++    /* The CM4's bootloader EEPROM, a 4 Mbit Winbond behind GPIO 40-43 */
++    s->eeprom = qdev_new("w25x40");
++    dinfo = drive_get(IF_MTD, 0, 0);
++    if (dinfo) {
++        qdev_prop_set_drive_err(s->eeprom, "drive",
++                                blk_by_legacy_dinfo(dinfo), &error_fatal);
++    }
++    qdev_realize_and_unref(s->eeprom, BUS(s->soc.flash_pads.flash),
++                           &error_fatal);
++    qdev_connect_gpio_out_named(DEVICE(&s->soc.flash_pads), "flash-cs", 0,
++                                qdev_get_gpio_in_named(s->eeprom,
++                                                       SSI_GPIO_CS, 0));
++
++    /* Firmware controls antenna and SD regulators via the expander. */
++    qemu_init_irq_child(OBJECT(machine), "pwr-led-off", &s->pwr_led_off,
++                        pwr_led_off, s, 0);
++    expander = DEVICE(i2c_slave_create_simple(s->soc.bsc_vc.bus,
++                                              "fxl6408", 0x43));
++    qdev_connect_gpio_out(expander, 2, &s->pwr_led_off);
++    /* inferred: CM4's expander lines are BT_ON, WL_ON, PWR_LED_OFF */
++    qdev_connect_gpio_out(expander, 0,
++                          qdev_get_gpio_in_named(DEVICE(s->bt), "reg-on", 0));
++    qdev_connect_gpio_out(expander, 1, qdev_get_gpio_in(wlan_init(s), 0));
++
++    /* The CM4's PMICs on the VPU's own BSC */
++    rails = i2c_slave_create_simple(s->soc.bsc_vc.bus, TYPE_DA9090,
++                                    DA9090_I2C_ADDR);
++    object_property_add_alias(OBJECT(machine), "supply-uv", OBJECT(rails),
++                              "supply-uv");
++    core = i2c_slave_create_simple(s->soc.bsc_vc.bus, TYPE_RPI_PMIC_CORE,
++                                   RPI_PMIC_CORE_I2C_ADDR);
++    qdev_connect_gpio_out_named(DEVICE(core), "rail-uv", 0,
++        qdev_get_gpio_in_named(DEVICE(&s->soc.clkmon.avs), "rail-uv", 0));
++
++    pcm = qdev_new(TYPE_BCM2711_PCM);
++    if (qemu_chr_find("pcm-out")) {
++        qdev_prop_set_chr(pcm, "chardev", qemu_chr_find("pcm-out"));
++    }
++    qdev_connect_clock_in(pcm, "clk",
++        qdev_get_clock_out(DEVICE(&s->soc.cprman), "pcm-clk"));
++    sysbus_realize_and_unref(SYS_BUS_DEVICE(pcm), &error_fatal);
++    memory_region_add_subregion(&s->soc.peri, BCM2711_VC(0x7e203000),
++        sysbus_mmio_get_region(SYS_BUS_DEVICE(pcm), 0));
++    sysbus_connect_irq(SYS_BUS_DEVICE(pcm), 0, bcm2711_vc_irq(&s->soc, 55));
++    qdev_connect_gpio_out_named(pcm, "dreq", 0,
++        qdev_get_gpio_in_named(DEVICE(&s->soc.dma), "dreq", 2));
++
++    /* DSI1 on PV1, with the LT031 adapter reset and LED enable. */
++    lcd = qdev_new("bcm2711-dsi1");
++    object_property_add_child(OBJECT(machine), "lcd", OBJECT(lcd));
++    object_property_set_link(OBJECT(lcd), "ram", OBJECT(machine->ram),
++                             &error_abort);
++    object_property_set_link(OBJECT(lcd), "hvs", OBJECT(&s->soc.hvs),
++                             &error_abort);
++    sysbus_realize_and_unref(SYS_BUS_DEVICE(lcd), &error_fatal);
++    memory_region_add_subregion(&s->soc.peri, BCM2711_VC(0x7e700000),
++        sysbus_mmio_get_region(SYS_BUS_DEVICE(lcd), 0));
++    memory_region_add_subregion(&s->soc.peri, BCM2711_VC(0x7e207000),
++        sysbus_mmio_get_region(SYS_BUS_DEVICE(lcd), 1));
++    sysbus_connect_irq(SYS_BUS_DEVICE(lcd), 0, bcm2711_vc_irq(&s->soc, 44));
++    sysbus_connect_irq(SYS_BUS_DEVICE(lcd), 1, bcm2711_vc_irq(&s->soc, 46));
++    qdev_connect_gpio_out_named(DEVICE(&s->soc.gpio), "pin-out", 26,
++                                qdev_get_gpio_in(lcd, 0));
++    qdev_connect_gpio_out_named(DEVICE(&s->soc.gpio), "pin-out", 13,
++                                qdev_get_gpio_in(lcd, 1));
++
++    /* The microSD slot (J4) on the CM4's SD pins, EMMC2 on a CM4 Lite */
++    dinfo = drive_get(IF_SD, 0, 0);
++    if (dinfo) {
++        DeviceState *card = qdev_new(TYPE_SD_CARD);
++
++        qdev_prop_set_drive_err(card, "drive", blk_by_legacy_dinfo(dinfo),
++                                &error_fatal);
++        qdev_realize_and_unref(card, qdev_get_child_bus(DEVICE(&s->soc.emmc2),
++                                                        "sd-bus"),
++                               &error_fatal);
++    }
++}
++
++static void gbc_cm4_aio_reset(MachineState *machine, ResetType type)
++{
++    GBCCM4AIOMachineState *s = GBC_CM4_AIO_MACHINE(machine);
++
++    qemu_devices_reset(type);
++    if (!gbc_power_can_run(s->power)) {
++        /* Nothing to bring the rails up from: nothing runs, all dark */
++        s->rails_up = false;
++        gbc_power_set_system(s->power, false);
++        return;
++    }
++    if (!s->rails_up) {
++        /* The gauge's VDD is the 3.3 V rail: it resets as the rail rises */
++        max17048_power_on(s->gauge);
++        s->rails_up = true;
++    }
++    gbc_power_set_system(s->power, true);
++    bcm2711_boot_rom(&s->soc);
++    if (s->autostart) {
++        s->autostart = false;
++        qemu_bh_schedule(s->power_up);
++    }
++}
++
++static void gbc_cm4_aio_class_init(ObjectClass *oc, const void *data)
++{
++    MachineClass *mc = MACHINE_CLASS(oc);
++
++    mc->desc = "GBC CM4 AIO (Compute Module 4 Lite, 4 GB, BCM2711)";
++    mc->init = gbc_cm4_aio_init;
++    mc->reset = gbc_cm4_aio_reset;
++    mc->default_ram_size = 4 * GiB;
++    mc->default_ram_id = "ram";
++    mc->min_cpus = BCM2711_NCPUS;
++    mc->max_cpus = BCM2711_NCPUS;
++    mc->default_cpus = BCM2711_NCPUS;
++    mc->no_parallel = 1;
++    mc->no_floppy = 1;
++    mc->no_cdrom = 1;
++}
++
++static const TypeInfo gbc_cm4_aio_types[] = {
++    {
++        .name = TYPE_CHARDEV_GBC_UART0,
++        .parent = TYPE_CHARDEV,
++        .instance_size = sizeof(GBCUart0Chardev),
++        .instance_finalize = uart0_finalize,
++        .class_init = uart0_class_init,
++    },
++    {
++        .name = TYPE_GBC_CM4_AIO_MACHINE,
++        .parent = TYPE_MACHINE,
++        .instance_size = sizeof(GBCCM4AIOMachineState),
++        .class_init = gbc_cm4_aio_class_init,
++        .interfaces = aarch64_machine_interfaces,
++    },
++};
++
++DEFINE_TYPES(gbc_cm4_aio_types)
+diff --git a/hw/arm/meson.build b/hw/arm/meson.build
+index b187b94..f8722cf 100644
+--- a/hw/arm/meson.build
++++ b/hw/arm/meson.build
+@@ -29,6 +29,8 @@ arm_common_ss.add(when: 'CONFIG_ALLWINNER_R40', if_true: files('allwinner-r40.c'
+ arm_common_ss.add(when: 'CONFIG_MAX78000_SOC', if_true: files('max78000_soc.c'))
+ arm_ss.add(when: 'CONFIG_RASPI', if_true: files('bcm2836.c', 'raspi.c'))
+ arm_common_ss.add(when: ['CONFIG_RASPI', 'TARGET_AARCH64'], if_true: files('bcm2838.c', 'raspi4b.c'))
++arm_common_ss.add(when: ['CONFIG_BCM2711', 'TARGET_AARCH64'], if_true: files('bcm2711.c'))
++arm_common_ss.add(when: ['CONFIG_GBC_CM4_AIO', 'TARGET_AARCH64'], if_true: files('gbc-cm4-aio.c'))
+ arm_common_ss.add(when: 'CONFIG_STM32F100_SOC', if_true: files('stm32f100_soc.c'))
+ arm_common_ss.add(when: 'CONFIG_STM32F205_SOC', if_true: files('stm32f205_soc.c'))
+ arm_common_ss.add(when: 'CONFIG_STM32F405_SOC', if_true: files('stm32f405_soc.c'))
+diff --git a/include/hw/arm/bcm2711.h b/include/hw/arm/bcm2711.h
+new file mode 100644
+index 0000000..540cbda
+--- /dev/null
++++ b/include/hw/arm/bcm2711.h
+@@ -0,0 +1,200 @@
++/*
++ * BCM2711 SoC: four Cortex-A72 cores, the VideoCore VI VPU and the
++ * peripherals they share
++ *
++ * The peripherals sit on the VC bus at 0x7c000000-0x7fffffff. The VPU sees
++ * them there, below its four 1 GiB SDRAM aliases; the ARM sees the same
++ * window at 0xfc000000 in low-peripheral mode, with its own local block
++ * (GIC-400, local timer) at 0xff800000.
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#ifndef HW_ARM_BCM2711_H
++#define HW_ARM_BCM2711_H
++
++#include "hw/core/sysbus.h"
++#include "hw/core/split-irq.h"
++#include "hw/core/or-irq.h"
++#include "hw/core/clock.h"
++#include "hw/intc/arm_gic.h"
++#include "hw/char/pl011.h"
++#include "hw/timer/bcm2835_systmr.h"
++#include "hw/ssi/bcm2835_spi.h"
++#include "hw/sd/bcm2711_emmc.h"
++#include "hw/misc/bcm2711_stub.h"
++#include "hw/misc/bcm2711_cprman.h"
++#include "hw/misc/bcm2711_pm.h"
++#include "hw/misc/bcm2711_vce.h"
++#include "hw/net/bcm2711_genet.h"
++#include "hw/pci-host/bcm2711_pcie.h"
++#include "hw/display/bcm2711_hdmi.h"
++#include "hw/display/bcm2711_hvs.h"
++#include "hw/misc/bcm2711_pwm.h"
++#include "hw/misc/bcm2711_avs.h"
++#include "hw/misc/bcm2711_asb.h"
++#include "hw/misc/bcm2711_rng200.h"
++#include "hw/dma/bcm2711_dma.h"
++#include "hw/misc/bcm2711_mcsync.h"
++#include "hw/misc/bcm2711_bootbox.h"
++#include "hw/misc/bcm2711_sdram.h"
++#include "hw/misc/bcm2711_otp.h"
++#include "hw/misc/bcm2711_armctrl.h"
++#include "hw/misc/bcm2711_mbox.h"
++#include "hw/gpio/bcm2711_gpio.h"
++#include "hw/i2c/bcm2835_i2c.h"
++#include "hw/char/bcm2835_aux.h"
++#include "hw/videocore/bcm2711-vpu.h"
++#include "target/arm/cpu.h"
++#include "qom/object.h"
++
++#define TYPE_BCM2711 "bcm2711"
++OBJECT_DECLARE_SIMPLE_TYPE(BCM2711State, BCM2711)
++
++#define BCM2711_NCPUS               4
++#define BCM2711_NUM_VC_IRQS         64
++
++/* VC bus */
++#define BCM2711_VC_PERI_BASE        0x7c000000
++#define BCM2711_VC_PERI_SIZE        0x04000000
++#define BCM2711_VC_ALIAS_SIZE       0x40000000ULL
++/* ARM physical addresses, low-peripheral mode */
++#define BCM2711_ARM_PERI_LOW        0xfc000000ULL
++#define BCM2711_ARM_LOCAL_LOW       0xff800000ULL
++#define BCM2711_ARM_LOCAL_SIZE      0x00800000
++#define BCM2711_GIC_OFFSET          0x40000
++/*
++ * The 35-bit system bus: what 40-bit masters (DMA4, PCIe) and the ARM in
++ * high-peripheral mode address. SDRAM from 0, the VC bus (its L2 aliases
++ * and the peripherals) at 0x4_0000_0000, the ARM-local block above it.
++ */
++#define BCM2711_SYS_BUS_SIZE        0x800000000ULL
++#define BCM2711_SYS_VC_BASE         0x400000000ULL
++#define BCM2711_SYS_VC_SIZE         0x0c0000000ULL
++#define BCM2711_SYS_ARM_LOCAL       0x4c0000000ULL
++
++/* Offset of a VC bus address in the peripheral window */
++#define BCM2711_VC(addr)            ((addr) - BCM2711_VC_PERI_BASE)
++
++/* Peripheral blocks, VC bus addresses */
++#define BCM2711_MCSYNC              0x7e000000
++#define BCM2711_SDC                 0x7e001000
++#define BCM2711_VPU_INTC            0x7e002000
++#define BCM2711_ARMCTRL             0x7e00b000
++#define BCM2711_MBOX                0x7e00b880
++#define BCM2711_ARMCTRL_VPU_BELLS   0x7e00b940
++#define BCM2711_OTP                 0x7e20f000
++#define BCM2711_BOOTBOX             0x7ee00000
++#define BCM2711_SDRAMC              0x7dc00000
++#define BCM2711_ASB                 0x7e00a000
++#define BCM2711_PM                  0x7e100000
++#define BCM2711_CPRMAN              0x7e101000
++#define BCM2711_PACTL               0x7e204e00
++#define BCM2711_USBR                0x7e808000
++#define BCM2711_ASB_RPIVID          0x7ec11000
++#define BCM2711_CLKMON              0x7d5d0000
++#define BCM2711_SYSTIMER            0x7e003000
++#define BCM2711_DMA                 0x7e007000
++#define BCM2711_DMA15               0x7ee05000
++#define BCM2711_RNG                 0x7e104000
++#define BCM2711_GPIO                0x7e200000
++#define BCM2711_UART0               0x7e201000
++#define BCM2711_BSC0                0x7e205000
++#define BCM2711_BSC_VC              0x7e205e00  /* the PMIC bus */
++#define BCM2711_AUX                 0x7e215000
++#define BCM2711_BSC1                0x7e804000
++#define BCM2711_SPI0                0x7e204000
++#define BCM2711_EMMC                0x7e300000
++#define BCM2711_EMMC2               0x7e340000
++
++/* VC peripheral interrupts, as numbered in BCM2711 ARM Peripherals 6.2.4 */
++#define BCM2711_IRQ_TIMER0          0
++#define BCM2711_IRQ_MCSYNC0         12
++#define BCM2711_IRQ_ARM             30  /* mailbox and doorbells, to the VPU */
++#define BCM2711_IRQ_AUX             29
++#define BCM2711_IRQ_GPIO0           49  /* 49-52: three pad banks, then any */
++#define BCM2711_IRQ_I2C             53  /* all BSCs, ORed in PACTL */
++#define BCM2711_IRQ_SPI             54  /* all SPIs, ORed in PACTL */
++#define BCM2711_IRQ_UART            57  /* all PL011s, ORed in PACTL */
++#define BCM2711_IRQ_RNG             61
++#define BCM2711_IRQ_EMMC            62  /* EMMC and EMMC2 */
++/* The GIC takes VC interrupt n on SPI 64 + n, INTID 96 + n */
++#define BCM2711_GIC_VC_IRQ_BASE     64
++/* ARM-side mailbox and doorbell interrupts: GIC SPI inputs */
++#define BCM2711_GIC_MBOX            33
++#define BCM2711_GIC_BELL0           34
++#define BCM2711_GIC_BELL1           35
++
++struct BCM2711State {
++    DeviceState parent_obj;
++
++    MemoryRegion *sdram;
++    uint32_t board_rev;
++
++    ARMCPU cpu[BCM2711_NCPUS];
++    GICState gic;
++
++    /* The VC peripheral window and the two views of the bus */
++    MemoryRegion peri;
++    MemoryRegion arm_peri;
++    MemoryRegion arm_local;
++    MemoryRegion vpu_bus;
++    MemoryRegion vpu_sdram[4];
++    MemoryRegion vpu_peri;
++    MemoryRegion sys_bus;
++    MemoryRegion sys_sdram;
++    MemoryRegion sys_vc;
++    MemoryRegion sys_local;
++
++    SplitIRQ vc_irq[BCM2711_NUM_VC_IRQS];
++
++    BCM2711StubState stub;
++    BCM2711VPUState vpu;
++    BCM2711CprmanState cprman;
++    BCM2711PMState pm;
++    BCM2711PCIeState pcie;
++    BCM54210PEState phy;
++    BCM2711GenetState genet;
++    BCM2711VCEState vce;
++    BCM2711HDMIState hdmi;
++    BCM2711HVSState hvs;
++    BCM2711PWMState pwm[2];
++    BCM2711ClkmonState clkmon;
++    BCM2711ASBState asb;
++    BCM2711ASBState asb_rpivid;
++    BCM2711PACTLState pactl;
++    BCM2711USBRState usbr;
++    BCM2711DMAState dma;
++    BCM2711RNG200State rng;
++    BCM2711MCSyncState mcsync;
++    BCM2711BootBoxState bootbox;
++    BCM2711SDCState sdc;
++    BCM2711SDRAMCState sdramc;
++    BCM2711OTPState otp;
++    BCM2711ArmCtrlState armctrl;
++    BCM2711ArmLocalState armlocal;
++    BCM2711MboxState mbox;
++    OrIRQState arm_irq;
++    BCM2835SystemTimerState systmr;
++    PL011State uart0;
++    BCM2835SPIState spi0;
++    BCM2711GPIOState gpio;
++    BCM2711FlashPadsState flash_pads;
++    BCM2835I2CState bsc0;
++    BCM2835I2CState bsc1;
++    BCM2835I2CState bsc_vc;
++    BCM2835AuxState aux;
++    BCM2711EmmcState emmc;
++    BCM2711EmmcState emmc2;
++    OrIRQState emmc_irq;
++};
++
++/* The VC interrupt line n, which fans out to the VPU and the GIC */
++qemu_irq bcm2711_vc_irq(BCM2711State *s, int n);
++
++/* What the mask ROM does at power-on: load the bootloader and start it */
++void bcm2711_boot_rom(BCM2711State *s);
++
++#endif

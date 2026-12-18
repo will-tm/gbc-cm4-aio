@@ -1,0 +1,1744 @@
+hw/sd: SDIO cards, the BCM2711 EMMC2 and image read-ahead
+
+diff --git a/hw/sd/bcm2711_emmc.c b/hw/sd/bcm2711_emmc.c
+new file mode 100644
+index 0000000..f9869f6
+--- /dev/null
++++ b/hw/sd/bcm2711_emmc.c
+@@ -0,0 +1,747 @@
++/*
++ * BCM2711 SD hosts: EMMC2 (0x7e340000), the microSD slot the bootloader,
++ * start4.elf and Linux boot from, and the legacy EMMC (0x7e300000,
++ * "mmcnr"), the SDIO host of the CYW43455 Wi-Fi chip
++ *
++ * Both are Arasan SDHCI 3.00 hosts. QEMU's generic SDHCI runs the command
++ * engine, the PIO, SDMA and ADMA2 data paths and the SD bus; this wrapper
++ * adds what pimu (specs/emmc2.toml, specs/emmc.toml, src/periph/emmc2.rs)
++ * shows the firmware sees of the silicon:
++ *
++ * - the measured identity registers, PRESENT_STATE's idle 0x1fff0000 with
++ *   or without a card, EMMC2's HOST_CONTROL bit 23 and its two vendor
++ *   registers past the SDHCI map;
++ * - time on the card's bus, at the clock CLOCK_CONTROL divides from the
++ *   host's base clock: a command is 48 clocks, its response 48 or 136 and
++ *   64 of gap, and holds CMD (and DAT, with data or busy) inhibit until
++ *   then; a 512-byte PIO read block is 1042 clocks on four wires, four
++ *   times that on one. BUF_READ_EN drops after each block of a read but
++ *   the last, and the next block lands on the second status poll or when
++ *   its wire time is up, whichever is first;
++ * - a command that is not answered latches only the timeout error, never
++ *   Command Complete (SDHCI 3.00, 2.2.17);
++ * - CMD12 ends the transfer it stops, DAT inhibit or a stop-at-gap request
++ *   notwithstanding: start4 stops every open-ended CMD18 that way;
++ * - software resets taken bit by bit (start4 writes SRST_CMD | SRST_DATA);
++ * - the SDIO card interrupt, a level the card holds (SDHCI 3.00, 1.8).
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ * Derived from pimu (https://github.com/rusty-pi/pimu),
++ * Copyright (c) 2026 Valtteri R, MIT License.
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#include "qemu/osdep.h"
++#include "qemu/log.h"
++#include "qemu/host-utils.h"
++#include "qapi/error.h"
++#include "hw/core/irq.h"
++#include "hw/core/qdev-clock.h"
++#include "hw/core/qdev-properties.h"
++#include "hw/sd/bcm2711_emmc.h"
++#include "migration/vmstate.h"
++#include "sdhci-internal.h"
++
++/*
++ * Measured idle PRESENT_STATE bits (pimu: 0x1fff0000 on a Pi 4B, on the
++ * legacy host with or without a card): card inserted, stable, card-detect
++ * and write-protect pins high, and DAT[7:4] in 28:25. Neither slot wires
++ * card detect, so they read so whatever is on the bus. CMD and DAT[3:0]
++ * come from the bus, high when it is empty.
++ */
++#define EMMC_PRNSTS_FIXED       0x1e0f0000
++
++/* EMMC2, measured on a Pi 4B rev 1.5 with /dev/mem (pimu) */
++#define EMMC2_CAPS0             0x45ee6432
++#define EMMC2_CAPS1             0x0000a525
++#define EMMC2_MAXCURR           0x00080008
++#define EMMC2_VERSION           0x1002
++/* Measured: CTL0 reads 0x00800f00 after the bootloader writes 0xf00 */
++#define EMMC2_HOSTCTL_FIXED     0x00800000
++
++/* EMMC2 registers past the SDHCI map; meaning unknown (pimu, trace) */
++#define EMMC2_REG_100           0x100
++#define EMMC2_REG_154           0x154
++
++/*
++ * inferred: the rate when the clock manager gives none; pimu runs both
++ * hosts from a fixed 200 MHz, the rate the bootloader's divider maths uses
++ * ("SD HOST: 200000000 div: 4").
++ */
++#define EMMC_BASE_HZ_DEFAULT    200000000
++
++/* Clocks between a command and its response and after it (pimu timing) */
++#define EMMC_CMD_GAP_CLOCKS     64
++/* A 512-byte block on four wires: start, 1024 data, 16 CRC, end */
++#define EMMC_BLOCK_CLOCKS_4BIT  1042
++/* Status polls after a PIO block is drained until the next one lands */
++#define EMMC_BLOCK_POLLS        2
++
++#define EMMC_CMD_INDEX(cmd)     (((cmd) >> 8) & 0x3f)
++#define SD_CMD_STOP_TRANSMISSION 12
++
++static bool emmc_covers(hwaddr addr, unsigned size, hwaddr byte)
++{
++    return addr <= byte && byte < addr + size;
++}
++
++static uint8_t emmc_byte(hwaddr addr, uint64_t val, hwaddr byte)
++{
++    return val >> ((byte - addr) * 8);
++}
++
++/* The card interrupt as INT_STATUS shows it: a level, gated by its enable */
++static uint16_t emmc_cardint(BCM2711EmmcState *s)
++{
++    if (s->sdio_irq && (s->sdhci.norintstsen & SDHC_NISEN_CARDINT)) {
++        return SDHC_NIS_CARDINT;
++    }
++    return 0;
++}
++
++static bool emmc_irq_level(BCM2711EmmcState *s)
++{
++    SDHCIState *h = &s->sdhci;
++
++    return (h->norintsts & h->norintsigen) ||
++           (h->errintsts & h->errintsigen) ||
++           ((h->norintsts & SDHC_NIS_INSERT) &&
++            (h->wakcon & SDHC_WKUP_ON_INS)) ||
++           ((h->norintsts & SDHC_NIS_REMOVE) &&
++            (h->wakcon & SDHC_WKUP_ON_RMV)) ||
++           (emmc_cardint(s) & h->norintsigen);
++}
++
++static void emmc_update(BCM2711EmmcState *s)
++{
++    qemu_set_irq(s->irq, emmc_irq_level(s));
++    /*
++     * BCM2835 ARM Peripherals, DMA: DREQ 11 paces the legacy host's data
++     * port; a DMA engine moves a word only while the buffer is ready, as
++     * pimu's FIFO path does.
++     */
++    qemu_set_irq(s->dreq, (s->sdhci.prnsts & (SDHC_DATA_AVAILABLE |
++                                              SDHC_SPACE_AVAILABLE)) != 0);
++}
++
++/* The engine's own interrupt line: recompute, unless an access is open */
++static void emmc_sdhci_irq(void *opaque, int n, int level)
++{
++    BCM2711EmmcState *s = opaque;
++
++    if (!s->busy) {
++        emmc_update(s);
++    }
++}
++
++static uint32_t emmc_fwd_read(BCM2711EmmcState *s, hwaddr addr,
++                              unsigned size)
++{
++    uint32_t val;
++
++    s->busy++;
++    val = s->sdhci.io_ops->read(&s->sdhci, addr, size);
++    s->busy--;
++    return val;
++}
++
++static void emmc_fwd_write(BCM2711EmmcState *s, hwaddr addr, uint64_t val,
++                           unsigned size)
++{
++    s->busy++;
++    s->sdhci.io_ops->write(&s->sdhci, addr, val, size);
++    s->busy--;
++}
++
++/*
++ * The card's clock: CLOCK_CONTROL's ten-bit divider against the base clock,
++ * base / (2 * div), the base itself for 0 (SDHCI 3.00, 2.2.14).
++ */
++static uint32_t emmc_card_hz(BCM2711EmmcState *s)
++{
++    uint32_t base = clock_get_hz(s->clk);
++    uint16_t clk = s->sdhci.clkcon;
++    unsigned div = extract32(clk, 8, 8) | (extract32(clk, 6, 2) << 8);
++
++    if (!base) {
++        base = EMMC_BASE_HZ_DEFAULT;
++    }
++    return div ? base / (2 * div) : base;
++}
++
++static int64_t emmc_clocks_ns(BCM2711EmmcState *s, uint64_t clocks)
++{
++    return muldiv64(clocks, NANOSECONDS_PER_SECOND, emmc_card_hz(s));
++}
++
++/* PIO read blocks: the next one is on the wire until it lands */
++
++static void emmc_cancel_block(BCM2711EmmcState *s)
++{
++    s->block_due = false;
++    timer_del(&s->block_timer);
++}
++
++static void emmc_block_lands(BCM2711EmmcState *s)
++{
++    SDHCIState *h = &s->sdhci;
++
++    emmc_cancel_block(s);
++    h->prnsts |= SDHC_DATA_AVAILABLE;
++    if (h->norintstsen & SDHC_NISEN_RBUFRDY) {
++        h->norintsts |= SDHC_NIS_RBUFRDY;
++    }
++    emmc_update(s);
++}
++
++static void emmc_block_timer(void *opaque)
++{
++    emmc_block_lands(opaque);
++}
++
++/*
++ * pimu: PRESENT_STATE and INT_STATUS reads both count, since drivers poll
++ * either (edk2's ArasanMmcHostDxe polls INT_STATUS only).
++ */
++static void emmc_poll(BCM2711EmmcState *s)
++{
++    if (s->block_due && --s->polls_left == 0) {
++        emmc_block_lands(s);
++    }
++}
++
++static uint32_t emmc_read_data(BCM2711EmmcState *s, hwaddr addr,
++                               unsigned size)
++{
++    SDHCIState *h = &s->sdhci;
++    bool avail = h->prnsts & SDHC_DATA_AVAILABLE;
++    unsigned left = (h->blksize & 0xfff) - h->data_count;
++    uint16_t rdy = h->norintsts & SDHC_NIS_RBUFRDY;
++    uint32_t val;
++    uint64_t clocks;
++
++    if (s->block_due) {
++        /* pimu: answers 0 and uses up no data */
++        qemu_log_mask(LOG_GUEST_ERROR, "%s: BUFFER_DATA read with "
++                      "BUF_READ_EN clear: the next block is not there yet\n",
++                      object_get_typename(OBJECT(s)));
++    }
++    val = emmc_fwd_read(s, addr, size);
++    if (!avail || size < left || !(h->prnsts & SDHC_DATA_AVAILABLE)) {
++        return val;
++    }
++    /*
++     * The block is drained and the engine has the next one already: hold
++     * it back until it would have crossed the wire. BUF_READ_RDY latches
++     * again only when it lands; what the guest left latched stays.
++     */
++    h->prnsts &= ~SDHC_DATA_AVAILABLE;
++    h->norintsts = (h->norintsts & ~SDHC_NIS_RBUFRDY) | rdy;
++    s->block_due = true;
++    s->polls_left = EMMC_BLOCK_POLLS;
++    clocks = (uint64_t)(h->blksize & 0xfff) * EMMC_BLOCK_CLOCKS_4BIT / 512;
++    if (!(h->hostctl1 & SDHC_CTRL_4BITBUS)) {
++        clocks *= 4;
++    }
++    timer_mod(&s->block_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) +
++              emmc_clocks_ns(s, clocks));
++    return val;
++}
++
++/*
++ * CMD12 stops the transfer under way. pimu: any command tears down the one
++ * before it, "CMD12 included -- ending an open-ended read is what it is
++ * for"; start4 sends it (0x0c1b0010) with DAT inhibit set by the read-ahead
++ * of its open-ended CMD18 and STOP_AT_GAP requested, which the generic
++ * engine would otherwise refuse.
++ */
++static void emmc_stop_data(BCM2711EmmcState *s)
++{
++    SDHCIState *h = &s->sdhci;
++
++    emmc_cancel_block(s);
++    timer_del(h->transfer_timer);
++    h->data_count = 0;
++    h->stopped_state = sdhc_not_stopped;
++    h->prnsts &= ~(SDHC_DATA_INHIBIT | SDHC_DAT_LINE_ACTIVE |
++                   SDHC_DOING_READ | SDHC_DOING_WRITE |
++                   SDHC_DATA_AVAILABLE | SDHC_SPACE_AVAILABLE);
++}
++
++/* The command's time on the wire is up: the card answers now */
++static void emmc_cmd_fire(BCM2711EmmcState *s)
++{
++    SDHCIState *h = &s->sdhci;
++    uint16_t cmd = s->pend_cmdxfer >> 16;
++    uint32_t arg = h->argument;
++    uint16_t errsten = h->errintstsen;
++    uint16_t latched = h->norintsts & (SDHC_NIS_CMDCMP | SDHC_NIS_TRSCMP);
++
++    s->cmd_pending = false;
++    timer_del(&s->cmd_timer);
++    if (EMMC_CMD_INDEX(cmd) == SD_CMD_STOP_TRANSMISSION) {
++        emmc_stop_data(s);
++    }
++
++    /* The argument went out with the command */
++    h->argument = s->pend_arg;
++    h->errintstsen |= SDHC_EISEN_CMDTIMEOUT;
++    emmc_fwd_write(s, s->pend_addr, s->pend_val, s->pend_size);
++    h->argument = arg;
++
++    if (h->errintsts & SDHC_EIS_CMDTIMEOUT) {
++        /*
++         * No response: Command Timeout Error without Command Complete
++         * (SDHCI 3.00, 2.2.17; pimu). The bootloader leaves the timeout
++         * out of INT_STATUS_EN, so with an empty slot nothing latches and
++         * it gives each command 100 ms.
++         */
++        h->norintsts = (h->norintsts & ~(SDHC_NIS_CMDCMP | SDHC_NIS_TRSCMP)) |
++                       latched;
++        if (!(errsten & SDHC_EISEN_CMDTIMEOUT)) {
++            h->errintsts &= ~SDHC_EIS_CMDTIMEOUT;
++        }
++        if (h->errintsts) {
++            h->norintsts |= SDHC_NIS_ERR;
++        } else {
++            h->norintsts &= ~SDHC_NIS_ERR;
++        }
++    }
++    h->errintstsen = errsten;
++}
++
++static void emmc_cmd_timer(void *opaque)
++{
++    BCM2711EmmcState *s = opaque;
++
++    emmc_cmd_fire(s);
++    emmc_update(s);
++}
++
++/* A write that reaches the command register's top byte issues a command */
++static void emmc_issue(BCM2711EmmcState *s, hwaddr addr, uint64_t val,
++                       unsigned size)
++{
++    SDHCIState *h = &s->sdhci;
++    uint32_t word = h->trnmod | ((uint32_t)h->cmdreg << 16);
++    uint16_t cmd;
++    unsigned rsp_bits;
++
++    if (s->cmd_pending) {
++        /*
++         * inferred: a command written while CMD inhibit is up; the
++         * one on the wire completes first.
++         */
++        qemu_log_mask(LOG_GUEST_ERROR, "%s: command written with "
++                      "CMD_INHIBIT set\n", object_get_typename(OBJECT(s)));
++        emmc_cmd_fire(s);
++    }
++    if (!SDHC_CLOCK_IS_ON(h->clkcon)) {
++        /* No SD clock: nothing goes out, the engine drops the command */
++        emmc_fwd_write(s, addr, val, size);
++        return;
++    }
++
++    word = deposit32(word, (addr & 3) * 8, size * 8, val);
++    cmd = word >> 16;
++    switch (cmd & SDHC_CMD_RESPONSE) {
++    case 0:
++        rsp_bits = 0;
++        break;
++    case 1:
++        rsp_bits = 136;
++        break;
++    default:
++        rsp_bits = 48;
++        break;
++    }
++    s->cmd_pending = true;
++    s->pend_dat = (cmd & SDHC_CMD_DATA_PRESENT) ||
++                  (cmd & SDHC_CMD_RESPONSE) == SDHC_CMD_RSP_WITH_BUSY;
++    s->pend_addr = addr;
++    s->pend_val = val;
++    s->pend_size = size;
++    s->pend_arg = h->argument;
++    s->pend_cmdxfer = (word & 0xffff0000) | (word & SDHC_TRNMOD_MASK);
++    timer_mod(&s->cmd_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) +
++              emmc_clocks_ns(s, 48 + rsp_bits + EMMC_CMD_GAP_CLOCKS));
++}
++
++static void emmc_reset_vendor(BCM2711EmmcState *s)
++{
++    s->reg100 = 0;
++    s->reg154 = 0;
++}
++
++/*
++ * CLOCK_CONTROL with software resets in its top byte. The generic engine
++ * acts on one reset bit at a time and on none when several are set; the
++ * resets are taken one by one, after the clock and timeout fields.
++ */
++static void emmc_write_clkcon(BCM2711EmmcState *s, hwaddr addr,
++                              uint64_t val, unsigned size)
++{
++    unsigned shift = (SDHC_SWRST - addr) * 8;
++    uint8_t rst = emmc_byte(addr, val, SDHC_SWRST);
++
++    if (rst & (SDHC_RESET_ALL | SDHC_RESET_CMD)) {
++        s->cmd_pending = false;
++        timer_del(&s->cmd_timer);
++    }
++    if (rst & (SDHC_RESET_ALL | SDHC_RESET_DATA)) {
++        emmc_cancel_block(s);
++    }
++    emmc_fwd_write(s, addr, val & ~(0xffull << shift), size);
++    if (rst & SDHC_RESET_ALL) {
++        /* inferred: pimu's SRST_ALL clears every register, these too */
++        emmc_reset_vendor(s);
++        emmc_fwd_write(s, SDHC_SWRST, SDHC_RESET_ALL, 1);
++        return;
++    }
++    if (rst & SDHC_RESET_CMD) {
++        emmc_fwd_write(s, SDHC_SWRST, SDHC_RESET_CMD, 1);
++    }
++    if (rst & SDHC_RESET_DATA) {
++        emmc_fwd_write(s, SDHC_SWRST, SDHC_RESET_DATA, 1);
++    }
++}
++
++static uint32_t *emmc_vendor_reg(BCM2711EmmcState *s, hwaddr word)
++{
++    if (!BCM2711_EMMC_COMMON_GET_CLASS(s)->vendor_regs) {
++        return NULL;
++    }
++    switch (word) {
++    case EMMC2_REG_100:
++        /*
++         * start4 clears bit 30 and sets bit 31 in its board clock set-up,
++         * after REG_154 (0x3ed4a1de..0x3ed4a1e6); meaning unknown.
++         */
++        return &s->reg100;
++    case EMMC2_REG_154:
++        /* start4 writes 1 there in the same set-up; meaning unknown */
++        return &s->reg154;
++    default:
++        return NULL;
++    }
++}
++
++static uint64_t emmc_read(void *opaque, hwaddr addr, unsigned size)
++{
++    BCM2711EmmcState *s = opaque;
++    BCM2711EmmcClass *c = BCM2711_EMMC_COMMON_GET_CLASS(s);
++    hwaddr word = addr & ~3;
++    uint32_t *reg;
++    uint32_t val;
++
++    if (word >= SDHC_REGISTERS_MAP_SIZE) {
++        reg = emmc_vendor_reg(s, word);
++        if (!reg) {
++            qemu_log_mask(LOG_UNIMP, "%s: read at +0x%03" HWADDR_PRIx "\n",
++                          object_get_typename(OBJECT(s)), addr);
++            return 0;
++        }
++        return extract32(*reg, (addr & 3) * 8, size * 8);
++    }
++
++    switch (word) {
++    case SDHC_BDATA:
++        val = emmc_read_data(s, addr, size);
++        emmc_update(s);
++        return val;
++    case SDHC_CAPAB:
++        val = c->caps0;
++        break;
++    case SDHC_CAPAB + 4:
++        val = c->caps1;
++        break;
++    case SDHC_MAXCURR:
++        val = c->maxcurr;
++        break;
++    case SDHC_MAXCURR + 4:
++        val = 0;
++        break;
++    case SDHC_SLOT_INT_STATUS:
++        /* Host version above, slot 1's interrupt signal in bit 0 */
++        val = ((uint32_t)c->version << 16) | emmc_irq_level(s);
++        break;
++    default:
++        if (word == SDHC_PRNSTS || word == SDHC_NORINTSTS) {
++            emmc_poll(s);
++        }
++        val = emmc_fwd_read(s, word, 4);
++        switch (word) {
++        case SDHC_TRNMOD:
++            if (s->cmd_pending) {
++                val = s->pend_cmdxfer;
++            }
++            break;
++        case SDHC_PRNSTS:
++            val |= EMMC_PRNSTS_FIXED;
++            if (s->cmd_pending) {
++                val |= SDHC_CMD_INHIBIT;
++                if (s->pend_dat) {
++                    val |= SDHC_DATA_INHIBIT;
++                }
++            }
++            break;
++        case SDHC_HOSTCTL:
++            val |= c->hostctl_fixed;
++            break;
++        case SDHC_NORINTSTS:
++            val |= emmc_cardint(s);
++            break;
++        }
++        break;
++    }
++    emmc_update(s);
++    return extract32(val, (addr & 3) * 8, size * 8);
++}
++
++static void emmc_write(void *opaque, hwaddr addr, uint64_t val,
++                       unsigned size)
++{
++    BCM2711EmmcState *s = opaque;
++    SDHCIState *h = &s->sdhci;
++    hwaddr word = addr & ~3;
++    uint32_t *reg;
++    hwaddr start;
++
++    if (word >= SDHC_REGISTERS_MAP_SIZE) {
++        reg = emmc_vendor_reg(s, word);
++        if (!reg) {
++            qemu_log_mask(LOG_UNIMP, "%s: write at +0x%03" HWADDR_PRIx
++                          " = 0x%" PRIx64 "\n",
++                          object_get_typename(OBJECT(s)), addr, val);
++            return;
++        }
++        *reg = deposit32(*reg, (addr & 3) * 8, size * 8, val);
++        return;
++    }
++
++    switch (word) {
++    case SDHC_TRNMOD:
++        if (emmc_covers(addr, size, SDHC_CMDREG + 1)) {
++            emmc_issue(s, addr, val, size);
++        } else {
++            emmc_fwd_write(s, addr, val, size);
++        }
++        break;
++    case SDHC_HOSTCTL:
++        emmc_fwd_write(s, addr, val, size);
++        if (emmc_covers(addr, size, SDHC_PWRCON)) {
++            /*
++             * Bus power and voltage read back as written, card or not
++             * (pimu; the 2020 bootloaders print CTL0 0x00000f00 with an
++             * empty slot). The engine drops bus power with no card.
++             */
++            h->pwrcon = emmc_byte(addr, val, SDHC_PWRCON);
++        }
++        break;
++    case SDHC_CLKCON:
++        if (emmc_covers(addr, size, SDHC_SWRST)) {
++            emmc_write_clkcon(s, addr, val, size);
++        } else {
++            emmc_fwd_write(s, addr, val, size);
++        }
++        break;
++    case SDHC_ACMD12ERRSTS:
++        /* 15:0, the auto CMD error status, is read-only (SDHCI 2.2.23) */
++        start = MAX(addr, SDHC_HOSTCTL2);
++        if (addr + size > start) {
++            emmc_fwd_write(s, start, val >> ((start - addr) * 8),
++                           addr + size - start);
++        }
++        break;
++    default:
++        emmc_fwd_write(s, addr, val, size);
++        break;
++    }
++    emmc_update(s);
++}
++
++static const MemoryRegionOps emmc_ops = {
++    .read = emmc_read,
++    .write = emmc_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++    .valid.min_access_size = 1,
++    .valid.max_access_size = 4,
++    .valid.unaligned = false,
++};
++
++static void emmc_set_sdio_irq(void *opaque, int n, int level)
++{
++    BCM2711EmmcState *s = opaque;
++
++    s->sdio_irq = level;
++    emmc_update(s);
++}
++
++static void emmc_reset_hold(Object *obj, ResetType type)
++{
++    BCM2711EmmcState *s = BCM2711_EMMC_COMMON(obj);
++
++    s->cmd_pending = false;
++    timer_del(&s->cmd_timer);
++    emmc_cancel_block(s);
++    emmc_reset_vendor(s);
++}
++
++static void emmc_reset_exit(Object *obj, ResetType type)
++{
++    emmc_update(BCM2711_EMMC_COMMON(obj));
++}
++
++static void emmc_init(Object *obj)
++{
++    BCM2711EmmcState *s = BCM2711_EMMC_COMMON(obj);
++    BCM2711EmmcClass *c = BCM2711_EMMC_COMMON_GET_CLASS(obj);
++    DeviceState *dev = DEVICE(obj);
++    SysBusDevice *sbd = SYS_BUS_DEVICE(obj);
++
++    object_initialize_child(obj, "sdhci", &s->sdhci, TYPE_SYSBUS_SDHCI);
++    object_property_add_alias(obj, "sd-bus", OBJECT(&s->sdhci), "sd-bus");
++    qemu_init_irq_child(obj, "sdhci-irq", &s->sdhci_irq, emmc_sdhci_irq,
++                        s, 0);
++
++    memory_region_init_io(&s->iomem, obj, &emmc_ops, s,
++                          object_get_typename(obj), c->size);
++    sysbus_init_mmio(sbd, &s->iomem);
++    sysbus_init_irq(sbd, &s->irq);
++    s->clk = qdev_init_clock_in(dev, "clk", NULL, NULL, 0);
++    qdev_init_gpio_in_named(dev, emmc_set_sdio_irq, "sdio-irq", 1);
++    if (c->has_dreq) {
++        qdev_init_gpio_out_named(dev, &s->dreq, "dreq", 1);
++    }
++    timer_init_ns(&s->cmd_timer, QEMU_CLOCK_VIRTUAL, emmc_cmd_timer, s);
++    timer_init_ns(&s->block_timer, QEMU_CLOCK_VIRTUAL, emmc_block_timer, s);
++}
++
++static void emmc_realize(DeviceState *dev, Error **errp)
++{
++    BCM2711EmmcState *s = BCM2711_EMMC_COMMON(dev);
++    BCM2711EmmcClass *c = BCM2711_EMMC_COMMON_GET_CLASS(dev);
++    Object *h = OBJECT(&s->sdhci);
++
++    /* HOST_CONTROL2 is read-write on both hosts (pimu; BCM2835 CONTROL2) */
++    if (!object_property_set_uint(h, "sd-spec-version", 3, errp) ||
++        !object_property_set_uint(h, "uhs", UHS_I, errp) ||
++        !object_property_set_uint(h, "capareg", c->engine_caps, errp) ||
++        !sysbus_realize(SYS_BUS_DEVICE(h), errp)) {
++        return;
++    }
++    /* Yield the BQL between descriptors so ARM timer IRQs can run. */
++    s->sdhci.adma_batch = 1;
++    sysbus_connect_irq(SYS_BUS_DEVICE(h), 0, &s->sdhci_irq);
++}
++
++static const VMStateDescription vmstate_bcm2711_emmc = {
++    .name = TYPE_BCM2711_EMMC_COMMON,
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .fields = (const VMStateField[]) {
++        VMSTATE_CLOCK(clk, BCM2711EmmcState),
++        VMSTATE_TIMER(cmd_timer, BCM2711EmmcState),
++        VMSTATE_BOOL(cmd_pending, BCM2711EmmcState),
++        VMSTATE_BOOL(pend_dat, BCM2711EmmcState),
++        VMSTATE_UINT32(pend_addr, BCM2711EmmcState),
++        VMSTATE_UINT32(pend_val, BCM2711EmmcState),
++        VMSTATE_UINT32(pend_size, BCM2711EmmcState),
++        VMSTATE_UINT32(pend_arg, BCM2711EmmcState),
++        VMSTATE_UINT32(pend_cmdxfer, BCM2711EmmcState),
++        VMSTATE_TIMER(block_timer, BCM2711EmmcState),
++        VMSTATE_BOOL(block_due, BCM2711EmmcState),
++        VMSTATE_UINT8(polls_left, BCM2711EmmcState),
++        VMSTATE_BOOL(sdio_irq, BCM2711EmmcState),
++        VMSTATE_UINT32(reg100, BCM2711EmmcState),
++        VMSTATE_UINT32(reg154, BCM2711EmmcState),
++        VMSTATE_END_OF_LIST()
++    },
++};
++
++static void emmc_common_class_init(ObjectClass *klass, const void *data)
++{
++    DeviceClass *dc = DEVICE_CLASS(klass);
++    ResettableClass *rc = RESETTABLE_CLASS(klass);
++
++    dc->realize = emmc_realize;
++    dc->vmsd = &vmstate_bcm2711_emmc;
++    rc->phases.hold = emmc_reset_hold;
++    rc->phases.exit = emmc_reset_exit;
++}
++
++static void emmc2_class_init(ObjectClass *klass, const void *data)
++{
++    DeviceClass *dc = DEVICE_CLASS(klass);
++    BCM2711EmmcClass *c = BCM2711_EMMC_COMMON_CLASS(klass);
++
++    dc->desc = "BCM2711 EMMC2 SD host";
++    c->size = BCM2711_EMMC2_SIZE;
++    /*
++     * Timeout clock 50 kHz, base 100 MHz, 2048-byte blocks, 8-bit bus,
++     * ADMA2, high speed, SDMA, suspend/resume, 3.3 V and 1.8 V, embedded
++     * slot; SDR50 and DDR50, driver type C, re-tuning mode 3. The engine
++     * takes no embedded slot type, so it is built without it.
++     */
++    c->caps0 = EMMC2_CAPS0;
++    c->caps1 = EMMC2_CAPS1;
++    c->maxcurr = EMMC2_MAXCURR;
++    c->version = EMMC2_VERSION;
++    c->hostctl_fixed = EMMC2_HOSTCTL_FIXED;
++    c->engine_caps = ((uint64_t)EMMC2_CAPS1 << 32) |
++                     (EMMC2_CAPS0 & ~R_SDHC_CAPAB_SLOT_TYPE_MASK);
++    c->vendor_regs = true;
++}
++
++static void emmc_legacy_class_init(ObjectClass *klass, const void *data)
++{
++    DeviceClass *dc = DEVICE_CLASS(klass);
++    BCM2711EmmcClass *c = BCM2711_EMMC_COMMON_CLASS(klass);
++
++    dc->desc = "BCM2711 legacy EMMC (SDIO) host";
++    c->size = BCM2711_EMMC_SIZE;
++    /*
++     * inferred: capabilities, maximum current and version are unmeasured
++     * on this block and pimu reads them as 0; Linux supplies its own
++     * (sdhci-iproc bcm2835_data, missing_caps). HOST_CONTROL reads back
++     * as written: no bit 23 (measured CTL0 0x00000f00).
++     */
++    c->caps0 = 0;
++    c->caps1 = 0;
++    c->maxcurr = 0;
++    c->version = 0;
++    c->hostctl_fixed = 0;
++    /*
++     * The engine: 3.3 V, no SDHCI DMA (mmc-bcm2835 moves data with the
++     * DMA controller, paced by DREQ), 1024-byte buffer (BCM2835 ARM
++     * Peripherals, BLKSIZECNT: a 10-bit block size).
++     */
++    c->engine_caps = R_SDHC_CAPAB_V33_MASK |
++                     (1ull << R_SDHC_CAPAB_MAXBLOCKLENGTH_SHIFT);
++    c->has_dreq = true;
++}
++
++static const TypeInfo emmc_types[] = {
++    {
++        .name = TYPE_BCM2711_EMMC_COMMON,
++        .parent = TYPE_SYS_BUS_DEVICE,
++        .instance_size = sizeof(BCM2711EmmcState),
++        .instance_init = emmc_init,
++        .class_size = sizeof(BCM2711EmmcClass),
++        .class_init = emmc_common_class_init,
++        .abstract = true,
++    },
++    {
++        .name = TYPE_BCM2711_EMMC2,
++        .parent = TYPE_BCM2711_EMMC_COMMON,
++        .class_init = emmc2_class_init,
++    },
++    {
++        .name = TYPE_BCM2711_EMMC,
++        .parent = TYPE_BCM2711_EMMC_COMMON,
++        .class_init = emmc_legacy_class_init,
++    },
++};
++
++DEFINE_TYPES(emmc_types)
+diff --git a/hw/sd/core.c b/hw/sd/core.c
+index 3568a81..9673f7f 100644
+--- a/hw/sd/core.c
++++ b/hw/sd/core.c
+@@ -234,6 +234,16 @@ void sdbus_set_readonly(SDBus *sdbus, bool readonly)
+     }
+ }
+ 
++void sdbus_set_card_int(SDBus *sdbus, bool level)
++{
++    SDBusClass *sbc = SD_BUS_GET_CLASS(sdbus);
++    BusState *qbus = BUS(sdbus);
++
++    if (sbc->set_card_int) {
++        sbc->set_card_int(qbus->parent, level);
++    }
++}
++
+ void sdbus_reparent_card(SDBus *from, SDBus *to)
+ {
+     SDState *card = get_card(from);
+diff --git a/hw/sd/meson.build b/hw/sd/meson.build
+index b43d45b..24b7c2e 100644
+--- a/hw/sd/meson.build
++++ b/hw/sd/meson.build
+@@ -10,3 +10,4 @@ system_ss.add(when: 'CONFIG_ASPEED_SOC', if_true: files('aspeed_sdhci.c'))
+ system_ss.add(when: 'CONFIG_ALLWINNER_H3', if_true: files('allwinner-sdhost.c'))
+ system_ss.add(when: 'CONFIG_NPCM7XX', if_true: files('npcm7xx_sdhci.c'))
+ system_ss.add(when: 'CONFIG_CADENCE_SDHCI', if_true: files('cadence_sdhci.c'))
++system_ss.add(when: 'CONFIG_BCM2711', if_true: files('bcm2711_emmc.c'))
+diff --git a/hw/sd/sd.c b/hw/sd/sd.c
+index 37f6e07..a6ced3a 100644
+--- a/hw/sd/sd.c
++++ b/hw/sd/sd.c
+@@ -69,6 +69,8 @@ typedef enum {
+     sd_r3,        /* OCR register */
+     sd_r6 = 6,    /* Published RCA response */
+     sd_r7,        /* Operating voltage */
++    sd_r4 = 8,    /* SDIO: I/O OCR and function count (CMD5) */
++    sd_r5,        /* SDIO: status and one data byte (CMD52/53) */
+     sd_r1b = -1,
+     sd_illegal = -2,
+ } sd_rsp_type_t;
+@@ -173,6 +175,7 @@ struct SDState {
+ 
+     int32_t state;    /* current card state, one of SDCardStates */
+     uint32_t vhs;
++    bool media_present; /* Backend state, refreshed on media changes. */
+     bool wp_switch;
+     unsigned long *wp_group_bmap;
+     int32_t wp_group_bits;
+@@ -196,6 +199,13 @@ struct SDState {
+     uint32_t data_offset;
+     size_t data_size;
+     uint8_t data[512];
++    /*
++     * Host-side read-ahead of the backing image, a cache the guest cannot
++     * see: one host read serves a run of sequential blocks.
++     */
++    uint8_t *ra_buf;
++    uint64_t ra_addr;
++    uint32_t ra_len;
+     struct {
+         uint32_t write_counter;
+         uint8_t key[RPMB_KEY_MAC_LEN];
+@@ -205,6 +215,28 @@ struct SDState {
+     QEMUTimer *ocr_power_timer;
+     uint8_t dat_lines;
+     bool cmd_line;
++
++    /*
++     * SDIO (TYPE_SDIO_CARD only). An SDIO card has no storage: it exposes a
++     * byte-addressed I/O space holding the CCCR, the FBRs and the CIS tuple
++     * chains, which CMD52/CMD53 read and write. Side effects live in
++     * sdio_io_write(); everything else is plain memory.
++     */
++    uint8_t *sdio_io;
++    uint8_t sdio_r5_data;
++    uint16_t sdio_device_f2;
++    DeviceState *sdio_fn_dev;
++    uint8_t *sdio_blk;          /* CMD53 staging, can exceed sizeof(data) */
++    unsigned sdio_blk_fn;
++    bool sdio_blk_write;
++    bool sdio_blk_incr;
++    uint32_t sdio_io_size;
++    uint8_t sdio_class;
++    uint16_t sdio_vendor;
++    uint16_t sdio_device;
++    bool sdio_powered;          /* the chip's power/reset line */
++    bool sdio_int;              /* the functions' interrupt request */
++    uint32_t sdio_ocr;          /* the voltage window CMD5 reports */
+ };
+ 
+ static void sd_realize(DeviceState *dev, Error **errp);
+@@ -282,6 +314,8 @@ static const char *sd_response_name(sd_rsp_type_t rsp)
+         [sd_r3]     = "RESP#3 (OCR reg)",
+         [sd_r6]     = "RESP#6 (RCA)",
+         [sd_r7]     = "RESP#7 (operating voltage)",
++        [sd_r4]     = "RESP#4 (SDIO OCR)",
++        [sd_r5]     = "RESP#5 (SDIO status+data)",
+     };
+     if (rsp == sd_illegal) {
+         return "ILLEGAL RESP";
+@@ -778,6 +812,11 @@ static size_t sd_response_size(SDState *sd, sd_rsp_type_t rtype)
+         assert(!sd_is_spi(sd));
+         return 4;
+ 
++    case sd_r4:
++    case sd_r5:
++        /* Both are 32 bits on the SD bus, like R1/R3. */
++        return 4;
++
+     case sd_r0:
+     case sd_illegal:
+         return sd_is_spi(sd) ? 1 : 0;
+@@ -910,6 +949,13 @@ static inline uint64_t sd_addr_to_wpnum(uint64_t addr)
+     return addr >> (HWBLOCK_SHIFT + SECTOR_SHIFT + WPGROUP_SHIFT);
+ }
+ 
++#define SD_READ_AHEAD (64 * KiB)
++
++static void sd_read_ahead_drop(SDState *sd)
++{
++    sd->ra_len = 0;
++}
++
+ static void sd_reset(DeviceState *dev)
+ {
+     SDState *sd = SDMMC_COMMON(dev);
+@@ -918,6 +964,7 @@ static void sd_reset(DeviceState *dev)
+     uint64_t sect;
+ 
+     trace_sdcard_reset();
++    sd_read_ahead_drop(sd);
+     if (sd->blk) {
+         blk_get_geometry(sd->blk, &sect);
+     } else {
+@@ -959,7 +1006,8 @@ static void sd_reset(DeviceState *dev)
+ 
+ static bool sd_get_inserted(SDState *sd)
+ {
+-    return sd->blk && blk_is_inserted(sd->blk);
++    /* An I/O-only SDIO card is soldered down: always present */
++    return sd->sdio_io || (sd->blk && blk_is_inserted(sd->blk));
+ }
+ 
+ static bool sd_get_readonly(SDState *sd)
+@@ -975,6 +1023,8 @@ static void sd_cardchange(void *opaque, bool load, Error **errp)
+     bool inserted = sd_get_inserted(sd);
+     bool readonly = sd_get_readonly(sd);
+ 
++    sd_read_ahead_drop(sd);
++    sd->media_present = inserted;
+     if (inserted) {
+         trace_sdcard_inserted(readonly);
+         sd_reset(dev);
+@@ -1063,6 +1113,8 @@ static int sd_vmstate_pre_load(void *opaque)
+ {
+     SDState *sd = opaque;
+ 
++    sd_read_ahead_drop(sd);
++
+     /* If the OCR state is not included (prior versions, or not
+      * needed), then the OCR must be set as powered up. If the OCR state
+      * is included, this will be replaced by the state restore.
+@@ -1114,17 +1166,45 @@ static const VMStateDescription sd_vmstate = {
+ 
+ static void sd_blk_read(SDState *sd, uint64_t addr, uint32_t len)
+ {
++    int64_t end;
++
+     trace_sdcard_read_block(addr, len);
+     addr += sd_part_offset(sd);
+-    if (!sd->blk || blk_pread(sd->blk, addr, len, sd->data, 0) < 0) {
++    if (!sd->blk) {
+         fprintf(stderr, "sd_blk_read: read error on host side\n");
++        return;
+     }
++    if (addr < sd->ra_addr || addr + len > sd->ra_addr + sd->ra_len) {
++        end = blk_getlength(sd->blk);
++        sd->ra_len = 0;
++        if (end > 0 && addr + len <= end) {
++            uint32_t n = MIN(SD_READ_AHEAD, end - addr);
++
++            if (!sd->ra_buf) {
++                sd->ra_buf = g_malloc(SD_READ_AHEAD);
++            }
++            if (blk_pread(sd->blk, addr, n, sd->ra_buf, 0) >= 0) {
++                sd->ra_addr = addr;
++                sd->ra_len = n;
++            }
++        }
++        if (!sd->ra_len) {
++            if (blk_pread(sd->blk, addr, len, sd->data, 0) < 0) {
++                fprintf(stderr, "sd_blk_read: read error on host side\n");
++            }
++            return;
++        }
++    }
++    memcpy(sd->data, sd->ra_buf + (addr - sd->ra_addr), len);
+ }
+ 
+ static void sd_blk_write(SDState *sd, uint64_t addr, uint32_t len)
+ {
+     trace_sdcard_write_block(addr, len);
+     addr += sd_part_offset(sd);
++    if (addr < sd->ra_addr + sd->ra_len && addr + len > sd->ra_addr) {
++        sd_read_ahead_drop(sd);
++    }
+     if (!sd->blk || blk_pwrite(sd->blk, addr, len, sd->data, 0) < 0) {
+         fprintf(stderr, "sd_blk_write: write error on host side\n");
+     }
+@@ -2492,7 +2572,17 @@ static size_t sd_do_command(SDState *sd, SDRequest *req,
+     sd_rsp_type_t rtype;
+     int rsplen;
+ 
+-    if (!sd->blk || !blk_is_inserted(sd->blk)) {
++    /*
++     * A memory card with no medium answers nothing. An I/O-only SDIO card
++     * has no medium by definition (its functions are the whole card), so it
++     * is identified by its I/O space rather than by a block backend.
++     */
++    sd->media_present = sd->sdio_io || sd_get_inserted(sd);
++    if (!sd->media_present) {
++        return 0;
++    }
++    /* A chip held in reset doesn't drive CMD at all. */
++    if (sd->sdio_io && !sd->sdio_powered) {
+         return 0;
+     }
+ 
+@@ -2582,6 +2672,20 @@ send_response:
+         sd_response_r7_make(sd, response);
+         break;
+ 
++    case sd_r4:
++        /* The I/O OCR, assembled by the CMD5 handler. */
++        stl_be_p(response, sd->ocr);
++        break;
++
++    case sd_r5:
++        /*
++         * R5 has its own flag layout — reusing the CSR here is a trap,
++         * because CURRENT_STATE=transfer puts a 1 in what R5 calls the
++         * ERROR bit. Flags in bits 15:8 (IO state "CMD"), data in 7:0.
++         */
++        stl_be_p(response, 0x1000 | sd->sdio_r5_data);
++        break;
++
+     case sd_r0:
+         /*
+          * Invalid state transition, reset implementation
+@@ -2643,7 +2747,7 @@ static void sd_write_byte(SDState *sd, uint8_t value)
+     unsigned int partition_access;
+     int i;
+ 
+-    if (!sd->blk || !blk_is_inserted(sd->blk)) {
++    if (!sd->media_present) {
+         return;
+     }
+ 
+@@ -2783,7 +2887,7 @@ static uint8_t sd_read_byte(SDState *sd)
+     uint8_t ret;
+     uint32_t io_len;
+ 
+-    if (!sd->blk || !blk_is_inserted(sd->blk)) {
++    if (!sd->media_present) {
+         return dummy_byte;
+     }
+ 
+@@ -3033,6 +3137,7 @@ static void sd_instance_finalize(Object *obj)
+     SDState *sd = SDMMC_COMMON(obj);
+ 
+     timer_free(sd->ocr_power_timer);
++    g_free(sd->ra_buf);
+ }
+ 
+ static void sd_blk_size_error(SDState *sd, int64_t blk_size,
+@@ -3112,6 +3217,7 @@ static void sd_realize(DeviceState *dev, Error **errp)
+             return;
+         }
+         blk_set_dev_ops(sd->blk, &sd_block_ops, sd);
++        sd->media_present = sd_get_inserted(sd);
+     }
+     if (!QEMU_IS_ALIGNED(sd->boot_part_size, 128 * KiB) ||
+         sd->boot_part_size > 255 * 128 * KiB) {
+@@ -3226,7 +3332,452 @@ static void emmc_class_init(ObjectClass *klass, const void *data)
+     sc->set_csd = emmc_set_csd;
+ }
+ 
++
++/* ------------------------------------------------------------------ SDIO */
++
++/*
++ * A minimal SDIO card, enough for Linux's mmc core to enumerate one I/O
++ * function and bind a driver to it by class. QEMU has no SDIO card model at
++ * all otherwise — CMD5/52/53 are declared optional and answered "illegal",
++ * which is deliberate so Linux concludes there is no SDIO card here.
++ *
++ * There is no storage. The card is a byte-addressed I/O space:
++ *
++ *   0x0000..0x00ff  CCCR   card capability, function enable/ready, CIS ptr
++ *   0x0100*n        FBR    per-function: interface class, CIS ptr, blksize
++ *   CIS areas       tuple chains the core parses for blksize and IDs
++ *
++ * Enumeration is CMD5 (OCR), CMD3 (RCA), CMD7 (select), then CMD52 byte
++ * reads/writes; CMD53 moves blocks once a driver is bound.
++ */
++
++#define SDIO_CCCR_REV           0x00
++#define SDIO_CCCR_SD_REV        0x01
++#define SDIO_CCCR_IOEN          0x02    /* function enable, written by core */
++#define SDIO_CCCR_IORDY         0x03    /* function ready, polled after IOEN */
++#define SDIO_CCCR_IENX          0x04
++#define SDIO_CCCR_INTX          0x05
++#define SDIO_CCCR_BUS_IF        0x07
++#define SDIO_CCCR_CAPS          0x08
++#define SDIO_CCCR_CIS_PTR       0x09    /* 24-bit, function 0's CIS */
++#define SDIO_CCCR_HIGH_SPEED    0x13
++
++#define SDIO_FBR(fn)            (0x100 * (fn))
++#define SDIO_FBR_STD_IF         0x00
++#define SDIO_FBR_CIS_PTR        0x09
++#define SDIO_FBR_BLKSIZE        0x10
++
++#define SDIO_CIS_F0             0x1000
++#define SDIO_CIS_FN(fn)         (0x1000 + 0x1000 * (fn))
++#define SDIO_NUM_FUNCS          2
++#define SDIO_IO_SIZE            0x4000
++/* The largest CMD53: 511 blocks of the largest block size. */
++#define SDIO_BLK_SIZE           (511 * 512)
++
++/* Tuples the core understands; anything else it skips. */
++#define CISTPL_MANFID           0x20
++#define CISTPL_FUNCID           0x21
++#define CISTPL_FUNCE            0x22
++#define CISTPL_END              0xff
++
++static void sdio_put(SDState *sd, uint32_t addr, uint8_t val)
++{
++    if (addr < sd->sdio_io_size) {
++        sd->sdio_io[addr] = val;
++    }
++}
++
++static void sdio_put_ptr(SDState *sd, uint32_t addr, uint32_t val)
++{
++    sdio_put(sd, addr, val & 0xff);
++    sdio_put(sd, addr + 1, (val >> 8) & 0xff);
++    sdio_put(sd, addr + 2, (val >> 16) & 0xff);
++}
++
++static void sdio_build_io(SDState *sd)
++{
++    uint32_t p;
++
++    memset(sd->sdio_io, 0, sd->sdio_io_size);
++
++    /* CCCR/FBR format 2.00, SD spec 2.00. */
++    sdio_put(sd, SDIO_CCCR_REV, 0x22);
++    sdio_put(sd, SDIO_CCCR_SD_REV, 0x02);
++    /* 4-bit bus support (S4MI) and low-speed card = no. */
++    sdio_put(sd, SDIO_CCCR_CAPS, 0x17);
++    sdio_put_ptr(sd, SDIO_CCCR_CIS_PTR, SDIO_CIS_F0);
++    sdio_put(sd, SDIO_CCCR_HIGH_SPEED, 0x01);
++
++    /*
++     * The aic8800 chips expose two I/O functions and their driver is picky
++     * about both: it matches SDIO_CLASS_WLAN, checks the MANFID of each
++     * function, and only latches on when probed for function *2*. So every
++     * function gets the WLAN class and its own CIS with its own device ID.
++     */
++    for (unsigned fn = 1; fn <= SDIO_NUM_FUNCS; fn++) {
++        sdio_put(sd, SDIO_FBR(fn) + SDIO_FBR_STD_IF, sd->sdio_class);
++        sdio_put_ptr(sd, SDIO_FBR(fn) + SDIO_FBR_CIS_PTR, SDIO_CIS_FN(fn));
++        sdio_put(sd, SDIO_FBR(fn) + SDIO_FBR_BLKSIZE, 0x00);
++        sdio_put(sd, SDIO_FBR(fn) + SDIO_FBR_BLKSIZE + 1, 0x02);   /* 512 */
++    }
++
++    /* Function 0 CIS: manufacturer, then the common function extension. */
++    p = SDIO_CIS_F0;
++    sdio_put(sd, p++, CISTPL_MANFID);
++    sdio_put(sd, p++, 4);
++    sdio_put(sd, p++, sd->sdio_vendor & 0xff);
++    sdio_put(sd, p++, sd->sdio_vendor >> 8);
++    sdio_put(sd, p++, sd->sdio_device & 0xff);
++    sdio_put(sd, p++, sd->sdio_device >> 8);
++
++    sdio_put(sd, p++, CISTPL_FUNCE);
++    sdio_put(sd, p++, 4);
++    sdio_put(sd, p++, 0x00);            /* common extension */
++    sdio_put(sd, p++, 0x00);            /* max block size 512 */
++    sdio_put(sd, p++, 0x02);
++    sdio_put(sd, p++, 0x32);            /* max transfer rate code */
++    sdio_put(sd, p++, CISTPL_END);
++
++    /*
++     * Per-function CIS. The function extension has to be long enough for
++     * the core to accept it (42 bytes covers every CCCR revision) and it
++     * carries the maximum block size at offset 12.
++     */
++    for (unsigned fn = 1; fn <= SDIO_NUM_FUNCS; fn++) {
++        uint16_t device = fn == 2 ? sd->sdio_device_f2 : sd->sdio_device;
++
++        p = SDIO_CIS_FN(fn);
++        sdio_put(sd, p++, CISTPL_MANFID);
++        sdio_put(sd, p++, 4);
++        sdio_put(sd, p++, sd->sdio_vendor & 0xff);
++        sdio_put(sd, p++, sd->sdio_vendor >> 8);
++        sdio_put(sd, p++, device & 0xff);
++        sdio_put(sd, p++, device >> 8);
++
++        sdio_put(sd, p++, CISTPL_FUNCID);
++        sdio_put(sd, p++, 2);
++        sdio_put(sd, p++, 0x0c);            /* generic function */
++        sdio_put(sd, p++, 0x00);
++
++        sdio_put(sd, p++, CISTPL_FUNCE);
++        sdio_put(sd, p++, 0x2a);
++        sdio_put(sd, p, 0x01);              /* per-function extension */
++        sdio_put(sd, p + 12, 0x00);         /* max block size 512 */
++        sdio_put(sd, p + 13, 0x02);
++        p += 0x2a;
++        sdio_put(sd, p++, CISTPL_END);
++    }
++}
++
++/*
++ * SDIO 3.00, 6.9: a function's interrupt shows in INTx for the functions
++ * IENx enables, and drives DAT[1] only with IENx's master enable (bit 0).
++ * The chip raises one request for its functions; inferred: it is pending
++ * on every enabled function, so a host polling INTx finds the handler the
++ * driver claimed whichever function that is.
++ */
++static uint8_t sdio_pending(SDState *sd)
++{
++    return sd->sdio_int ? sd->sdio_io[SDIO_CCCR_IENX] & 0xfe : 0;
++}
++
++static void sdio_update_int(SDState *sd)
++{
++    BusState *bus = qdev_get_parent_bus(DEVICE(sd));
++
++    if (bus) {
++        sdbus_set_card_int(SD_BUS(bus), (sd->sdio_io[SDIO_CCCR_IENX] & 1) &&
++                                        sdio_pending(sd));
++    }
++}
++
++static uint8_t sdio_io_read(SDState *sd, uint32_t addr)
++{
++    if (addr == SDIO_CCCR_INTX) {
++        return sdio_pending(sd);
++    }
++    return addr < sd->sdio_io_size ? sd->sdio_io[addr] : 0;
++}
++
++static void sdio_io_write(SDState *sd, uint32_t addr, uint8_t val)
++{
++    if (addr >= sd->sdio_io_size) {
++        return;
++    }
++    sd->sdio_io[addr] = val;
++
++    /*
++     * Enabling a function must make it report ready, or the core times out
++     * waiting and tears the card down again.
++     */
++    if (addr == SDIO_CCCR_IOEN) {
++        sd->sdio_io[SDIO_CCCR_IORDY] = val;
++    }
++    if (addr == SDIO_CCCR_IENX) {
++        sdio_update_int(sd);
++    }
++}
++
++/* CMD5 */
++static sd_rsp_type_t sdio_cmd_IO_SEND_OP_COND(SDState *sd, SDRequest req)
++{
++    /*
++     * R4: number of I/O functions, memory-present flag and the OCR. The
++     * first probe passes a zero OCR to ask what the card supports; the
++     * second passes the voltage and expects the card to be ready.
++     */
++    sd->ocr = (1 << 31)                     /* card ready */
++            | (SDIO_NUM_FUNCS << 28)        /* number of I/O functions */
++            | (sd->sdio_ocr & 0x00ffff80);  /* the voltage window */
++    if (sd->state == sd_inactive_state) {
++        sd->state = sd_idle_state;
++    }
++    if (req.arg & 0x00ffffff) {
++        /*
++         * SDIO has no CMD2: once powered, the host goes straight to CMD3,
++         * which only answers in identification state.
++         */
++        sd->state = sd_identification_state;
++    }
++    return sd_r4;
++}
++
++/* CMD52 */
++static SDIOFunctionClass *sdio_fn_class(SDState *sd)
++{
++    if (!sd->sdio_fn_dev) {
++        return NULL;
++    }
++    return SDIO_FUNCTION_GET_CLASS(sd->sdio_fn_dev);
++}
++
++static sd_rsp_type_t sdio_cmd_IO_RW_DIRECT(SDState *sd, SDRequest req)
++{
++    bool write = req.arg & (1u << 31);
++    unsigned fn = (req.arg >> 28) & 0x7;
++    bool raw = req.arg & (1u << 27);
++    uint32_t addr = (req.arg >> 9) & 0x1ffff;
++    uint8_t data = req.arg & 0xff;
++    SDIOFunctionClass *fc = fn ? sdio_fn_class(sd) : NULL;
++
++    /*
++     * CCCR 0xf0-0xff is vendor space (Broadcom keeps its card control and
++     * the out-of-band interrupt setup there), and so is function 0's space
++     * past the card's own (TI's WL1271 has its ELP control at 0x1fffc), so
++     * the chip model sees both.
++     */
++    if (!fn && ((addr >= 0xf0 && addr < 0x100) || addr >= sd->sdio_io_size)) {
++        fc = sdio_fn_class(sd);
++    }
++    if (fc && fc->rw) {
++        data = fc->rw(sd->sdio_fn_dev, fn, addr, data, write);
++    } else if (write) {
++        sdio_io_write(sd, addr, data);
++        /* RAW ("read after write") wants the resulting value back. */
++        data = raw ? sdio_io_read(sd, addr) : data;
++    } else {
++        data = sdio_io_read(sd, addr);
++    }
++    sd->sdio_r5_data = data;
++    return sd_r5;
++}
++
++/* CMD53 */
++static sd_rsp_type_t sdio_cmd_IO_RW_EXTENDED(SDState *sd, SDRequest req)
++{
++    bool write = req.arg & (1u << 31);
++    unsigned fn = (req.arg >> 28) & 0x7;
++    uint32_t addr = (req.arg >> 9) & 0x1ffff;
++    bool block_mode = req.arg & (1u << 27);
++    bool incr = req.arg & (1u << 26);
++    uint32_t count = req.arg & 0x1ff;
++    SDIOFunctionClass *fc = fn ? sdio_fn_class(sd) : NULL;
++    uint32_t len;
++
++    if (block_mode) {
++        /* Each function has its own block size, set through its FBR. */
++        uint32_t base = fn ? SDIO_FBR(fn) : 0;
++        uint32_t blksz = sdio_io_read(sd, base + SDIO_FBR_BLKSIZE) |
++                         sdio_io_read(sd, base + SDIO_FBR_BLKSIZE + 1) << 8;
++
++        len = (count ? count : 512) * (blksz ? blksz : 512);
++    } else {
++        len = count ? count : 512;
++    }
++    len = MIN(len, SDIO_BLK_SIZE);
++
++    sd->data_start = addr;
++    sd->data_offset = 0;
++    sd->data_size = len;
++    sd->sdio_blk_fn = fn;
++    sd->sdio_blk_write = write;
++    sd->sdio_blk_incr = incr;
++    sd->state = write ? sd_receivingdata_state : sd_sendingdata_state;
++    sd->sdio_r5_data = 0;
++
++    if (!write) {
++        if (fc && fc->read_block) {
++            fc->read_block(sd->sdio_fn_dev, fn, addr, sd->sdio_blk, len, incr);
++        } else {
++            for (uint32_t i = 0; i < len; i++) {
++                sd->sdio_blk[i] = sdio_io_read(sd, incr ? addr + i : addr);
++            }
++        }
++    }
++    return sd_r5;
++}
++
++static void sdio_write_byte(SDState *sd, uint8_t value)
++{
++    SDIOFunctionClass *fc;
++
++    if (sd->state != sd_receivingdata_state) {
++        return;
++    }
++    sd->sdio_blk[sd->data_offset] = value;
++    if (++sd->data_offset >= sd->data_size) {
++        sd->state = sd_transfer_state;
++        fc = sd->sdio_blk_fn ? sdio_fn_class(sd) : NULL;
++        if (fc && fc->write_block) {
++            fc->write_block(sd->sdio_fn_dev, sd->sdio_blk_fn, sd->data_start,
++                            sd->sdio_blk, sd->data_size, sd->sdio_blk_incr);
++        } else {
++            for (uint32_t i = 0; i < sd->data_size; i++) {
++                sdio_io_write(sd, sd->sdio_blk_incr ? sd->data_start + i
++                                                    : sd->data_start,
++                              sd->sdio_blk[i]);
++            }
++        }
++    }
++}
++
++static uint8_t sdio_read_byte(SDState *sd)
++{
++    uint8_t value;
++
++    if (sd->state != sd_sendingdata_state) {
++        return 0;
++    }
++    value = sd->sdio_blk[sd->data_offset];
++    if (++sd->data_offset >= sd->data_size) {
++        sd->state = sd_transfer_state;
++    }
++    return value;
++}
++
++static const SDProto sd_proto_sdio = {
++    .name = "SDIO",
++    .cmd = {
++        [0]  = {0,  sd_bc,   "GO_IDLE_STATE", sd_cmd_GO_IDLE_STATE},
++        [3]  = {0,  sd_bcr,  "SEND_RELATIVE_ADDR", sd_cmd_SEND_RELATIVE_ADDR},
++        [5]  = {9,  sd_bcr,  "IO_SEND_OP_COND", sdio_cmd_IO_SEND_OP_COND},
++        [7]  = {0,  sd_ac,   "(DE)SELECT_CARD", sd_cmd_DE_SELECT_CARD},
++        [15] = {0,  sd_ac,   "GO_INACTIVE_STATE", sd_cmd_GO_INACTIVE_STATE},
++        [52] = {9,  sd_bc,   "IO_RW_DIRECT", sdio_cmd_IO_RW_DIRECT},
++        [53] = {9,  sd_bc,   "IO_RW_EXTENDED", sdio_cmd_IO_RW_EXTENDED},
++    },
++};
++
++static void sdio_card_int_handler(void *opaque, int n, int level)
++{
++    SDState *sd = opaque;
++
++    sd->sdio_int = level;
++    sdio_update_int(sd);
++}
++
++static void sdio_card_power_handler(void *opaque, int n, int level)
++{
++    SDState *sd = opaque;
++
++    /* Losing power forgets everything the host set up. */
++    if (sd->sdio_powered && !level) {
++        sdio_build_io(sd);
++        sd->state = sd_idle_state;
++    }
++    sd->sdio_powered = level;
++}
++
++static void sdio_card_realize(DeviceState *dev, Error **errp)
++{
++    SDState *sd = SDMMC_COMMON(dev);
++
++    sd->sdio_io_size = SDIO_IO_SIZE;
++    sd->sdio_io = g_malloc0(sd->sdio_io_size);
++    sd->sdio_blk = g_malloc0(SDIO_BLK_SIZE);
++    sdio_build_io(sd);
++    sd->state = sd_idle_state;
++    sd->blk_len = 512;
++    qdev_init_gpio_in_named(dev, sdio_card_int_handler, "card-int", 1);
++    /* Unconnected, the card is always powered. */
++    sd->sdio_powered = true;
++    qdev_init_gpio_in_named(dev, sdio_card_power_handler, "power", 1);
++}
++
++static void sdio_card_reset(DeviceState *dev)
++{
++    SDState *sd = SDMMC_COMMON(dev);
++
++    sdio_build_io(sd);
++    sd->state = sd_idle_state;
++    sd->blk_len = 512;
++}
++
++/* An I/O-only card has no CID or CSD; CMD0 resets it all the same. */
++static void sdio_set_cid(SDState *sd)
++{
++}
++
++static void sdio_set_csd(SDState *sd, uint64_t size)
++{
++}
++
++static bool sdio_get_inserted(SDState *sd)
++{
++    return true;
++}
++
++static bool sdio_get_readonly(SDState *sd)
++{
++    return false;
++}
++
++/* The defaults are an AIC8800D80, the chip every Lumyo board carries. */
++static const Property sdio_card_props[] = {
++    DEFINE_PROP_UINT8("class", SDState, sdio_class, 0x07),   /* WLAN */
++    DEFINE_PROP_UINT16("vendor-id", SDState, sdio_vendor, 0xc8a1),
++    DEFINE_PROP_UINT16("device-id", SDState, sdio_device, 0x0082),
++    DEFINE_PROP_UINT16("device-id-f2", SDState, sdio_device_f2, 0x0182),
++    /* The usual 2.0-3.6 V; bit 7 is 1.65-1.95 V. */
++    DEFINE_PROP_UINT32("ocr", SDState, sdio_ocr, 0x00ff8000),
++    DEFINE_PROP_LINK("function-device", SDState, sdio_fn_dev,
++                     TYPE_SDIO_FUNCTION, DeviceState *),
++};
++
++static void sdio_card_class_init(ObjectClass *klass, const void *data)
++{
++    DeviceClass *dc = DEVICE_CLASS(klass);
++    SDCardClass *sc = SDMMC_COMMON_CLASS(klass);
++
++    dc->desc = "SDIO card";
++    dc->realize = sdio_card_realize;
++    device_class_set_props(dc, sdio_card_props);
++    device_class_set_legacy_reset(dc, sdio_card_reset);
++    sc->proto = &sd_proto_sdio;
++    sc->set_cid = sdio_set_cid;
++    sc->set_csd = sdio_set_csd;
++    sc->read_byte = sdio_read_byte;
++    sc->write_byte = sdio_write_byte;
++    sc->get_inserted = sdio_get_inserted;
++    sc->get_readonly = sdio_get_readonly;
++}
++
+ static const TypeInfo sd_types[] = {
++    {
++        .name           = TYPE_SDIO_FUNCTION,
++        .parent         = TYPE_INTERFACE,
++        .class_size     = sizeof(SDIOFunctionClass),
++    },
+     {
+         .name           = TYPE_SDMMC_COMMON,
+         .parent         = TYPE_DEVICE,
+@@ -3247,6 +3798,11 @@ static const TypeInfo sd_types[] = {
+         .parent         = TYPE_SD_CARD,
+         .class_init     = sd_spi_class_init,
+     },
++    {
++        .name           = TYPE_SDIO_CARD,
++        .parent         = TYPE_SDMMC_COMMON,
++        .class_init     = sdio_card_class_init,
++    },
+     {
+         .name           = TYPE_EMMC,
+         .parent         = TYPE_SDMMC_COMMON,
+diff --git a/hw/sd/sdhci.c b/hw/sd/sdhci.c
+index c86dfa2..13a8940 100644
+--- a/hw/sd/sdhci.c
++++ b/hw/sd/sdhci.c
+@@ -270,6 +270,22 @@ static void sdhci_set_inserted(DeviceState *dev, bool level)
+     }
+ }
+ 
++static void sdhci_set_card_int(DeviceState *dev, bool level)
++{
++    SDHCIState *s = (SDHCIState *)dev;
++
++    /*
++     * The card interrupt is level-sensitive: as long as the card holds the
++     * line, clearing the status bit re-latches it (see sdhci_write), so
++     * remember the line state rather than just pulsing the bit.
++     */
++    s->card_int_level = level;
++    if (level && (s->norintstsen & SDHC_NISEN_CARDINT)) {
++        s->norintsts |= SDHC_NIS_CARDINT;
++    }
++    sdhci_update_irq(s);
++}
++
+ static void sdhci_set_readonly(DeviceState *dev, bool level)
+ {
+     SDHCIState *s = (SDHCIState *)dev;
+@@ -780,7 +796,7 @@ static void sdhci_do_adma(SDHCIState *s)
+     const MemTxAttrs attrs = { .memory = true };
+     ADMADescr dscr = {};
+     MemTxResult res = MEMTX_ERROR;
+-    int i;
++    unsigned i;
+ 
+     if (s->trnmod & SDHC_TRNS_BLK_CNT_EN && !s->blkcnt) {
+         /* Stop Multiple Transfer */
+@@ -788,7 +804,7 @@ static void sdhci_do_adma(SDHCIState *s)
+         return;
+     }
+ 
+-    for (i = 0; i < SDHC_ADMA_DESCS_PER_DELAY; ++i) {
++    for (i = 0; i < s->adma_batch; ++i) {
+         s->admaerr &= ~SDHC_ADMAERR_LENGTH_MISMATCH;
+ 
+         get_adma_description(s, &dscr);
+@@ -1316,6 +1332,10 @@ sdhci_write(void *opaque, hwaddr offset, uint64_t val, unsigned size)
+             s->norintsts |= SDHC_NIS_INSERT;
+             s->pending_insert_state = false;
+         }
++        /* Re-sample a level-asserted SDIO interrupt on enable. */
++        if ((s->norintstsen & SDHC_NISEN_CARDINT) && s->card_int_level) {
++            s->norintsts |= SDHC_NIS_CARDINT;
++        }
+         sdhci_update_irq(s);
+         break;
+     case SDHC_NORINTSIGEN:
+@@ -1409,6 +1429,7 @@ static void sdhci_init_readonly_registers(SDHCIState *s, Error **errp)
+ 
+ void sdhci_initfn(SDHCIState *s)
+ {
++    s->adma_batch = SDHC_ADMA_DESCS_PER_DELAY;
+     qbus_init(&s->sdbus, sizeof(s->sdbus), TYPE_SDHCI_BUS, DEVICE(s), "sd-bus");
+ 
+     s->insert_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL,
+@@ -1605,6 +1626,7 @@ static void sdhci_bus_class_init(ObjectClass *klass, const void *data)
+ 
+     sbc->set_inserted = sdhci_set_inserted;
+     sbc->set_readonly = sdhci_set_readonly;
++    sbc->set_card_int = sdhci_set_card_int;
+ }
+ 
+ /* --- qdev i.MX eSDHC --- */
+diff --git a/include/hw/sd/bcm2711_emmc.h b/include/hw/sd/bcm2711_emmc.h
+new file mode 100644
+index 0000000..deff5ba
+--- /dev/null
++++ b/include/hw/sd/bcm2711_emmc.h
+@@ -0,0 +1,89 @@
++/*
++ * BCM2711 SD hosts: EMMC2, the microSD slot, and the legacy EMMC
++ * ("mmcnr"), the SDIO host of the CYW43455 Wi-Fi chip
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ * Derived from pimu (https://github.com/rusty-pi/pimu),
++ * Copyright (c) 2026 Valtteri R, MIT License.
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#ifndef HW_SD_BCM2711_EMMC_H
++#define HW_SD_BCM2711_EMMC_H
++
++#include "hw/core/sysbus.h"
++#include "hw/core/clock.h"
++#include "hw/sd/sdhci.h"
++#include "qemu/timer.h"
++#include "qom/object.h"
++
++#define TYPE_BCM2711_EMMC_COMMON "bcm2711-emmc-common"
++OBJECT_DECLARE_TYPE(BCM2711EmmcState, BCM2711EmmcClass, BCM2711_EMMC_COMMON)
++
++/* EMMC2, VC bus 0x7e340000: the microSD card */
++#define TYPE_BCM2711_EMMC2 "bcm2711-emmc2"
++/* The legacy EMMC, VC bus 0x7e300000: the Wi-Fi chip's SDIO host */
++#define TYPE_BCM2711_EMMC "bcm2711-emmc"
++
++#define BCM2711_EMMC2_SIZE      0x1000
++#define BCM2711_EMMC_SIZE       0x100
++
++/*
++ * MMIO region 0 is the host's window, sysbus IRQ 0 its interrupt (VC
++ * peripheral interrupt 62, shared by both hosts). Clock input "clk" is the
++ * host's base clock from the clock manager. Named GPIO input "sdio-irq" is
++ * an SDIO card holding DAT[1] low; the legacy host's output "dreq" is its
++ * DMA request (buffer ready for a read or a write). The card goes on the
++ * "sd-bus" child bus.
++ */
++struct BCM2711EmmcState {
++    SysBusDevice parent_obj;
++
++    /* The SDHCI 3.00 engine: command, data and DMA paths, the SD bus */
++    SDHCIState sdhci;
++    IRQState sdhci_irq;
++
++    MemoryRegion iomem;
++    qemu_irq irq;
++    qemu_irq dreq;
++    Clock *clk;
++    unsigned busy;              /* inside an access to the engine */
++
++    /* A command on the wire: issued to the engine when its time is up */
++    QEMUTimer cmd_timer;
++    bool cmd_pending;
++    bool pend_dat;              /* it holds DAT too (data or R1b) */
++    uint32_t pend_addr;
++    uint32_t pend_val;
++    uint32_t pend_size;
++    uint32_t pend_arg;
++    uint32_t pend_cmdxfer;
++
++    /* A PIO read block on the wire, held back from the guest */
++    QEMUTimer block_timer;
++    bool block_due;
++    uint8_t polls_left;
++
++    bool sdio_irq;
++    uint32_t reg100;
++    uint32_t reg154;
++};
++
++struct BCM2711EmmcClass {
++    SysBusDeviceClass parent_class;
++
++    uint64_t size;
++    /* The capabilities the engine is built with */
++    uint64_t engine_caps;
++    /* What the guest reads */
++    uint32_t caps0;
++    uint32_t caps1;
++    uint32_t maxcurr;
++    uint16_t version;
++    uint32_t hostctl_fixed;
++    bool vendor_regs;
++    bool has_dreq;
++};
++
++#endif
+diff --git a/include/hw/sd/sd.h b/include/hw/sd/sd.h
+index d12f249..7b28cda 100644
+--- a/include/hw/sd/sd.h
++++ b/include/hw/sd/sd.h
+@@ -85,6 +85,29 @@ typedef struct {
+ OBJECT_DECLARE_TYPE(SDState, SDCardClass, SD_CARD)
+ 
+ #define TYPE_SD_CARD_SPI "sd-card-spi"
++#define TYPE_SDIO_CARD "sdio-card"
++
++/*
++ * An SDIO card is a transport; what its I/O functions actually do lives in
++ * a chip model implementing this interface. The card routes CMD52/CMD53
++ * accesses to functions 1..7 here; function 0 (CCCR/FBR/CIS) stays in the
++ * card itself. @incr distinguishes incrementing-address transfers from
++ * FIFO reads/writes at a fixed address.
++ */
++#define TYPE_SDIO_FUNCTION "sdio-function"
++typedef struct SDIOFunctionClass SDIOFunctionClass;
++DECLARE_CLASS_CHECKERS(SDIOFunctionClass, SDIO_FUNCTION, TYPE_SDIO_FUNCTION)
++
++struct SDIOFunctionClass {
++    InterfaceClass parent_class;
++
++    uint8_t (*rw)(DeviceState *dev, unsigned fn, uint32_t addr,
++                  uint8_t val, bool write);
++    void (*read_block)(DeviceState *dev, unsigned fn, uint32_t addr,
++                       uint8_t *buf, unsigned len, bool incr);
++    void (*write_block)(DeviceState *dev, unsigned fn, uint32_t addr,
++                        const uint8_t *buf, unsigned len, bool incr);
++};
+ DECLARE_INSTANCE_CHECKER(SDState, SD_CARD_SPI, TYPE_SD_CARD_SPI)
+ 
+ #define TYPE_EMMC "emmc"
+@@ -154,6 +177,8 @@ struct SDBusClass {
+      */
+     void (*set_inserted)(DeviceState *dev, bool inserted);
+     void (*set_readonly)(DeviceState *dev, bool readonly);
++    /* Level of the SDIO interrupt line (DAT[1] in 1-bit/4-bit mode). */
++    void (*set_card_int)(DeviceState *dev, bool level);
+ };
+ 
+ /* Functions to be used by qdevified callers (working via
+@@ -226,5 +251,6 @@ void sdbus_reparent_card(SDBus *from, SDBus *to);
+ /* Functions to be used by SD devices to report back to qdevified controllers */
+ void sdbus_set_inserted(SDBus *sd, bool inserted);
+ void sdbus_set_readonly(SDBus *sd, bool inserted);
++void sdbus_set_card_int(SDBus *sd, bool level);
+ 
+ #endif /* HW_SD_H */
+diff --git a/include/hw/sd/sdhci.h b/include/hw/sd/sdhci.h
+index a9da620..6bf8cb7 100644
+--- a/include/hw/sd/sdhci.h
++++ b/include/hw/sd/sdhci.h
+@@ -87,6 +87,8 @@ struct SDHCIState {
+     uint16_t data_count;   /* current element in FIFO buffer */
+     uint8_t  stopped_state;/* Current SDHC state */
+     bool     pending_insert_state;
++    /* Level of the card's SDIO interrupt line */
++    bool     card_int_level;
+     /* Buffer Data Port Register - virtual access point to R and W buffers */
+     /* Software Reset Register - always reads as 0 */
+     /* Force Event Auto CMD12 Error Interrupt Reg - write only */
+@@ -96,6 +98,7 @@ struct SDHCIState {
+     /* Configurable properties */
+     bool pending_insert_quirk; /* Quirk for Raspberry Pi card insert int */
+     uint32_t quirks;
++    unsigned adma_batch; /* Maximum descriptors per transfer callback */
+     uint8_t sd_spec_version;
+     uint8_t uhs_mode;
+     /*

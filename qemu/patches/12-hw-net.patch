@@ -1,0 +1,4935 @@
+hw/net: GENET, its PHY and the CYW43455 Wi-Fi and Bluetooth
+
+diff --git a/hw/net/bcm2711_genet.c b/hw/net/bcm2711_genet.c
+new file mode 100644
+index 0000000..d0910e0
+--- /dev/null
++++ b/hw/net/bcm2711_genet.c
+@@ -0,0 +1,1280 @@
++/*
++ * BCM2711 GENET v5 Ethernet MAC: UniMAC, RBUF/TBUF, the RDMA/TDMA rings,
++ * the hardware filter block and the UniMAC MDIO controller
++ *
++ * At VC 0x7d580000 (ARM 0xfd580000), 64 KiB, with two level-2 interrupt
++ * controllers on GIC SPI 157 (INTRL2_0: ring 16, MDIO, link, wake) and 158
++ * (INTRL2_1: rings 0..15) (bcm2711.dtsi ethernet@7d580000; BCM2711 ARM
++ * Peripherals 6.2.5, ETH_PCIe L2 IRQs 29 and 30).
++ *
++ * Its clients are the EEPROM bootloader's network boot, start4's network
++ * path and Linux's bcmgenet (drivers/net/ethernet/broadcom/genet). Register
++ * names and fields are bcmgenet.h's and unimac.h's; reset values are
++ * pimu's /dev/mem reads of a Pi 4B for the registers no client writes, the
++ * rest reset to 0. The whole window is register storage, as in pimu; the
++ * registers with behaviour are intercepted.
++ *
++ * Packet DMA: 256 three-word descriptors and 17 ring register blocks per
++ * direction (genet_dma_ring_regs_v4). Pointers count descriptor-RAM words
++ * and a ring runs from START_ADDR to END_ADDR inclusive. Buffers are 40-bit
++ * SCB addresses (GENET_HAS_40BITS), which map DRAM 1:1: the "dma-memory"
++ * link is the SDRAM as the SCB sees it. A transmit ring moves frames when
++ * DMA_CTRL has DMA_EN and the ring's bit and the MAC's transmitter is on; a
++ * frame is sent when its EOP descriptor is in the ring. Frames go to the
++ * attached QEMU NIC backend only while the PHY has a link: with no cable,
++ * the board's state, they are consumed and lost on the wire, and nothing is
++ * received.
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ * Derived from pimu (https://github.com/rusty-pi/pimu),
++ * Copyright (c) 2026 Valtteri R, MIT License.
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#include "qemu/osdep.h"
++#include "qemu/log.h"
++#include "qemu/timer.h"
++#include "qemu/bswap.h"
++#include "qapi/error.h"
++#include "hw/core/irq.h"
++#include "hw/core/qdev-properties.h"
++#include "hw/core/qdev-properties-system.h"
++#include "hw/core/resettable.h"
++#include "hw/net/bcm2711_genet.h"
++#include "migration/vmstate.h"
++#include "net/checksum.h"
++#include "net/eth.h"
++#include "system/dma.h"
++#include <zlib.h>
++
++/* SYS */
++#define SYS_REV_CTRL            0x000
++#define  SYS_REV_CTRL_V5        0x06000000  /* measured; major 6 = GENET v5 */
++#define SYS_PORT_CTRL           0x004
++#define SYS_RBUF_FLUSH_CTRL     0x008
++#define SYS_TBUF_FLUSH_CTRL     0x00c
++
++/* EXT */
++#define EXT_PWR_MGMT            0x080
++#define EXT_RGMII_OOB_CTRL      0x08c
++#define EXT_GPHY_CTRL           0x09c
++#define EXT_24                  0x0a4       /* pimu: written 0xf8 by bootmain */
++
++/* INTRL2_0 and INTRL2_1 */
++#define INTRL2_0                0x200
++#define INTRL2_1                0x240
++#define INTRL2_STRIDE           0x40
++#define INTRL2_CPU_STAT         0x00
++#define INTRL2_CPU_SET          0x04
++#define INTRL2_CPU_CLEAR        0x08
++#define INTRL2_CPU_MASK_STATUS  0x0c
++#define INTRL2_CPU_MASK_SET     0x10
++#define INTRL2_CPU_MASK_CLEAR   0x14
++
++#define UMAC_IRQ_LINK_UP        (1u << 4)
++#define UMAC_IRQ_LINK_DOWN      (1u << 5)
++#define UMAC_IRQ_HFB_SM         (1u << 10)
++#define UMAC_IRQ_HFB_MM         (1u << 11)
++#define UMAC_IRQ_MPD_R          (1u << 12)
++#define UMAC_IRQ_RXDMA_MBDONE   (1u << 13)
++#define UMAC_IRQ_TXDMA_MBDONE   (1u << 16)
++#define UMAC_IRQ_MDIO_DONE      (1u << 23)
++#define UMAC_IRQ_MDIO_ERROR     (1u << 24)
++#define UMAC_IRQ1_RX_SHIFT      16
++
++/* RBUF */
++#define RBUF_CTRL               0x300
++#define  RBUF_64B_EN            (1u << 0)
++#define  RBUF_ALIGN_2B          (1u << 1)
++#define RBUF_STATUS             0x30c
++#define  RBUF_STATUS_WOL        (1u << 0)
++#define  RBUF_STATUS_MPD_INTR   (1u << 1)
++#define  RBUF_STATUS_ACPI_INTR  (1u << 2)
++#define RBUF_CHK_CTRL           0x314
++#define RBUF_OVFL_CNT           0x394
++#define RBUF_ERR_CNT            0x398
++#define RBUF_ENERGY_CTRL        0x39c
++#define RBUF_TBUF_SIZE_CTRL     0x3b4
++
++/* TBUF */
++#define TBUF_CTRL               0x600
++#define  TBUF_64B_EN            (1u << 0)
++#define TBUF_BP_MC              0x60c
++#define TBUF_ENERGY_CTRL        0x614
++
++/* UMAC (UniMAC at +0x800, unimac.h) */
++#define UMAC_HD_BKP_CTRL        0x804
++#define UMAC_CMD                0x808
++#define  CMD_TX_EN              (1u << 0)
++#define  CMD_RX_EN              (1u << 1)
++#define  CMD_SPEED_SHIFT        2
++#define  CMD_PROMISC            (1u << 4)
++#define  CMD_CRC_FWD            (1u << 6)
++#define  CMD_RX_PAUSE_IGNORE    (1u << 8)
++#define  CMD_HD_EN              (1u << 10)
++#define  CMD_SW_RESET           (1u << 13)
++#define  CMD_LCL_LOOP_EN        (1u << 15)
++#define  CMD_TX_PAUSE_IGNORE    (1u << 28)
++#define UMAC_MAC0               0x80c
++#define UMAC_MAC1               0x810
++#define UMAC_MAX_FRAME_LEN      0x814
++#define UMAC_PAUSE_QUANTA       0x818
++#define UMAC_MODE               0x844
++#define  MODE_HD                (1u << 2)
++#define  MODE_RX_PAUSE          (1u << 3)
++#define  MODE_TX_PAUSE          (1u << 4)
++#define  MODE_LINK_STATUS       (1u << 5)
++#define UMAC_TX_IPG_LEN         0x85c
++#define UMAC_EEE_CTRL           0x864
++#define UMAC_MIB_RX             0xc00
++#define UMAC_MIB_TX             0xc80
++#define UMAC_MIB_RUNT           0xd00
++#define UMAC_MIB_GROUP          0x80
++#define UMAC_MIB_CTRL           0xd80
++#define  MIB_RESET_RX           (1u << 0)
++#define  MIB_RESET_RUNT         (1u << 1)
++#define  MIB_RESET_TX           (1u << 2)
++#define UMAC_MDIO_CMD           0xe14
++#define  MDIO_START_BUSY        (1u << 29)
++#define  MDIO_READ_FAIL         (1u << 28)
++#define  MDIO_OP_SHIFT          26
++#define  MDIO_OP_WR             1
++#define  MDIO_OP_RD             2
++#define  MDIO_PMD_SHIFT         21
++#define  MDIO_REG_SHIFT         16
++#define UMAC_MDIO_CFG           0xe18
++#define  MDIO_CFG_C22           (1u << 0)
++#define  MDIO_CFG_DIV_SHIFT     4
++#define  MDIO_CFG_SUPP_PREAMBLE (1u << 12)
++#define UMAC_MPD_CTRL           0xe20
++#define  MPD_EN                 (1u << 0)
++#define  MPD_PW_EN              (1u << 27)
++#define UMAC_MPD_PW_MS          0xe24
++#define UMAC_MPD_PW_LS          0xe28
++#define UMAC_MDF_CTRL           0xe50
++#define UMAC_MDF_ADDR           0xe54
++#define MDF_FILTERS             17          /* bcmgenet.c MAX_MDF_FILTER */
++
++/* MIB counter offsets within a group (struct bcmgenet_rx/tx_counters) */
++#define MIB_RX_PKT              0x28
++#define MIB_RX_BYTES            0x2c
++#define MIB_RX_MCA              0x30
++#define MIB_RX_BCA              0x34
++#define MIB_RX_POK              0x64
++#define MIB_RX_UC               0x68
++#define MIB_TX_PKT              0x28
++#define MIB_TX_MCA              0x2c
++#define MIB_TX_BCA              0x30
++#define MIB_TX_BYTES            0x68
++#define MIB_TX_POK              0x6c
++#define MIB_TX_UC               0x70
++
++/* DMA: descriptor RAM, ring blocks, then the direction's own registers */
++#define RDMA_DESC               0x2000
++#define TDMA_DESC               0x4000
++#define DESC_RAM_SIZE           (256 * 12)
++#define RDMA_RINGS              0x2c00
++#define TDMA_RINGS              0x4c00
++#define RING_STRIDE             0x40
++#define RDMA_REGS               0x3040
++#define TDMA_REGS               0x5040
++#define DMA_REGS_SIZE           0x90
++#define DEFAULT_RING            16
++
++/* Ring block (genet_dma_ring_regs_v4); RDMA and TDMA names share slots */
++#define RING_PTR                0x00        /* RDMA write / TDMA read */
++#define RDMA_PROD_INDEX         0x08
++#define TDMA_CONS_INDEX         0x08
++#define RDMA_CONS_INDEX         0x0c
++#define TDMA_PROD_INDEX         0x0c
++#define RING_BUF_SIZE           0x10
++#define RING_START_ADDR         0x14
++#define RING_END_ADDR           0x1c
++#define RING_MBUF_DONE_THRESH   0x24
++
++/* Direction registers (bcmgenet_dma_regs_v3plus) */
++#define DMA_CTRL                0x04
++#define  DMA_EN                 (1u << 0)
++#define DMA_STATUS              0x08
++#define  DMA_STATUS_RINGS       0x3ffff
++#define DMA_RING0_TIMEOUT       0x2c
++#define DMA_INDEX2RING          0x70
++
++#define INDEX_MASK              0xffff
++#define DESC_LEN_SHIFT          16
++#define DESC_TX_LEN_MASK        0xfff
++#define DESC_EOP                0x4000
++#define DESC_SOP                0x2000
++#define DESC_RX_BRDCAST         0x0040
++#define DESC_RX_MULT            0x0020
++#define DESC_TX_APPEND_CRC      0x0040
++#define DESC_TX_OW_CRC          0x0020
++#define DESC_TX_DO_CSUM         0x0010
++
++/* 64-byte status blocks (struct status_64) */
++#define STATUS_BLOCK            64
++#define STATUS_TX_CSUM_INFO     48
++#define  TX_CSUM_LV             (1u << 31)
++#define  TX_CSUM_PROTO_UDP      (1u << 15)
++#define  TX_CSUM_START_SHIFT    16
++#define  TX_CSUM_MASK           0x7fff
++
++/* Hardware filter block */
++#define HFB_RAM                 0x8000
++#define HFB_FILTERS             48
++#define HFB_FILTER_WORDS        128
++#define HFB_CTRL                0xfc00
++#define  HFB_EN                 (1u << 0)
++#define  HFB_ACPI_EN            (1u << 2)
++#define HFB_FLT_ENABLE          0xfc04
++#define HFB_FLT_LEN             0xfc1c
++
++#define FCS_LEN                 4
++#define MAGIC_REPEATS           16
++
++/*
++ * Reference clock of the MDIO controller's divider: mdio-bcm-unimac.c
++ * assumes 250 MHz. inferred: the reset divider 9 then gives 12.5 MHz MDC
++ * and the bootloader's 12 gives 9.6 MHz, both within the PHY's limit.
++ */
++#define MDIO_REF_PERIOD_NS      4
++
++#define REG(s, off)             ((s)->regs[(off) / 4])
++
++static const struct {
++    uint32_t first, last;
++} genet_known[] = {
++    { 0x000, 0x00f },           /* SYS */
++    { 0x080, 0x083 }, { 0x08c, 0x08f }, { 0x09c, 0x09f }, { 0x0a4, 0x0a7 },
++    { 0x200, 0x217 }, { 0x240, 0x257 },
++    { 0x300, 0x303 }, { 0x30c, 0x30f }, { 0x314, 0x317 },
++    { 0x394, 0x39f }, { 0x3b4, 0x3b7 },
++    { 0x600, 0x603 }, { 0x60c, 0x60f }, { 0x614, 0x617 },
++    { 0x804, 0x81b }, { 0x844, 0x84f }, { 0x85c, 0x85f }, { 0x864, 0x873 },
++    { 0x878, 0x87b }, { 0xb10, 0xb17 }, { 0xb30, 0xb3f },
++    { 0xc00, 0xd83 },           /* MIB, MIB_CTRL */
++    { 0xe04, 0xe0b },           /* pimu: written by bootmain and start4 */
++    { 0xe14, 0xe1b }, { 0xe20, 0xe2b }, { 0xe38, 0xe3b },
++    { UMAC_MDF_CTRL, UMAC_MDF_ADDR + MDF_FILTERS * 8 - 1 },
++    { RDMA_DESC, RDMA_REGS + DMA_REGS_SIZE - 1 },
++    { TDMA_DESC, TDMA_REGS + DMA_REGS_SIZE - 1 },
++    { HFB_RAM, HFB_RAM + HFB_FILTERS * HFB_FILTER_WORDS * 4 - 1 },
++    { HFB_CTRL, HFB_FLT_ENABLE + 7 }, { HFB_FLT_LEN, HFB_FLT_LEN + 47 },
++};
++
++static void genet_log_unknown(hwaddr off, bool write, uint32_t val)
++{
++    for (int i = 0; i < ARRAY_SIZE(genet_known); i++) {
++        if (off >= genet_known[i].first && off <= genet_known[i].last) {
++            return;
++        }
++    }
++    qemu_log_mask(LOG_UNIMP, "bcm2711-genet: %s of unknown register 0x%04"
++                  HWADDR_PRIx " (0x%08x)\n", write ? "write" : "read",
++                  off, val);
++}
++
++/* Interrupts */
++
++static void genet_update_irq(BCM2711GenetState *s)
++{
++    for (int i = 0; i < 2; i++) {
++        qemu_set_irq(s->irq[i], s->intrl2_stat[i] & ~s->intrl2_mask[i]);
++    }
++}
++
++static void genet_raise(BCM2711GenetState *s, int ctrl, uint32_t bits)
++{
++    s->intrl2_stat[ctrl] |= bits;
++    genet_update_irq(s);
++}
++
++/* The PHY, as the MAC sees it */
++
++static bool genet_phy_link(BCM2711GenetState *s)
++{
++    return s->phy && bcm54210pe_link_up(s->phy);
++}
++
++static bool genet_tx_on(BCM2711GenetState *s)
++{
++    uint32_t cmd = REG(s, UMAC_CMD);
++
++    return (cmd & CMD_TX_EN) && !(cmd & CMD_SW_RESET);
++}
++
++static bool genet_rx_on(BCM2711GenetState *s)
++{
++    uint32_t cmd = REG(s, UMAC_CMD);
++
++    return (cmd & CMD_RX_EN) && !(cmd & CMD_SW_RESET);
++}
++
++static void genet_station(BCM2711GenetState *s, uint8_t mac[ETH_ALEN])
++{
++    stl_be_p(mac, REG(s, UMAC_MAC0));
++    stw_be_p(mac + 4, REG(s, UMAC_MAC1));
++}
++
++/* MIB counters: saturating, held at zero while their reset bit is set */
++
++static void genet_mib_add(BCM2711GenetState *s, hwaddr off, uint32_t n)
++{
++    uint32_t *c = &REG(s, off);
++
++    *c = *c > UINT32_MAX - n ? UINT32_MAX : *c + n;
++}
++
++static void genet_mib_count(BCM2711GenetState *s, bool tx,
++                            const uint8_t *dst, size_t wire_len)
++{
++    static const size_t bucket_max[] = {
++        64, 127, 255, 511, 1023, 1518, 1522, 2047, 4095, 9216
++    };
++    hwaddr base = tx ? UMAC_MIB_TX : UMAC_MIB_RX;
++    int i;
++
++    if (REG(s, UMAC_MIB_CTRL) & (tx ? MIB_RESET_TX : MIB_RESET_RX)) {
++        return;
++    }
++    for (i = 0; i < ARRAY_SIZE(bucket_max) - 1; i++) {
++        if (wire_len <= bucket_max[i]) {
++            break;
++        }
++    }
++    genet_mib_add(s, base + 4 * i, 1);
++    genet_mib_add(s, base + (tx ? MIB_TX_PKT : MIB_RX_PKT), 1);
++    genet_mib_add(s, base + (tx ? MIB_TX_BYTES : MIB_RX_BYTES), wire_len);
++    genet_mib_add(s, base + (tx ? MIB_TX_POK : MIB_RX_POK), 1);
++    if (is_broadcast_ether_addr(dst)) {
++        genet_mib_add(s, base + (tx ? MIB_TX_BCA : MIB_RX_BCA), 1);
++    } else if (is_multicast_ether_addr(dst)) {
++        genet_mib_add(s, base + (tx ? MIB_TX_MCA : MIB_RX_MCA), 1);
++    } else {
++        genet_mib_add(s, base + (tx ? MIB_TX_UC : MIB_RX_UC), 1);
++    }
++}
++
++/* Descriptor rings */
++
++static bool genet_ring_enabled(BCM2711GenetState *s, hwaddr regs, int ring)
++{
++    uint32_t ctrl = REG(s, regs + DMA_CTRL);
++
++    return (ctrl & DMA_EN) && (ctrl & (1u << (ring + 1)));
++}
++
++/* The descriptor at descriptor-RAM word @ptr, or 0 if it is outside */
++static hwaddr genet_desc(hwaddr ram, uint32_t ptr)
++{
++    if ((uint64_t)ptr * 4 + 12 > DESC_RAM_SIZE) {
++        return 0;
++    }
++    return ram + ptr * 4;
++}
++
++static uint32_t genet_next_ptr(BCM2711GenetState *s, hwaddr ring,
++                               uint32_t ptr)
++{
++    uint32_t next = ptr + 3;
++
++    return next > REG(s, ring + RING_END_ADDR) ?
++           REG(s, ring + RING_START_ADDR) : next;
++}
++
++static dma_addr_t genet_desc_addr(BCM2711GenetState *s, hwaddr d)
++{
++    return REG(s, d + 4) | ((dma_addr_t)(REG(s, d + 8) & 0xff) << 32);
++}
++
++static void genet_set_index(BCM2711GenetState *s, hwaddr off, uint32_t idx)
++{
++    REG(s, off) = (REG(s, off) & ~INDEX_MASK) | (idx & INDEX_MASK);
++}
++
++/* Transmit */
++
++/* DMA_TX_DO_CSUM: the TSB's tx_csum_info, as bcmgenet_add_tsb fills it */
++static void genet_tx_csum(uint8_t *data, size_t len, uint32_t info)
++{
++    size_t start = (info >> TX_CSUM_START_SHIFT) & TX_CSUM_MASK;
++    size_t off = info & TX_CSUM_MASK;
++    uint16_t csum;
++
++    if (start >= len || off + 2 > len) {
++        qemu_log_mask(LOG_GUEST_ERROR, "bcm2711-genet: checksum offsets "
++                      "%zu/%zu outside a %zu-byte frame\n", start, off, len);
++        return;
++    }
++    csum = net_checksum_finish(net_checksum_add(len - start, data + start));
++    if ((info & TX_CSUM_PROTO_UDP) && csum == 0) {
++        csum = 0xffff;
++    }
++    stw_be_p(data + off, csum);
++}
++
++static ssize_t genet_rx_frame(BCM2711GenetState *s, const uint8_t *buf,
++                              size_t size);
++
++static void genet_transmit(BCM2711GenetState *s, uint8_t *frame, size_t len,
++                           uint32_t flags)
++{
++    uint8_t *data = frame;
++    uint32_t csum_info = 0;
++
++    if (REG(s, TBUF_CTRL) & TBUF_64B_EN) {
++        /* The transmit status block leads the frame and is not sent */
++        if (len < STATUS_BLOCK) {
++            qemu_log_mask(LOG_GUEST_ERROR, "bcm2711-genet: %zu-byte frame "
++                          "shorter than its status block\n", len);
++            return;
++        }
++        csum_info = ldl_le_p(data + STATUS_TX_CSUM_INFO);
++        data += STATUS_BLOCK;
++        len -= STATUS_BLOCK;
++    }
++    if ((flags & DESC_TX_OW_CRC) || !(flags & DESC_TX_APPEND_CRC)) {
++        /*
++         * The buffer ends in the FCS slot. inferred (pimu): with OW_CRC and
++         * APPEND_CRC, as the bootloader and start4 set them, the MAC
++         * overwrites the slot rather than appending. inferred: with
++         * neither, the software's own FCS ends the buffer.
++         */
++        len = len > FCS_LEN ? len - FCS_LEN : 0;
++    }
++    if ((flags & DESC_TX_DO_CSUM) && (csum_info & TX_CSUM_LV)) {
++        genet_tx_csum(data, len, csum_info);
++    }
++    if (len < ETH_HLEN) {
++        qemu_log_mask(LOG_GUEST_ERROR, "bcm2711-genet: %zu-byte frame\n",
++                      len);
++        return;
++    }
++    if ((flags & DESC_TX_APPEND_CRC) && len < ETH_ZLEN) {
++        /*
++         * bcmgenet_xmit: "if we ever change from DMA_TX_APPEND_CRC below we
++         * will need to restore software padding of runt packets"
++         */
++        memset(data + len, 0, ETH_ZLEN - len);
++        len = ETH_ZLEN;
++    }
++    genet_mib_count(s, true, data, len + FCS_LEN);
++
++    if (REG(s, UMAC_CMD) & CMD_LCL_LOOP_EN) {
++        /* UniMAC local loopback: the receiver takes it, the wire does not */
++        genet_rx_frame(s, data, len);
++    } else if (genet_phy_link(s)) {
++        qemu_send_packet(qemu_get_queue(s->nic), data, len);
++    }
++    /* No link: the PHY has nobody to send it to */
++}
++
++static void genet_tx_ring(BCM2711GenetState *s, int ring)
++{
++    hwaddr base = TDMA_RINGS + ring * RING_STRIDE;
++    uint32_t prod, cons, ptr, done = 0;
++
++    /*
++     * inferred: with the transmitter off the TBUF fills and the TDMA
++     * stalls; the frames go out once the MAC is enabled.
++     */
++    if (!genet_ring_enabled(s, TDMA_REGS, ring) || !genet_tx_on(s)) {
++        return;
++    }
++    prod = REG(s, base + TDMA_PROD_INDEX) & INDEX_MASK;
++    cons = REG(s, base + TDMA_CONS_INDEX) & INDEX_MASK;
++    ptr = REG(s, base + RING_PTR);
++
++    while (cons != prod) {
++        g_autofree uint8_t *frame = NULL;
++        uint32_t p = ptr, c = cons, n = 0, ls = 0, flags;
++        size_t total = 0, off = 0;
++        hwaddr d;
++
++        /* A frame goes out once its EOP descriptor is in the ring */
++        while (c != prod && n < 256) {
++            d = genet_desc(TDMA_DESC, p);
++            if (!d) {
++                qemu_log_mask(LOG_GUEST_ERROR, "bcm2711-genet: TX ring %d "
++                              "pointer 0x%x outside descriptor RAM\n",
++                              ring, p);
++                goto out;
++            }
++            ls = REG(s, d);
++            total += (ls >> DESC_LEN_SHIFT) & DESC_TX_LEN_MASK;
++            n++;
++            c = (c + 1) & INDEX_MASK;
++            p = genet_next_ptr(s, base, p);
++            if (ls & DESC_EOP) {
++                break;
++            }
++        }
++        if (!(ls & DESC_EOP)) {
++            if (n == 256) {
++                qemu_log_mask(LOG_GUEST_ERROR, "bcm2711-genet: TX ring %d: "
++                              "no EOP in 256 descriptors\n", ring);
++            }
++            break;
++        }
++
++        flags = REG(s, genet_desc(TDMA_DESC, ptr));
++        frame = g_malloc0(MAX(total, STATUS_BLOCK + ETH_ZLEN));
++        for (uint32_t i = 0; i < n; i++) {
++            uint32_t len;
++
++            d = genet_desc(TDMA_DESC, ptr);
++            len = (REG(s, d) >> DESC_LEN_SHIFT) & DESC_TX_LEN_MASK;
++            if (dma_memory_read(&s->dma_as, genet_desc_addr(s, d),
++                                frame + off, len,
++                                MEMTXATTRS_UNSPECIFIED) != MEMTX_OK) {
++                qemu_log_mask(LOG_GUEST_ERROR, "bcm2711-genet: TX DMA from "
++                              "0x%" PRIx64 " failed\n",
++                              (uint64_t)genet_desc_addr(s, d));
++                flags = 0;
++            }
++            off += len;
++            ptr = genet_next_ptr(s, base, ptr);
++        }
++        cons = c;
++        done += n;
++        if (flags & DESC_SOP) {
++            genet_transmit(s, frame, total, flags);
++        }
++    }
++out:
++    REG(s, base + RING_PTR) = ptr;
++    genet_set_index(s, base + TDMA_CONS_INDEX, cons);
++    if (done) {
++        /*
++         * inferred: the done interrupt follows every run that consumed a
++         * buffer. Linux sets DMA_MBUF_DONE_THRESH to 10 on its transmit
++         * rings and still relies on a completion per packet.
++         */
++        if (ring == DEFAULT_RING) {
++            genet_raise(s, 0, UMAC_IRQ_TXDMA_MBDONE);
++        } else {
++            genet_raise(s, 1, 1u << ring);
++        }
++    }
++}
++
++/* Receive */
++
++static void genet_rx_irq(BCM2711GenetState *s, int ring)
++{
++    s->rx_unacked[ring] = 0;
++    s->rx_deadline[ring] = 0;
++    if (ring == DEFAULT_RING) {
++        genet_raise(s, 0, UMAC_IRQ_RXDMA_MBDONE);
++    } else {
++        genet_raise(s, 1, 1u << (UMAC_IRQ1_RX_SHIFT + ring));
++    }
++}
++
++static void genet_rx_timer_arm(BCM2711GenetState *s)
++{
++    int64_t next = INT64_MAX;
++
++    for (int i = 0; i < BCM2711_GENET_RINGS; i++) {
++        if (s->rx_deadline[i]) {
++            next = MIN(next, s->rx_deadline[i]);
++        }
++    }
++    if (next == INT64_MAX) {
++        timer_del(s->rx_timer);
++    } else {
++        timer_mod(s->rx_timer, next);
++    }
++}
++
++static void genet_rx_timeout(void *opaque)
++{
++    BCM2711GenetState *s = opaque;
++    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
++
++    for (int i = 0; i < BCM2711_GENET_RINGS; i++) {
++        if (s->rx_deadline[i] && s->rx_deadline[i] <= now) {
++            genet_rx_irq(s, i);
++        }
++    }
++    genet_rx_timer_arm(s);
++}
++
++/*
++ * A frame is in ring @ring. DMA_MBUF_DONE_THRESH frames raise the done
++ * interrupt, or DMA_RINGn_TIMEOUT (8.192 us units) after the first of them:
++ * bcmgenet_set_rx_coalesce programs DIV_ROUND_UP(usecs * 1000, 8192).
++ */
++static void genet_rx_done(BCM2711GenetState *s, int ring)
++{
++    uint32_t thresh = REG(s, RDMA_RINGS + ring * RING_STRIDE +
++                             RING_MBUF_DONE_THRESH) & 0x1ff;
++    uint32_t timeout = REG(s, RDMA_REGS + DMA_RING0_TIMEOUT + 4 * ring) &
++                       0xffff;
++
++    if (++s->rx_unacked[ring] >= MAX(thresh, 1)) {
++        genet_rx_irq(s, ring);
++        genet_rx_timer_arm(s);
++    } else if (timeout && !s->rx_deadline[ring]) {
++        s->rx_deadline[ring] = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) +
++                               (int64_t)timeout * 8192;
++        genet_rx_timer_arm(s);
++    }
++}
++
++/*
++ * The destination filter: everything when promiscuous, the station address,
++ * and the MAC destination filters bcmgenet_set_rx_mode programs (filter i
++ * enabled by UMAC_MDF_CTRL bit 16 - i). inferred: with no MDF entry enabled,
++ * which is how the bootloader and start4 leave it, every group address
++ * passes (pimu).
++ */
++static bool genet_addressed_to_us(BCM2711GenetState *s, const uint8_t *dst)
++{
++    uint32_t mdf = REG(s, UMAC_MDF_CTRL);
++    uint8_t mac[ETH_ALEN];
++
++    if (REG(s, UMAC_CMD) & CMD_PROMISC) {
++        return true;
++    }
++    genet_station(s, mac);
++    if (!memcmp(dst, mac, ETH_ALEN)) {
++        return true;
++    }
++    if (!mdf) {
++        return is_multicast_ether_addr(dst);
++    }
++    for (int i = 0; i < MDF_FILTERS; i++) {
++        hwaddr a = UMAC_MDF_ADDR + i * 8;
++
++        if (!(mdf & (1u << (MDF_FILTERS - 1 - i)))) {
++            continue;
++        }
++        stw_be_p(mac, REG(s, a));
++        stl_be_p(mac + 2, REG(s, a + 4));
++        if (!memcmp(dst, mac, ETH_ALEN)) {
++            return true;
++        }
++    }
++    return false;
++}
++
++/* HFB filter @f: two frame bytes a word, nibble masks in 19:16 */
++static bool genet_hfb_match(BCM2711GenetState *s, int f, const uint8_t *buf,
++                            size_t size)
++{
++    uint32_t enable = REG(s, HFB_FLT_ENABLE + (f < 32 ? 4 : 0));
++    uint32_t lens, len;
++
++    if (!(enable & (1u << (f % 32)))) {
++        return false;
++    }
++    lens = REG(s, HFB_FLT_LEN + 4 * ((HFB_FILTERS - 1 - f) / 4));
++    len = (lens >> (8 * (f % 4))) & 0xff;
++    if (size < len) {
++        return false;
++    }
++    for (uint32_t i = 0; i < len; i++) {
++        uint32_t w = REG(s, HFB_RAM + 4 * (f * HFB_FILTER_WORDS + i / 2));
++        uint8_t pattern, mask = 0;
++        uint32_t nibbles;
++
++        if (i % 2 == 0) {
++            pattern = w >> 8;
++            nibbles = (w >> 18) & 3;
++        } else {
++            pattern = w;
++            nibbles = (w >> 16) & 3;
++        }
++        mask |= (nibbles & 2) ? 0xf0 : 0;
++        mask |= (nibbles & 1) ? 0x0f : 0;
++        if ((buf[i] ^ pattern) & mask) {
++            return false;
++        }
++    }
++    return true;
++}
++
++/*
++ * The ring HFB_CTRL.EN routes a frame to: inferred (pimu): when several
++ * filters match, the highest-numbered one picks the ring.
++ */
++static int genet_hfb_ring(BCM2711GenetState *s, const uint8_t *buf,
++                          size_t size)
++{
++    if (!(REG(s, HFB_CTRL) & HFB_EN)) {
++        return DEFAULT_RING;
++    }
++    for (int f = HFB_FILTERS - 1; f >= 0; f--) {
++        if (genet_hfb_match(s, f, buf, size)) {
++            uint32_t map = REG(s, RDMA_REGS + DMA_INDEX2RING + 4 * (f / 8));
++
++            return (map >> (4 * (f % 8))) & 0xf;
++        }
++    }
++    return DEFAULT_RING;
++}
++
++/*
++ * Wake-on-LAN: bcmgenet_wol_power_down_cfg turns on UMAC_MPD_CTRL.EN for a
++ * magic packet and HFB_CTRL.ACPI_EN for filter wake, each alone, then polls
++ * RBUF_STATUS.WOL with the receiver still off. inferred: either bit puts the
++ * receive path in wake mode and readies the status; detection needs
++ * UMAC_CMD.RX_EN ("Receiver must be enabled for WOL MP detection").
++ */
++static bool genet_wol_mode(BCM2711GenetState *s)
++{
++    return (REG(s, UMAC_MPD_CTRL) & MPD_EN) ||
++           (REG(s, HFB_CTRL) & HFB_ACPI_EN);
++}
++
++/*
++ * inferred (pimu): six 0xff bytes and 16 copies of the station address
++ * anywhere in the frame, then the password with UMAC_MPD_CTRL.PW_EN.
++ */
++static bool genet_magic_packet(BCM2711GenetState *s, const uint8_t *buf,
++                               size_t size)
++{
++    uint8_t pattern[6 + MAGIC_REPEATS * ETH_ALEN + 6];
++    size_t plen = 6 + MAGIC_REPEATS * ETH_ALEN;
++    uint8_t mac[ETH_ALEN];
++
++    memset(pattern, 0xff, 6);
++    genet_station(s, mac);
++    for (int i = 0; i < MAGIC_REPEATS; i++) {
++        memcpy(pattern + 6 + i * ETH_ALEN, mac, ETH_ALEN);
++    }
++    if (REG(s, UMAC_MPD_CTRL) & MPD_PW_EN) {
++        stw_be_p(pattern + plen, REG(s, UMAC_MPD_PW_MS));
++        stl_be_p(pattern + plen + 2, REG(s, UMAC_MPD_PW_LS));
++        plen += 6;
++    }
++    for (size_t i = 0; i + plen <= size; i++) {
++        if (!memcmp(buf + i, pattern, plen)) {
++            return true;
++        }
++    }
++    return false;
++}
++
++static void genet_wol_rx(BCM2711GenetState *s, const uint8_t *buf,
++                         size_t size)
++{
++    int matches = 0;
++
++    if ((REG(s, UMAC_MPD_CTRL) & MPD_EN) && genet_magic_packet(s, buf, size)) {
++        s->mpd_intr_active = true;
++        genet_raise(s, 0, UMAC_IRQ_MPD_R);
++    }
++    if ((REG(s, HFB_CTRL) & (HFB_ACPI_EN | HFB_EN)) ==
++        (HFB_ACPI_EN | HFB_EN)) {
++        for (int f = 0; f < HFB_FILTERS; f++) {
++            matches += genet_hfb_match(s, f, buf, size);
++        }
++        if (matches) {
++            /* inferred: single and multiple match from the names */
++            s->acpi_intr_active = true;
++            genet_raise(s, 0, matches == 1 ? UMAC_IRQ_HFB_SM :
++                                             UMAC_IRQ_HFB_MM);
++        }
++    }
++}
++
++static ssize_t genet_rx_frame(BCM2711GenetState *s, const uint8_t *buf,
++                              size_t size)
++{
++    static const uint8_t zeros[STATUS_BLOCK + 2 + ETH_ZLEN];
++    uint32_t rbuf = REG(s, RBUF_CTRL);
++    uint32_t cmd = REG(s, UMAC_CMD);
++    size_t data_len = MAX(size, ETH_ZLEN);
++    size_t hdr, total, buf_len;
++    uint32_t prod, cons, ptr, ls, nring, flags = DESC_SOP | DESC_EOP;
++    uint8_t status[STATUS_BLOCK + 2] = { 0 };
++    hwaddr base, d;
++    dma_addr_t addr;
++    uint32_t fcs;
++    int ring;
++
++    if (!genet_rx_on(s) || size < ETH_HLEN) {
++        return size;
++    }
++    if (!genet_addressed_to_us(s, buf)) {
++        return size;
++    }
++    if (genet_wol_mode(s)) {
++        genet_wol_rx(s, buf, size);
++        return size;
++    }
++    ring = genet_hfb_ring(s, buf, size);
++    if (!genet_ring_enabled(s, RDMA_REGS, ring)) {
++        return size;
++    }
++    base = RDMA_RINGS + ring * RING_STRIDE;
++    nring = REG(s, base + RING_BUF_SIZE) >> 16;
++    buf_len = REG(s, base + RING_BUF_SIZE) & 0xffff;
++    prod = REG(s, base + RDMA_PROD_INDEX) & INDEX_MASK;
++    cons = REG(s, base + RDMA_CONS_INDEX) & INDEX_MASK;
++    ptr = REG(s, base + RING_PTR);
++    if (((prod - cons) & INDEX_MASK) >= nring) {
++        /* No free buffer: the frame waits for the driver */
++        return 0;
++    }
++    d = genet_desc(RDMA_DESC, ptr);
++    if (!d) {
++        qemu_log_mask(LOG_GUEST_ERROR, "bcm2711-genet: RX ring %d pointer "
++                      "0x%x outside descriptor RAM\n", ring, ptr);
++        return size;
++    }
++
++    hdr = (rbuf & RBUF_64B_EN ? STATUS_BLOCK : 0) +
++          (rbuf & RBUF_ALIGN_2B ? 2 : 0);
++    total = hdr + data_len + (cmd & CMD_CRC_FWD ? FCS_LEN : 0);
++    if (total > buf_len) {
++        /* pimu: a frame larger than the buffer is dropped */
++        return size;
++    }
++    if (is_broadcast_ether_addr(buf)) {
++        flags |= DESC_RX_BRDCAST;
++    } else if (is_multicast_ether_addr(buf)) {
++        flags |= DESC_RX_MULT;
++    }
++    ls = (total << DESC_LEN_SHIFT) | flags;
++
++    /*
++     * The receive status block: length_status first, which Linux reads in
++     * place of the descriptor. Its checksum word stays 0: the receive
++     * checksum is not computed and Linux then verifies in software.
++     */
++    if (rbuf & RBUF_64B_EN) {
++        stl_le_p(status, ls);
++    }
++    addr = genet_desc_addr(s, d);
++    fcs = cpu_to_le32(crc32(crc32(0, buf, size), zeros, data_len - size));
++    if (dma_memory_write(&s->dma_as, addr, status, hdr,
++                         MEMTXATTRS_UNSPECIFIED) ||
++        dma_memory_write(&s->dma_as, addr + hdr, buf, size,
++                         MEMTXATTRS_UNSPECIFIED) ||
++        dma_memory_write(&s->dma_as, addr + hdr + size, zeros,
++                         data_len - size, MEMTXATTRS_UNSPECIFIED) ||
++        ((cmd & CMD_CRC_FWD) &&
++         dma_memory_write(&s->dma_as, addr + hdr + data_len, &fcs, FCS_LEN,
++                          MEMTXATTRS_UNSPECIFIED))) {
++        qemu_log_mask(LOG_GUEST_ERROR, "bcm2711-genet: RX DMA to 0x%" PRIx64
++                      " failed\n", (uint64_t)addr);
++        return size;
++    }
++    REG(s, d) = ls;
++    REG(s, base + RING_PTR) = genet_next_ptr(s, base, ptr);
++    genet_set_index(s, base + RDMA_PROD_INDEX, prod + 1);
++    genet_mib_count(s, false, buf, data_len + FCS_LEN);
++    genet_rx_done(s, ring);
++    return size;
++}
++
++static ssize_t genet_receive(NetClientState *nc, const uint8_t *buf,
++                             size_t size)
++{
++    BCM2711GenetState *s = qemu_get_nic_opaque(nc);
++
++    /*
++     * Nothing arrives without a link; in local loopback the receiver
++     * listens to the transmitter, not the wire (inferred).
++     */
++    if (!genet_phy_link(s) || (REG(s, UMAC_CMD) & CMD_LCL_LOOP_EN)) {
++        return size;
++    }
++    return genet_rx_frame(s, buf, size);
++}
++
++/* Run the transmit rings and offer held frames to the receive rings again */
++static void genet_kick(BCM2711GenetState *s)
++{
++    for (int ring = 0; ring < BCM2711_GENET_RINGS; ring++) {
++        genet_tx_ring(s, ring);
++    }
++    qemu_flush_queued_packets(qemu_get_queue(s->nic));
++}
++
++static void genet_phy_link_changed(void *opaque, int n, int level)
++{
++    BCM2711GenetState *s = opaque;
++
++    /*
++     * inferred: the link change in the PHY's RGMII in-band status raises
++     * UMAC_IRQ_LINK_UP / _DOWN, which bcmgenet unmasks for an external PHY
++     * (bcmgenet_link_intr_enable) and hands to phylib.
++     */
++    genet_raise(s, 0, level ? UMAC_IRQ_LINK_UP : UMAC_IRQ_LINK_DOWN);
++    genet_kick(s);
++}
++
++static void genet_set_link(NetClientState *nc)
++{
++    BCM2711GenetState *s = qemu_get_nic_opaque(nc);
++
++    /* The monitor's set_link plugs and unplugs the cable */
++    if (s->phy) {
++        object_property_set_bool(OBJECT(s->phy), "link", !nc->link_down,
++                                 &error_abort);
++    }
++}
++
++/* MDIO */
++
++static void genet_mdio_done(void *opaque)
++{
++    BCM2711GenetState *s = opaque;
++    uint32_t cmd = REG(s, UMAC_MDIO_CMD);
++    unsigned op = (cmd >> MDIO_OP_SHIFT) & 3;
++    unsigned pmd = (cmd >> MDIO_PMD_SHIFT) & 0x1f;
++    unsigned reg = (cmd >> MDIO_REG_SHIFT) & 0x1f;
++    uint32_t irq = UMAC_IRQ_MDIO_DONE;
++    bool present = s->phy && s->phy->addr == pmd &&
++                   (REG(s, UMAC_MDIO_CFG) & MDIO_CFG_C22);
++
++    cmd &= ~(MDIO_START_BUSY | MDIO_READ_FAIL);
++    if (op == MDIO_OP_RD) {
++        cmd &= ~0xffff;
++        if (present) {
++            cmd |= bcm54210pe_mdio_read(s->phy, reg);
++        } else {
++            /* pimu: nothing drives the bus, it reads all ones and fails */
++            cmd |= MDIO_READ_FAIL | 0xffff;
++            irq |= UMAC_IRQ_MDIO_ERROR;
++        }
++    } else if (op == MDIO_OP_WR && present) {
++        bcm54210pe_mdio_write(s->phy, reg, cmd & 0xffff);
++    }
++    REG(s, UMAC_MDIO_CMD) = cmd;
++    genet_raise(s, 0, irq);
++}
++
++/*
++ * START_BUSY runs a clause-22 frame: 32 preamble bits unless suppressed and
++ * 32 frame bits, at MDC = reference / (2 * (divider + 1)).
++ */
++static void genet_mdio_cmd(BCM2711GenetState *s, uint32_t v)
++{
++    uint32_t cfg = REG(s, UMAC_MDIO_CFG);
++    int64_t bits = cfg & MDIO_CFG_SUPP_PREAMBLE ? 32 : 64;
++    int64_t div = (cfg >> MDIO_CFG_DIV_SHIFT) & 0x3f;
++
++    if (REG(s, UMAC_MDIO_CMD) & MDIO_START_BUSY) {
++        qemu_log_mask(LOG_GUEST_ERROR, "bcm2711-genet: MDIO_CMD 0x%08x "
++                      "written while a frame is running\n", v);
++        return;
++    }
++    REG(s, UMAC_MDIO_CMD) = v & ~MDIO_READ_FAIL;
++    if (v & MDIO_START_BUSY) {
++        timer_mod(s->mdio_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) +
++                  bits * 2 * (div + 1) * MDIO_REF_PERIOD_NS);
++    }
++}
++
++/* Registers */
++
++/* UMAC_MODE: speed, duplex and pause follow UMAC_CMD, the link the PHY */
++static uint32_t genet_umac_mode(BCM2711GenetState *s)
++{
++    uint32_t cmd = REG(s, UMAC_CMD);
++    uint32_t mode = (cmd >> CMD_SPEED_SHIFT) & 3;
++
++    if (genet_phy_link(s)) {
++        mode |= MODE_LINK_STATUS;
++    }
++    if (cmd & CMD_HD_EN) {
++        mode |= MODE_HD;
++    }
++    if (!(cmd & CMD_RX_PAUSE_IGNORE)) {
++        mode |= MODE_RX_PAUSE;
++    }
++    if (!(cmd & CMD_TX_PAUSE_IGNORE)) {
++        mode |= MODE_TX_PAUSE;
++    }
++    return mode;
++}
++
++static uint32_t genet_read_word(BCM2711GenetState *s, hwaddr off)
++{
++    uint32_t v;
++
++    switch (off) {
++    case SYS_REV_CTRL:
++        return SYS_REV_CTRL_V5;
++    case INTRL2_0 ... INTRL2_1 + INTRL2_STRIDE - 1: {
++        int i = (off - INTRL2_0) / INTRL2_STRIDE;
++
++        switch ((off - INTRL2_0) % INTRL2_STRIDE) {
++        case INTRL2_CPU_STAT:
++            return s->intrl2_stat[i];
++        case INTRL2_CPU_MASK_STATUS:
++            return s->intrl2_mask[i];
++        default:
++            return 0;
++        }
++    }
++    case RBUF_STATUS:
++        v = genet_wol_mode(s) ? RBUF_STATUS_WOL : 0;
++        v |= s->mpd_intr_active ? RBUF_STATUS_MPD_INTR : 0;
++        v |= s->acpi_intr_active ? RBUF_STATUS_ACPI_INTR : 0;
++        return v;
++    case UMAC_MODE:
++        return genet_umac_mode(s);
++    case RDMA_REGS + DMA_STATUS:
++    case TDMA_REGS + DMA_STATUS:
++        /*
++         * Bit 0 DMA disabled, bits 1..17 ring n - 1 disabled, bit 18 the
++         * descriptor RAM busy initialising, never here: measured
++         * RDMA_CTRL 0x03 / STATUS 0x3fffc, TDMA_CTRL 0x3f / STATUS 0x3ffc0.
++         */
++        return ~REG(s, off - DMA_STATUS + DMA_CTRL) & DMA_STATUS_RINGS;
++    default:
++        genet_log_unknown(off, false, REG(s, off));
++        return REG(s, off);
++    }
++}
++
++static bool genet_kicks(hwaddr off)
++{
++    return off == UMAC_CMD ||
++           (off >= RDMA_RINGS && off < RDMA_REGS + DMA_REGS_SIZE) ||
++           (off >= TDMA_RINGS && off < TDMA_REGS + DMA_REGS_SIZE) ||
++           off == HFB_CTRL || off == UMAC_MPD_CTRL;
++}
++
++static void genet_write_word(BCM2711GenetState *s, hwaddr off, uint32_t v)
++{
++    switch (off) {
++    case SYS_REV_CTRL:
++    case UMAC_MODE:
++    case RBUF_STATUS:
++    case RDMA_REGS + DMA_STATUS:
++    case TDMA_REGS + DMA_STATUS:
++        return;
++    case INTRL2_0 ... INTRL2_1 + INTRL2_STRIDE - 1: {
++        int i = (off - INTRL2_0) / INTRL2_STRIDE;
++
++        switch ((off - INTRL2_0) % INTRL2_STRIDE) {
++        case INTRL2_CPU_SET:
++            s->intrl2_stat[i] |= v;
++            break;
++        case INTRL2_CPU_CLEAR:
++            s->intrl2_stat[i] &= ~v;
++            break;
++        case INTRL2_CPU_MASK_SET:
++            s->intrl2_mask[i] |= v;
++            break;
++        case INTRL2_CPU_MASK_CLEAR:
++            s->intrl2_mask[i] &= ~v;
++            break;
++        default:
++            genet_log_unknown(off, true, v);
++            break;
++        }
++        genet_update_irq(s);
++        return;
++    }
++    case UMAC_MDIO_CMD:
++        genet_mdio_cmd(s, v);
++        return;
++    case UMAC_MIB_CTRL:
++        if (v & MIB_RESET_RX) {
++            memset(&REG(s, UMAC_MIB_RX), 0, UMAC_MIB_GROUP);
++        }
++        if (v & MIB_RESET_TX) {
++            memset(&REG(s, UMAC_MIB_TX), 0, UMAC_MIB_GROUP);
++        }
++        if (v & MIB_RESET_RUNT) {
++            memset(&REG(s, UMAC_MIB_RUNT), 0, UMAC_MIB_GROUP);
++        }
++        break;
++    default:
++        genet_log_unknown(off, true, v);
++        break;
++    }
++    REG(s, off) = v;
++
++    if (!genet_wol_mode(s)) {
++        /* Leaving wake mode ends the wake indications */
++        s->mpd_intr_active = false;
++        s->acpi_intr_active = false;
++    }
++    if (genet_kicks(off)) {
++        genet_kick(s);
++    }
++}
++
++static uint64_t genet_read(void *opaque, hwaddr offset, unsigned size)
++{
++    BCM2711GenetState *s = opaque;
++    uint32_t word = genet_read_word(s, offset & ~3);
++
++    return extract32(word, (offset & 3) * 8, size * 8);
++}
++
++static void genet_write(void *opaque, hwaddr offset, uint64_t value,
++                        unsigned size)
++{
++    BCM2711GenetState *s = opaque;
++    hwaddr aligned = offset & ~3;
++    uint32_t v = value;
++
++    if (size < 4) {
++        v = deposit32(REG(s, aligned), (offset & 3) * 8, size * 8, value);
++    }
++    genet_write_word(s, aligned, v);
++}
++
++static const MemoryRegionOps genet_ops = {
++    .read = genet_read,
++    .write = genet_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++    .impl.min_access_size = 1,
++    .impl.max_access_size = 4,
++    .valid.min_access_size = 1,
++    .valid.max_access_size = 4,
++};
++
++static NetClientInfo genet_net_info = {
++    .type = NET_CLIENT_DRIVER_NIC,
++    .size = sizeof(NICState),
++    .receive = genet_receive,
++    .link_status_changed = genet_set_link,
++};
++
++static void genet_reset_hold(Object *obj, ResetType type)
++{
++    BCM2711GenetState *s = BCM2711_GENET(obj);
++
++    timer_del(s->mdio_timer);
++    timer_del(s->rx_timer);
++    memset(s->regs, 0, sizeof(s->regs));
++    /* pimu: measured, and written by no client on the boot path */
++    REG(s, EXT_PWR_MGMT) = 0x051f02c3;
++    REG(s, TBUF_BP_MC) = 0x0000ffff;
++    REG(s, UMAC_HD_BKP_CTRL) = 0x00000014;
++    REG(s, UMAC_PAUSE_QUANTA) = 0x0000ffff;
++    REG(s, UMAC_TX_IPG_LEN) = 0x00003c00;
++    REG(s, UMAC_MDIO_CFG) = 0x00000091;
++    /* pimu: the measured values less the bits Linux sets */
++    REG(s, EXT_RGMII_OOB_CTRL) = 0x00f00000;
++    REG(s, RBUF_CTRL) = 0x0000c040;
++    REG(s, UMAC_EEE_CTRL) = 0x00000040;
++    s->intrl2_stat[0] = s->intrl2_stat[1] = 0;
++    /* Everything masked until a driver unmasks it */
++    s->intrl2_mask[0] = s->intrl2_mask[1] = UINT32_MAX;
++    s->mpd_intr_active = false;
++    s->acpi_intr_active = false;
++    memset(s->rx_unacked, 0, sizeof(s->rx_unacked));
++    memset(s->rx_deadline, 0, sizeof(s->rx_deadline));
++    genet_update_irq(s);
++}
++
++static void genet_init(Object *obj)
++{
++    BCM2711GenetState *s = BCM2711_GENET(obj);
++    SysBusDevice *sbd = SYS_BUS_DEVICE(obj);
++
++    memory_region_init_io(&s->iomem, obj, &genet_ops, s, TYPE_BCM2711_GENET,
++                          BCM2711_GENET_SIZE);
++    sysbus_init_mmio(sbd, &s->iomem);
++    sysbus_init_irq(sbd, &s->irq[0]);
++    sysbus_init_irq(sbd, &s->irq[1]);
++    qdev_init_gpio_in_named(DEVICE(obj), genet_phy_link_changed,
++                            BCM2711_GENET_PHY_LINK, 1);
++    s->mdio_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, genet_mdio_done, s);
++    s->rx_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, genet_rx_timeout, s);
++}
++
++static void genet_realize(DeviceState *dev, Error **errp)
++{
++    BCM2711GenetState *s = BCM2711_GENET(dev);
++
++    if (!s->dma_mr) {
++        error_setg(errp, TYPE_BCM2711_GENET ": 'dma-memory' link not set");
++        return;
++    }
++    address_space_init(&s->dma_as, s->dma_mr, "bcm2711-genet-dma");
++    if (s->phy) {
++        qdev_connect_gpio_out_named(DEVICE(s->phy), BCM54210PE_LINK_OUT, 0,
++                    qdev_get_gpio_in_named(dev, BCM2711_GENET_PHY_LINK, 0));
++    }
++    qemu_macaddr_default_if_unset(&s->conf.macaddr);
++    s->nic = qemu_new_nic(&genet_net_info, &s->conf,
++                          object_get_typename(OBJECT(dev)), dev->id,
++                          &dev->mem_reentrancy_guard, s);
++    qemu_format_nic_info_str(qemu_get_queue(s->nic), s->conf.macaddr.a);
++}
++
++static void genet_unrealize(DeviceState *dev)
++{
++    BCM2711GenetState *s = BCM2711_GENET(dev);
++
++    qemu_del_nic(s->nic);
++    address_space_destroy(&s->dma_as);
++}
++
++static void genet_finalize(Object *obj)
++{
++    BCM2711GenetState *s = BCM2711_GENET(obj);
++
++    timer_free(s->mdio_timer);
++    timer_free(s->rx_timer);
++}
++
++static const VMStateDescription vmstate_genet = {
++    .name = TYPE_BCM2711_GENET,
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .fields = (const VMStateField[]) {
++        VMSTATE_UINT32_ARRAY(regs, BCM2711GenetState,
++                             BCM2711_GENET_SIZE / 4),
++        VMSTATE_UINT32_ARRAY(intrl2_stat, BCM2711GenetState, 2),
++        VMSTATE_UINT32_ARRAY(intrl2_mask, BCM2711GenetState, 2),
++        VMSTATE_BOOL(mpd_intr_active, BCM2711GenetState),
++        VMSTATE_BOOL(acpi_intr_active, BCM2711GenetState),
++        VMSTATE_UINT32_ARRAY(rx_unacked, BCM2711GenetState,
++                             BCM2711_GENET_RINGS),
++        VMSTATE_INT64_ARRAY(rx_deadline, BCM2711GenetState,
++                            BCM2711_GENET_RINGS),
++        VMSTATE_TIMER_PTR(mdio_timer, BCM2711GenetState),
++        VMSTATE_TIMER_PTR(rx_timer, BCM2711GenetState),
++        VMSTATE_END_OF_LIST()
++    }
++};
++
++static const Property genet_properties[] = {
++    DEFINE_NIC_PROPERTIES(BCM2711GenetState, conf),
++    DEFINE_PROP_LINK("dma-memory", BCM2711GenetState, dma_mr,
++                     TYPE_MEMORY_REGION, MemoryRegion *),
++    DEFINE_PROP_LINK("phy", BCM2711GenetState, phy, TYPE_BCM54210PE,
++                     BCM54210PEState *),
++};
++
++static void genet_class_init(ObjectClass *klass, const void *data)
++{
++    DeviceClass *dc = DEVICE_CLASS(klass);
++    ResettableClass *rc = RESETTABLE_CLASS(klass);
++
++    dc->realize = genet_realize;
++    dc->unrealize = genet_unrealize;
++    rc->phases.hold = genet_reset_hold;
++    dc->vmsd = &vmstate_genet;
++    dc->desc = "BCM2711 GENET v5 Ethernet MAC";
++    device_class_set_props(dc, genet_properties);
++    set_bit(DEVICE_CATEGORY_NETWORK, dc->categories);
++}
++
++static const TypeInfo genet_types[] = {
++    {
++        .name = TYPE_BCM2711_GENET,
++        .parent = TYPE_SYS_BUS_DEVICE,
++        .instance_size = sizeof(BCM2711GenetState),
++        .instance_init = genet_init,
++        .instance_finalize = genet_finalize,
++        .class_init = genet_class_init,
++    },
++};
++
++DEFINE_TYPES(genet_types)
+diff --git a/hw/net/bcm54210pe.c b/hw/net/bcm54210pe.c
+new file mode 100644
+index 0000000..5c4e10f
+--- /dev/null
++++ b/hw/net/bcm54210pe.c
+@@ -0,0 +1,626 @@
++/*
++ * Broadcom BCM54210PE gigabit Ethernet PHY, the Compute Module 4's PHY on
++ * the BCM2711 GENET's MDIO bus
++ *
++ * The CM4 puts it at MDIO address 0 (bcm2711-rpi-cm4.dts:
++ * "ethernet-phy@0", reg = <0x0>, "No PHY interrupt"), wired to the MAC over
++ * RGMII (phy-mode = "rgmii-rxid"). Linux binds "Broadcom BCM54210E" to the
++ * exact ID 0x600d84a0 (brcmphy.h PHY_ID_BCM54210E, phy_id_mask 0xffffffff).
++ *
++ * Register values are pimu's measurements of the BCM54213PE on a Pi 4B, the
++ * same Broadcom family; the BCM54210PE's own datasheet is not public, so
++ * each value taken over is marked inferred where it is not the ID.
++ *
++ * Link: the "link" property is the cable. Without one (the default, and
++ * what a GBC CM4 AIO has: no jack) auto-negotiation never completes, BMSR
++ * keeps link status and AN-complete clear and the partner registers read
++ * 0. With one, the partner is the switch port pimu measured (1000BASE-T
++ * full duplex with pause and EEE), and the link comes up a negotiation time
++ * after auto-negotiation starts.
++ *
++ * Indirect spaces (drivers/net/phy/broadcom.c, bcm-phy-lib.c): auxiliary
++ * control shadows behind 0x18, the 0x1C shadows, the expansion registers
++ * behind 0x17/0x15 and the clause-45-over-22 MMD window at 0x0D/0x0E.
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ * Derived from pimu (https://github.com/rusty-pi/pimu),
++ * Copyright (c) 2026 Valtteri R, MIT License.
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#include "qemu/osdep.h"
++#include "qemu/log.h"
++#include "qemu/timer.h"
++#include "qapi/error.h"
++#include "hw/core/irq.h"
++#include "hw/core/qdev-properties.h"
++#include "hw/core/resettable.h"
++#include "hw/net/bcm54210pe.h"
++#include "hw/net/mii.h"
++#include "migration/vmstate.h"
++
++/* PHY_ID_BCM54210E in include/linux/brcmphy.h */
++#define PHY_ID1                 0x600d
++#define PHY_ID2                 0x84a0
++
++/* Broadcom registers (brcmphy.h) */
++#define BCM_ECR                 0x10
++#define  BCM_ECR_IF             0x0800
++#define  BCM_ECR_IM             0x1000
++#define BCM_ESR                 0x11
++#define  BCM_ESR_IS             0x1000
++#define BCM_COUNTER_FIRST       0x12
++#define BCM_COUNTER_LAST        0x14
++#define BCM_EXP_DATA            0x15
++#define BCM_EXP_SEL             0x17
++#define BCM_AUX_CTL             0x18
++#define BCM_AUX_STATUS          0x19
++#define BCM_ISR                 0x1a
++#define BCM_IMR                 0x1b
++#define BCM_SHD                 0x1c
++
++#define BCM_INT_LINK            0x0002
++#define BCM_INT_SPEED           0x0004
++#define BCM_INT_DUPLEX          0x0008
++
++#define AUX_SHDW_MISC           7
++#define AUX_MISC_WREN           0x8000
++/*
++ * Misc shadow data bits: pimu's measured 0x71e7 is the read-select field
++ * (0x7000) and selector (7) around 0x01e0: RGMII RX skew (bit 8, which
++ * Linux sets for rgmii-rxid), RGMII enable (7) and reserved 6:5 = 0b11.
++ */
++#define AUX_MISC_DATA           0x0ff8
++#define AUX_MISC_RESET          0x00e0      /* inferred: 54213PE less skew */
++
++#define SHD_WRITE               0x8000
++#define SHD_LEDS2               0x0e
++#define SHD_LEDS2_RESET         0x0060      /* inferred: BCM54213PE */
++
++/* Expansion register selector banks and the one with behaviour */
++#define EXP_BANK_FIRST          0x0d00
++#define EXP_WOL_INT_STATUS      0x0e94
++
++/* Measured on the BCM54213PE (pimu); inferred for this part */
++#define BMCR_RESET              0x1140
++#define BMSR_ABILITIES          0x7949
++#define ADVERTISE_RESET         0x01e1
++#define NPTX_RESET              0x2001
++#define CTRL1000_RESET          0x0300
++#define CTRL1000_ADV_1000       0x0300
++#define ESTATUS_VALUE           0x3000
++#define IMR_RESET               0xffff
++#define LPA_PARTNER             0xc5e1
++#define ANER_PARTNER            0x006d
++#define ANER_NO_PARTNER         0x0004
++#define STAT1000_PARTNER        0x0800
++
++/* MMD devices and registers phylib reads for EEE (IEEE 802.3 45.2) */
++#define MMD_PCS                 3
++#define MMD_AN                  7
++#define MMD_PCS_EEE_ABLE        20
++#define MMD_AN_EEE_ADV          60
++#define MMD_AN_EEE_LPABLE       61
++#define EEE_100TX_1000T         0x0006
++
++/*
++ * Time from the start of auto-negotiation to link up with a partner.
++ * inferred: not measured on this part; a 1000BASE-T link takes on the order
++ * of seconds (clause 28 link_fail_inhibit_timer, 750-1000 ms for
++ * 1000BASE-T, plus the page exchange and the PMA's master/slave training).
++ */
++#define AN_LINK_NS              (2000 * SCALE_MS)
++
++static void bcm54210pe_update_irq(BCM54210PEState *s)
++{
++    bool pending = (s->isr & ~s->imr) != 0;
++
++    qemu_set_irq(s->irq, (pending && !(s->ecr & BCM_ECR_IM)) ||
++                         (s->ecr & BCM_ECR_IF));
++}
++
++static bool bcm54210pe_powered_down(BCM54210PEState *s)
++{
++    return s->bmcr & MII_BMCR_PDOWN;
++}
++
++static void bcm54210pe_set_link(BCM54210PEState *s, bool up)
++{
++    if (s->link == up) {
++        return;
++    }
++    s->link = up;
++    if (!up) {
++        /* IEEE 802.3 22.2.4.2.13: a link failure latches until read */
++        s->link_latched_low = true;
++        s->isr |= BCM_INT_LINK;
++    } else {
++        /* inferred: speed and duplex resolve as the link comes up */
++        s->isr |= BCM_INT_LINK | BCM_INT_SPEED | BCM_INT_DUPLEX;
++    }
++    qemu_set_irq(s->link_out, up);
++    bcm54210pe_update_irq(s);
++}
++
++/*
++ * Negotiation starts over: a cable plugged in, a soft reset, a restart, a
++ * power-up. The link drops at once and comes back a negotiation later when
++ * there is a partner; without one it never does.
++ */
++static void bcm54210pe_restart_an(BCM54210PEState *s)
++{
++    timer_del(s->an_timer);
++    bcm54210pe_set_link(s, false);
++    s->an_done = false;
++    if (s->cable && !bcm54210pe_powered_down(s)) {
++        timer_mod(s->an_timer,
++                  qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + AN_LINK_NS);
++    }
++}
++
++static void bcm54210pe_an_complete(void *opaque)
++{
++    BCM54210PEState *s = opaque;
++
++    if (!s->cable || bcm54210pe_powered_down(s)) {
++        return;
++    }
++    s->an_done = s->bmcr & MII_BMCR_AUTOEN;
++    /*
++     * The partner's 1000BASE-T abilities come in next pages, which are only
++     * exchanged when this end advertises 1000BASE-T (pimu, STAT1000).
++     */
++    s->gigabit = s->an_done && (s->ctrl1000 & CTRL1000_ADV_1000);
++    bcm54210pe_set_link(s, true);
++}
++
++bool bcm54210pe_link_up(BCM54210PEState *s)
++{
++    return s->link;
++}
++
++static void bcm54210pe_reset_regs(BCM54210PEState *s)
++{
++    s->bmcr = BMCR_RESET;
++    s->advertise = ADVERTISE_RESET;
++    s->nptx = NPTX_RESET;
++    s->ctrl1000 = CTRL1000_RESET;
++    s->ecr = 0;
++    s->isr = 0;
++    /* broadcom.c bcm54xx_config_init: "Initially all interrupts are masked" */
++    s->imr = IMR_RESET;
++    memset(s->plain, 0, sizeof(s->plain));
++    memset(s->aux, 0, sizeof(s->aux));
++    s->aux[AUX_SHDW_MISC] = AUX_MISC_RESET;
++    s->aux_read_sel = 0;
++    memset(s->shadow, 0, sizeof(s->shadow));
++    s->shadow[SHD_LEDS2] = SHD_LEDS2_RESET;
++    s->shadow_read_sel = 0;
++    s->exp_sel = 0;
++    memset(s->exp, 0, sizeof(s->exp));
++    s->mmd_ctrl = 0;
++    memset(s->mmd_addr, 0, sizeof(s->mmd_addr));
++    s->eee_adv = EEE_100TX_1000T;
++    s->an_done = false;
++    s->gigabit = false;
++}
++
++/* BMSR: abilities, AN complete, and the latched-low link status */
++static uint16_t bcm54210pe_bmsr(BCM54210PEState *s)
++{
++    uint16_t v = BMSR_ABILITIES;
++
++    if (s->link && !s->link_latched_low) {
++        v |= MII_BMSR_LINK_ST;
++    }
++    if (s->link && s->an_done) {
++        v |= MII_BMSR_AN_COMP;
++    }
++    s->link_latched_low = false;
++    return v;
++}
++
++static uint16_t *bcm54210pe_exp_slot(BCM54210PEState *s)
++{
++    unsigned bank = (s->exp_sel >> 8) - (EXP_BANK_FIRST >> 8);
++
++    if (bank >= BCM54210PE_EXP_BANKS) {
++        return NULL;
++    }
++    return &s->exp[bank][s->exp_sel & 0xff];
++}
++
++/*
++ * Register 0x0D bits 15:14: 0 address, 1 data, 2 data post-increment, 3 on
++ * writes only (IEEE 802.3 22.2.4.3.11)
++ */
++static uint16_t bcm54210pe_mmd_read(BCM54210PEState *s)
++{
++    unsigned dev = s->mmd_ctrl & 0x1f;
++    unsigned func = s->mmd_ctrl >> 14;
++    uint16_t addr = s->mmd_addr[dev];
++    uint16_t v;
++
++    if (func == 0) {
++        return addr;
++    }
++    if (dev == MMD_PCS && addr == MMD_PCS_EEE_ABLE) {
++        v = EEE_100TX_1000T;
++    } else if (dev == MMD_AN && addr == MMD_AN_EEE_ADV) {
++        v = s->eee_adv;
++    } else if (dev == MMD_AN && addr == MMD_AN_EEE_LPABLE) {
++        /* inferred: pimu's partner ran EEE at 100 and 1000 (EEE active) */
++        v = s->link && s->an_done ? EEE_100TX_1000T : 0;
++    } else {
++        v = 0;
++    }
++    if (func == 2) {
++        s->mmd_addr[dev] = addr + 1;
++    }
++    return v;
++}
++
++static void bcm54210pe_mmd_write(BCM54210PEState *s, uint16_t val)
++{
++    unsigned dev = s->mmd_ctrl & 0x1f;
++    unsigned func = s->mmd_ctrl >> 14;
++    uint16_t addr = s->mmd_addr[dev];
++
++    if (func == 0) {
++        s->mmd_addr[dev] = val;
++        return;
++    }
++    if (dev == MMD_AN && addr == MMD_AN_EEE_ADV) {
++        s->eee_adv = val & EEE_100TX_1000T;
++    }
++    if (func >= 2) {
++        s->mmd_addr[dev] = addr + 1;
++    }
++}
++
++uint16_t bcm54210pe_mdio_read(BCM54210PEState *s, unsigned reg)
++{
++    bool partner = s->link && s->an_done;
++    uint16_t *slot;
++    uint16_t v;
++
++    switch (reg & 0x1f) {
++    case MII_BMCR:
++        return s->bmcr;
++    case MII_BMSR:
++        return bcm54210pe_bmsr(s);
++    case MII_PHYID1:
++        return PHY_ID1;
++    case MII_PHYID2:
++        return PHY_ID2;
++    case MII_ANAR:
++        return s->advertise;
++    case MII_ANLPAR:
++        /* pimu: measured 0xc5e1 with the partner, 0 without */
++        return partner ? LPA_PARTNER : 0;
++    case MII_ANER:
++        /* pimu: 0x006d with the partner; only "next page able" without */
++        return partner ? ANER_PARTNER : ANER_NO_PARTNER;
++    case MII_ANNP:
++        return s->nptx;
++    case MII_ANLPRNP:
++        return 0;
++    case MII_CTRL1000:
++        return s->ctrl1000;
++    case MII_STAT1000:
++        return partner && s->gigabit ? STAT1000_PARTNER : 0;
++    case MII_MDDACR:
++        return s->mmd_ctrl;
++    case MII_MDDAADR:
++        return bcm54210pe_mmd_read(s);
++    case MII_EXTSTAT:
++        return ESTATUS_VALUE;
++    case BCM_ECR:
++        return s->ecr;
++    case BCM_ESR:
++        return (s->isr & ~s->imr) ? BCM_ESR_IS : 0;
++    case BCM_COUNTER_FIRST ... BCM_COUNTER_LAST:
++        /* Error counters: no receive errors on an emulated wire */
++        return 0;
++    case BCM_EXP_SEL:
++        return s->exp_sel;
++    case BCM_EXP_DATA:
++        if (s->exp_sel == EXP_WOL_INT_STATUS) {
++            /* Clear-on-read; nothing ever raises a wake event here */
++            return 0;
++        }
++        slot = bcm54210pe_exp_slot(s);
++        if (!slot) {
++            qemu_log_mask(LOG_UNIMP, "bcm54210pe: read of expansion "
++                          "register 0x%04x\n", s->exp_sel);
++            return 0;
++        }
++        return *slot;
++    case BCM_AUX_CTL:
++        v = s->aux[s->aux_read_sel] | s->aux_read_sel;
++        if (s->aux_read_sel == AUX_SHDW_MISC) {
++            v |= AUX_SHDW_MISC << 12;
++        }
++        return v;
++    case BCM_AUX_STATUS:
++        return 0;   /* pimu: 0 */
++    case BCM_ISR:
++        /* Latched events, cleared by the read */
++        v = s->isr;
++        s->isr = 0;
++        bcm54210pe_update_irq(s);
++        return v;
++    case BCM_IMR:
++        return s->imr;
++    case BCM_SHD:
++        return (s->shadow_read_sel << 10) | s->shadow[s->shadow_read_sel];
++    default:
++        return s->plain[reg & 0x1f];
++    }
++}
++
++static void bcm54210pe_write_bmcr(BCM54210PEState *s, uint16_t val)
++{
++    uint16_t old = s->bmcr;
++    bool was_down = bcm54210pe_powered_down(s);
++
++    if (val & MII_BMCR_RESET) {
++        /*
++         * Soft reset: defaults back, the bit self-clears before the next
++         * frame could see it; the cable stays where it is.
++         */
++        bcm54210pe_reset_regs(s);
++        bcm54210pe_update_irq(s);
++        bcm54210pe_restart_an(s);
++        return;
++    }
++    s->bmcr = val & ~MII_BMCR_ANRESTART;
++    if (val & MII_BMCR_LOOPBACK) {
++        qemu_log_mask(LOG_UNIMP, "bcm54210pe: PHY loopback\n");
++    }
++    if (bcm54210pe_powered_down(s)) {
++        /* Linux bcm54xx_suspend writes exactly BMCR_PDOWN */
++        timer_del(s->an_timer);
++        s->an_done = false;
++        bcm54210pe_set_link(s, false);
++    } else if (was_down ||
++               ((val & MII_BMCR_AUTOEN) &&
++                ((val & MII_BMCR_ANRESTART) || !(old & MII_BMCR_AUTOEN))) ||
++               (!(val & MII_BMCR_AUTOEN) &&
++                ((old ^ val) & (MII_BMCR_AUTOEN | MII_BMCR_SPEED100 |
++                                MII_BMCR_SPEED1000 | MII_BMCR_FD)))) {
++        /* Power-up, restart, AN switched on, or a new forced mode */
++        bcm54210pe_restart_an(s);
++    }
++}
++
++void bcm54210pe_mdio_write(BCM54210PEState *s, unsigned reg, uint16_t val)
++{
++    unsigned sel;
++    uint16_t *slot;
++
++    reg &= 0x1f;
++    if (reg != MII_BMCR && bcm54210pe_powered_down(s)) {
++        /*
++         * broadcom.c bcm54xx_resume: "Writes to register other than BMCR
++         * would be ignored unless we clear the PDOWN bit first"
++         */
++        return;
++    }
++    switch (reg) {
++    case MII_BMCR:
++        bcm54210pe_write_bmcr(s, val);
++        break;
++    case MII_ANAR:
++        s->advertise = val;
++        break;
++    case MII_ANNP:
++        s->nptx = val;
++        break;
++    case MII_CTRL1000:
++        /* Takes effect at the next negotiation, not now */
++        s->ctrl1000 = val;
++        break;
++    case MII_MDDACR:
++        s->mmd_ctrl = val;
++        break;
++    case MII_MDDAADR:
++        bcm54210pe_mmd_write(s, val);
++        break;
++    case BCM_ECR:
++        s->ecr = val;
++        bcm54210pe_update_irq(s);
++        break;
++    case BCM_EXP_SEL:
++        s->exp_sel = val;
++        break;
++    case BCM_EXP_DATA:
++        slot = bcm54210pe_exp_slot(s);
++        if (slot) {
++            *slot = val;
++        } else {
++            qemu_log_mask(LOG_UNIMP, "bcm54210pe: write of expansion "
++                          "register 0x%04x = 0x%04x\n", s->exp_sel, val);
++        }
++        break;
++    case BCM_AUX_CTL:
++        /*
++         * Bits 2:0 pick the shadow. A write to the misc shadow without its
++         * write enable picks the shadow reads return (bits 14:12) instead.
++         */
++        sel = val & 7;
++        if (sel == AUX_SHDW_MISC) {
++            if (val & AUX_MISC_WREN) {
++                s->aux[sel] = val & AUX_MISC_DATA;
++            } else {
++                s->aux_read_sel = (val >> 12) & 7;
++            }
++        } else {
++            s->aux[sel] = val & ~7;
++            s->aux_read_sel = sel;
++        }
++        break;
++    case BCM_IMR:
++        s->imr = val;
++        bcm54210pe_update_irq(s);
++        break;
++    case BCM_SHD:
++        /* Bits 14:10 select, bit 15 writes the data in 9:0 */
++        sel = (val >> 10) & 0x1f;
++        if (val & SHD_WRITE) {
++            s->shadow[sel] = val & 0x3ff;
++        }
++        s->shadow_read_sel = sel;
++        break;
++    case MII_BMSR:
++    case MII_PHYID1:
++    case MII_PHYID2:
++    case MII_ANLPAR:
++    case MII_ANER:
++    case MII_ANLPRNP:
++    case MII_STAT1000:
++    case MII_EXTSTAT:
++    case BCM_ESR:
++    case BCM_COUNTER_FIRST ... BCM_COUNTER_LAST:
++    case BCM_AUX_STATUS:
++    case BCM_ISR:
++        /* Read-only */
++        break;
++    default:
++        s->plain[reg] = val;
++        break;
++    }
++}
++
++static bool bcm54210pe_get_cable(Object *obj, Error **errp)
++{
++    return BCM54210PE(obj)->cable;
++}
++
++static void bcm54210pe_set_cable(Object *obj, bool value, Error **errp)
++{
++    BCM54210PEState *s = BCM54210PE(obj);
++
++    if (s->cable == value) {
++        return;
++    }
++    s->cable = value;
++    if (!DEVICE(obj)->realized) {
++        return;
++    }
++    if (value) {
++        bcm54210pe_restart_an(s);
++    } else {
++        timer_del(s->an_timer);
++        s->an_done = false;
++        bcm54210pe_set_link(s, false);
++    }
++}
++
++static void bcm54210pe_reset_hold(Object *obj, ResetType type)
++{
++    BCM54210PEState *s = BCM54210PE(obj);
++
++    timer_del(s->an_timer);
++    bcm54210pe_reset_regs(s);
++    bcm54210pe_set_link(s, false);
++    s->link_latched_low = false;
++    s->isr = 0;
++    bcm54210pe_update_irq(s);
++}
++
++static void bcm54210pe_reset_exit(Object *obj, ResetType type)
++{
++    BCM54210PEState *s = BCM54210PE(obj);
++
++    /* Out of reset with auto-negotiation enabled: it starts */
++    if (s->cable) {
++        bcm54210pe_restart_an(s);
++    }
++}
++
++static void bcm54210pe_init(Object *obj)
++{
++    BCM54210PEState *s = BCM54210PE(obj);
++
++    s->an_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, bcm54210pe_an_complete, s);
++    sysbus_init_irq(SYS_BUS_DEVICE(obj), &s->irq);
++    qdev_init_gpio_out_named(DEVICE(obj), &s->link_out,
++                             BCM54210PE_LINK_OUT, 1);
++}
++
++static void bcm54210pe_finalize(Object *obj)
++{
++    BCM54210PEState *s = BCM54210PE(obj);
++
++    timer_free(s->an_timer);
++}
++
++static const VMStateDescription vmstate_bcm54210pe = {
++    .name = TYPE_BCM54210PE,
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .fields = (const VMStateField[]) {
++        VMSTATE_TIMER_PTR(an_timer, BCM54210PEState),
++        VMSTATE_BOOL(cable, BCM54210PEState),
++        VMSTATE_BOOL(link, BCM54210PEState),
++        VMSTATE_BOOL(link_latched_low, BCM54210PEState),
++        VMSTATE_BOOL(an_done, BCM54210PEState),
++        VMSTATE_BOOL(gigabit, BCM54210PEState),
++        VMSTATE_UINT16(bmcr, BCM54210PEState),
++        VMSTATE_UINT16(advertise, BCM54210PEState),
++        VMSTATE_UINT16(nptx, BCM54210PEState),
++        VMSTATE_UINT16(ctrl1000, BCM54210PEState),
++        VMSTATE_UINT16(ecr, BCM54210PEState),
++        VMSTATE_UINT16(isr, BCM54210PEState),
++        VMSTATE_UINT16(imr, BCM54210PEState),
++        VMSTATE_UINT16_ARRAY(plain, BCM54210PEState, BCM54210PE_NUM_REGS),
++        VMSTATE_UINT16_ARRAY(aux, BCM54210PEState, BCM54210PE_NUM_AUX),
++        VMSTATE_UINT8(aux_read_sel, BCM54210PEState),
++        VMSTATE_UINT16_ARRAY(shadow, BCM54210PEState, BCM54210PE_NUM_SHADOW),
++        VMSTATE_UINT8(shadow_read_sel, BCM54210PEState),
++        VMSTATE_UINT16(exp_sel, BCM54210PEState),
++        VMSTATE_UINT16_2DARRAY(exp, BCM54210PEState, BCM54210PE_EXP_BANKS,
++                               BCM54210PE_EXP_SIZE),
++        VMSTATE_UINT16(mmd_ctrl, BCM54210PEState),
++        VMSTATE_UINT16_ARRAY(mmd_addr, BCM54210PEState, BCM54210PE_NUM_MMD),
++        VMSTATE_UINT16(eee_adv, BCM54210PEState),
++        VMSTATE_END_OF_LIST()
++    }
++};
++
++static const Property bcm54210pe_properties[] = {
++    /* The CM4's PHY answers at address 0 */
++    DEFINE_PROP_UINT8("mdio-addr", BCM54210PEState, addr, 0),
++};
++
++static void bcm54210pe_class_init(ObjectClass *klass, const void *data)
++{
++    DeviceClass *dc = DEVICE_CLASS(klass);
++    ResettableClass *rc = RESETTABLE_CLASS(klass);
++
++    rc->phases.hold = bcm54210pe_reset_hold;
++    rc->phases.exit = bcm54210pe_reset_exit;
++    dc->vmsd = &vmstate_bcm54210pe;
++    dc->desc = "Broadcom BCM54210PE gigabit Ethernet PHY";
++    device_class_set_props(dc, bcm54210pe_properties);
++    /* A partner on the cable; a GBC CM4 AIO has no jack, so off */
++    object_class_property_add_bool(klass, "link", bcm54210pe_get_cable,
++                                   bcm54210pe_set_cable);
++    object_class_property_set_description(klass, "link",
++        "A link partner is on the cable (default off)");
++}
++
++static const TypeInfo bcm54210pe_types[] = {
++    {
++        .name = TYPE_BCM54210PE,
++        .parent = TYPE_SYS_BUS_DEVICE,
++        .instance_size = sizeof(BCM54210PEState),
++        .instance_init = bcm54210pe_init,
++        .instance_finalize = bcm54210pe_finalize,
++        .class_init = bcm54210pe_class_init,
++    },
++};
++
++DEFINE_TYPES(bcm54210pe_types)
+diff --git a/hw/net/cyw43455.c b/hw/net/cyw43455.c
+new file mode 100644
+index 0000000..07c76eb
+--- /dev/null
++++ b/hw/net/cyw43455.c
+@@ -0,0 +1,2142 @@
++/*
++ * CYW43455 SDIO WLAN function, as Linux's brcmfmac sees it.
++ *
++ * Adapted from the BCM43341 model of the unfr0zen QEMU tree. This is not
++ * a radio. It is the chip brcmfmac talks to, from the outside in, written
++ * from the public brcmfmac source:
++ *
++ *   SDIO    function 1 is the backplane window (SBADDR low/mid/high, the
++ *           clock CSR, frame control, sleep CSR); function 2 carries SDPCM
++ *           frames. CCCR 0xf0-0xf2 are Broadcom's (card cap/ctl, SEPINT).
++ *
++ *   Chip    an AI backplane with an EROM the driver walks at attach:
++ *           chipcommon, d11, the SDIO device core and an ARM CR4, each with
++ *           its AI wrapper. RAM is the CR4's TCM, 800 KiB at 0x198000 on
++ *           the backplane (brcmfmac's rambase for chip 0x4345), sized
++ *           through the CR4's bank registers. The driver halts the CR4,
++ *           writes the firmware and NVRAM into the TCM, writes the reset
++ *           vector at 0 and releases the CR4. That release is when this
++ *           model "boots": it posts FWREADY in the to-host mailbox, the way
++ *           the real firmware does.
++ *
++ *   SDPCM   frames are [len, ~len][seq, chan, nextlen, doff, fc, window,
++ *           ver, rsvd][payload]. Channel 0 carries CDC ioctls, 1 events
++ *           (BDC + a bcm_event_t), 2 data (BDC + an Ethernet frame). The
++ *           host reads frames from F2 until it gets a zero frame tag.
++ *
++ *   wl      enough ioctls/iovars for brcmf_c_preinit_dcmds, the CLM blob
++ *           download and cfg80211, an escan that finds a few access points
++ *           on 2.4 GHz, a join to one, and a data path to a QEMU NIC
++ *           (-nic user,model=cyw43455) once joined.
++ *
++ *   WPA2    the firmware leaves the supplicant to the host: wpa_supplicant
++ *           runs the 4-way handshake over EAPOL data frames and installs
++ *           the keys it derives through "wsec_key". This model is the AP's
++ *           side of that handshake (PMK from the passphrase, PTK, msg1 to
++ *           msg4, the GTK wrapped with the KEK). A msg2 with a wrong MIC is
++ *           dropped, msg1 is resent, and after the last try the AP deauths
++ *           with "4-way handshake timeout", as hostapd does. Frames stay in
++ *           the clear between chip and host either way.
++ *
++ * With trace=on every backplane register access and every ioctl is logged,
++ * so a driver that stalls shows where.
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#include "qemu/osdep.h"
++#include "qemu/bswap.h"
++#include "qemu/cutils.h"
++#include "qemu/log.h"
++#include "trace.h"
++#include "qemu/timer.h"
++#include "qemu/units.h"
++#include "qemu/guest-random.h"
++#include "qapi/error.h"
++#include "crypto/cipher.h"
++#include "crypto/hmac.h"
++#include "hw/core/irq.h"
++#include "hw/core/qdev-properties.h"
++#include "hw/sd/sd.h"
++#include "hw/net/cyw43455.h"
++#include "net/net.h"
++#include "system/reset.h"
++
++OBJECT_DECLARE_SIMPLE_TYPE(CYW43455State, CYW43455)
++
++/* -- Backplane ------------------------------------------------------------ */
++
++#define SI_ENUM_BASE            0x18000000
++#define SI_WRAP_BASE            0x18100000
++#define SI_CORE_SIZE            0x1000
++#define BCM_EROM_BASE           0x1810a000
++#define BCM_EROM_WORDS          64
++/* brcmf_chip_tcm_rambase() for 0x4345; 10 banks of 80 KiB */
++#define BCM_RAM_BASE            0x198000
++#define BCM_RAM_SIZE            (800 * KiB)
++#define CR4_NBANKS              10
++/* Where the "firmware" leaves its sdpcm_shared_t, below the NVRAM. */
++/* sdpcm_shared_t, near the end of RAM, past the firmware image */
++#define BCM_SHARED_ADDR         (BCM_RAM_SIZE - 64)
++
++/* brcmfmac names chip 0x4345 from revision 6 the 43455 */
++#define BCM_CHIP_ID             0x4345
++#define BCM_CHIP_REV            6
++
++enum { CORE_CC, CORE_D11, CORE_SDIOD, CORE_ARM, NUM_CORES };
++
++static const struct {
++    uint16_t id;
++    uint8_t rev;
++} bcm_cores[NUM_CORES] = {
++    /* inferred: revisions; brcmfmac only checks SDIOD >= 12 (KSO) */
++    [CORE_CC]     = { 0x800, 54 },
++    [CORE_D11]    = { 0x812, 56 },
++    [CORE_SDIOD]  = { 0x829, 21 },
++    [CORE_ARM]    = { 0x83e, 7 },       /* ARM CR4 */
++};
++
++/* AI wrapper */
++#define AI_IOCTRL               0x408
++#define AI_RESETCTRL            0x800
++#define AIRC_RESET              1
++#define SICF_CLOCK_EN           1
++
++/* chipcommon */
++#define CC_CHIPID               0x00
++#define CC_CAPABILITIES         0x04
++#define CC_EROMPTR              0xfc
++#define CC_PMUCAPABILITIES      0x604
++#define CC_CAP_PMU              0x10000000
++
++/* SOCRAM */
++/* ARM CR4 (brcmfmac chip.c): TCM banks, and the wrapper's CPU halt */
++#define ARMCR4_CAP              0x04    /* banks: A in 3:0, B in 7:4 */
++#define ARMCR4_BANKIDX          0x40
++#define ARMCR4_BANKINFO         0x44    /* size in 8 KiB units, minus 1 */
++#define ARMCR4_IOCTL_CPUHALT    0x20
++
++/* SDIO device core */
++#define SD_INTSTATUS            0x20
++#define SD_HOSTINTMASK          0x24
++#define SD_TOSBMAILBOX          0x40
++#define SD_TOHOSTMAILBOXDATA    0x4c
++#define I_HMB_FRAME_IND         (1 << 6)
++#define I_HMB_HOST_INT          (1 << 7)
++#define SMB_NAK                 (1 << 0)
++#define SMB_INT_ACK             (1 << 1)
++#define HMB_DATA_NAKHANDLED     0x01
++#define HMB_DATA_FWREADY        0x08
++#define SDPCM_PROT_VERSION      4
++
++/* -- SDIO function 1 registers -------------------------------------------- */
++
++#define F1_DEVICE_CTL           0x10009
++#define F1_SBADDRLOW            0x1000a
++#define F1_SBADDRMID            0x1000b
++#define F1_SBADDRHIGH           0x1000c
++#define F1_FRAMECTRL            0x1000d
++#define F1_CHIPCLKCSR           0x1000e
++#define F1_SLEEPCSR             0x1001f
++#define F1_REG_BASE             0x10000
++#define F1_REG_SIZE             0x20
++#define F1_SB_OFT_MASK          0x7fff
++
++#define SFC_RF_TERM             (1 << 0)
++#define SFC_WF_TERM             (1 << 1)
++
++#define CLKCSR_REQ              0x1f    /* force ALP/HT/ILP, ALP/HT request */
++#define CLKCSR_AVAIL            0xc0    /* ALP and HT available */
++#define SLEEPCSR_KSO            0x01
++#define SLEEPCSR_DEVON          0x02
++
++/* Broadcom's CCCR vendor space */
++#define CCCR_BRCM_CARDCAP       0xf0
++#define CCCR_BRCM_CARDCTL       0xf1
++#define CCCR_BRCM_SEPINT        0xf2
++#define SEPINT_MASK             0x01    /* route interrupts to the pad */
++#define SEPINT_OE               0x02    /* drive the pad */
++#define SEPINT_ACT_HI           0x04
++
++/* -- SDPCM / CDC / BDC ---------------------------------------------------- */
++
++#define SDPCM_HDRLEN            12
++#define SDPCM_CONTROL_CHANNEL   0
++#define SDPCM_EVENT_CHANNEL     1
++#define SDPCM_DATA_CHANNEL      2
++/* Frames the host may send past the last one it heard back about. */
++#define SDPCM_WINDOW            0x40
++
++#define CDC_HDRLEN              16
++#define CDCF_IOC_ERROR          0x01
++#define CDCF_IOC_SET            0x02
++#define BDC_HDRLEN              4
++#define BDC_PROTO_VER           2
++
++#define BCME_OK                 0
++#define BCME_NOTASSOCIATED      (-17)
++#define BCME_BADLEN             (-24)
++#define BCME_UNSUPPORTED        (-23)
++
++/* ioctls */
++#define WLC_GET_MAGIC           0
++#define WLC_GET_VERSION         1
++#define WLC_UP                  2
++#define WLC_DOWN                3
++#define WLC_GET_RATE            12
++#define WLC_GET_INFRA           19
++#define WLC_SET_INFRA           20
++#define WLC_GET_AUTH            21
++#define WLC_SET_AUTH            22
++#define WLC_GET_BSSID           23
++#define WLC_GET_SSID            25
++#define WLC_SET_SSID            26
++#define WLC_GET_CHANNEL         29
++#define WLC_GET_PHYTYPE         39
++#define WLC_SCAN                50
++#define WLC_SCAN_RESULTS        51
++#define WLC_DISASSOC            52
++#define WLC_GET_RATESET         71
++#define WLC_GET_BCNPRD          75
++#define WLC_GET_DTIMPRD         77
++#define WLC_GET_COUNTRY         83
++#define WLC_GET_PM              85
++#define WLC_SET_PM              86
++#define WLC_GET_CURR_RATESET    114
++#define WLC_GET_RSSI            127
++#define WLC_GET_WSEC            133
++#define WLC_SET_WSEC            134
++#define WLC_GET_BSS_INFO        136
++#define WLC_GET_BANDLIST        140
++#define WLC_GET_BAND            141
++#define WLC_GET_ASSOCLIST       159
++#define WLC_GET_UP              162
++#define WLC_GET_WPA_AUTH        164
++#define WLC_SET_WPA_AUTH        165
++#define WLC_GET_VALID_CHANNELS  217
++#define WLC_GET_VAR             262
++#define WLC_SET_VAR             263
++
++#define WLC_IOCTL_MAGIC         0x14e46c77
++#define WLC_IOCTL_VERSION       2
++#define WLC_BAND_AUTO           0
++#define WLC_BAND_2G             2
++#define WLC_BW_20MHZ_BIT        (1 << 0)
++#define WLC_BW_40MHZ_BIT        (1 << 1)
++#define WLC_PHY_TYPE_N          4
++
++/* events */
++#define WLC_E_SET_SSID          0
++#define WLC_E_DEAUTH_IND        6
++#define WLC_E_LINK              16
++#define WLC_E_SCAN_COMPLETE     26
++#define WLC_E_ESCAN_RESULT      69
++#define WLC_E_STATUS_SUCCESS    0
++#define WLC_E_STATUS_NO_NETWORKS 3
++#define WLC_E_STATUS_PARTIAL    8
++#define WLC_EVENT_MSG_LINK      0x01
++#define DOT11_RC_4WAY_HANDSHAKE_TIMEOUT 15
++/* event_msgs_ext's mask covers more events than event_msgs' 16 bytes */
++#define WL_EVENTING_MASK_LEN    32
++/* eventmsgs_ext_t: ver, command, len, maxgetsize, then the mask */
++#define EVENTMSGS_EXT_HDRLEN    4
++#define EVENTMSGS_SET_BIT       1
++#define EVENTMSGS_RESET_BIT     2
++#define EVENTMSGS_SET_MASK      3
++#define BCM_EVENT_MSG_VERSION   2
++#define BCM_EVENT_LEN           (14 + 10 + 48)  /* eth + bcmeth + msg */
++#define ETHER_TYPE_BRCM         0x886c
++
++#define WL_BSS_INFO_VERSION     109
++#define WL_BSS_INFO_LEN         128     /* sizeof(wl_bss_info_t) */
++#define WL_BSS_FLAGS_RSSI_ONCHANNEL 0x04
++#define WL_SCAN_ACTION_ABORT    3
++#define WL_SCAN_PARAMS_FIXED_SIZE 64    /* up to channel_list */
++/* Chanspecs in the 802.11ac layout (ioctl version 2) */
++#define WL_CHANSPEC_BW_MASK     0x3800
++#define WL_CHANSPEC_BW_20       0x1000
++#define WL_CHANSPEC_BW_40       0x1800
++#define WL_CHANSPEC_SB_UPPER    0x0100  /* 40 MHz: control is the upper half */
++#define WL_CHANSPEC_BAND_MASK   0xc000  /* 2G band is 0 */
++#define BCM_MAX_CHANSPECS       (13 + 2 * 9)
++
++#define BCM_RXQ_MAX             256
++
++#define BCM_MAX_APS             8
++#define ETHER_TYPE_EAPOL        0x888e
++/* EAPOL-Key key information */
++#define WPA_KEY_INFO_HMAC_SHA1_AES 0x0002
++#define WPA_KEY_INFO_PAIRWISE   0x0008
++#define WPA_KEY_INFO_INSTALL    0x0040
++#define WPA_KEY_INFO_ACK        0x0080
++#define WPA_KEY_INFO_MIC        0x0100
++#define WPA_KEY_INFO_SECURE     0x0200
++#define WPA_KEY_INFO_ENC_DATA   0x1000
++/* offsets in an EAPOL-Key frame, its 4-byte EAPOL header included */
++#define EAPOL_KEY_REPLAY        9
++#define EAPOL_KEY_NONCE         17
++#define EAPOL_KEY_MIC           81
++#define EAPOL_KEY_DATA_LEN      97
++#define EAPOL_KEY_LEN           99      /* up to the key data */
++#define BCM_DEFAULT_APS \
++    "Home-WPA2:1:-55:homepassword;Neighbour:11:-78:*;" \
++    "!Attic:6:-60:atticpassword"
++#define BCM_HS_TRIES            3       /* msg1/msg3 sends before deauth */
++
++/* RSN: CCMP group and pairwise cipher, PSK key management */
++static const uint8_t bcm_rsn_ie[] = {
++    0x30, 20, 1, 0,
++    0x00, 0x0f, 0xac, 4,
++    1, 0, 0x00, 0x0f, 0xac, 4,
++    1, 0, 0x00, 0x0f, 0xac, 2,
++    0, 0,
++};
++
++typedef struct BCMAp {
++    char ssid[33];
++    uint8_t bssid[6];
++    uint8_t channel;
++    int8_t rssi;
++    bool psk;                   /* WPA2-PSK, else open */
++    bool reject;                /* WPA2-PSK that no passphrase joins */
++    bool hidden;                /* beacons carry an empty SSID */
++    uint8_t pmk[32];
++} BCMAp;
++
++static const uint8_t bcm_rates[] = {
++    0x82, 0x84, 0x8b, 0x96, 0x0c, 0x12, 0x18, 0x24,
++};
++
++struct CYW43455State {
++    DeviceState parent_obj;
++
++    NICState *nic;
++    NICConf conf;
++    qemu_irq host_wake;
++    qemu_irq card_int;
++    char *ssid;
++    uint8_t channel;
++    char *aps_prop;
++    bool trace;
++
++    bool powered;
++
++    /* SDIO */
++    uint8_t f1[F1_REG_SIZE];
++    uint8_t cccr_brcm[3];
++
++    /* Backplane */
++    uint32_t erom[BCM_EROM_WORDS];
++    uint32_t regs[NUM_CORES][SI_CORE_SIZE / 4];
++    uint32_t wrap[NUM_CORES][SI_CORE_SIZE / 4];
++    uint8_t *ram;
++    bool ram_written;
++    uint32_t rstvec;
++    uint32_t intstatus;
++    uint32_t hostintmask;
++    uint32_t tohost_mbdata;
++
++    /* SDPCM */
++    bool fw_running;
++    uint8_t rx_seq;             /* next sequence number to the host */
++    uint8_t host_seq_next;      /* next one expected from the host */
++    uint8_t window;             /* last tx window granted */
++    GQueue *rxq;
++    GByteArray *rx_cur;
++    uint32_t rx_pos;
++    GByteArray *rx_aborted;     /* for a NAK'd re-read */
++    GByteArray *txbuf;
++
++    /* wl */
++    uint8_t mac[6];
++    BCMAp aps[BCM_MAX_APS];     /* [0] is ssid/channel, open */
++    unsigned num_aps;
++    int join_ap;                /* what the pending join found, or -1 */
++    unsigned cur;               /* the AP associated with */
++    uint8_t eventmask[WL_EVENTING_MASK_LEN];
++    bool up;
++    bool associated;
++    bool authorized;            /* the 4-way handshake completed */
++    unsigned hs_state;          /* 1: msg1 sent, 2: msg3 sent */
++    unsigned hs_tries;
++    uint64_t replay;
++    uint8_t anonce[32];
++    uint8_t ptk[48];            /* KCK, KEK, TK */
++    uint8_t gtk[16];
++    uint32_t infra, auth, wsec, wpa_auth, pm;
++    uint8_t country[12];        /* wl_country_t: abbrev[4], rev, ccode[4] */
++    uint32_t bw_cap_2g;
++    uint16_t scan_sync_id;
++    bool scan_legacy;
++    uint32_t scan_named;        /* hidden APs the scan probed by name */
++    QEMUTimer *scan_timer;
++    QEMUTimer *join_timer;
++    QEMUTimer *hs_timer;
++};
++
++#define BCM_TRACE(s, fmt, ...)                                              \
++    do {                                                                    \
++        if ((s)->trace) {                                                   \
++            qemu_log("cyw43455: " fmt "\n", ## __VA_ARGS__);                \
++        }                                                                   \
++    } while (0)
++
++/* -- Interrupts ----------------------------------------------------------- */
++
++/*
++ * The SDIO core's pending host interrupts, driven out both ways: as the
++ * in-band SDIO interrupt, which the host only listens to if it claimed it,
++ * and on the out-of-band pad once the driver has routed it there (SEPINT,
++ * what an HW_OOB driver build does). The pad stays quiet until then: the
++ * driver requests its IRQ before it can mask it, so a line that is already
++ * high at that point would never be masked again.
++ */
++static void bcm_update_irq(CYW43455State *s)
++{
++    uint8_t sepint = s->cccr_brcm[CCCR_BRCM_SEPINT - CCCR_BRCM_CARDCAP];
++    bool level = s->powered && s->fw_running &&
++                 (s->intstatus & s->hostintmask);
++    bool oob = (sepint & (SEPINT_MASK | SEPINT_OE)) ==
++               (SEPINT_MASK | SEPINT_OE);
++
++    qemu_set_irq(s->host_wake, oob && level == !!(sepint & SEPINT_ACT_HI));
++    qemu_set_irq(s->card_int, level);
++}
++
++/* -- SDPCM frames to the host --------------------------------------------- */
++
++static void bcm_queue_frame(CYW43455State *s, uint8_t chan, uint8_t doff,
++                            const uint8_t *hdr, size_t hdrlen,
++                            const uint8_t *payload, size_t len)
++{
++    size_t total = MAX(SDPCM_HDRLEN + hdrlen + len, doff);
++    GByteArray *f = g_byte_array_sized_new(total);
++    uint8_t *p;
++
++    g_byte_array_set_size(f, total);
++    p = f->data;
++    memset(p, 0, total);
++    s->window = s->host_seq_next + SDPCM_WINDOW;
++    stw_le_p(p, total);
++    stw_le_p(p + 2, ~total);
++    p[4] = s->rx_seq++;
++    p[5] = chan;
++    p[7] = doff ? doff : SDPCM_HDRLEN;
++    p[9] = s->window;
++    if (hdrlen) {
++        memcpy(p + SDPCM_HDRLEN, hdr, hdrlen);
++    }
++    if (len) {
++        memcpy(p + SDPCM_HDRLEN + hdrlen, payload, len);
++    }
++    g_queue_push_tail(s->rxq, f);
++    s->intstatus |= I_HMB_FRAME_IND;
++    bcm_update_irq(s);
++}
++
++static void bcm_queue_bdc(CYW43455State *s, uint8_t chan,
++                          const uint8_t *payload, size_t len)
++{
++    static const uint8_t bdc[BDC_HDRLEN] = { BDC_PROTO_VER << 4, 0, 0, 0 };
++
++    bcm_queue_frame(s, chan, 0, bdc, sizeof(bdc), payload, len);
++}
++
++/*
++ * A frame whose data offset is its whole length: the host reads it, finds
++ * nothing to deliver, and keeps the window it carries. Longer than the
++ * host's 32-byte first read so it takes the ordinary two-read path.
++ */
++static void bcm_queue_window_update(CYW43455State *s)
++{
++    bcm_queue_frame(s, SDPCM_DATA_CHANNEL, 36, NULL, 0, NULL, 0);
++}
++
++static void bcm_send_event(CYW43455State *s, uint32_t type, uint32_t status,
++                           uint32_t reason, uint16_t flags,
++                           const uint8_t *addr, const void *data,
++                           size_t datalen)
++{
++    g_autofree uint8_t *ev = g_malloc0(BCM_EVENT_LEN + datalen);
++    uint8_t *eth = ev, *bcmeth = ev + 14, *msg = ev + 24;
++
++    if (type >= WL_EVENTING_MASK_LEN * 8 ||
++        !(s->eventmask[type / 8] & (1 << (type % 8)))) {
++        BCM_TRACE(s, "event %u masked", type);
++        return;
++    }
++    BCM_TRACE(s, "event %u status %u reason %u flags 0x%x", type, status,
++              reason, flags);
++
++    memcpy(eth, s->mac, 6);
++    memcpy(eth + 6, s->mac, 6);
++    stw_be_p(eth + 12, ETHER_TYPE_BRCM);
++
++    stw_be_p(bcmeth, 32769);                    /* vendor long subtype */
++    stw_be_p(bcmeth + 2, 8 + 48 + datalen);
++    bcmeth[4] = 0;
++    memcpy(bcmeth + 5, "\x00\x10\x18", 3);      /* Broadcom OUI */
++    stw_be_p(bcmeth + 8, 1);                    /* BCM event */
++
++    stw_be_p(msg, BCM_EVENT_MSG_VERSION);
++    stw_be_p(msg + 2, flags);
++    stl_be_p(msg + 4, type);
++    stl_be_p(msg + 8, status);
++    stl_be_p(msg + 12, reason);
++    stl_be_p(msg + 16, 0);                      /* auth type */
++    stl_be_p(msg + 20, datalen);
++    if (addr) {
++        memcpy(msg + 24, addr, 6);
++    }
++    pstrcpy((char *)msg + 30, 16, "wlan0");
++    /* ifidx and bsscfgidx stay 0: the primary interface */
++
++    if (datalen) {
++        memcpy(ev + BCM_EVENT_LEN, data, datalen);
++    }
++    bcm_queue_bdc(s, SDPCM_EVENT_CHANNEL, ev, BCM_EVENT_LEN + datalen);
++}
++
++/* -- The access points ----------------------------------------------------- */
++
++/* wl_bss_info_t (version 109, 128 bytes) followed by its IEs. */
++/*
++ * A hidden AP's beacons carry an empty SSID; it gives its name only in
++ * answer to a probe for it, and once joined.
++ */
++static size_t bcm_build_bss(const BCMAp *ap, bool named, uint8_t *p)
++{
++    size_t ssid_len = ap->hidden && !named ? 0 : strlen(ap->ssid);
++    uint8_t *ie = p + WL_BSS_INFO_LEN;
++    size_t ie_len;
++
++    memset(p, 0, WL_BSS_INFO_LEN);
++    ie[0] = 0;                                  /* SSID */
++    ie[1] = ssid_len;
++    memcpy(ie + 2, ap->ssid, ssid_len);
++    ie_len = 2 + ssid_len;
++    ie[ie_len] = 1;                             /* supported rates */
++    ie[ie_len + 1] = sizeof(bcm_rates);
++    memcpy(ie + ie_len + 2, bcm_rates, sizeof(bcm_rates));
++    ie_len += 2 + sizeof(bcm_rates);
++    ie[ie_len] = 3;                             /* DS parameter set */
++    ie[ie_len + 1] = 1;
++    ie[ie_len + 2] = ap->channel;
++    ie_len += 3;
++    ie[ie_len] = 5;                             /* TIM: DTIM period 1 */
++    ie[ie_len + 1] = 4;
++    ie[ie_len + 2] = 0;
++    ie[ie_len + 3] = 1;
++    ie[ie_len + 4] = 0;
++    ie[ie_len + 5] = 0;
++    ie_len += 6;
++    if (ap->psk) {
++        memcpy(ie + ie_len, bcm_rsn_ie, sizeof(bcm_rsn_ie));
++        ie_len += sizeof(bcm_rsn_ie);
++    }
++
++    stl_le_p(p, WL_BSS_INFO_VERSION);
++    stl_le_p(p + 4, WL_BSS_INFO_LEN + ie_len);
++    memcpy(p + 8, ap->bssid, 6);
++    stw_le_p(p + 14, 100);                      /* beacon period */
++    /* ESS, short slot, and privacy for WPA2 */
++    stw_le_p(p + 16, 0x0401 | (ap->psk ? 0x0010 : 0));
++    p[18] = ssid_len;
++    memcpy(p + 19, ap->ssid, ssid_len);
++    stl_le_p(p + 52, sizeof(bcm_rates));
++    memcpy(p + 56, bcm_rates, sizeof(bcm_rates));
++    stw_le_p(p + 72, WL_CHANSPEC_BW_20 | ap->channel);
++    p[76] = 1;                                  /* DTIM period */
++    stw_le_p(p + 78, (uint16_t)ap->rssi);
++    p[80] = (uint8_t)-90;                       /* noise */
++    p[88] = ap->channel;                        /* control channel */
++    p[96] = WL_BSS_FLAGS_RSSI_ONCHANNEL;
++    stw_le_p(p + 116, WL_BSS_INFO_LEN);         /* ie_offset */
++    stl_le_p(p + 120, ie_len);
++    stw_le_p(p + 124, ap->rssi + 90);           /* SNR */
++    return WL_BSS_INFO_LEN + ie_len;
++}
++
++#define BCM_BSS_MAX     (WL_BSS_INFO_LEN + 96)
++
++/* The channel the radio sits on: the AP's once associated. */
++static uint8_t bcm_channel(CYW43455State *s)
++{
++    return s->associated ? s->aps[s->cur].channel : s->channel;
++}
++
++/* Whether data frames pass: open, or WPA2 with the handshake done. */
++static bool bcm_port_open(CYW43455State *s)
++{
++    return s->associated && (!s->aps[s->cur].psk || s->authorized);
++}
++
++static void bcm_scan_done(void *opaque)
++{
++    CYW43455State *s = opaque;
++    uint8_t res[12 + BCM_BSS_MAX];
++    size_t len;
++
++    if (!s->fw_running) {
++        return;
++    }
++    if (s->scan_legacy) {
++        bcm_send_event(s, WLC_E_SCAN_COMPLETE, WLC_E_STATUS_SUCCESS, 0, 0,
++                       NULL, NULL, 0);
++        return;
++    }
++    /*
++     * wl_escan_result_t: buflen, version, sync_id, bss_count, bss_info.
++     * bcmdhd takes one BSS per result.
++     */
++    for (unsigned i = 0; i < s->num_aps; i++) {
++        len = bcm_build_bss(&s->aps[i], s->scan_named & BIT(i), res + 12);
++        stl_le_p(res, 12 + len);
++        stl_le_p(res + 4, WL_BSS_INFO_VERSION);
++        stw_le_p(res + 8, s->scan_sync_id);
++        stw_le_p(res + 10, 1);
++        bcm_send_event(s, WLC_E_ESCAN_RESULT, WLC_E_STATUS_PARTIAL, 0, 0,
++                       NULL, res, 12 + len);
++    }
++
++    stl_le_p(res, 12);
++    stl_le_p(res + 4, WL_BSS_INFO_VERSION);
++    stw_le_p(res + 8, s->scan_sync_id);
++    stw_le_p(res + 10, 0);
++    bcm_send_event(s, WLC_E_ESCAN_RESULT, WLC_E_STATUS_SUCCESS, 0, 0,
++                   NULL, res, 12);
++}
++
++/* Whether a wlc_ssid_t names the AP. */
++static bool bcm_ssid_is(const BCMAp *ap, const uint8_t *p, size_t avail)
++{
++    uint32_t len;
++
++    if (avail < 4) {
++        return false;
++    }
++    len = ldl_le_p(p);
++    return len && len <= 32 && avail >= 4 + len && len == strlen(ap->ssid) &&
++           !memcmp(p + 4, ap->ssid, len);
++}
++
++/*
++ * A wl_scan_params_t probes by name with its ssid, or with the SSID list
++ * after channel_list (channel_num: channels low, SSIDs high 16 bits).
++ * Those names are the hidden APs that answer.
++ */
++static void bcm_start_scan(CYW43455State *s, bool legacy, uint16_t sync_id,
++                           const uint8_t *params, size_t len)
++{
++    s->scan_named = 0;
++    for (unsigned i = 0; i < s->num_aps; i++) {
++        uint32_t num, off;
++
++        if (!s->aps[i].hidden || len < WL_SCAN_PARAMS_FIXED_SIZE) {
++            continue;
++        }
++        if (bcm_ssid_is(&s->aps[i], params, len)) {
++            s->scan_named |= BIT(i);
++        }
++        num = ldl_le_p(params + 60);
++        off = WL_SCAN_PARAMS_FIXED_SIZE + ROUND_UP((num & 0xffff) * 2, 4);
++        for (unsigned n = 0; n < (num >> 16) && off < len; n++, off += 36) {
++            if (bcm_ssid_is(&s->aps[i], params + off, len - off)) {
++                s->scan_named |= BIT(i);
++            }
++        }
++    }
++    s->scan_legacy = legacy;
++    s->scan_sync_id = sync_id;
++    timer_mod(s->scan_timer,
++              qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL) + 100);
++}
++
++/* -- WPA2: the AP's side of the 4-way handshake --------------------------- */
++
++static void bcm_hmac_sha1(const uint8_t *key, size_t klen,
++                          const struct iovec *iov, size_t niov,
++                          uint8_t out[20])
++{
++    g_autoptr(QCryptoHmac) h = qcrypto_hmac_new(QCRYPTO_HASH_ALGO_SHA1, key,
++                                                klen, &error_abort);
++    size_t olen = 20;
++
++    qcrypto_hmac_bytesv(h, iov, niov, &out, &olen, &error_abort);
++}
++
++/*
++ * PMK = PBKDF2-HMAC-SHA1(passphrase, ssid, 4096, 32). Built on qcrypto's
++ * HMAC, which every crypto backend has, unlike qcrypto_pbkdf2.
++ */
++static void bcm_psk_to_pmk(const char *pass, const char *ssid,
++                           uint8_t pmk[32])
++{
++    for (uint32_t blk = 1; blk <= 2; blk++) {
++        uint8_t cnt[4], u[20], t[20];
++        struct iovec iov[2] = {
++            { (void *)ssid, strlen(ssid) }, { cnt, 4 },
++        };
++
++        stl_be_p(cnt, blk);
++        bcm_hmac_sha1((const uint8_t *)pass, strlen(pass), iov, 2, u);
++        memcpy(t, u, 20);
++        for (int i = 1; i < 4096; i++) {
++            struct iovec ui = { u, 20 };
++
++            bcm_hmac_sha1((const uint8_t *)pass, strlen(pass), &ui, 1, u);
++            for (int j = 0; j < 20; j++) {
++                t[j] ^= u[j];
++            }
++        }
++        memcpy(pmk + 20 * (blk - 1), t, blk == 1 ? 20 : 12);
++    }
++}
++
++/* PTK = PRF-384(PMK, "Pairwise key expansion", AA/SPA, ANonce/SNonce) */
++static void bcm_derive_ptk(CYW43455State *s, const uint8_t *snonce)
++{
++    static const char label[] = "Pairwise key expansion";
++    const uint8_t *aa = s->aps[s->cur].bssid, *spa = s->mac;
++    bool alo = memcmp(aa, spa, 6) < 0;
++    bool nlo = memcmp(s->anonce, snonce, 32) < 0;
++    uint8_t data[76], out[60], i;
++    struct iovec iov[3] = {
++        { (void *)label, sizeof(label) }, { data, sizeof(data) }, { &i, 1 },
++    };
++
++    memcpy(data, alo ? aa : spa, 6);
++    memcpy(data + 6, alo ? spa : aa, 6);
++    memcpy(data + 12, nlo ? s->anonce : snonce, 32);
++    memcpy(data + 44, nlo ? snonce : s->anonce, 32);
++    for (i = 0; i < 3; i++) {
++        bcm_hmac_sha1(s->aps[s->cur].pmk, 32, iov, 3, out + 20 * i);
++    }
++    memcpy(s->ptk, out, sizeof(s->ptk));
++}
++
++/* The MIC of an EAPOL frame (EAPOL header on), with its MIC field zero. */
++static void bcm_eapol_mic(CYW43455State *s, const uint8_t *f, size_t len,
++                          uint8_t mic[16])
++{
++    g_autofree uint8_t *c = g_memdup2(f, len);
++    uint8_t out[20];
++    struct iovec iov = { c, len };
++
++    memset(c + EAPOL_KEY_MIC, 0, 16);
++    bcm_hmac_sha1(s->ptk, 16, &iov, 1, out);
++    memcpy(mic, out, 16);
++}
++
++/* AES Key Wrap (RFC 3394) with the KEK; len a multiple of 8, out len + 8. */
++static void bcm_aes_wrap(CYW43455State *s, const uint8_t *in, size_t len,
++                         uint8_t *out)
++{
++    g_autoptr(QCryptoCipher) c =
++        qcrypto_cipher_new(QCRYPTO_CIPHER_ALGO_AES_128,
++                           QCRYPTO_CIPHER_MODE_ECB, s->ptk + 16, 16,
++                           &error_abort);
++    size_t n = len / 8;
++    uint8_t b[16];
++
++    memset(out, 0xa6, 8);
++    memcpy(out + 8, in, len);
++    for (unsigned j = 0; j < 6; j++) {
++        for (size_t i = 1; i <= n; i++) {
++            memcpy(b, out, 8);
++            memcpy(b + 8, out + 8 * i, 8);
++            qcrypto_cipher_encrypt(c, b, b, 16, &error_abort);
++            stq_be_p(out, ldq_be_p(b) ^ (n * j + i));
++            memcpy(out + 8 * i, b + 8, 8);
++        }
++    }
++}
++
++/* An EAPOL-Key frame from the AP to the host, MIC'd with the KCK if asked. */
++static void bcm_eapol_send(CYW43455State *s, uint16_t info,
++                           const uint8_t *data, size_t dlen)
++{
++    size_t len = 14 + EAPOL_KEY_LEN + dlen;
++    g_autofree uint8_t *f = g_malloc0(len);
++    uint8_t *e = f + 14;
++
++    memcpy(f, s->mac, 6);
++    memcpy(f + 6, s->aps[s->cur].bssid, 6);
++    stw_be_p(f + 12, ETHER_TYPE_EAPOL);
++    e[0] = 2;                                   /* 802.1X-2004 */
++    e[1] = 3;                                   /* EAPOL-Key */
++    stw_be_p(e + 2, EAPOL_KEY_LEN - 4 + dlen);
++    e[4] = 2;                                   /* RSN key descriptor */
++    stw_be_p(e + 5, info);
++    stw_be_p(e + 7, 16);                        /* CCMP key length */
++    stq_be_p(e + EAPOL_KEY_REPLAY, s->replay);
++    memcpy(e + EAPOL_KEY_NONCE, s->anonce, 32);
++    stw_be_p(e + EAPOL_KEY_DATA_LEN, dlen);
++    memcpy(e + EAPOL_KEY_LEN, data, dlen);
++    if (info & WPA_KEY_INFO_MIC) {
++        bcm_eapol_mic(s, e, EAPOL_KEY_LEN + dlen, e + EAPOL_KEY_MIC);
++    }
++    bcm_queue_bdc(s, SDPCM_DATA_CHANNEL, f, len);
++}
++
++static void bcm_send_msg1(CYW43455State *s)
++{
++    s->replay++;
++    bcm_eapol_send(s, WPA_KEY_INFO_HMAC_SHA1_AES | WPA_KEY_INFO_PAIRWISE |
++                   WPA_KEY_INFO_ACK, NULL, 0);
++}
++
++/* msg3: the RSN IE and, AES-wrapped with the KEK, a GTK KDE. */
++static void bcm_send_msg3(CYW43455State *s)
++{
++    uint8_t kd[48], wrapped[56];
++    size_t n = 0;
++
++    memcpy(kd, bcm_rsn_ie, sizeof(bcm_rsn_ie));
++    n += sizeof(bcm_rsn_ie);
++    kd[n++] = 0xdd;                             /* GTK KDE */
++    kd[n++] = 6 + sizeof(s->gtk);
++    memcpy(kd + n, "\x00\x0f\xac\x01", 4);
++    n += 4;
++    kd[n++] = 1;                                /* key id 1 */
++    kd[n++] = 0;
++    memcpy(kd + n, s->gtk, sizeof(s->gtk));
++    n += sizeof(s->gtk);
++    kd[n++] = 0xdd;                             /* padding to 8 bytes */
++    kd[n++] = 0;
++    assert(n == sizeof(kd));
++    bcm_aes_wrap(s, kd, n, wrapped);
++
++    s->replay++;
++    bcm_eapol_send(s, WPA_KEY_INFO_HMAC_SHA1_AES | WPA_KEY_INFO_PAIRWISE |
++                   WPA_KEY_INFO_INSTALL | WPA_KEY_INFO_ACK |
++                   WPA_KEY_INFO_MIC | WPA_KEY_INFO_SECURE |
++                   WPA_KEY_INFO_ENC_DATA, wrapped, sizeof(wrapped));
++}
++
++static void bcm_hs_reset(CYW43455State *s)
++{
++    timer_del(s->hs_timer);
++    s->hs_state = 0;
++    s->authorized = false;
++}
++
++/* Resend msg1 or msg3, or give up and deauth the station. */
++static void bcm_hs_timeout(void *opaque)
++{
++    CYW43455State *s = opaque;
++    const uint8_t *bssid = s->aps[s->cur].bssid;
++
++    if (!s->fw_running || !s->associated || !s->hs_state) {
++        return;
++    }
++    if (s->hs_tries >= BCM_HS_TRIES) {
++        BCM_TRACE(s, "4-way handshake timed out");
++        bcm_hs_reset(s);
++        s->associated = false;
++        bcm_send_event(s, WLC_E_DEAUTH_IND, WLC_E_STATUS_SUCCESS,
++                       DOT11_RC_4WAY_HANDSHAKE_TIMEOUT, 0, bssid, NULL, 0);
++        bcm_send_event(s, WLC_E_LINK, WLC_E_STATUS_SUCCESS,
++                       DOT11_RC_4WAY_HANDSHAKE_TIMEOUT, 0, bssid, NULL, 0);
++        return;
++    }
++    s->hs_tries++;
++    if (s->hs_state == 1) {
++        bcm_send_msg1(s);
++    } else {
++        bcm_send_msg3(s);
++    }
++    timer_mod(s->hs_timer, qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL) + 1000);
++}
++
++static void bcm_hs_start(CYW43455State *s)
++{
++    qemu_guest_getrandom_nofail(s->anonce, sizeof(s->anonce));
++    qemu_guest_getrandom_nofail(s->gtk, sizeof(s->gtk));
++    s->authorized = false;
++    s->hs_state = 1;
++    s->hs_tries = 0;
++    /* msg1 once the host has seen the link come up */
++    timer_mod(s->hs_timer, qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL) + 100);
++}
++
++/* An EAPOL frame from the host (EAPOL header on): msg2 or msg4. */
++static void bcm_eapol_rx(CYW43455State *s, const uint8_t *e, size_t len)
++{
++    uint8_t mic[16];
++    uint16_t info;
++
++    if (len < EAPOL_KEY_LEN || e[1] != 3 || e[4] != 2 || !s->hs_state) {
++        return;
++    }
++    len = MIN(len, 4 + (size_t)lduw_be_p(e + 2));
++    if (len < EAPOL_KEY_LEN || ldq_be_p(e + EAPOL_KEY_REPLAY) != s->replay) {
++        BCM_TRACE(s, "EAPOL-Key with a stale replay counter dropped");
++        return;
++    }
++    info = lduw_be_p(e + 5);
++    if (!(info & WPA_KEY_INFO_MIC)) {
++        return;
++    }
++    if (s->hs_state == 1 && !(info & WPA_KEY_INFO_SECURE)) {
++        bcm_derive_ptk(s, e + EAPOL_KEY_NONCE);
++    } else if (s->hs_state != 2 || !(info & WPA_KEY_INFO_SECURE)) {
++        return;
++    }
++    bcm_eapol_mic(s, e, len, mic);
++    if (s->aps[s->cur].reject ||
++        memcmp(mic, e + EAPOL_KEY_MIC, sizeof(mic))) {
++        BCM_TRACE(s, "msg%u MIC mismatch: wrong passphrase",
++                  s->hs_state * 2);
++        return;
++    }
++    if (s->hs_state == 1) {
++        BCM_TRACE(s, "msg2 ok, sending msg3");
++        s->hs_state = 2;
++        s->hs_tries = 1;
++        bcm_send_msg3(s);
++        timer_mod(s->hs_timer, qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL) + 1000);
++    } else {
++        BCM_TRACE(s, "msg4 ok, port open");
++        timer_del(s->hs_timer);
++        s->hs_state = 0;
++        s->authorized = true;
++        qemu_flush_queued_packets(qemu_get_queue(s->nic));
++    }
++}
++
++/* -- Joining --------------------------------------------------------------- */
++
++static void bcm_join_done(void *opaque)
++{
++    CYW43455State *s = opaque;
++    const uint8_t *bssid;
++
++    if (!s->fw_running) {
++        return;
++    }
++    if (s->join_ap < 0) {
++        bcm_send_event(s, WLC_E_SET_SSID, WLC_E_STATUS_NO_NETWORKS, 0, 0,
++                       NULL, NULL, 0);
++        return;
++    }
++    s->cur = s->join_ap;
++    bssid = s->aps[s->cur].bssid;
++    s->associated = true;
++    bcm_send_event(s, WLC_E_LINK, WLC_E_STATUS_SUCCESS, 0,
++                   WLC_EVENT_MSG_LINK, bssid, NULL, 0);
++    bcm_send_event(s, WLC_E_SET_SSID, WLC_E_STATUS_SUCCESS, 0, 0,
++                   bssid, NULL, 0);
++    if (s->aps[s->cur].psk) {
++        bcm_hs_start(s);
++    } else {
++        qemu_flush_queued_packets(qemu_get_queue(s->nic));
++    }
++}
++
++/* Both "join" and WLC_SET_SSID start with a wlc_ssid_t. */
++static void bcm_start_join(CYW43455State *s, const uint8_t *p, size_t len)
++{
++    uint32_t ssid_len = len >= 4 ? MIN(ldl_le_p(p), 32) : 0;
++
++    if (len < 4 + ssid_len) {
++        ssid_len = 0;
++    }
++    s->join_ap = -1;
++    for (unsigned i = 0; i < s->num_aps; i++) {
++        if (ssid_len == strlen(s->aps[i].ssid) &&
++            !memcmp(p + 4, s->aps[i].ssid, ssid_len)) {
++            s->join_ap = i;
++            break;
++        }
++    }
++    BCM_TRACE(s, "join \"%.*s\" -> %s", (int)ssid_len, p + 4,
++              s->join_ap >= 0 ? "ok" : "no network");
++    bcm_hs_reset(s);
++    s->associated = false;
++    timer_mod(s->join_timer, qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL) + 50);
++}
++
++static void bcm_disassoc(CYW43455State *s)
++{
++    timer_del(s->join_timer);
++    bcm_hs_reset(s);
++    if (s->associated) {
++        s->associated = false;
++        bcm_send_event(s, WLC_E_LINK, WLC_E_STATUS_SUCCESS, 0, 0,
++                       s->aps[s->cur].bssid, NULL, 0);
++    }
++}
++
++/* -- ioctls --------------------------------------------------------------- */
++
++static void put32(uint8_t *out, size_t olen, uint32_t v)
++{
++    if (olen >= 4) {
++        stl_le_p(out, v);
++    }
++}
++
++static void put_str(uint8_t *out, size_t olen, const char *str)
++{
++    if (olen) {
++        pstrcpy((char *)out, olen, str);
++    }
++}
++
++static void put_country(CYW43455State *s, uint8_t *out, size_t olen)
++{
++    if (olen >= sizeof(s->country)) {
++        memcpy(out, s->country, sizeof(s->country));
++    }
++}
++
++/* 2.4 GHz channels the country allows: 1-11 in the US, 1-13 elsewhere. */
++static unsigned bcm_num_channels(CYW43455State *s)
++{
++    return !strncmp((const char *)s->country + 8, "US", 4) ? 11 : 13;
++}
++
++/*
++ * "chanspecs": the valid chanspecs that match the one passed in, where a
++ * zero bandwidth means any. 20 MHz first, then 40 MHz upper and then lower
++ * sidebands, the order brcmfmac and bcmdhd both rely on. 40 MHz only once
++ * the host has enabled it through "bw_cap": out of reset it is off in 2G.
++ */
++static void bcm_get_chanspecs(CYW43455State *s, uint16_t match,
++                              uint8_t *out, size_t olen)
++{
++    uint16_t bw = match & WL_CHANSPEC_BW_MASK;
++    unsigned nch = bcm_num_channels(s), n = 0;
++    uint32_t list[BCM_MAX_CHANSPECS];
++
++    if (match & WL_CHANSPEC_BAND_MASK) {
++        return;                                 /* no 5 GHz band: none */
++    }
++    if (!bw || bw == WL_CHANSPEC_BW_20) {
++        for (unsigned ch = 1; ch <= nch; ch++) {
++            list[n++] = WL_CHANSPEC_BW_20 | ch;
++        }
++    }
++    if ((!bw || bw == WL_CHANSPEC_BW_40) &&
++        (s->bw_cap_2g & WLC_BW_40MHZ_BIT)) {
++        /* by centre channel, the control channel 2 above or below it */
++        for (unsigned c = 3; c + 2 <= nch; c++) {
++            list[n++] = WL_CHANSPEC_BW_40 | WL_CHANSPEC_SB_UPPER | c;
++        }
++        for (unsigned c = 3; c + 2 <= nch; c++) {
++            list[n++] = WL_CHANSPEC_BW_40 | c;
++        }
++    }
++    if (olen >= 4 * (1 + n)) {
++        stl_le_p(out, n);
++        for (unsigned i = 0; i < n; i++) {
++            stl_le_p(out + 4 + 4 * i, list[i]);
++        }
++    }
++}
++
++static int bcm_get_var(CYW43455State *s, const char *name,
++                       const uint8_t *val, size_t vlen,
++                       uint8_t *out, size_t olen)
++{
++    if (!strcmp(name, "cur_etheraddr")) {
++        if (olen >= 6) {
++            memcpy(out, s->mac, 6);
++        }
++    } else if (!strcmp(name, "cap")) {
++        put_str(out, olen, "sta wme 802.11d 802.11h rm");
++    } else if (!strcmp(name, "ver")) {
++        put_str(out, olen, "wl0: Jan  4 2021 19:56:29 version 7.45.229 "
++                "(617f1f5 CY) FWID 01-2dbd9d2e\n");
++    } else if (!strcmp(name, "clmver")) {
++        put_str(out, olen, "API: 12.2 Data: QEMU");
++    } else if (!strcmp(name, "event_msgs")) {
++        memcpy(out, s->eventmask, MIN(olen, sizeof(s->eventmask)));
++    } else if (!strcmp(name, "event_msgs_ext")) {
++        size_t n = MIN(sizeof(s->eventmask),
++                       olen > EVENTMSGS_EXT_HDRLEN ?
++                       olen - EVENTMSGS_EXT_HDRLEN : 0);
++
++        if (vlen >= EVENTMSGS_EXT_HDRLEN && val[3]) {
++            n = MIN(n, val[3]);
++        }
++        if (olen >= EVENTMSGS_EXT_HDRLEN) {
++            out[0] = 1;
++            out[1] = 0;
++            out[2] = n;
++            out[3] = n;
++            memcpy(out + EVENTMSGS_EXT_HDRLEN, s->eventmask, n);
++        }
++    } else if (!strcmp(name, "nmode")) {
++        put32(out, olen, 1);
++    } else if (!strcmp(name, "chanspecs")) {
++        bcm_get_chanspecs(s, vlen >= 2 ? lduw_le_p(val) : 0, out, olen);
++    } else if (!strcmp(name, "chanspec")) {
++        /* the channel the radio sits on, as WLC_GET_CHANNEL has it */
++        put32(out, olen, WL_CHANSPEC_BW_20 | bcm_channel(s));
++    } else if (!strcmp(name, "bw_cap")) {
++        /* per band, in WLC_BW_*_BIT; there is no 5 GHz band */
++        put32(out, olen, vlen >= 4 && ldl_le_p(val) == WLC_BAND_2G ?
++                         s->bw_cap_2g : 0);
++    } else if (!strcmp(name, "rxchain")) {
++        put32(out, olen, 1);                    /* one antenna, 1x1 */
++    } else if (!strcmp(name, "country")) {
++        put_country(s, out, olen);
++    } else if (!strcmp(name, "wlfc_mode") || !strcmp(name, "tlv") ||
++               !strcmp(name, "bus:txglom_auto_control") ||
++               !strcmp(name, "sup_wpa") || !strcmp(name, "pfn") ||
++               !strcmp(name, "pfn_macaddr")) {
++        /*
++         * brcmfmac takes a successful read of these as the feature: the
++         * in-firmware supplicant (FWSUP) would leave the 4-way handshake to
++         * a firmware this model does not have, so wpa_supplicant runs it.
++         */
++        return BCME_UNSUPPORTED;
++    } else {
++        /*
++         * Everything else reads as zero: assoc_info (no assoc IEs),
++         * per_chan_info (no radar), mimo_bw_cap (20 MHz), and the plain
++         * knobs the driver reads back before it sets them.
++         */
++        BCM_TRACE(s, "get \"%s\" -> zero", name);
++    }
++    return BCME_OK;
++}
++
++static int bcm_set_var(CYW43455State *s, const char *name,
++                       const uint8_t *val, size_t vlen)
++{
++    if (!strcmp(name, "cur_etheraddr")) {
++        if (vlen >= 6) {
++            memcpy(s->mac, val, 6);
++        }
++    } else if (!strcmp(name, "event_msgs")) {
++        memcpy(s->eventmask, val, MIN(vlen, sizeof(s->eventmask)));
++    } else if (!strcmp(name, "event_msgs_ext")) {
++        size_t n;
++
++        if (vlen < EVENTMSGS_EXT_HDRLEN) {
++            return BCME_BADLEN;
++        }
++        n = MIN(MIN((size_t)val[2], vlen - EVENTMSGS_EXT_HDRLEN),
++                sizeof(s->eventmask));
++        for (size_t i = 0; i < n; i++) {
++            uint8_t m = val[EVENTMSGS_EXT_HDRLEN + i];
++
++            switch (val[1]) {
++            case EVENTMSGS_SET_BIT:
++                s->eventmask[i] |= m;
++                break;
++            case EVENTMSGS_RESET_BIT:
++                s->eventmask[i] &= ~m;
++                break;
++            case EVENTMSGS_SET_MASK:
++                s->eventmask[i] = m;
++                break;
++            }
++        }
++        if (val[1] == EVENTMSGS_SET_MASK) {
++            memset(s->eventmask + n, 0, sizeof(s->eventmask) - n);
++        }
++    } else if (!strcmp(name, "country")) {
++        if (vlen >= sizeof(s->country)) {
++            memcpy(s->country, val, sizeof(s->country));
++        }
++    } else if (!strcmp(name, "bw_cap")) {
++        /* {band, bw_cap}: 2G does 20 MHz, and 40 MHz when asked to */
++        if (vlen >= 8 && ldl_le_p(val) == WLC_BAND_2G) {
++            s->bw_cap_2g = WLC_BW_20MHZ_BIT |
++                           (ldl_le_p(val + 4) & WLC_BW_40MHZ_BIT);
++        }
++    } else if (!strcmp(name, "escan")) {
++        /* wl_escan_params_t: version, action, sync_id, params */
++        if (vlen >= 8 && lduw_le_p(val + 4) == WL_SCAN_ACTION_ABORT) {
++            timer_del(s->scan_timer);
++        } else {
++            bcm_start_scan(s, false, vlen >= 8 ? lduw_le_p(val + 6) : 0,
++                           val + 8, vlen >= 8 ? vlen - 8 : 0);
++        }
++    } else if (!strcmp(name, "join")) {
++        bcm_start_join(s, val, vlen);
++    } else if (!strcmp(name, "bus:rxglom") ||
++               !strcmp(name, "ampdu_hostreorder") ||
++               !strcmp(name, "tlv") || !strcmp(name, "wlfc_mode")) {
++        /*
++         * Tx glomming, host rx reordering and proptxstatus all change the
++         * framing; saying no keeps every frame a plain one.
++         */
++        return BCME_UNSUPPORTED;
++    }
++    return BCME_OK;
++}
++
++static int bcm_ioctl(CYW43455State *s, uint32_t cmd, bool set,
++                     const uint8_t *in, size_t inlen,
++                     uint8_t *out, size_t olen)
++{
++    uint32_t v = inlen >= 4 ? ldl_le_p(in) : 0;
++    size_t len;
++
++    switch (cmd) {
++    case WLC_GET_MAGIC:
++        put32(out, olen, WLC_IOCTL_MAGIC);
++        break;
++    case WLC_GET_VERSION:
++        put32(out, olen, WLC_IOCTL_VERSION);    /* 802.11ac chanspecs */
++        break;
++    case WLC_UP:
++        s->up = true;
++        break;
++    case WLC_DOWN:
++        s->up = false;
++        s->associated = false;
++        bcm_hs_reset(s);
++        timer_del(s->join_timer);
++        timer_del(s->scan_timer);
++        break;
++    case WLC_GET_UP:
++        put32(out, olen, s->up);
++        break;
++    case WLC_GET_RATE:
++        put32(out, olen, 108);                  /* 54 Mbps, 500 kbps units */
++        break;
++    case WLC_GET_INFRA:
++        put32(out, olen, s->infra);
++        break;
++    case WLC_SET_INFRA:
++        s->infra = v;
++        break;
++    case WLC_GET_AUTH:
++        put32(out, olen, s->auth);
++        break;
++    case WLC_SET_AUTH:
++        s->auth = v;
++        break;
++    case WLC_GET_WSEC:
++        put32(out, olen, s->wsec);
++        break;
++    case WLC_SET_WSEC:
++        s->wsec = v;
++        break;
++    case WLC_GET_WPA_AUTH:
++        put32(out, olen, s->wpa_auth);
++        break;
++    case WLC_SET_WPA_AUTH:
++        s->wpa_auth = v;
++        break;
++    case WLC_GET_PM:
++        put32(out, olen, s->pm);
++        break;
++    case WLC_SET_PM:
++        s->pm = v;
++        break;
++    case WLC_GET_BSSID:
++        if (!s->associated) {
++            return BCME_NOTASSOCIATED;
++        }
++        if (olen >= 6) {
++            memcpy(out, s->aps[s->cur].bssid, 6);
++        }
++        break;
++    case WLC_GET_SSID:
++        if (s->associated && olen >= 36) {
++            len = strlen(s->aps[s->cur].ssid);
++            stl_le_p(out, len);
++            memcpy(out + 4, s->aps[s->cur].ssid, len);
++        }
++        break;
++    case WLC_SET_SSID:
++        bcm_start_join(s, in, inlen);
++        break;
++    case WLC_GET_CHANNEL:
++        if (olen >= 12) {                       /* channel_info_t */
++            stl_le_p(out, bcm_channel(s));
++            stl_le_p(out + 4, bcm_channel(s));
++        }
++        break;
++    case WLC_GET_PHYTYPE:
++        put32(out, olen, WLC_PHY_TYPE_N);
++        break;
++    case WLC_SCAN:
++        /* wl_scan_params_t; a lone channel of -1 is how scans are aborted */
++        if (inlen >= WL_SCAN_PARAMS_FIXED_SIZE + 2 &&
++            lduw_le_p(in + WL_SCAN_PARAMS_FIXED_SIZE) == 0xffff) {
++            timer_del(s->scan_timer);
++        } else {
++            bcm_start_scan(s, true, 0, in, inlen);
++        }
++        break;
++    case WLC_SCAN_RESULTS:
++        /* wl_scan_results_t: buflen, version, count, bss_info */
++        if (olen >= 12 + s->num_aps * BCM_BSS_MAX) {
++            len = 12;
++            for (unsigned i = 0; i < s->num_aps; i++) {
++                len += bcm_build_bss(&s->aps[i], s->scan_named & BIT(i),
++                                     out + len);
++            }
++            stl_le_p(out, len);
++            stl_le_p(out + 4, WL_BSS_INFO_VERSION);
++            stl_le_p(out + 8, s->num_aps);
++        }
++        break;
++    case WLC_DISASSOC:
++        bcm_disassoc(s);
++        break;
++    case WLC_GET_RATESET:
++    case WLC_GET_CURR_RATESET:
++        if (olen >= 4 + sizeof(bcm_rates)) {    /* wl_rateset_t */
++            stl_le_p(out, sizeof(bcm_rates));
++            memcpy(out + 4, bcm_rates, sizeof(bcm_rates));
++        }
++        break;
++    case WLC_GET_BCNPRD:
++        put32(out, olen, 100);
++        break;
++    case WLC_GET_DTIMPRD:
++        put32(out, olen, 1);
++        break;
++    case WLC_GET_COUNTRY:
++        put_country(s, out, olen);
++        break;
++    case WLC_GET_RSSI:
++        /* scb_val_t.val */
++        put32(out, olen, (int32_t)s->aps[s->associated ? s->cur : 0].rssi);
++        break;
++    case WLC_GET_BSS_INFO:
++        if (!s->associated) {
++            return BCME_NOTASSOCIATED;
++        }
++        if (olen >= 4 + BCM_BSS_MAX) {
++            put32(out, olen, olen);
++            bcm_build_bss(&s->aps[s->cur], true, out + 4);
++        }
++        break;
++    case WLC_GET_BANDLIST:
++        if (olen >= 8) {
++            stl_le_p(out, 1);
++            stl_le_p(out + 4, WLC_BAND_2G);
++        }
++        break;
++    case WLC_GET_BAND:
++        put32(out, olen, WLC_BAND_AUTO);
++        break;
++    case WLC_GET_ASSOCLIST:
++        put32(out, olen, 0);
++        break;
++    case WLC_GET_VALID_CHANNELS:
++        len = bcm_num_channels(s);
++        if (olen >= 4 * (1 + len)) {
++            stl_le_p(out, len);
++            for (int i = 0; i < len; i++) {
++                stl_le_p(out + 4 + 4 * i, i + 1);
++            }
++        }
++        break;
++    case WLC_GET_VAR:
++    case WLC_SET_VAR: {
++        size_t nlen = strnlen((const char *)in, inlen);
++        g_autofree char *name = g_strndup((const char *)in, nlen);
++        const uint8_t *val = in + MIN(nlen + 1, inlen);
++        size_t vlen = inlen - MIN(nlen + 1, inlen);
++        int ret;
++
++        /* "bsscfg:<name>\0<index><value>": only bsscfg 0 exists */
++        if (g_str_has_prefix(name, "bsscfg:")) {
++            if (vlen < 4 || ldl_le_p(val) != 0) {
++                return BCME_UNSUPPORTED;
++            }
++            memmove(name, name + 7, strlen(name + 7) + 1);
++            val += 4;
++            vlen -= 4;
++        }
++        if (cmd == WLC_GET_VAR) {
++            memset(out, 0, olen);
++            ret = bcm_get_var(s, name, val, vlen, out, olen);
++        } else {
++            ret = bcm_set_var(s, name, val, vlen);
++        }
++        BCM_TRACE(s, "%s \"%s\" (%zu bytes) -> %d",
++                  cmd == WLC_GET_VAR ? "get" : "set", name, vlen, ret);
++        return ret;
++    }
++    default:
++        BCM_TRACE(s, "ioctl %u (%s) not modelled -> ok", cmd,
++                  set ? "set" : "get");
++        break;
++    }
++    return BCME_OK;
++}
++
++/* A CDC request from the control channel; answered on it with one frame. */
++static void bcm_control(CYW43455State *s, const uint8_t *msg, size_t len)
++{
++    uint32_t cmd, ilen, flags;
++    g_autofree uint8_t *out = NULL;
++    uint8_t hdr[CDC_HDRLEN];
++    bool set;
++    int ret;
++
++    if (len < CDC_HDRLEN) {
++        return;
++    }
++    cmd = ldl_le_p(msg);
++    ilen = MIN(ldl_le_p(msg + 4), 16 * KiB);
++    flags = ldl_le_p(msg + 8);
++    set = flags & CDCF_IOC_SET;
++    out = g_malloc0(ilen);
++
++    ret = bcm_ioctl(s, cmd, set, msg + CDC_HDRLEN,
++                    MIN(ilen, len - CDC_HDRLEN), out, ilen);
++    if (cmd != WLC_GET_VAR && cmd != WLC_SET_VAR) {
++        BCM_TRACE(s, "ioctl %u %s len %u -> %d", cmd, set ? "set" : "get",
++                  ilen, ret);
++    }
++
++    stl_le_p(hdr, cmd);
++    stl_le_p(hdr + 4, ilen);
++    stl_le_p(hdr + 8, flags | (ret < 0 ? CDCF_IOC_ERROR : 0));
++    stl_le_p(hdr + 12, ret);
++    /* A set only needs its status back; a get carries the whole buffer. */
++    bcm_queue_frame(s, SDPCM_CONTROL_CHANNEL, 0, hdr, sizeof(hdr),
++                    out, set ? 0 : ilen);
++}
++
++/* A data frame from the host: BDC header, pad words, an Ethernet frame. */
++static void bcm_host_data(CYW43455State *s, const uint8_t *p, size_t len)
++{
++    size_t off;
++
++    if (len < BDC_HDRLEN) {
++        return;
++    }
++    off = BDC_HDRLEN + 4 * p[3];
++    if (len < off + 14 || !s->associated) {
++        return;
++    }
++    if (s->aps[s->cur].psk && lduw_be_p(p + off + 12) == ETHER_TYPE_EAPOL) {
++        bcm_eapol_rx(s, p + off + 14, len - off - 14);
++        return;
++    }
++    if (!bcm_port_open(s)) {
++        return;
++    }
++    qemu_send_packet(qemu_get_queue(s->nic), p + off, len - off);
++}
++
++static void bcm_host_frame(CYW43455State *s, const uint8_t *f, size_t flen)
++{
++    uint8_t chan = f[5] & 0x0f;
++    uint8_t doff = f[7];
++
++    s->host_seq_next = f[4] + 1;
++    if (doff < SDPCM_HDRLEN || doff > flen) {
++        BCM_TRACE(s, "host frame with bad data offset %u (len %zu)", doff,
++                  flen);
++        return;
++    }
++    switch (chan) {
++    case SDPCM_CONTROL_CHANNEL:
++        bcm_control(s, f + doff, flen - doff);
++        break;
++    case SDPCM_DATA_CHANNEL:
++        bcm_host_data(s, f + doff, flen - doff);
++        break;
++    default:
++        BCM_TRACE(s, "host frame on channel %u dropped", chan);
++        break;
++    }
++    /* Keep the host's send window open even when nothing else comes back. */
++    if ((uint8_t)(s->window - s->host_seq_next) < SDPCM_WINDOW / 4) {
++        bcm_queue_window_update(s);
++    }
++}
++
++/* -- Function 2: the frame FIFOs ------------------------------------------- */
++
++static void bcm_f2_read(CYW43455State *s, uint8_t *buf, unsigned len)
++{
++    unsigned n;
++
++    memset(buf, 0, len);
++    if (!s->fw_running) {
++        return;
++    }
++    if (!s->rx_cur) {
++        s->rx_cur = g_queue_pop_head(s->rxq);
++        s->rx_pos = 0;
++        if (!s->rx_cur) {
++            return;                 /* a zero frame tag: nothing pending */
++        }
++    }
++    /*
++     * The host reads a frame as a header chunk and then the rest, rounded
++     * up to its alignment: a frame is done once a read has reached its
++     * end, and whatever lies past the end reads as padding.
++     */
++    n = MIN(len, s->rx_cur->len - s->rx_pos);
++    memcpy(buf, s->rx_cur->data + s->rx_pos, n);
++    s->rx_pos += len;
++    if (s->rx_pos >= s->rx_cur->len) {
++        g_byte_array_unref(s->rx_cur);
++        s->rx_cur = NULL;
++        if (g_queue_get_length(s->rxq) < BCM_RXQ_MAX / 2) {
++            qemu_flush_queued_packets(qemu_get_queue(s->nic));
++        }
++    }
++}
++
++static void bcm_f2_write(CYW43455State *s, const uint8_t *buf, unsigned len)
++{
++    uint16_t flen;
++
++    if (!s->fw_running) {
++        return;
++    }
++    /*
++     * Linux may split one frame over a block-mode and a byte-mode CMD53,
++     * and pads the last one: a transfer that opens without a valid frame
++     * tag is the padding of the frame before it.
++     */
++    if (!s->txbuf->len) {
++        if (len < 4 || (uint16_t)(lduw_le_p(buf) ^ lduw_le_p(buf + 2)) !=
++                       0xffff || lduw_le_p(buf) < SDPCM_HDRLEN) {
++            return;
++        }
++    }
++    g_byte_array_append(s->txbuf, buf, len);
++    flen = lduw_le_p(s->txbuf->data);
++    if (s->txbuf->len >= flen) {
++        g_autoptr(GByteArray) f = s->txbuf;
++
++        s->txbuf = g_byte_array_new();
++        bcm_host_frame(s, f->data, flen);
++    }
++}
++
++/* -- Backplane access ----------------------------------------------------- */
++
++static void bcm_arm_start(CYW43455State *s)
++{
++    uint32_t token = ldl_le_p(s->ram + BCM_RAM_SIZE - 4);
++    const char *ver;
++
++    if (!s->ram_written) {
++        BCM_TRACE(s, "ARM released without firmware");
++        return;
++    }
++    ver = memmem(s->ram, BCM_RAM_SIZE, "Version: ", 9);
++    qemu_log("cyw43455: firmware started (%.36s), nvram %u bytes\n",
++             ver ? ver + 9 : "unknown version",
++             (token & 0xffff) == (~token >> 16) ? 4 * (token & 0xffff) : 0);
++
++    /* sdpcm_shared_t v1, no console; its address replaces the NVRAM token */
++    memset(s->ram + BCM_SHARED_ADDR, 0, 32);
++    stl_le_p(s->ram + BCM_SHARED_ADDR, 1);
++    stl_le_p(s->ram + BCM_RAM_SIZE - 4, BCM_RAM_BASE + BCM_SHARED_ADDR);
++
++    s->fw_running = true;
++    s->rx_seq = 0;
++    s->tohost_mbdata = HMB_DATA_FWREADY | (SDPCM_PROT_VERSION << 16);
++    s->intstatus |= I_HMB_HOST_INT;
++    bcm_update_irq(s);
++}
++
++static void bcm_arm_stop(CYW43455State *s)
++{
++    s->fw_running = false;
++    timer_del(s->scan_timer);
++    timer_del(s->join_timer);
++    bcm_hs_reset(s);
++    s->associated = false;
++    s->up = false;
++    while (!g_queue_is_empty(s->rxq)) {
++        g_byte_array_unref(g_queue_pop_head(s->rxq));
++    }
++    g_clear_pointer(&s->rx_cur, g_byte_array_unref);
++    g_clear_pointer(&s->rx_aborted, g_byte_array_unref);
++    g_byte_array_set_size(s->txbuf, 0);
++    bcm_update_irq(s);
++}
++
++#define BCM_CORES_SIZE          (NUM_CORES * SI_CORE_SIZE)
++
++static int bcm_core_at(uint32_t addr, bool *wrap)
++{
++    if (addr >= SI_ENUM_BASE && addr < SI_ENUM_BASE + BCM_CORES_SIZE) {
++        *wrap = false;
++        return (addr - SI_ENUM_BASE) / SI_CORE_SIZE;
++    }
++    if (addr >= SI_WRAP_BASE && addr < SI_WRAP_BASE + BCM_CORES_SIZE) {
++        *wrap = true;
++        return (addr - SI_WRAP_BASE) / SI_CORE_SIZE;
++    }
++    return -1;
++}
++
++static uint32_t bcm_bp_read32(CYW43455State *s, uint32_t addr)
++{
++    uint32_t off = addr & (SI_CORE_SIZE - 1);
++    bool wrap;
++    int core;
++
++    if (addr >= BCM_EROM_BASE && addr < BCM_EROM_BASE + sizeof(s->erom)) {
++        return s->erom[(addr - BCM_EROM_BASE) / 4];
++    }
++    core = bcm_core_at(addr, &wrap);
++    if (core < 0) {
++        qemu_log_mask(LOG_UNIMP, "cyw43455: read of unmapped 0x%08x\n", addr);
++        return 0;
++    }
++    if (wrap) {
++        return s->wrap[core][off / 4];
++    }
++    switch (core) {
++    case CORE_CC:
++        switch (off) {
++        case CC_CHIPID:
++            return BCM_CHIP_ID | BCM_CHIP_REV << 16 | NUM_CORES << 24 |
++                   1u << 28;                    /* SOCI_AI */
++        case CC_CAPABILITIES:
++            return CC_CAP_PMU;
++        case CC_EROMPTR:
++            return BCM_EROM_BASE;
++        case CC_PMUCAPABILITIES:
++            return 17;                          /* PMU rev */
++        }
++        break;
++    case CORE_ARM:
++        switch (off) {
++        case ARMCR4_CAP:
++            return CR4_NBANKS;
++        case ARMCR4_BANKINFO:
++            return BCM_RAM_SIZE / CR4_NBANKS / 8192 - 1;
++        }
++        break;
++    case CORE_SDIOD:
++        switch (off) {
++        case SD_INTSTATUS:
++            return s->intstatus;
++        case SD_HOSTINTMASK:
++            return s->hostintmask;
++        case SD_TOHOSTMAILBOXDATA:
++            return s->tohost_mbdata;
++        }
++        break;
++    }
++    return s->regs[core][off / 4];
++}
++
++static void bcm_bp_write32(CYW43455State *s, uint32_t addr, uint32_t val,
++                           uint32_t mask)
++{
++    uint32_t off = addr & (SI_CORE_SIZE - 1);
++    uint32_t *reg;
++    bool wrap;
++    int core = bcm_core_at(addr, &wrap);
++
++    if (core < 0) {
++        qemu_log_mask(LOG_UNIMP, "cyw43455: write of 0x%08x to unmapped "
++                      "0x%08x\n", val, addr);
++        return;
++    }
++    reg = wrap ? &s->wrap[core][off / 4] : &s->regs[core][off / 4];
++
++    /* The CR4 runs while out of reset with CPUHALT clear in its IOCTL */
++    if (wrap && core == CORE_ARM &&
++        (off == AI_RESETCTRL || off == AI_IOCTRL)) {
++        bool was_running = s->fw_running;
++        bool running;
++
++        *reg = (*reg & ~mask) | (val & mask);
++        running = !(s->wrap[CORE_ARM][AI_RESETCTRL / 4] & AIRC_RESET) &&
++                  !(s->wrap[CORE_ARM][AI_IOCTRL / 4] & ARMCR4_IOCTL_CPUHALT);
++        if (running && !was_running) {
++            bcm_arm_start(s);
++        } else if (!running && was_running) {
++            bcm_arm_stop(s);
++        }
++        return;
++    }
++    if (!wrap && core == CORE_SDIOD) {
++        switch (off) {
++        case SD_INTSTATUS:
++            s->intstatus &= ~(val & mask);
++            bcm_update_irq(s);
++            return;
++        case SD_HOSTINTMASK:
++            s->hostintmask = (s->hostintmask & ~mask) | (val & mask);
++            bcm_update_irq(s);
++            return;
++        case SD_TOSBMAILBOX:
++            if (val & SMB_NAK) {
++                /* The host dropped a frame mid-read: offer it again. */
++                if (s->rx_aborted) {
++                    g_queue_push_head(s->rxq, s->rx_aborted);
++                    s->rx_aborted = NULL;
++                    s->intstatus |= I_HMB_FRAME_IND;
++                }
++                s->tohost_mbdata |= HMB_DATA_NAKHANDLED;
++                s->intstatus |= I_HMB_HOST_INT;
++            }
++            if (val & SMB_INT_ACK) {
++                s->tohost_mbdata = 0;
++            }
++            bcm_update_irq(s);
++            break;
++        }
++    }
++    *reg = (*reg & ~mask) | (val & mask);
++}
++
++static void bcm_bp_rw(CYW43455State *s, uint32_t addr, uint8_t *buf,
++                      unsigned len, bool write)
++{
++    while (len) {
++        uint32_t base = addr & ~3;
++        unsigned sh = addr & 3, n = MIN(4 - sh, len);
++        uint32_t v = 0, mask = 0;
++
++        if (addr >= BCM_RAM_BASE && addr - BCM_RAM_BASE < BCM_RAM_SIZE) {
++            uint32_t at = addr - BCM_RAM_BASE;
++
++            n = MIN(len, BCM_RAM_SIZE - at);
++            if (write) {
++                memcpy(s->ram + at, buf, n);
++                s->ram_written = true;
++            } else {
++                memcpy(buf, s->ram + at, n);
++            }
++        } else if (addr < 4) {
++            /* The CR4's reset vector, which brcmfmac writes at 0 */
++            for (unsigned i = 0; i < n; i++) {
++                if (write) {
++                    s->rstvec = deposit32(s->rstvec, 8 * (sh + i), 8, buf[i]);
++                } else {
++                    buf[i] = s->rstvec >> (8 * (sh + i));
++                }
++            }
++        } else if (write) {
++            for (unsigned i = 0; i < n; i++) {
++                v |= (uint32_t)buf[i] << (8 * (sh + i));
++                mask |= 0xffu << (8 * (sh + i));
++            }
++            BCM_TRACE(s, "bp wr 0x%08x = 0x%08x/0x%08x", base, v, mask);
++            bcm_bp_write32(s, base, v, mask);
++        } else {
++            v = bcm_bp_read32(s, base);
++            BCM_TRACE(s, "bp rd 0x%08x = 0x%08x", base, v);
++            for (unsigned i = 0; i < n; i++) {
++                buf[i] = v >> (8 * (sh + i));
++            }
++        }
++        addr += n;
++        buf += n;
++        len -= n;
++    }
++}
++
++/* -- Function 1 ----------------------------------------------------------- */
++
++static uint32_t bcm_f1_window(CYW43455State *s)
++{
++    return (s->f1[F1_SBADDRLOW - F1_REG_BASE] & 0x80) << 8 |
++           s->f1[F1_SBADDRMID - F1_REG_BASE] << 16 |
++           s->f1[F1_SBADDRHIGH - F1_REG_BASE] << 24;
++}
++
++static uint8_t bcm_f1_reg(CYW43455State *s, uint32_t addr, uint8_t val,
++                          bool write)
++{
++    unsigned r = addr - F1_REG_BASE;
++
++    if (r >= F1_REG_SIZE) {
++        return 0;
++    }
++    if (write) {
++        BCM_TRACE(s, "f1 wr 0x%05x = 0x%02x", addr, val);
++        switch (addr) {
++        case F1_FRAMECTRL:
++            if (val & SFC_RF_TERM && s->rx_cur) {
++                g_clear_pointer(&s->rx_aborted, g_byte_array_unref);
++                s->rx_aborted = s->rx_cur;
++                s->rx_cur = NULL;
++            }
++            if (val & SFC_WF_TERM) {
++                g_byte_array_set_size(s->txbuf, 0);
++            }
++            return val;
++        case F1_CHIPCLKCSR:
++            val &= ~CLKCSR_AVAIL;
++            break;
++        case F1_SLEEPCSR:
++            val &= SLEEPCSR_KSO;
++            break;
++        }
++        s->f1[r] = val;
++        return val;
++    }
++    val = s->f1[r];
++    switch (addr) {
++    case F1_CHIPCLKCSR:
++        /* Clocks come up the moment anything asks for them. */
++        if (val & CLKCSR_REQ) {
++            val |= CLKCSR_AVAIL;
++        }
++        break;
++    case F1_SLEEPCSR:
++        if (val & SLEEPCSR_KSO) {
++            val |= SLEEPCSR_DEVON;
++        }
++        break;
++    }
++    BCM_TRACE(s, "f1 rd 0x%05x = 0x%02x", addr, val);
++    return val;
++}
++
++/* -- SDIOFunction --------------------------------------------------------- */
++
++static uint8_t bcm_sdio_rw(DeviceState *dev, unsigned fn, uint32_t addr,
++                           uint8_t val, bool write)
++{
++    CYW43455State *s = CYW43455(dev);
++
++    if (!s->powered) {
++        return 0;
++    }
++    switch (fn) {
++    case 0:
++        if (addr >= CCCR_BRCM_CARDCAP && addr <= CCCR_BRCM_SEPINT) {
++            if (write) {
++                BCM_TRACE(s, "cccr wr 0x%02x = 0x%02x", addr, val);
++                s->cccr_brcm[addr - CCCR_BRCM_CARDCAP] = val;
++                bcm_update_irq(s);
++            }
++            return s->cccr_brcm[addr - CCCR_BRCM_CARDCAP];
++        }
++        return 0;
++    case 1:
++        if (addr >= F1_REG_BASE) {
++            return bcm_f1_reg(s, addr, val, write);
++        }
++        bcm_bp_rw(s, bcm_f1_window(s) | (addr & F1_SB_OFT_MASK), &val, 1,
++                  write);
++        return val;
++    default:
++        return 0;
++    }
++}
++
++static void bcm_sdio_read_block(DeviceState *dev, unsigned fn, uint32_t addr,
++                                uint8_t *buf, unsigned len, bool incr)
++{
++    CYW43455State *s = CYW43455(dev);
++
++    if (!s->powered) {
++        memset(buf, 0, len);
++        return;
++    }
++    if (fn == 2) {
++        bcm_f2_read(s, buf, len);
++    } else if (fn == 1 && addr >= F1_REG_BASE) {
++        for (unsigned i = 0; i < len; i++) {
++            buf[i] = bcm_f1_reg(s, incr ? addr + i : addr, 0, false);
++        }
++    } else if (fn == 1) {
++        bcm_bp_rw(s, bcm_f1_window(s) | (addr & F1_SB_OFT_MASK), buf, len,
++                  false);
++    } else {
++        memset(buf, 0, len);
++    }
++}
++
++static void bcm_sdio_write_block(DeviceState *dev, unsigned fn, uint32_t addr,
++                                 const uint8_t *buf, unsigned len, bool incr)
++{
++    CYW43455State *s = CYW43455(dev);
++
++    if (!s->powered) {
++        return;
++    }
++    if (fn == 2) {
++        bcm_f2_write(s, buf, len);
++    } else if (fn == 1 && addr >= F1_REG_BASE) {
++        for (unsigned i = 0; i < len; i++) {
++            bcm_f1_reg(s, incr ? addr + i : addr, buf[i], true);
++        }
++    } else if (fn == 1) {
++        bcm_bp_rw(s, bcm_f1_window(s) | (addr & F1_SB_OFT_MASK),
++                  (uint8_t *)buf, len, true);
++    }
++}
++
++/* -- NIC ------------------------------------------------------------------ */
++
++static bool bcm_net_can_receive(NetClientState *nc)
++{
++    CYW43455State *s = qemu_get_nic_opaque(nc);
++
++    return s->fw_running && bcm_port_open(s) &&
++           g_queue_get_length(s->rxq) < BCM_RXQ_MAX;
++}
++
++static ssize_t bcm_net_receive(NetClientState *nc, const uint8_t *buf,
++                               size_t size)
++{
++    CYW43455State *s = qemu_get_nic_opaque(nc);
++
++    if (s->fw_running && bcm_port_open(s) && size >= 14 && size <= 1536) {
++        bcm_queue_bdc(s, SDPCM_DATA_CHANNEL, buf, size);
++    }
++    return size;
++}
++
++static NetClientInfo bcm_net_info = {
++    .type = NET_CLIENT_DRIVER_NIC,
++    .size = sizeof(NICState),
++    .can_receive = bcm_net_can_receive,
++    .receive = bcm_net_receive,
++};
++
++/* -- Device --------------------------------------------------------------- */
++
++/*
++ * The EROM, as ai_scan() parses it: per core a component descriptor pair,
++ * its register space as the first slave address descriptor of port 0, and
++ * one slave wrapper; then END.
++ */
++static void bcm_build_erom(CYW43455State *s)
++{
++    unsigned n = 0;
++
++    for (int i = 0; i < NUM_CORES; i++) {
++        /* CIA: Broadcom, core id; CIB: rev, 1 slave wrapper, 1 slave port */
++        s->erom[n++] = 0x4bfu << 20 | bcm_cores[i].id << 8 | 1;
++        s->erom[n++] = (uint32_t)bcm_cores[i].rev << 24 | 1 << 19 |
++                       1 << 9 | 1;
++        /* ASD: slave, port 0, 4 KiB */
++        s->erom[n++] = (SI_ENUM_BASE + i * SI_CORE_SIZE) | 0x5;
++        /* ASD: slave wrapper, port 0, 4 KiB */
++        s->erom[n++] = (SI_WRAP_BASE + i * SI_CORE_SIZE) | 0x80 | 0x5;
++    }
++    s->erom[n++] = 0xf;                         /* END */
++    assert(n <= BCM_EROM_WORDS);
++}
++
++static void bcm_chip_reset(CYW43455State *s)
++{
++    bcm_arm_stop(s);
++    memset(s->f1, 0, sizeof(s->f1));
++    memset(s->cccr_brcm, 0, sizeof(s->cccr_brcm));
++    /* The host assumes the window starts on the enumeration space. */
++    s->f1[F1_SBADDRHIGH - F1_REG_BASE] = SI_ENUM_BASE >> 24;
++    s->f1[F1_SLEEPCSR - F1_REG_BASE] = SLEEPCSR_KSO;
++    memset(s->regs, 0, sizeof(s->regs));
++    memset(s->wrap, 0, sizeof(s->wrap));
++    for (int i = 0; i < NUM_CORES; i++) {
++        s->wrap[i][AI_IOCTRL / 4] = SICF_CLOCK_EN;
++    }
++    memset(s->ram, 0, BCM_RAM_SIZE);
++    s->ram_written = false;
++    s->rstvec = 0;
++    s->intstatus = 0;
++    s->hostintmask = 0;
++    s->tohost_mbdata = 0;
++    s->host_seq_next = 0;
++    s->window = 0;
++    memcpy(s->mac, s->conf.macaddr.a, 6);
++    memset(s->eventmask, 0, sizeof(s->eventmask));
++    s->infra = 1;
++    s->auth = s->wsec = s->wpa_auth = s->pm = 0;
++    memset(s->country, 0, sizeof(s->country));
++    memcpy(s->country, "US", 2);
++    memcpy(s->country + 8, "US", 2);
++    s->bw_cap_2g = WLC_BW_20MHZ_BIT;
++    bcm_update_irq(s);
++}
++
++static void bcm_power(void *opaque, int n, int level)
++{
++    CYW43455State *s = opaque;
++
++    trace_cyw43455_wl_reg_on(level);
++    if (s->powered && !level) {
++        bcm_chip_reset(s);
++    }
++    s->powered = level;
++    bcm_update_irq(s);
++}
++
++static void bcm_system_reset(void *opaque)
++{
++    bcm_chip_reset(opaque);
++}
++
++/*
++ * The open AP from "ssid" and "channel" first, then "aps":
++ * "SSID:channel:rssi:passphrase;..." where an empty passphrase is an open
++ * network, "*" a WPA2 one that takes none, and anything else (8 to 63
++ * characters, may hold ':') a WPA2-PSK one. A leading '!' hides the SSID.
++ * BSSIDs count up from the open AP's, which is locally administered and
++ * stable across boots.
++ */
++static bool bcm_add_ap(CYW43455State *s, const char *ssid, unsigned channel,
++                       int rssi, const char *pass, Error **errp)
++{
++    BCMAp *ap = &s->aps[s->num_aps];
++    size_t plen = pass ? strlen(pass) : 0;
++    bool hidden = *ssid == '!';
++
++    ssid += hidden;
++    if (s->num_aps == BCM_MAX_APS) {
++        error_setg(errp, "cyw43455: at most %d access points", BCM_MAX_APS);
++        return false;
++    }
++    if (!*ssid || strlen(ssid) > 32 || channel < 1 || channel > 13 ||
++        rssi < -100 || rssi > -20 ||
++        (plen && strcmp(pass, "*") && (plen < 8 || plen > 63))) {
++        error_setg(errp, "cyw43455: bad access point \"%s\" (an SSID of 1-32 "
++                   "bytes, channel 1-13, RSSI -100..-20, a passphrase of "
++                   "8-63 characters, empty or *)", ssid);
++        return false;
++    }
++    memset(ap, 0, sizeof(*ap));
++    ap->hidden = hidden;
++    pstrcpy(ap->ssid, sizeof(ap->ssid), ssid);
++    memcpy(ap->bssid, "\x02\x43\x34\x10\x00\x01", 6);
++    ap->bssid[5] += s->num_aps;
++    ap->channel = channel;
++    ap->rssi = rssi;
++    ap->psk = plen;
++    ap->reject = plen && !strcmp(pass, "*");
++    if (ap->psk && !ap->reject) {
++        bcm_psk_to_pmk(pass, ssid, ap->pmk);
++    }
++    s->num_aps++;
++    return true;
++}
++
++static bool bcm_parse_aps(CYW43455State *s, Error **errp)
++{
++    g_auto(GStrv) aps = g_strsplit(s->aps_prop ? s->aps_prop : "", ";", -1);
++
++    s->num_aps = 0;
++    if (!bcm_add_ap(s, s->ssid, s->channel, -40, NULL, errp)) {
++        return false;
++    }
++    for (char **a = aps; *a; a++) {
++        g_auto(GStrv) f = g_strsplit(*a, ":", 4);
++        int64_t ch, rssi;
++
++        if (!**a) {
++            continue;
++        }
++        if (g_strv_length(f) < 3 || qemu_strtoi64(f[1], NULL, 10, &ch) ||
++            qemu_strtoi64(f[2], NULL, 10, &rssi)) {
++            error_setg(errp, "cyw43455: aps entry \"%s\" is not "
++                       "SSID:channel:rssi[:passphrase]", *a);
++            return false;
++        }
++        if (!bcm_add_ap(s, f[0], MIN(ch, 255), MAX(MIN(rssi, 0), -128),
++                        f[3], errp)) {
++            return false;
++        }
++    }
++    return true;
++}
++
++static void cyw43455_realize(DeviceState *dev, Error **errp)
++{
++    CYW43455State *s = CYW43455(dev);
++
++    s->ram = g_malloc0(BCM_RAM_SIZE);
++    s->rxq = g_queue_new();
++    s->txbuf = g_byte_array_new();
++    s->scan_timer = timer_new_ms(QEMU_CLOCK_VIRTUAL, bcm_scan_done, s);
++    s->join_timer = timer_new_ms(QEMU_CLOCK_VIRTUAL, bcm_join_done, s);
++    s->hs_timer = timer_new_ms(QEMU_CLOCK_VIRTUAL, bcm_hs_timeout, s);
++    bcm_build_erom(s);
++    if (!bcm_parse_aps(s, errp)) {
++        return;
++    }
++    qemu_macaddr_default_if_unset(&s->conf.macaddr);
++    s->nic = qemu_new_nic(&bcm_net_info, &s->conf, TYPE_CYW43455, dev->id,
++                          &dev->mem_reentrancy_guard, s);
++
++    qdev_init_gpio_in_named(dev, bcm_power, "power", 1);
++    qdev_init_gpio_out_named(dev, &s->host_wake, "host-wake", 1);
++    qdev_init_gpio_out_named(dev, &s->card_int, "card-int", 1);
++
++    /* Unconnected, WL_REG_ON is high. */
++    s->powered = true;
++    bcm_chip_reset(s);
++    /* The chip hangs off no bus, so qdev reset never reaches it. */
++    qemu_register_reset(bcm_system_reset, s);
++}
++
++static const Property cyw43455_props[] = {
++    DEFINE_PROP_STRING("ssid", CYW43455State, ssid),
++    DEFINE_PROP_UINT8("channel", CYW43455State, channel, 6),
++    DEFINE_PROP_STRING("aps", CYW43455State, aps_prop),
++    DEFINE_PROP_BOOL("trace", CYW43455State, trace, false),
++    DEFINE_NIC_PROPERTIES(CYW43455State, conf),
++};
++
++/* The access point the firmware is joined to, "" if none */
++static char *bcm_get_link_ssid(Object *obj, Error **errp)
++{
++    CYW43455State *s = CYW43455(obj);
++
++    return g_strdup(s->fw_running && s->associated ? s->aps[s->cur].ssid : "");
++}
++
++/* Joined to a WPA2 network, with the 4-way handshake done */
++static bool bcm_get_link_secured(Object *obj, Error **errp)
++{
++    CYW43455State *s = CYW43455(obj);
++
++    return s->fw_running && s->associated && s->aps[s->cur].psk &&
++           s->authorized;
++}
++
++static void cyw43455_instance_init(Object *obj)
++{
++    CYW43455State *s = CYW43455(obj);
++
++    s->ssid = g_strdup("QEMU");
++    s->aps_prop = g_strdup(BCM_DEFAULT_APS);
++    object_property_add_str(obj, "link-ssid", bcm_get_link_ssid, NULL);
++    object_property_add_bool(obj, "link-secured", bcm_get_link_secured, NULL);
++}
++
++static void cyw43455_class_init(ObjectClass *oc, const void *data)
++{
++    DeviceClass *dc = DEVICE_CLASS(oc);
++    SDIOFunctionClass *fc = SDIO_FUNCTION_CLASS(oc);
++
++    dc->desc = "CYW43455 SDIO WLAN function";
++    dc->realize = cyw43455_realize;
++    device_class_set_props(dc, cyw43455_props);
++    /* Plugged next to an sdio-card by the machine, not on a bus. */
++    dc->user_creatable = false;
++
++    fc->rw = bcm_sdio_rw;
++    fc->read_block = bcm_sdio_read_block;
++    fc->write_block = bcm_sdio_write_block;
++}
++
++static const TypeInfo cyw43455_types[] = {
++    {
++        .name           = TYPE_CYW43455,
++        .parent         = TYPE_DEVICE,
++        .instance_size  = sizeof(CYW43455State),
++        .instance_init  = cyw43455_instance_init,
++        .class_init     = cyw43455_class_init,
++        .interfaces     = (const InterfaceInfo[]) {
++            { TYPE_SDIO_FUNCTION },
++            { }
++        },
++    },
++};
++
++DEFINE_TYPES(cyw43455_types)
+diff --git a/hw/net/cyw43455_bt.c b/hw/net/cyw43455_bt.c
+new file mode 100644
+index 0000000..ce15ff4
+--- /dev/null
++++ b/hw/net/cyw43455_bt.c
+@@ -0,0 +1,616 @@
++/*
++ * CYW43455 Bluetooth controller: HCI over the H4 UART transport
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ *
++ * The CM4's radio module answers the HCI commands Linux's hci_bcm and
++ * btbcm send while bringing it up (Broadcom vendor commands included:
++ * verbose config, controller features, UART baud rate, minidriver and
++ * RAM patch download, BD_ADDR) and those BlueZ's init sequence sends.
++ * There is no radio: inquiries and scans end with nothing found, and no
++ * connection is made. BT_REG_ON powers the chip; while it is low the
++ * controller drops what it receives and forgets its state.
++ *
++ * Command and event formats: Bluetooth Core 5.0 Vol 2 Part E. Broadcom
++ * vendor commands and reply lengths: Linux drivers/bluetooth/btbcm.c and
++ * hci_bcm.c.
++ */
++
++#include "qemu/osdep.h"
++#include "qemu/bswap.h"
++#include "qemu/cutils.h"
++#include "qemu/log.h"
++#include "hw/core/irq.h"
++#include "hw/net/cyw43455_bt.h"
++#include "migration/vmstate.h"
++#include "trace.h"
++
++#define H4_COMMAND          0x01
++#define H4_ACL              0x02
++#define H4_SCO              0x03
++#define H4_EVENT            0x04
++
++#define EV_INQUIRY_COMPLETE 0x01
++#define EV_COMMAND_COMPLETE 0x0e
++#define EV_COMMAND_STATUS   0x0f
++
++#define ST_SUCCESS          0x00
++#define ST_UNKNOWN_COMMAND  0x01
++
++/*
++ * Version: HCI and LMP 5.0 (9), Broadcom (15). btbcm names subversion
++ * 0x6119 BCM4345C0, the patch file Raspberry Pi ships for this module.
++ * inferred: the ROM build (revision) and verbose config identifiers.
++ */
++#define HCI_VERSION         9
++#define HCI_REVISION        0x0000
++#define MANUFACTURER        0x000f
++#define LMP_SUBVERSION      0x6119
++#define CHIP_ID             0x6f
++#define TARGET_ID           0x01
++
++/* btbcm's default BCM4345C0 address, replaced through 0xfc01 */
++static const uint8_t default_bdaddr[6] = { 0xac, 0x1f, 0x00, 0xc0, 0x45, 0x43 };
++
++/*
++ * LMP features: LE (controller and host bits are separate), nothing for
++ * BR/EDR beyond the basics. inferred: the subset this model can honour.
++ */
++static const uint8_t lmp_features[8] = { 0, 0, 0, 0, 0x40, 0, 0, 0 };
++
++/*
++ * Supported commands (Core 5.0 Vol 2 Part E 6.27), octet.bit, for the
++ * commands below. inferred: the subset this model answers meaningfully.
++ */
++static const uint8_t supported_bits[][2] = {
++    { 0, 0 }, { 0, 1 },                     /* Inquiry, Inquiry Cancel */
++    { 5, 6 }, { 5, 7 },                     /* Set Event Mask, Reset */
++    { 6, 0 }, { 6, 5 }, { 6, 7 },           /* event filter, link keys */
++    { 7, 0 }, { 7, 1 }, { 7, 2 }, { 7, 3 }, /* name, accept timeout */
++    { 7, 4 }, { 7, 5 }, { 7, 6 }, { 7, 7 }, /* page timeout, scan enable */
++    { 8, 0 },                               /* Read Page Scan Activity */
++    { 9, 0 }, { 9, 1 }, { 9, 2 }, { 9, 3 }, /* class, voice setting */
++    { 14, 3 }, { 14, 5 }, { 14, 6 }, { 14, 7 }, /* version, features, buf */
++    { 15, 1 },                              /* Read BD_ADDR */
++    { 25, 0 }, { 25, 1 }, { 25, 2 }, { 25, 4 }, /* LE event mask .. addr */
++    { 25, 5 }, { 25, 6 }, { 25, 7 },        /* LE advertising */
++    { 26, 0 }, { 26, 1 }, { 26, 2 }, { 26, 3 }, /* LE adv, scan */
++    { 26, 6 }, { 26, 7 }, { 27, 0 }, { 27, 1 }, /* LE accept list */
++    { 27, 7 }, { 28, 3 },                   /* LE Rand, supported states */
++};
++
++static void bt_kick(CYW43455BTState *s)
++{
++    if (!fifo8_is_empty(&s->txq) && !timer_pending(&s->timer)) {
++        /* One UART byte is ten bit times */
++        timer_mod(&s->timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) +
++                  10 * NANOSECONDS_PER_SECOND / s->baud);
++    }
++}
++
++static void bt_send(void *opaque)
++{
++    CYW43455BTState *s = opaque;
++    uint8_t buf[64];
++    uint32_t n = 0;
++
++    while (n < sizeof(buf) && !fifo8_is_empty(&s->txq)) {
++        buf[n++] = fifo8_pop(&s->txq);
++    }
++    if (n && s->tx && s->reg_on) {
++        s->tx(s->tx_opaque, buf, n);
++    }
++    bt_kick(s);
++}
++
++static void bt_event(CYW43455BTState *s, uint8_t code, const uint8_t *p,
++                     unsigned len)
++{
++    if (!s->reg_on || fifo8_num_free(&s->txq) < len + 3) {
++        return;
++    }
++    fifo8_push(&s->txq, H4_EVENT);
++    fifo8_push(&s->txq, code);
++    fifo8_push(&s->txq, len);
++    fifo8_push_all(&s->txq, p, len);
++    bt_kick(s);
++}
++
++static void bt_complete(CYW43455BTState *s, uint16_t opcode,
++                        const uint8_t *ret, unsigned len)
++{
++    uint8_t p[3 + 252];
++
++    p[0] = 1;   /* Num_HCI_Command_Packets */
++    stw_le_p(p + 1, opcode);
++    memcpy(p + 3, ret, len);
++    bt_event(s, EV_COMMAND_COMPLETE, p, 3 + len);
++}
++
++static void bt_status(CYW43455BTState *s, uint16_t opcode, uint8_t status)
++{
++    uint8_t p[4] = { status, 1 };
++
++    stw_le_p(p + 2, opcode);
++    bt_event(s, EV_COMMAND_STATUS, p, sizeof(p));
++}
++
++/* HCI_Reset: the controller's defaults; UART framing and queue survive */
++static void bt_reset_state(CYW43455BTState *s)
++{
++    memset(s->event_mask, 0, sizeof(s->event_mask));
++    memset(s->le_event_mask, 0, sizeof(s->le_event_mask));
++    s->scan_enable = s->inquiry_mode = s->ssp_mode = s->le_host = 0;
++    memset(s->class_of_device, 0, sizeof(s->class_of_device));
++    memset(s->name, 0, sizeof(s->name));
++    pstrcpy((char *)s->name, sizeof(s->name), "BCM4345C0");
++    s->page_timeout = 0x2000;
++    s->accept_timeout = 0x7d00;
++    timer_del(&s->inquiry);
++}
++
++/* Power on, or held in reset: everything, the ROM address included */
++static void bt_power_on(CYW43455BTState *s)
++{
++    s->patchram = false;
++    s->baud = 115200;
++    s->rx_len = 0;
++    fifo8_reset(&s->txq);
++    timer_del(&s->timer);
++    memcpy(s->bdaddr, default_bdaddr, sizeof(s->bdaddr));
++    bt_reset_state(s);
++}
++
++static void bt_command(CYW43455BTState *s, uint16_t opcode, const uint8_t *p,
++                       unsigned len)
++{
++    uint8_t r[252] = { ST_SUCCESS };
++    unsigned n = 1;
++
++    trace_cyw43455_bt_command(opcode, len);
++    /* After the minidriver only RAM writes and the launch are answered */
++    if (s->patchram && opcode != 0xfc4c && opcode != 0xfc4e) {
++        bt_complete(s, opcode, (uint8_t[]){ ST_UNKNOWN_COMMAND }, 1);
++        return;
++    }
++    switch (opcode) {
++    /* Link control */
++    case 0x0401: /* Inquiry: LAP, length in 1.28 s units, responses */
++        if (len < 5 || !p[3] || p[3] > 0x30) {
++            bt_status(s, opcode, 0x12);
++            return;
++        }
++        bt_status(s, opcode, ST_SUCCESS);
++        timer_mod(&s->inquiry, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) +
++                  (int64_t)p[3] * 1280 * SCALE_MS);
++        return;
++    case 0x0402: /* Inquiry Cancel */
++        timer_del(&s->inquiry);
++        break;
++
++    /* Controller and baseband */
++    case 0x0c01: /* Set Event Mask */
++        if (len >= 8) {
++            memcpy(s->event_mask, p, 8);
++        }
++        break;
++    case 0x0c03: /* Reset */
++        bt_reset_state(s);
++        break;
++    case 0x0c05: /* Set Event Filter */
++    case 0x0c3a: /* Write Current IAC LAP */
++    case 0x0c1c: /* Write Page Scan Activity */
++    case 0x0c1e: /* Write Inquiry Scan Activity */
++    case 0x0c26: /* Write Voice Setting */
++    case 0x0c47: /* Write Page Scan Type */
++    case 0x0c52: /* Write Extended Inquiry Response */
++    case 0x0c63: /* Set Event Mask Page 2 */
++    case 0x0c7a: /* Write Secure Connections Host Support */
++    case 0x080f: /* Write Default Link Policy Settings */
++        break;
++    case 0x0c0d: /* Read Stored Link Key: max 8, none stored */
++        stw_le_p(r + 1, 8);
++        stw_le_p(r + 3, 0);
++        n = 5;
++        break;
++    case 0x0c12: /* Delete Stored Link Key: none deleted */
++        stw_le_p(r + 1, 0);
++        n = 3;
++        break;
++    case 0x0c13: /* Write Local Name */
++        memset(s->name, 0, sizeof(s->name));
++        memcpy(s->name, p, MIN(len, sizeof(s->name)));
++        break;
++    case 0x0c14: /* Read Local Name */
++        memcpy(r + 1, s->name, sizeof(s->name));
++        n = 1 + sizeof(s->name);
++        break;
++    case 0x0c15: /* Read Connection Accept Timeout */
++        stw_le_p(r + 1, s->accept_timeout);
++        n = 3;
++        break;
++    case 0x0c16: /* Write Connection Accept Timeout */
++        if (len >= 2) {
++            s->accept_timeout = lduw_le_p(p);
++        }
++        break;
++    case 0x0c17: /* Read Page Timeout */
++        stw_le_p(r + 1, s->page_timeout);
++        n = 3;
++        break;
++    case 0x0c18: /* Write Page Timeout */
++        if (len >= 2) {
++            s->page_timeout = lduw_le_p(p);
++        }
++        break;
++    case 0x0c19: /* Read Scan Enable */
++        r[1] = s->scan_enable;
++        n = 2;
++        break;
++    case 0x0c1a: /* Write Scan Enable */
++        if (len >= 1) {
++            s->scan_enable = p[0] & 3;
++        }
++        break;
++    case 0x0c1b: /* Read Page Scan Activity: 1.28 s interval, 11.25 ms */
++        stw_le_p(r + 1, 0x0800);
++        stw_le_p(r + 3, 0x0012);
++        n = 5;
++        break;
++    case 0x0c1d: /* Read Inquiry Scan Activity */
++        stw_le_p(r + 1, 0x1000);
++        stw_le_p(r + 3, 0x0012);
++        n = 5;
++        break;
++    case 0x0c23: /* Read Class of Device */
++        memcpy(r + 1, s->class_of_device, 3);
++        n = 4;
++        break;
++    case 0x0c24: /* Write Class of Device */
++        if (len >= 3) {
++            memcpy(s->class_of_device, p, 3);
++        }
++        break;
++    case 0x0c25: /* Read Voice Setting: CVSD, 2's complement, 16 bit */
++        stw_le_p(r + 1, 0x0060);
++        n = 3;
++        break;
++    case 0x0c38: /* Read Number of Supported IAC */
++        r[1] = 1;
++        n = 2;
++        break;
++    case 0x0c39: /* Read Current IAC LAP: the general inquiry LAP */
++        r[1] = 1;
++        r[2] = 0x33;
++        r[3] = 0x8b;
++        r[4] = 0x9e;
++        n = 5;
++        break;
++    case 0x0c44: /* Read Inquiry Mode */
++        r[1] = s->inquiry_mode;
++        n = 2;
++        break;
++    case 0x0c45: /* Write Inquiry Mode */
++        if (len >= 1) {
++            s->inquiry_mode = p[0];
++        }
++        break;
++    case 0x0c46: /* Read Page Scan Type */
++        r[1] = 0;
++        n = 2;
++        break;
++    case 0x0c55: /* Read Simple Pairing Mode */
++        r[1] = s->ssp_mode;
++        n = 2;
++        break;
++    case 0x0c56: /* Write Simple Pairing Mode */
++        if (len >= 1) {
++            s->ssp_mode = p[0];
++        }
++        break;
++    case 0x0c6c: /* Read LE Host Support */
++        r[1] = s->le_host;
++        r[2] = 0;
++        n = 3;
++        break;
++    case 0x0c6d: /* Write LE Host Support */
++        if (len >= 1) {
++            s->le_host = p[0];
++        }
++        break;
++
++    /* Informational */
++    case 0x1001: /* Read Local Version Information */
++        r[1] = HCI_VERSION;
++        stw_le_p(r + 2, HCI_REVISION);
++        r[4] = HCI_VERSION;
++        stw_le_p(r + 5, MANUFACTURER);
++        stw_le_p(r + 7, LMP_SUBVERSION);
++        n = 9;
++        break;
++    case 0x1002: /* Read Local Supported Commands */
++        for (unsigned i = 0; i < ARRAY_SIZE(supported_bits); i++) {
++            r[1 + supported_bits[i][0]] |= 1 << supported_bits[i][1];
++        }
++        n = 1 + 64;
++        break;
++    case 0x1003: /* Read Local Supported Features */
++        memcpy(r + 1, lmp_features, 8);
++        n = 9;
++        break;
++    case 0x1004: /* Read Local Extended Features: page 0 only */
++        r[1] = len ? p[0] : 0;
++        r[2] = 0;
++        if (!r[1]) {
++            memcpy(r + 3, lmp_features, 8);
++        }
++        n = 11;
++        break;
++    case 0x1005: /* Read Buffer Size: ACL 1021 x 8, SCO 64 x 1 */
++        stw_le_p(r + 1, 1021);
++        r[3] = 64;
++        stw_le_p(r + 4, 8);
++        stw_le_p(r + 6, 1);
++        n = 8;
++        break;
++    case 0x1009: /* Read BD_ADDR */
++        memcpy(r + 1, s->bdaddr, 6);
++        n = 7;
++        break;
++
++    /* LE controller */
++    case 0x2001: /* LE Set Event Mask */
++        if (len >= 8) {
++            memcpy(s->le_event_mask, p, 8);
++        }
++        break;
++    case 0x2002: /* LE Read Buffer Size: 251 x 8 */
++        stw_le_p(r + 1, 251);
++        r[3] = 8;
++        n = 4;
++        break;
++    case 0x2003: /* LE Read Local Supported Features: none beyond LE 4.0 */
++        n = 9;
++        break;
++    case 0x2005: /* LE Set Random Address */
++    case 0x2006: /* LE Set Advertising Parameters */
++    case 0x2008: /* LE Set Advertising Data */
++    case 0x2009: /* LE Set Scan Response Data */
++    case 0x200a: /* LE Set Advertising Enable */
++    case 0x200b: /* LE Set Scan Parameters */
++    case 0x200c: /* LE Set Scan Enable */
++    case 0x2010: /* LE Clear Accept List */
++    case 0x2011: /* LE Add Device To Accept List */
++    case 0x2012: /* LE Remove Device From Accept List */
++        break;
++    case 0x2007: /* LE Read Advertising Channel Tx Power: 4 dBm */
++        r[1] = 4;
++        n = 2;
++        break;
++    case 0x200f: /* LE Read Accept List Size */
++        r[1] = 8;
++        n = 2;
++        break;
++    case 0x2018: /* LE Rand */
++        for (unsigned i = 0; i < 8; i++) {
++            r[1 + i] = g_random_int();
++        }
++        n = 9;
++        break;
++    case 0x201c: /* LE Read Supported States: all combinations */
++        memset(r + 1, 0xff, 5);
++        r[6] = 0x03;
++        n = 9;
++        break;
++
++    /* Broadcom vendor commands (btbcm.c, hci_bcm.c) */
++    case 0xfc01: /* Write BD_ADDR */
++        if (len >= 6) {
++            memcpy(s->bdaddr, p, 6);
++        }
++        break;
++    case 0xfc18: /* Update UART Baud Rate: 2 reserved bytes, then the rate */
++        if (len >= 6 && ldl_le_p(p + 2)) {
++            s->baud = ldl_le_p(p + 2);
++        }
++        break;
++    case 0xfc1c: /* Write SCO PCM Int Param */
++    case 0xfc1e: /* Write PCM Data Format Param */
++    case 0xfc27: /* Write Sleep Mode */
++    case 0xfc45: /* Write UART Clock Setting */
++        break;
++    case 0xfc2e: /* Download Minidriver: RAM writes follow */
++        s->patchram = true;
++        break;
++    case 0xfc4c: /* Write RAM */
++        if (!s->patchram) {
++            r[0] = ST_UNKNOWN_COMMAND;
++        }
++        break;
++    case 0xfc4e: /* Launch RAM: the patched firmware restarts the chip */
++        s->patchram = false;
++        bt_complete(s, opcode, r, 1);
++        bt_reset_state(s);
++        s->baud = 115200;
++        return;
++    case 0xfc6e: /* Read Controller Features (btbcm expects 9 bytes) */
++        n = 9;
++        break;
++    case 0xfc79: /* Read Verbose Config Version Info (7 bytes) */
++        r[1] = CHIP_ID;
++        r[2] = TARGET_ID;
++        stw_le_p(r + 3, 0);
++        stw_le_p(r + 5, HCI_REVISION);
++        n = 7;
++        break;
++    default:
++        qemu_log_mask(LOG_UNIMP, "cyw43455-bt: HCI command 0x%04x\n", opcode);
++        r[0] = ST_UNKNOWN_COMMAND;
++        break;
++    }
++    bt_complete(s, opcode, r, n);
++}
++
++/* Whole H4 packets out of the byte stream */
++static void bt_parse(CYW43455BTState *s)
++{
++    for (;;) {
++        unsigned need;
++
++        if (!s->rx_len) {
++            return;
++        }
++        switch (s->rx[0]) {
++        case H4_COMMAND:
++            need = s->rx_len >= 4 ? 4 + s->rx[3] : 4;
++            break;
++        case H4_ACL:
++            need = s->rx_len >= 5 ? 5 + lduw_le_p(s->rx + 3) : 5;
++            break;
++        case H4_SCO:
++            need = s->rx_len >= 4 ? 4 + s->rx[3] : 4;
++            break;
++        default:
++            /* Not a packet start: the host lost sync. Drop a byte. */
++            qemu_log_mask(LOG_GUEST_ERROR, "cyw43455-bt: H4 type 0x%02x\n",
++                          s->rx[0]);
++            memmove(s->rx, s->rx + 1, --s->rx_len);
++            continue;
++        }
++        if (need > sizeof(s->rx)) {
++            /* No connections, so no ACL or SCO data is expected. */
++            s->rx_len = 0;
++            return;
++        }
++        if (s->rx_len < need) {
++            return;
++        }
++        if (s->rx[0] == H4_COMMAND) {
++            bt_command(s, lduw_le_p(s->rx + 1), s->rx + 4, s->rx[3]);
++        }
++        memmove(s->rx, s->rx + need, s->rx_len - need);
++        s->rx_len -= need;
++    }
++}
++
++void cyw43455_bt_receive(CYW43455BTState *s, const uint8_t *buf, int len)
++{
++    if (!s->reg_on) {
++        return;
++    }
++    while (len > 0) {
++        unsigned n = MIN((unsigned)len, sizeof(s->rx) - s->rx_len);
++
++        memcpy(s->rx + s->rx_len, buf, n);
++        s->rx_len += n;
++        buf += n;
++        len -= n;
++        bt_parse(s);
++    }
++}
++
++void cyw43455_bt_attach(CYW43455BTState *s, CYW43455BTTx *tx, void *opaque)
++{
++    s->tx = tx;
++    s->tx_opaque = opaque;
++}
++
++/* No radio, so an inquiry ends with nothing found */
++static void bt_inquiry_done(void *opaque)
++{
++    bt_event(opaque, EV_INQUIRY_COMPLETE, (uint8_t[]){ ST_SUCCESS }, 1);
++}
++
++/* BT_REG_ON: the chip is powered and held out of reset while it is high */
++static void bt_reg_on(void *opaque, int n, int level)
++{
++    CYW43455BTState *s = opaque;
++
++    if (!!level == s->reg_on) {
++        return;
++    }
++    trace_cyw43455_bt_reg_on(level);
++    s->reg_on = level;
++    bt_power_on(s);
++}
++
++static void bt_reset_hold(Object *obj, ResetType type)
++{
++    CYW43455BTState *s = CYW43455_BT(obj);
++
++    s->reg_on = false;
++    bt_power_on(s);
++}
++
++static void bt_init(Object *obj)
++{
++    CYW43455BTState *s = CYW43455_BT(obj);
++
++    fifo8_create(&s->txq, CYW43455_BT_TXQ);
++    timer_init_ns(&s->timer, QEMU_CLOCK_VIRTUAL, bt_send, s);
++    timer_init_ns(&s->inquiry, QEMU_CLOCK_VIRTUAL, bt_inquiry_done, s);
++    qdev_init_gpio_in_named(DEVICE(obj), bt_reg_on, "reg-on", 1);
++    bt_power_on(s);
++}
++
++static void bt_finalize(Object *obj)
++{
++    CYW43455BTState *s = CYW43455_BT(obj);
++
++    timer_del(&s->timer);
++    timer_del(&s->inquiry);
++    fifo8_destroy(&s->txq);
++}
++
++static const VMStateDescription bt_vmstate = {
++    .name = TYPE_CYW43455_BT,
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .fields = (const VMStateField[]) {
++        VMSTATE_TIMER(timer, CYW43455BTState),
++        VMSTATE_BOOL(reg_on, CYW43455BTState),
++        VMSTATE_BOOL(patchram, CYW43455BTState),
++        VMSTATE_UINT32(baud, CYW43455BTState),
++        VMSTATE_UINT8_ARRAY(rx, CYW43455BTState, CYW43455_BT_PACKET),
++        VMSTATE_UINT32(rx_len, CYW43455BTState),
++        VMSTATE_FIFO8(txq, CYW43455BTState),
++        VMSTATE_UINT8_ARRAY(event_mask, CYW43455BTState, 8),
++        VMSTATE_UINT8_ARRAY(le_event_mask, CYW43455BTState, 8),
++        VMSTATE_UINT8(scan_enable, CYW43455BTState),
++        VMSTATE_UINT8(inquiry_mode, CYW43455BTState),
++        VMSTATE_UINT8(ssp_mode, CYW43455BTState),
++        VMSTATE_UINT8(le_host, CYW43455BTState),
++        VMSTATE_UINT8_ARRAY(class_of_device, CYW43455BTState, 3),
++        VMSTATE_UINT8_ARRAY(name, CYW43455BTState, 248),
++        VMSTATE_UINT8_ARRAY(bdaddr, CYW43455BTState, 6),
++        VMSTATE_UINT16(page_timeout, CYW43455BTState),
++        VMSTATE_UINT16(accept_timeout, CYW43455BTState),
++        VMSTATE_TIMER(inquiry, CYW43455BTState),
++        VMSTATE_END_OF_LIST()
++    },
++};
++
++static void bt_class_init(ObjectClass *klass, const void *data)
++{
++    DeviceClass *dc = DEVICE_CLASS(klass);
++
++    dc->vmsd = &bt_vmstate;
++    dc->desc = "CYW43455 Bluetooth controller (HCI over H4 UART)";
++    dc->user_creatable = false;
++    RESETTABLE_CLASS(klass)->phases.hold = bt_reset_hold;
++}
++
++static const TypeInfo bt_types[] = {
++    {
++        .name = TYPE_CYW43455_BT,
++        .parent = TYPE_DEVICE,
++        .instance_size = sizeof(CYW43455BTState),
++        .instance_init = bt_init,
++        .instance_finalize = bt_finalize,
++        .class_init = bt_class_init,
++    },
++};
++
++DEFINE_TYPES(bt_types)
+diff --git a/hw/net/meson.build b/hw/net/meson.build
+index 3102587..2ff08e3 100644
+--- a/hw/net/meson.build
++++ b/hw/net/meson.build
+@@ -71,3 +71,4 @@ stub_ss.add(files('rocker/rocker-stubs.c'))
+ system_ss.add(files('rocker/rocker-hmp-cmds.c'))
+ 
+ subdir('can')
++system_ss.add(when: 'CONFIG_BCM2711', if_true: files('bcm2711_genet.c', 'bcm54210pe.c', 'cyw43455.c', 'cyw43455_bt.c'))
+diff --git a/hw/net/trace-events b/hw/net/trace-events
+index 001a20b..5a52777 100644
+--- a/hw/net/trace-events
++++ b/hw/net/trace-events
+@@ -528,3 +528,10 @@ xen_netdev_rx(int dev, int idx, int status, int flags) "vif%u idx %d status %d f
+ ethlite_pkt_lost(uint32_t rx_ctrl) "rx_ctrl:0x%" PRIx32
+ ethlite_pkt_size_too_big(uint64_t size) "size:0x%" PRIx64
+ ethlite_pkt_tx_size_too_big(uint64_t size) "size:0x%" PRIx64
++
++# cyw43455_bt.c
++cyw43455_bt_command(uint16_t opcode, unsigned len) "HCI command 0x%04x, %u parameter bytes"
++cyw43455_bt_reg_on(int level) "BT_REG_ON %d"
++
++# cyw43455.c
++cyw43455_wl_reg_on(int level) "WL_REG_ON %d"
+diff --git a/include/hw/net/bcm2711_genet.h b/include/hw/net/bcm2711_genet.h
+new file mode 100644
+index 0000000..faa68e5
+--- /dev/null
++++ b/include/hw/net/bcm2711_genet.h
+@@ -0,0 +1,55 @@
++/*
++ * BCM2711 GENET v5 Ethernet MAC: UniMAC, RBUF/TBUF, the RDMA/TDMA rings,
++ * the hardware filter block and the UniMAC MDIO controller
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ * Derived from pimu (https://github.com/rusty-pi/pimu),
++ * Copyright (c) 2026 Valtteri R, MIT License.
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#ifndef HW_NET_BCM2711_GENET_H
++#define HW_NET_BCM2711_GENET_H
++
++#include "hw/core/sysbus.h"
++#include "hw/net/bcm54210pe.h"
++#include "net/net.h"
++#include "system/memory.h"
++#include "qom/object.h"
++
++#define TYPE_BCM2711_GENET "bcm2711-genet"
++OBJECT_DECLARE_SIMPLE_TYPE(BCM2711GenetState, BCM2711_GENET)
++
++/* VC bus 0x7d580000, ARM 0xfd580000 (bcm2711.dtsi ethernet@7d580000) */
++#define BCM2711_GENET_SIZE      0x10000
++/* Rings 0..15 and the default ring 16, per direction */
++#define BCM2711_GENET_RINGS     17
++
++/* Named GPIO input: the PHY's link, as RGMII carries it to the MAC */
++#define BCM2711_GENET_PHY_LINK  "phy-link"
++
++struct BCM2711GenetState {
++    SysBusDevice parent_obj;
++
++    MemoryRegion iomem;
++    MemoryRegion *dma_mr;       /* "dma-memory": what the SCB master sees */
++    AddressSpace dma_as;
++    NICState *nic;
++    NICConf conf;
++    BCM54210PEState *phy;       /* "phy": the PHY on the MDIO bus */
++    qemu_irq irq[2];            /* INTRL2_0, INTRL2_1 */
++    QEMUTimer *mdio_timer;
++    QEMUTimer *rx_timer;
++
++    uint32_t regs[BCM2711_GENET_SIZE / 4];
++    uint32_t intrl2_stat[2];
++    uint32_t intrl2_mask[2];
++    bool mpd_intr_active;
++    bool acpi_intr_active;
++    /* Receive interrupt coalescing: frames since the last done interrupt */
++    uint32_t rx_unacked[BCM2711_GENET_RINGS];
++    int64_t rx_deadline[BCM2711_GENET_RINGS];
++};
++
++#endif
+diff --git a/include/hw/net/bcm54210pe.h b/include/hw/net/bcm54210pe.h
+new file mode 100644
+index 0000000..c5c50ad
+--- /dev/null
++++ b/include/hw/net/bcm54210pe.h
+@@ -0,0 +1,72 @@
++/*
++ * Broadcom BCM54210PE gigabit Ethernet PHY, the Compute Module 4's PHY on
++ * the BCM2711 GENET's MDIO bus
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ * Derived from pimu (https://github.com/rusty-pi/pimu),
++ * Copyright (c) 2026 Valtteri R, MIT License.
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#ifndef HW_NET_BCM54210PE_H
++#define HW_NET_BCM54210PE_H
++
++#include "hw/core/sysbus.h"
++#include "qom/object.h"
++
++#define TYPE_BCM54210PE "bcm54210pe"
++OBJECT_DECLARE_SIMPLE_TYPE(BCM54210PEState, BCM54210PE)
++
++/* Named GPIO output: the link state the MAC sees over RGMII */
++#define BCM54210PE_LINK_OUT     "link"
++
++#define BCM54210PE_NUM_REGS     32
++#define BCM54210PE_NUM_AUX      8
++#define BCM54210PE_NUM_SHADOW   32
++#define BCM54210PE_EXP_BANKS    3       /* selectors 0x0Dxx, 0x0Exx, 0x0Fxx */
++#define BCM54210PE_EXP_SIZE     256
++#define BCM54210PE_NUM_MMD      32
++
++struct BCM54210PEState {
++    SysBusDevice parent_obj;
++
++    QEMUTimer *an_timer;
++    qemu_irq irq;               /* the INTR pin; not wired on a CM4 */
++    qemu_irq link_out;
++
++    /* Properties */
++    uint8_t addr;               /* MDIO address, from the board's straps */
++    bool cable;                 /* "link": a partner is on the cable */
++
++    bool link;                  /* negotiation finished, link up */
++    bool link_latched_low;      /* BMSR link status, latched low */
++    bool an_done;               /* the link came up by auto-negotiation */
++    bool gigabit;               /* that negotiation advertised 1000BASE-T */
++    uint16_t bmcr;
++    uint16_t advertise;
++    uint16_t nptx;
++    uint16_t ctrl1000;
++    uint16_t ecr;
++    uint16_t isr;
++    uint16_t imr;
++    uint16_t plain[BCM54210PE_NUM_REGS];
++    uint16_t aux[BCM54210PE_NUM_AUX];
++    uint8_t aux_read_sel;
++    uint16_t shadow[BCM54210PE_NUM_SHADOW];
++    uint8_t shadow_read_sel;
++    uint16_t exp_sel;
++    uint16_t exp[BCM54210PE_EXP_BANKS][BCM54210PE_EXP_SIZE];
++    uint16_t mmd_ctrl;
++    uint16_t mmd_addr[BCM54210PE_NUM_MMD];
++    uint16_t eee_adv;
++};
++
++/* A clause-22 frame from the MAC's MDIO controller */
++uint16_t bcm54210pe_mdio_read(BCM54210PEState *s, unsigned reg);
++void bcm54210pe_mdio_write(BCM54210PEState *s, unsigned reg, uint16_t val);
++
++/* The link is up: what the MAC sees in-band */
++bool bcm54210pe_link_up(BCM54210PEState *s);
++
++#endif
+diff --git a/include/hw/net/cyw43455.h b/include/hw/net/cyw43455.h
+new file mode 100644
+index 0000000..c974902
+--- /dev/null
++++ b/include/hw/net/cyw43455.h
+@@ -0,0 +1,16 @@
++/*
++ * CYW43455 SDIO WLAN function
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#ifndef HW_NET_CYW43455_H
++#define HW_NET_CYW43455_H
++
++#include "qom/object.h"
++
++#define TYPE_CYW43455 "cyw43455"
++
++#endif /* HW_NET_CYW43455_H */
+diff --git a/include/hw/net/cyw43455_bt.h b/include/hw/net/cyw43455_bt.h
+new file mode 100644
+index 0000000..82dd07e
+--- /dev/null
++++ b/include/hw/net/cyw43455_bt.h
+@@ -0,0 +1,54 @@
++/*
++ * CYW43455 Bluetooth controller: HCI over the H4 UART transport
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#ifndef HW_NET_CYW43455_BT_H
++#define HW_NET_CYW43455_BT_H
++
++#include "hw/core/qdev.h"
++#include "qemu/fifo8.h"
++#include "qemu/timer.h"
++#include "qom/object.h"
++
++#define TYPE_CYW43455_BT "cyw43455-bt"
++OBJECT_DECLARE_SIMPLE_TYPE(CYW43455BTState, CYW43455_BT)
++
++/* Bytes the controller sends towards the host's UART */
++typedef void CYW43455BTTx(void *opaque, const uint8_t *buf, int len);
++
++#define CYW43455_BT_PACKET  (3 + 255 + 1)
++#define CYW43455_BT_TXQ     4096
++
++struct CYW43455BTState {
++    DeviceState parent_obj;
++
++    CYW43455BTTx *tx;
++    void *tx_opaque;
++    QEMUTimer timer;            /* events leave after the UART's byte time */
++    QEMUTimer inquiry;          /* an inquiry's end */
++
++    bool reg_on;
++    bool patchram;              /* between download minidriver and launch */
++    uint32_t baud;
++    uint8_t rx[CYW43455_BT_PACKET];
++    uint32_t rx_len;
++    Fifo8 txq;
++    uint8_t event_mask[8], le_event_mask[8];
++    uint8_t scan_enable, inquiry_mode, ssp_mode, le_host;
++    uint8_t class_of_device[3];
++    uint8_t name[248];
++    uint8_t bdaddr[6];
++    uint16_t page_timeout, accept_timeout;
++};
++
++/* Connect the controller's transmit side to the host UART's receive side */
++void cyw43455_bt_attach(CYW43455BTState *s, CYW43455BTTx *tx, void *opaque);
++
++/* Bytes from the host's UART */
++void cyw43455_bt_receive(CYW43455BTState *s, const uint8_t *buf, int len);
++
++#endif

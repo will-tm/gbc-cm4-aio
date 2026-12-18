@@ -1,0 +1,2020 @@
+hw/display: BCM2711 HVS, DSI and HDMI
+
+diff --git a/hw/display/bcm2711_dsi.c b/hw/display/bcm2711_dsi.c
+new file mode 100644
+index 0000000..6335e4c
+--- /dev/null
++++ b/hw/display/bcm2711_dsi.c
+@@ -0,0 +1,560 @@
++/*
++ * BCM2711 pixel valve 1, DSI1 and the LT031MDZ4000 video-mode panel.
++ * Register layout: Linux 6.6 vc4_dsi.c, vc4_crtc.c and vc4_regs.h.
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++#include "qemu/osdep.h"
++#include <math.h>
++#include "qemu/log.h"
++#include "qapi/error.h"
++#include "system/hostmem.h"
++#include "qemu/timer.h"
++#include "hw/core/irq.h"
++#include "hw/core/qdev-properties.h"
++#include "hw/display/bcm2711_hvs.h"
++#include "migration/vmstate.h"
++#include "ui/console.h"
++#include "ui/surface.h"
++
++#define TYPE_CM4_DSI "bcm2711-dsi1"
++OBJECT_DECLARE_SIMPLE_TYPE(CM4DSI, CM4_DSI)
++
++#define LCD 720
++#define WORDS (BCM2711_HVS_DLIST_SIZE / 4)
++#define VFP_START BIT(7)
++#define TX_DONE BIT(1)
++#define RX_DONE BIT(21)
++
++enum {
++    CTRL = 0, TXC = 4, TXH = 8, RXH = 0x14, CMD = 0x1c, DISP = 0x28,
++    INTS = 0x30, MASK = 0x34, STAT = 0x38, PHY = 0x4c, PORT_ID = 0x8c,
++};
++enum {
++    PV_CTL = 0, PV_VIDEO = 4, PV_HB = 0x10, PV_VB = 0x18,
++    PV_INTEN = 0x24, PV_INTSTAT = 0x28,
++};
++
++struct CM4DSI {
++    SysBusDevice parent_obj;
++    MemoryRegion port, valve;
++    BCM2711HVSState *hvs;
++    MemoryRegion *ram;
++    QemuConsole *con;
++    HostMemoryBackend *mirror;
++    uint32_t *published;
++    uint32_t generation;
++    QEMUTimer frame, packet;
++    int64_t frame_epoch;
++    qemu_irq dsi_irq, pv_irq;
++    uint32_t dsi[64], pv[64];
++    uint8_t fifo[16], used;
++    uint16_t brightness;
++    bool reset, asleep, on, backlight, scanning;
++};
++
++static void update_irqs(CM4DSI *s)
++{
++    qemu_set_irq(s->dsi_irq, !!(s->dsi[INTS / 4] & s->dsi[MASK / 4]));
++    qemu_set_irq(s->pv_irq, !!(s->pv[PV_INTSTAT / 4] & s->pv[PV_INTEN / 4]));
++}
++
++static void panel_reset(CM4DSI *s)
++{
++    s->asleep = true;
++    s->on = false;
++    s->brightness = 255;
++}
++
++static void panel_pin(void *opaque, int pin, int level)
++{
++    CM4DSI *s = opaque;
++
++    if (pin == 0) {
++        s->reset = level;
++        if (level) {
++            panel_reset(s);
++        }
++    } else {
++        s->backlight = level;
++    }
++}
++
++static void packet_done(void *opaque)
++{
++    CM4DSI *s = opaque;
++    uint32_t h = s->dsi[TXH / 4];
++    unsigned type = h & 0x3f;
++    uint8_t cmd = type == 0x39 ? s->fifo[0] : h >> 8;
++    uint32_t irq = TX_DONE;
++
++    if (type == 0x39 && (s->used != extract32(h, 8, 16) || !s->used)) {
++        irq = BIT(22); /* command FIFO underrun */
++    } else if (!s->reset) {
++        if (type == 0x06 && cmd == 0x52) {
++            s->dsi[RXH / 4] = 0x22 | (s->brightness << 8);
++            irq = RX_DONE | BIT(4);
++        } else if (type == 0x05 || type == 0x15 || type == 0x39) {
++            switch (cmd) {
++            case 0x01:
++                panel_reset(s);
++                break;
++            case 0x10:
++            case 0x11:
++                s->asleep = cmd == 0x10;
++                break;
++            case 0x28:
++            case 0x29:
++                s->on = cmd == 0x29;
++                break;
++            case 0x51:
++                if (type == 0x39 && s->used >= 3) {
++                    s->brightness = lduw_le_p(s->fifo + 1);
++                } else if (type == 0x15) {
++                    s->brightness = extract32(h, 16, 8);
++                }
++                break;
++            default:
++                qemu_log_mask(LOG_UNIMP, "LT031: DCS %02x\n", cmd);
++            }
++        }
++    }
++    s->used = 0;
++    s->dsi[TXC / 4] &= ~1u;
++    s->dsi[STAT / 4] &= ~BIT(2);
++    s->dsi[STAT / 4] |= irq == TX_DONE ? 3 : BIT(6);
++    s->dsi[INTS / 4] |= irq;
++    update_irqs(s);
++}
++
++static uint64_t dsi_read(void *opaque, hwaddr off, unsigned size)
++{
++    CM4DSI *s = opaque;
++
++    return off == PORT_ID ? 0x00647369 : s->dsi[off / 4];
++}
++
++static void dsi_write(void *opaque, hwaddr off, uint64_t v, unsigned size)
++{
++    CM4DSI *s = opaque;
++    uint32_t *r = s->dsi;
++
++    switch (off) {
++    case PORT_ID:
++        return;
++    case INTS:
++    case STAT:
++        r[off / 4] &= ~v;
++        break;
++    case CMD:
++        if (s->used < sizeof(s->fifo)) {
++            s->fifo[s->used++] = v;
++        } else {
++            r[INTS / 4] |= BIT(22);
++        }
++        break;
++    case CTRL:
++        if (v & BIT(4)) {
++            s->used = 0;
++        }
++        r[CTRL / 4] = v & ~0xf0u;
++        break;
++    case PHY:
++        r[PHY / 4] = v;
++        for (int i = 0; i < 4; i++) {
++            if (v & BIT(4 * i)) {
++                r[STAT / 4] |= BIT(24 + 2 * i + !!(v & BIT(4 * i + 1)));
++            }
++        }
++        r[STAT / 4] |= v & BIT(17) ? BIT(18) : BIT(16);
++        break;
++    case TXC:
++        r[TXC / 4] = v;
++        if ((v & 1) && (r[CTRL / 4] & 1)) {
++            r[STAT / 4] |= BIT(2);
++            /* Estimated LP data rate 10 Mbit/s plus packet overhead. */
++            timer_mod(&s->packet, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) +
++                      (4 + s->used) * 800);
++        }
++        break;
++    default:
++        r[off / 4] = v;
++    }
++    update_irqs(s);
++}
++
++/*
++ * LT031MDZ4000: 767 x 750 total at 34.515 MHz. Schedule against the
++ * video enable edge, not callback time. Missed porches coalesce in the
++ * W1C status bit; a late dispatch must not shift subsequent scanout.
++ */
++static void schedule_vblank(CM4DSI *s, int64_t now)
++{
++    int64_t ns = (now - s->frame_epoch) % NANOSECONDS_PER_SECOND;
++    int64_t next = ns * 60 / NANOSECONDS_PER_SECOND + 1;
++
++    timer_mod_ns(&s->frame, now - ns +
++                 DIV_ROUND_UP(next * NANOSECONDS_PER_SECOND, 60));
++}
++
++static bool scanout(CM4DSI *s, uint8_t *dst, unsigned stride);
++
++/*
++ * The optional host mirror contains two XRGB8888 frames. Publish the
++ * slot only once all pixels have been scanned out. Zero denotes blank.
++ */
++static void publish_panel(CM4DSI *s)
++{
++    uint32_t generation = s->generation + 1;
++    uint32_t *slot;
++
++    if (!generation) {
++        generation = 2;
++    }
++    slot = s->published + 1 + (generation & 1) * LCD * LCD;
++    s->scanning = scanout(s, (uint8_t *)slot, LCD * 4);
++    s->generation = generation;
++    qatomic_store_release(s->published, s->scanning ? generation : 0);
++}
++
++static void vblank(void *opaque)
++{
++    CM4DSI *s = opaque;
++
++    s->pv[PV_INTSTAT / 4] |= VFP_START;
++    update_irqs(s);
++    schedule_vblank(s, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL));
++    if (s->published) {
++        publish_panel(s);
++    }
++}
++
++static uint64_t pv_read(void *opaque, hwaddr off, unsigned size)
++{
++    CM4DSI *s = opaque;
++
++    return s->pv[off / 4];
++}
++
++static void pv_write(void *opaque, hwaddr off, uint64_t v, unsigned size)
++{
++    CM4DSI *s = opaque;
++
++    if (off == PV_INTSTAT) {
++        s->pv[off / 4] &= ~v;
++    } else {
++        s->pv[off / 4] = off == PV_CTL ? v & ~BIT(1) : v;
++    }
++    if (!(s->pv[0] & s->pv[1] & 1)) {
++        timer_del(&s->frame);
++        if (s->published) {
++            qatomic_store_release(s->published, 0);
++        }
++    } else if (!timer_pending(&s->frame)) {
++        s->frame_epoch = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
++        schedule_vblank(s, s->frame_epoch);
++    }
++    update_irqs(s);
++}
++
++/* A source pixel as 0xRRGGBB */
++static uint32_t plane_pixel(const uint8_t *src, unsigned pitch, unsigned bpp,
++                            unsigned order, unsigned x, unsigned y)
++{
++    const uint8_t *p = src + y * pitch + x * bpp;
++    uint32_t rgb;
++
++    if (bpp == 4) {
++        rgb = ldl_le_p(p) & 0xffffff;
++    } else {
++        unsigned v = lduw_le_p(p);
++
++        rgb = (v >> 11) * 255 / 31 << 16 | ((v >> 5) & 63) * 255 / 63 << 8 |
++              (v & 31) * 255 / 31;
++    }
++    if (order == 3) {
++        rgb = (rgb & 255) << 16 | (rgb & 0xff00) | (rgb >> 16);
++    }
++    return rgb;
++}
++
++/*
++ * A pixel of a plane scaled from sw x sh to dw x dh at (x, y).
++ * inferred: the PPF and TPZ filters as bilinear when enlarging and an
++ * area average when shrinking, per axis.
++ */
++static uint32_t scaled_pixel(const uint8_t *src, unsigned pitch, unsigned bpp,
++                             unsigned order, unsigned sw, unsigned sh,
++                             unsigned dw, unsigned dh, unsigned x, unsigned y)
++{
++    double fx0 = (double)x * sw / dw, fx1 = (double)(x + 1) * sw / dw;
++    double fy0 = (double)y * sh / dh, fy1 = (double)(y + 1) * sh / dh;
++    double sum[3] = {}, weight = 0;
++    unsigned x0, x1, y0, y1;
++
++    if (sw <= dw) {     /* bilinear about the pixel centre */
++        double c = (x + 0.5) * sw / dw - 0.5;
++
++        fx0 = MAX(c, 0);
++        fx1 = fx0;
++    }
++    if (sh <= dh) {
++        double c = (y + 0.5) * sh / dh - 0.5;
++
++        fy0 = MAX(c, 0);
++        fy1 = fy0;
++    }
++    x0 = fx0;
++    y0 = fy0;
++    x1 = MIN(sw <= dw ? x0 + 1 : (unsigned)ceil(fx1) - 1, sw - 1);
++    y1 = MIN(sh <= dh ? y0 + 1 : (unsigned)ceil(fy1) - 1, sh - 1);
++    for (unsigned sy = y0; sy <= y1; sy++) {
++        double wy = sh <= dh ? (sy == y0 ? 1 - (fy0 - y0) : fy0 - y0) :
++                    MIN(sy + 1, fy1) - MAX(sy, fy0);
++
++        for (unsigned sx = x0; sx <= x1; sx++) {
++            double wx = sw <= dw ? (sx == x0 ? 1 - (fx0 - x0) : fx0 - x0) :
++                        MIN(sx + 1, fx1) - MAX(sx, fx0);
++            uint32_t rgb = plane_pixel(src, pitch, bpp, order, sx, sy);
++            double w = wx * wy;
++
++            if (w <= 0) {
++                continue;
++            }
++            for (unsigned k = 0; k < 3; k++) {
++                sum[k] += w * extract32(rgb, 16 - 8 * k, 8);
++            }
++            weight += w;
++        }
++    }
++    if (weight <= 0) {
++        return plane_pixel(src, pitch, bpp, order, x0, y0);
++    }
++    return (uint32_t)(sum[0] / weight + 0.5) << 16 |
++           (uint32_t)(sum[1] / weight + 0.5) << 8 |
++           (uint32_t)(sum[2] / weight + 0.5);
++}
++
++/*
++ * One linear RGB plane of an HVS5 display list (Linux vc4_plane.c): CTL0
++ * valid (30), unity (15), format 4:0 and pixel order 14:13; POS0 start X
++ * 13:0 and Y 27:16, flips 31 and 15; CTL2; a scaled plane's POS1, its
++ * width 12:0 and height 28:16 on screen; POS2, the source size; context;
++ * the address, its context and the pitch. Later planes draw over earlier
++ * ones.
++ */
++static bool scanout_plane(CM4DSI *s, const uint32_t *list, uint8_t *dst,
++                          unsigned stride)
++{
++    bool unity = list[0] & BIT(15);
++    const uint32_t *w = list + !unity;  /* POS1 shifts the words after it */
++    unsigned format = list[0] & 31, order = extract32(list[0], 13, 2);
++    unsigned px = extract32(list[1], 0, 14), py = extract32(list[1], 16, 12);
++    unsigned sw = extract32(w[3], 0, 13), sh = extract32(w[3], 16, 13);
++    unsigned dw = unity ? sw : extract32(list[3], 0, 13);
++    unsigned dh = unity ? sh : extract32(list[3], 16, 13);
++    unsigned pitch = w[7] & 0xffff, bpp = format == 7 ? 4 : 2;
++    uint64_t addr = w[5] & 0x3fffffff;
++    const uint8_t *src;
++
++    if (extract32(list[0], 20, 2) ||
++        (list[1] & (BIT(31) | BIT(15))) || (list[1] & 0x7000c000) ||
++        (format != 7 && format != 4) || order < 2 || !sw || !sh || !dw ||
++        !dh || pitch < sw * bpp ||
++        addr + (uint64_t)(sh - 1) * pitch + sw * bpp >
++        memory_region_size(s->ram)) {
++        qemu_log_mask(LOG_UNIMP, "bcm2711-dsi1: HVS plane 0x%08x 0x%08x "
++                      "0x%08x not drawn\n", list[0], list[1], list[3]);
++        return false;
++    }
++    src = (uint8_t *)memory_region_get_ram_ptr(s->ram) + addr;
++    for (unsigned y = 0; y < dh && py + y < LCD; y++) {
++        uint32_t *row = (uint32_t *)(dst + (py + y) * stride);
++
++        for (unsigned x = 0; x < dw && px + x < LCD; x++) {
++            row[px + x] = unity ?
++                plane_pixel(src, pitch, bpp, order, x, y) :
++                scaled_pixel(src, pitch, bpp, order, sw, sh, dw, dh, x, y);
++        }
++    }
++    return true;
++}
++
++/*
++ * HVS5 output 3 feeds PV1: its background (SCALER_DISPBKGNDX fill colour
++ * when bit 24 is set, else black), then the display list's planes up to
++ * the entry with CTL0 bit 31 (end).
++ */
++static bool scanout(CM4DSI *s, uint8_t *dst, unsigned stride)
++{
++    uint32_t *h = s->hvs->regs;
++    unsigned channel = extract32(h[0], 18, 2);
++    const uint32_t *list = h + BCM2711_HVS_DLIST_START / 4;
++    uint32_t bkgnd, fill;
++    unsigned index;
++
++    if (s->reset || s->asleep || !s->on || !s->backlight || !s->brightness ||
++        !(s->dsi[CTRL / 4] & s->dsi[DISP / 4] & 1) ||
++        (s->dsi[PHY / 4] & 0x11) != 0x11 || !timer_pending(&s->frame) ||
++        (s->pv[PV_CTL / 4] & 12) || (s->pv[PV_HB / 4] & 0xffff) != LCD ||
++        (s->pv[PV_VB / 4] & 0xffff) != LCD || channel >= 3 ||
++        !s->hvs->running[channel]) {
++        return false;
++    }
++    bkgnd = h[(0x44 + 0x10 * channel) / 4];
++    fill = bkgnd & BIT(24) ? bkgnd & 0xffffff : 0;
++    for (unsigned y = 0; y < LCD; y++) {
++        uint32_t *row = (uint32_t *)(dst + y * stride);
++
++        for (unsigned x = 0; x < LCD; x++) {
++            row[x] = fill;
++        }
++    }
++    index = h[0x20 / 4 + channel];
++    while (index <= WORDS - 8 && !(list[index] & BIT(31))) {
++        unsigned size = extract32(list[index], 24, 6);
++
++        if (!(list[index] & BIT(30)) || size < 8 || index + size > WORDS) {
++            return false;
++        }
++        scanout_plane(s, list + index, dst, stride);
++        index += size;
++    }
++    return index <= WORDS;
++}
++
++static void lcd_update(void *opaque)
++{
++    CM4DSI *s = opaque;
++    DisplaySurface *surface = qemu_console_surface(s->con);
++
++    if (surface_width(surface) != LCD || surface_height(surface) != LCD ||
++        surface_bits_per_pixel(surface) != 32) {
++        return;
++    }
++    s->scanning = scanout(s, surface_data(surface), surface_stride(surface));
++    if (!s->scanning) {
++        memset(surface_data(surface), 0, surface_stride(surface) * LCD);
++    }
++    dpy_gfx_update(s->con, 0, 0, LCD, LCD);
++}
++
++static const GraphicHwOps lcd_ops = { .gfx_update = lcd_update };
++static const MemoryRegionOps dsi_ops = {
++    .read = dsi_read, .write = dsi_write, .endianness = DEVICE_LITTLE_ENDIAN,
++    .valid.min_access_size = 4, .valid.max_access_size = 4,
++};
++static const MemoryRegionOps pv_ops = {
++    .read = pv_read, .write = pv_write, .endianness = DEVICE_LITTLE_ENDIAN,
++    .valid.min_access_size = 4, .valid.max_access_size = 4,
++};
++
++static void lcd_reset(Object *obj, ResetType type)
++{
++    CM4DSI *s = CM4_DSI(obj);
++
++    timer_del(&s->frame);
++    timer_del(&s->packet);
++    s->frame_epoch = 0;
++    memset(s->pv, 0, sizeof(s->pv));
++    memset(s->dsi, 0, sizeof(s->dsi));
++    s->used = 0;
++    s->scanning = false;
++    if (s->published) {
++        qatomic_store_release(s->published, 0);
++    }
++    panel_reset(s);
++    update_irqs(s);
++}
++
++static bool lcd_scanning(Object *obj, Error **errp)
++{
++    return CM4_DSI(obj)->scanning;
++}
++
++static void lcd_init(Object *obj)
++{
++    CM4DSI *s = CM4_DSI(obj);
++    SysBusDevice *dev = SYS_BUS_DEVICE(obj);
++
++    memory_region_init_io(&s->port, obj, &dsi_ops, s, TYPE_CM4_DSI, 0x100);
++    memory_region_init_io(&s->valve, obj, &pv_ops, s, "pixelvalve1", 0x100);
++    sysbus_init_mmio(dev, &s->port);
++    sysbus_init_mmio(dev, &s->valve);
++    sysbus_init_irq(dev, &s->dsi_irq);
++    sysbus_init_irq(dev, &s->pv_irq);
++    qdev_init_gpio_in(DEVICE(obj), panel_pin, 2);
++    timer_init_ns(&s->frame, QEMU_CLOCK_VIRTUAL, vblank, s);
++    timer_init_ns(&s->packet, QEMU_CLOCK_VIRTUAL, packet_done, s);
++    object_property_add_bool(obj, "scanning", lcd_scanning, NULL);
++}
++
++static void lcd_realize(DeviceState *dev, Error **errp)
++{
++    CM4DSI *s = CM4_DSI(dev);
++
++    if (s->mirror) {
++        MemoryRegion *mr = host_memory_backend_get_memory(s->mirror);
++
++        if (!mr || host_memory_backend_is_mapped(s->mirror) ||
++            !memory_region_is_ram(mr) || memory_region_is_rom(mr) ||
++            memory_region_size(mr) < (1 + 2 * LCD * LCD) * sizeof(uint32_t)) {
++            error_setg(errp, "Panel mirror needs an unused 4 MiB RAM backend");
++            return;
++        }
++        host_memory_backend_set_mapped(s->mirror, true);
++        s->published = memory_region_get_ram_ptr(mr);
++        qatomic_store_release(s->published, 0);
++    }
++    s->con = graphic_console_init(dev, 0, &lcd_ops, s);
++    qemu_console_resize(s->con, LCD, LCD);
++}
++
++static const Property lcd_props[] = {
++    DEFINE_PROP_LINK("mirror", CM4DSI, mirror, TYPE_MEMORY_BACKEND,
++                     HostMemoryBackend *),
++    DEFINE_PROP_LINK("hvs", CM4DSI, hvs, TYPE_BCM2711_HVS, BCM2711HVSState *),
++    DEFINE_PROP_LINK("ram", CM4DSI, ram, TYPE_MEMORY_REGION, MemoryRegion *),
++};
++
++static const VMStateDescription lcd_vmstate = {
++    .name = TYPE_CM4_DSI,
++    .version_id = 2,
++    .minimum_version_id = 1,
++    .fields = (const VMStateField[]) {
++        VMSTATE_UINT32_ARRAY(dsi, CM4DSI, 64),
++        VMSTATE_UINT32_ARRAY(pv, CM4DSI, 64),
++        VMSTATE_UINT8_ARRAY(fifo, CM4DSI, 16),
++        VMSTATE_UINT8(used, CM4DSI),
++        VMSTATE_UINT16(brightness, CM4DSI),
++        VMSTATE_BOOL(reset, CM4DSI),
++        VMSTATE_BOOL(asleep, CM4DSI),
++        VMSTATE_BOOL(on, CM4DSI),
++        VMSTATE_BOOL(backlight, CM4DSI),
++        VMSTATE_TIMER(frame, CM4DSI),
++        VMSTATE_TIMER(packet, CM4DSI),
++        VMSTATE_INT64_V(frame_epoch, CM4DSI, 2),
++        VMSTATE_END_OF_LIST()
++    },
++};
++
++static void lcd_class_init(ObjectClass *oc, const void *data)
++{
++    DeviceClass *dc = DEVICE_CLASS(oc);
++
++    dc->realize = lcd_realize;
++    dc->vmsd = &lcd_vmstate;
++    dc->user_creatable = false;
++    RESETTABLE_CLASS(oc)->phases.hold = lcd_reset;
++    device_class_set_props(dc, lcd_props);
++}
++
++static const TypeInfo lcd_types[] = {
++    {
++        .name = TYPE_CM4_DSI,
++        .parent = TYPE_SYS_BUS_DEVICE,
++        .instance_size = sizeof(CM4DSI),
++        .instance_init = lcd_init,
++        .class_init = lcd_class_init,
++    },
++};
++DEFINE_TYPES(lcd_types)
+diff --git a/hw/display/bcm2711_hdmi.c b/hw/display/bcm2711_hdmi.c
+new file mode 100644
+index 0000000..e134d0b
+--- /dev/null
++++ b/hw/display/bcm2711_hdmi.c
+@@ -0,0 +1,787 @@
++/*
++ * BCM2711 HDMI0 and HDMI1 with no monitor attached: core registers, DDC
++ * I2C masters and their auto-I2C sequencers, CEC, hotplug, and the
++ * always-on interrupt controller their events go through
++ *
++ * The CM4 board this machine models has no HDMI connector, so nothing is
++ * ever plugged in: HOTPLUG reads 0, every DDC transfer ends INTRP | NOACK
++ * after its time on the wire, so an EDID read fails as it does on a board
++ * with nothing attached, and a directed CEC message is not acknowledged.
++ * What firmware and Linux wait on is modelled so no wait is endless: the
++ * packet-RAM status follows its enables, a FIFO recenter completes, the
++ * auto-I2C channel start4 runs at boot reports done when its transfer
++ * ends. No encoder or PHY stands behind the windows; the rest of each
++ * window is memory that reads back what was written. The DVP, PHY, RM,
++ * packet, metadata, CSC and HD windows are left to the catch-all.
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ * Derived from pimu (https://github.com/rusty-pi/pimu),
++ * Copyright (c) 2026 Valtteri R, MIT License.
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#include "qemu/osdep.h"
++#include "qemu/bitmap.h"
++#include "qemu/log.h"
++#include "qemu/timer.h"
++#include "hw/core/irq.h"
++#include "hw/display/bcm2711_hdmi.h"
++#include "migration/vmstate.h"
++
++#define R(off)                      ((off) >> 2)
++
++/*
++ * aon_intr: brcm,bcm2711-l2-intc (irq-brcmstb-l2.c). Status bits latch
++ * events; the output is status & ~mask. Bits per connector, from the
++ * hdmi nodes' interrupts: HDMI0 cec-tx 0, cec-rx 1, cec-low 2, wakeup 3,
++ * hpd-connected 4, hpd-removed 5; HDMI1 cec-tx 8, cec-rx 7, cec-low 6,
++ * wakeup 9, hpd-connected 10, hpd-removed 11.
++ */
++#define AON_CPU_STATUS              0x00
++#define AON_CPU_SET                 0x04
++#define AON_CPU_CLEAR               0x08
++#define AON_CPU_MASK_STATUS         0x0c
++#define AON_CPU_MASK_SET            0x10
++#define AON_CPU_MASK_CLEAR          0x14
++#define AON_PCI_STATUS              0x18
++#define AON_PCI_SET                 0x1c
++#define AON_PCI_CLEAR               0x20
++#define AON_PCI_MASK_STATUS         0x24
++#define AON_PCI_MASK_SET            0x28
++#define AON_PCI_MASK_CLEAR          0x2c
++
++static const uint32_t aon_cec_tx[BCM2711_HDMI_PORTS] = { 1u << 0, 1u << 8 };
++
++/* Core window (vc4_hdmi_regs.h vc5_hdmi_hdmi0_fields, vc4_regs.h) */
++#define HDMI_FIFO_CTL               0x074
++#define   FIFO_CTL_RECENTER         (1u << 6)
++#define   FIFO_CTL_RECENTER_DONE    (1u << 14)
++#define HDMI_RAM_PACKET_CONFIG      0x0bc
++#define   RAM_PACKET_SLOTS          0xffff
++#define HDMI_RAM_PACKET_STATUS      0x0c4
++#define HDMI_SCHEDULER_CONTROL      0x0e0
++#define   SCHEDULER_MODE_HDMI       (1u << 0)
++#define   SCHEDULER_HDMI_ACTIVE     (1u << 1)
++#define HDMI_HOTPLUG                0x1a8
++
++/* DDC master (i2c-brcmstb.c struct bsc_regs, pimu specs/hdmi_ddc.toml) */
++#define DDC_CHIP_ADDRESS            0x00
++#define DDC_DATA_IN                 0x04
++#define DDC_CNT                     0x24
++#define   CNT_CNT1_MASK             0x3f
++#define DDC_CTL                     0x28
++#define   CTL_DTF_READ              (1u << 0)
++#define DDC_IIC_ENABLE              0x2c
++#define   IIC_EN_ENABLE             (1u << 0)
++#define   IIC_EN_INTRP              (1u << 1)
++#define   IIC_EN_NOACK              (1u << 2)
++#define DDC_DATA_OUT                0x30
++#define DDC_CTLHI                   0x50
++#define   CTLHI_IGNORE_ACK          (1u << 1)
++#define DDC_SCL_PARAM               0x54
++/* The last of the eight data words */
++#define DDC_DATA_LAST(base)         ((base) + 0x1c)
++/* The ddc nodes' clock-frequency */
++#define DDC_BUS_HZ                  97500
++
++/* Auto-I2C (pimu specs/hdmi_auto_i2c.toml, i2c-brcmstb.c) */
++#define AUTO_CTL2                   0x130
++#define AUTO_LIST2                  0x134
++#define AUTO_LIST2_WORDS            28
++#define AUTO_START                  0x260
++#define AUTO_CLEAR                  0x264
++#define AUTO_DONE                   0x268
++#define AUTO_CTRL0                  0x26c
++/* The one channel whose list location is known */
++#define AUTO_CHANNEL                2
++/* A list command 0x100 | n writes its value to the master's word n */
++#define AUTO_CMD_WRITE              0x100
++
++/* CEC (vc4_hdmi_regs.h VC5_CEC_REG, vc4_regs.h VC4_HDMI_CEC_*) */
++#define CEC_CNTRL_1                 0x10
++#define   CEC1_TX_EOM               (1u << 31)
++#define   CEC1_TX_STATUS_GOOD       (1u << 30)
++#define   CEC1_RX_EOM               (1u << 29)
++#define   CEC1_RX_STATUS_GOOD       (1u << 28)
++#define   CEC1_REC_WRD_CNT_MASK     (0xfu << 24)
++#define   CEC1_STATUS_MASK          0xff000000u
++#define   CEC1_START_XMIT_BEGIN     (1u << 20)
++#define   CEC1_MESSAGE_LENGTH_SHIFT 16
++#define   CEC1_MESSAGE_LENGTH_MASK  0xf
++#define CEC_CNTRL_5                 0x20
++#define   CEC5_TX_SW_RESET          (1u << 27)
++#define   CEC5_RX_SW_RESET          (1u << 26)
++#define CEC_TX_DATA_1               0x28
++#define CEC_RX_DATA_4               0x44
++
++/*
++ * inferred: CEC bus timing is the nominal HDMI-CEC 1.4 one: a 4.5 ms start
++ * bit, 2.4 ms data bits, ten bits a byte (data, EOM, ACK), five bit
++ * periods of signal-free time before a frame and three before the one
++ * retry. Nothing on the line: a directed header is not acknowledged and
++ * the frame is retried once; nobody refuses a broadcast.
++ */
++#define CEC_START_NS                (4500 * (int64_t)SCALE_US)
++#define CEC_BIT_NS                  (2400 * (int64_t)SCALE_US)
++#define CEC_BYTE_NS                 (10 * CEC_BIT_NS)
++#define CEC_FREE_NS                 (5 * CEC_BIT_NS)
++#define CEC_RETRY_FREE_NS           (3 * CEC_BIT_NS)
++#define CEC_BROADCAST               0xf
++
++/* Per-port bitmap of unknown offsets logged, one span per window */
++#define UNIMP_CORE                  0
++#define UNIMP_AUTOI2C               (UNIMP_CORE + BCM2711_HDMI_CORE_SIZE / 4)
++#define UNIMP_CEC                   (UNIMP_AUTOI2C + \
++                                     BCM2711_HDMI_AUTOI2C_SIZE / 4)
++#define UNIMP_DDC                   (UNIMP_CEC + BCM2711_HDMI_CEC_SIZE / 4)
++#define UNIMP_BITS                  (UNIMP_DDC + BCM2711_HDMI_DDC_SIZE / 4)
++
++static void hdmi_log_unknown(BCM2711HDMIPort *p, const char *win, int span,
++                             hwaddr offset, bool write, const char *what)
++{
++    if (test_and_set_bit(span + R(offset), p->unimp_seen)) {
++        return;
++    }
++    qemu_log_mask(LOG_UNIMP, "bcm2711-hdmi%d: %s of unknown %s offset 0x%03"
++                  HWADDR_PRIx " (%s)\n", p->index, write ? "write" : "read",
++                  win, offset, what);
++}
++
++/* The always-on interrupt controller */
++
++static void aon_update(BCM2711HDMIState *s)
++{
++    qemu_set_irq(s->irq, (s->aon_status & ~s->aon_mask) != 0);
++}
++
++static void aon_raise(BCM2711HDMIState *s, uint32_t bits)
++{
++    s->aon_status |= bits;
++    aon_update(s);
++}
++
++static uint64_t aon_read(void *opaque, hwaddr offset, unsigned size)
++{
++    BCM2711HDMIState *s = opaque;
++
++    switch (offset) {
++    case AON_CPU_STATUS:
++    case AON_PCI_STATUS:
++        return s->aon_status;
++    case AON_CPU_SET:
++    case AON_CPU_CLEAR:
++    case AON_PCI_SET:
++    case AON_PCI_CLEAR:
++        /* inferred: the set and clear views read the status */
++        return s->aon_status;
++    case AON_CPU_MASK_STATUS:
++    case AON_CPU_MASK_SET:
++    case AON_CPU_MASK_CLEAR:
++        return s->aon_mask;
++    case AON_PCI_MASK_STATUS:
++    case AON_PCI_MASK_SET:
++    case AON_PCI_MASK_CLEAR:
++        return s->aon_pci_mask;
++    default:
++        qemu_log_mask(LOG_UNIMP, "bcm2711-hdmi: aon_intr read of offset "
++                      "0x%02" HWADDR_PRIx "\n", offset);
++        return 0;
++    }
++}
++
++static void aon_write(void *opaque, hwaddr offset, uint64_t value,
++                      unsigned size)
++{
++    BCM2711HDMIState *s = opaque;
++
++    switch (offset) {
++    case AON_CPU_SET:
++    case AON_PCI_SET:
++        s->aon_status |= value;
++        break;
++    case AON_CPU_CLEAR:
++    case AON_PCI_CLEAR:
++        s->aon_status &= ~value;
++        break;
++    case AON_CPU_MASK_SET:
++        s->aon_mask |= value;
++        break;
++    case AON_CPU_MASK_CLEAR:
++        s->aon_mask &= ~value;
++        break;
++    case AON_PCI_MASK_SET:
++        s->aon_pci_mask |= value;
++        break;
++    case AON_PCI_MASK_CLEAR:
++        s->aon_pci_mask &= ~value;
++        break;
++    case AON_CPU_STATUS:
++    case AON_CPU_MASK_STATUS:
++    case AON_PCI_STATUS:
++    case AON_PCI_MASK_STATUS:
++        break;
++    default:
++        qemu_log_mask(LOG_UNIMP, "bcm2711-hdmi: aon_intr write of offset "
++                      "0x%02" HWADDR_PRIx " = 0x%08" PRIx64 "\n",
++                      offset, value);
++        break;
++    }
++    aon_update(s);
++}
++
++/* Core registers */
++
++/* Offsets named in vc5_hdmi_hdmi0_fields */
++static bool core_known(hwaddr offset)
++{
++    switch (offset) {
++    case 0x074:
++    case 0x09c ... 0x0a0:
++    case 0x0b8 ... 0x0bc:
++    case 0x0c4 ... 0x0d0:
++    case 0x0e0 ... 0x0f8:
++    case 0x100:
++    case 0x134 ... 0x158:
++    case 0x170:
++    case 0x178 ... 0x17c:
++    case 0x1a8:
++    case 0x1c4:
++        return true;
++    default:
++        return false;
++    }
++}
++
++static uint64_t core_read(void *opaque, hwaddr offset, unsigned size)
++{
++    BCM2711HDMIPort *p = opaque;
++    uint32_t v = p->core[R(offset)];
++
++    switch (offset) {
++    case HDMI_FIFO_CTL:
++        /*
++         * RECENTER_DONE: set once a recenter has been asked for. The 2020
++         * bootcode spins on it with no timeout, monitor or not (pimu).
++         */
++        return v | (p->recenter_done ? FIFO_CTL_RECENTER_DONE : 0);
++    case HDMI_RAM_PACKET_STATUS:
++        /*
++         * The slots the encoder sends follow their enables at once:
++         * start4 waits for each change with no timeout (pimu).
++         */
++        return p->core[R(HDMI_RAM_PACKET_CONFIG)] & RAM_PACKET_SLOTS;
++    case HDMI_SCHEDULER_CONTROL:
++        /* inferred: HDMI_ACTIVE follows MODE_HDMI (vc4_hdmi.c waits 1 s) */
++        v &= ~SCHEDULER_HDMI_ACTIVE;
++        return v | ((v & SCHEDULER_MODE_HDMI) ? SCHEDULER_HDMI_ACTIVE : 0);
++    case HDMI_HOTPLUG:
++        /* CONNECTED clear: no monitor on either connector */
++        return 0;
++    default:
++        if (!core_known(offset)) {
++            hdmi_log_unknown(p, "hdmi", UNIMP_CORE, offset, false, "stored");
++        }
++        return v;
++    }
++}
++
++static void core_write(void *opaque, hwaddr offset, uint64_t value,
++                       unsigned size)
++{
++    BCM2711HDMIPort *p = opaque;
++
++    switch (offset) {
++    case HDMI_FIFO_CTL:
++        if (value & FIFO_CTL_RECENTER) {
++            p->recenter_done = true;
++        }
++        p->core[R(offset)] = value & ~FIFO_CTL_RECENTER_DONE;
++        break;
++    case HDMI_RAM_PACKET_STATUS:
++    case HDMI_HOTPLUG:
++        break;
++    default:
++        if (!core_known(offset)) {
++            hdmi_log_unknown(p, "hdmi", UNIMP_CORE, offset, true, "stored");
++        }
++        p->core[R(offset)] = value;
++        break;
++    }
++}
++
++/* DDC master */
++
++static void ddc_settle_auto(BCM2711HDMIPort *p)
++{
++    p->auto_done |= p->auto_busy;
++    p->auto_busy = 0;
++}
++
++/*
++ * A transfer: CNT bytes and the address byte, nine bit times each at the
++ * bus rate. No slave answers at any address, so a read brings back zeros.
++ */
++static void ddc_start(BCM2711HDMIPort *p)
++{
++    uint32_t count = MIN(p->ddc_cnt & CNT_CNT1_MASK,
++                         4 * BCM2711_HDMI_DDC_DATA_REGS);
++    int64_t wire = MAX(9 * (count + 1) * NANOSECONDS_PER_SECOND / DDC_BUS_HZ,
++                       SCALE_US);
++
++    if (p->ddc_ctl & CTL_DTF_READ) {
++        memset(p->ddc_data_out, 0, sizeof(p->ddc_data_out));
++    }
++    p->ddc_done = false;
++    p->ddc_noack = false;
++    p->ddc_busy = true;
++    timer_mod(&p->ddc_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + wire);
++}
++
++static void ddc_timer_cb(void *opaque)
++{
++    BCM2711HDMIPort *p = opaque;
++
++    p->ddc_busy = false;
++    p->ddc_done = true;
++    p->ddc_noack = !(p->ddc_ctlhi & CTLHI_IGNORE_ACK);
++    ddc_settle_auto(p);
++}
++
++static uint64_t ddc_read(void *opaque, hwaddr offset, unsigned size)
++{
++    BCM2711HDMIPort *p = opaque;
++
++    switch (offset) {
++    case DDC_CHIP_ADDRESS:
++        return p->ddc_chip;
++    case DDC_DATA_IN ... DDC_DATA_LAST(DDC_DATA_IN):
++        return p->ddc_data_in[R(offset - DDC_DATA_IN)];
++    case DDC_CNT:
++        return p->ddc_cnt;
++    case DDC_CTL:
++        return p->ddc_ctl;
++    case DDC_IIC_ENABLE:
++        /* INTRP and NOACK are status, never what was written */
++        return p->ddc_enable | (p->ddc_done ? IIC_EN_INTRP : 0) |
++               (p->ddc_noack ? IIC_EN_NOACK : 0);
++    case DDC_DATA_OUT ... DDC_DATA_LAST(DDC_DATA_OUT):
++        return p->ddc_data_out[R(offset - DDC_DATA_OUT)];
++    case DDC_CTLHI:
++        return p->ddc_ctlhi;
++    case DDC_SCL_PARAM:
++        return p->ddc_scl_param;
++    default:
++        hdmi_log_unknown(p, "ddc", UNIMP_DDC, offset, false, "reads 0");
++        return 0;
++    }
++}
++
++static void ddc_write(void *opaque, hwaddr offset, uint64_t value,
++                      unsigned size)
++{
++    BCM2711HDMIPort *p = opaque;
++
++    switch (offset) {
++    case DDC_CHIP_ADDRESS:
++        p->ddc_chip = value;
++        break;
++    case DDC_DATA_IN ... DDC_DATA_LAST(DDC_DATA_IN):
++        p->ddc_data_in[R(offset - DDC_DATA_IN)] = value;
++        break;
++    case DDC_CNT:
++        p->ddc_cnt = value;
++        break;
++    case DDC_CTL:
++        p->ddc_ctl = value;
++        break;
++    case DDC_IIC_ENABLE:
++        p->ddc_enable = value & ~(IIC_EN_INTRP | IIC_EN_NOACK);
++        if (value & IIC_EN_ENABLE) {
++            ddc_start(p);
++        } else {
++            /* Disabling the master abandons the transfer and its status */
++            timer_del(&p->ddc_timer);
++            p->ddc_busy = false;
++            p->ddc_done = false;
++            p->ddc_noack = false;
++            ddc_settle_auto(p);
++        }
++        break;
++    case DDC_DATA_OUT ... DDC_DATA_LAST(DDC_DATA_OUT):
++        break;
++    case DDC_CTLHI:
++        p->ddc_ctlhi = value;
++        break;
++    case DDC_SCL_PARAM:
++        p->ddc_scl_param = value;
++        break;
++    default:
++        hdmi_log_unknown(p, "ddc", UNIMP_DDC, offset, true, "ignored");
++        break;
++    }
++}
++
++/* Auto-I2C sequencers */
++
++/*
++ * Write channel 2's (command, value) list into the master. True if the
++ * list started a transfer, which the channel then waits for.
++ */
++static bool auto_run_list(BCM2711HDMIPort *p)
++{
++    bool started = false;
++
++    for (int i = 0; i + 1 < AUTO_LIST2_WORDS; i += 2) {
++        uint32_t cmd = p->autoi2c[R(AUTO_LIST2) + i];
++        uint32_t value = p->autoi2c[R(AUTO_LIST2) + i + 1];
++        hwaddr reg = (cmd & 0xff) * 4;
++
++        /* No other command is known: anything else ends the list */
++        if (!(cmd & AUTO_CMD_WRITE)) {
++            break;
++        }
++        ddc_write(p, reg, value, 4);
++        if (reg == DDC_IIC_ENABLE) {
++            started = value & IIC_EN_ENABLE;
++        }
++    }
++    return started;
++}
++
++static void auto_start(BCM2711HDMIPort *p, uint32_t channels)
++{
++    for (int ch = 0; ch < 32; ch++) {
++        uint32_t bit = 1u << ch;
++
++        if (!(channels & bit)) {
++            continue;
++        }
++        if (ch == AUTO_CHANNEL && auto_run_list(p) && p->ddc_busy) {
++            p->auto_busy |= bit;
++        } else {
++            /* Only channel 2's list is known: the others are done at once */
++            p->auto_done |= bit;
++        }
++    }
++}
++
++static bool auto_known(hwaddr offset)
++{
++    return (offset >= AUTO_CTL2 &&
++            offset < AUTO_LIST2 + 4 * AUTO_LIST2_WORDS) ||
++           (offset >= AUTO_START && offset <= AUTO_CTRL0);
++}
++
++static uint64_t auto_read(void *opaque, hwaddr offset, unsigned size)
++{
++    BCM2711HDMIPort *p = opaque;
++
++    if (offset == AUTO_DONE) {
++        return p->auto_done;
++    }
++    if (!auto_known(offset)) {
++        hdmi_log_unknown(p, "auto-i2c", UNIMP_AUTOI2C, offset, false,
++                         "stored");
++    }
++    return p->autoi2c[R(offset)];
++}
++
++static void auto_write(void *opaque, hwaddr offset, uint64_t value,
++                       unsigned size)
++{
++    BCM2711HDMIPort *p = opaque;
++
++    if (!auto_known(offset)) {
++        hdmi_log_unknown(p, "auto-i2c", UNIMP_AUTOI2C, offset, true,
++                         "stored");
++    }
++    p->autoi2c[R(offset)] = value;
++    switch (offset) {
++    case AUTO_START:
++        /* 1 << n runs channel n's list */
++        auto_start(p, value);
++        break;
++    case AUTO_CLEAR:
++        /* inferred (pimu, low confidence): 1 << n clears channel n's DONE */
++        p->auto_done &= ~value;
++        break;
++    }
++}
++
++/* CEC */
++
++static int64_t cec_frame_ns(unsigned bytes)
++{
++    return CEC_START_NS + bytes * CEC_BYTE_NS;
++}
++
++static void cec_start(BCM2711HDMIPort *p)
++{
++    uint32_t len = ((p->cec[R(CEC_CNTRL_1)] >> CEC1_MESSAGE_LENGTH_SHIFT) &
++                    CEC1_MESSAGE_LENGTH_MASK) + 1;
++    uint32_t dest = p->cec[R(CEC_TX_DATA_1)] & 0xf;
++    int64_t t;
++
++    p->cec_status &= ~(CEC1_TX_EOM | CEC1_TX_STATUS_GOOD);
++    p->cec_acked = dest == CEC_BROADCAST;
++    if (p->cec_acked) {
++        t = CEC_FREE_NS + cec_frame_ns(len);
++    } else {
++        /* The header goes unacknowledged twice: one retry (vc4_regs.h) */
++        t = CEC_FREE_NS + 2 * cec_frame_ns(1) + CEC_RETRY_FREE_NS;
++    }
++    p->cec_busy = true;
++    timer_mod(&p->cec_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + t);
++}
++
++static void cec_abort_tx(BCM2711HDMIPort *p)
++{
++    timer_del(&p->cec_timer);
++    p->cec_busy = false;
++    p->cec_status &= ~(CEC1_TX_EOM | CEC1_TX_STATUS_GOOD);
++}
++
++static void cec_timer_cb(void *opaque)
++{
++    BCM2711HDMIPort *p = opaque;
++
++    p->cec_busy = false;
++    p->cec_status |= CEC1_TX_EOM |
++                     (p->cec_acked ? CEC1_TX_STATUS_GOOD : 0);
++    aon_raise(p->hdmi, aon_cec_tx[p->index]);
++}
++
++static bool cec_known(hwaddr offset)
++{
++    return (offset >= CEC_CNTRL_1 && offset <= CEC_CNTRL_5) ||
++           (offset >= CEC_TX_DATA_1 && offset <= CEC_RX_DATA_4);
++}
++
++static uint64_t cec_read(void *opaque, hwaddr offset, unsigned size)
++{
++    BCM2711HDMIPort *p = opaque;
++
++    if (offset == CEC_CNTRL_1) {
++        return p->cec[R(offset)] | p->cec_status;
++    }
++    if (!cec_known(offset)) {
++        hdmi_log_unknown(p, "cec", UNIMP_CEC, offset, false, "stored");
++    }
++    return p->cec[R(offset)];
++}
++
++static void cec_write(void *opaque, hwaddr offset, uint64_t value,
++                      unsigned size)
++{
++    BCM2711HDMIPort *p = opaque;
++    uint32_t old = p->cec[R(offset)];
++
++    if (!cec_known(offset)) {
++        hdmi_log_unknown(p, "cec", UNIMP_CEC, offset, true, "stored");
++    }
++    switch (offset) {
++    case CEC_CNTRL_1:
++        p->cec[R(offset)] = value & ~CEC1_STATUS_MASK;
++        /* START_XMIT_BEGIN must be cleared between transmits */
++        if (!(old & CEC1_START_XMIT_BEGIN) &&
++            (value & CEC1_START_XMIT_BEGIN) &&
++            !(p->cec[R(CEC_CNTRL_5)] & CEC5_TX_SW_RESET)) {
++            cec_start(p);
++        }
++        break;
++    case CEC_CNTRL_5:
++        p->cec[R(offset)] = value;
++        if (value & CEC5_TX_SW_RESET) {
++            cec_abort_tx(p);
++        }
++        if (value & CEC5_RX_SW_RESET) {
++            p->cec_status &= ~(CEC1_RX_EOM | CEC1_RX_STATUS_GOOD |
++                               CEC1_REC_WRD_CNT_MASK);
++        }
++        break;
++    default:
++        p->cec[R(offset)] = value;
++        break;
++    }
++}
++
++#define HDMI_WINDOW_OPS(name)                       \
++    static const MemoryRegionOps name##_ops = {     \
++        .read = name##_read,                        \
++        .write = name##_write,                      \
++        .endianness = DEVICE_LITTLE_ENDIAN,         \
++        .impl.min_access_size = 4,                  \
++        .impl.max_access_size = 4,                  \
++        .valid.min_access_size = 4,                 \
++        .valid.max_access_size = 4,                 \
++    }
++
++HDMI_WINDOW_OPS(aon);
++HDMI_WINDOW_OPS(core);
++HDMI_WINDOW_OPS(ddc);
++HDMI_WINDOW_OPS(auto);
++HDMI_WINDOW_OPS(cec);
++
++static void hdmi_port_reset(BCM2711HDMIPort *p)
++{
++    timer_del(&p->ddc_timer);
++    timer_del(&p->cec_timer);
++    memset(p->core, 0, sizeof(p->core));
++    p->recenter_done = false;
++    p->ddc_chip = 0;
++    memset(p->ddc_data_in, 0, sizeof(p->ddc_data_in));
++    p->ddc_cnt = 0;
++    p->ddc_ctl = 0;
++    p->ddc_enable = 0;
++    memset(p->ddc_data_out, 0, sizeof(p->ddc_data_out));
++    p->ddc_ctlhi = 0;
++    p->ddc_scl_param = 0;
++    p->ddc_busy = false;
++    p->ddc_done = false;
++    p->ddc_noack = false;
++    memset(p->autoi2c, 0, sizeof(p->autoi2c));
++    p->auto_busy = 0;
++    p->auto_done = 0;
++    memset(p->cec, 0, sizeof(p->cec));
++    p->cec_status = 0;
++    p->cec_busy = false;
++    p->cec_acked = false;
++}
++
++static void hdmi_reset_hold(Object *obj, ResetType type)
++{
++    BCM2711HDMIState *s = BCM2711_HDMI(obj);
++
++    for (int i = 0; i < BCM2711_HDMI_PORTS; i++) {
++        hdmi_port_reset(&s->port[i]);
++    }
++    s->aon_status = 0;
++    /* inferred: every source masked until software unmasks it */
++    s->aon_mask = UINT32_MAX;
++    s->aon_pci_mask = UINT32_MAX;
++    aon_update(s);
++}
++
++static void hdmi_init(Object *obj)
++{
++    BCM2711HDMIState *s = BCM2711_HDMI(obj);
++    SysBusDevice *sbd = SYS_BUS_DEVICE(obj);
++    static const struct {
++        const MemoryRegionOps *ops;
++        const char *name;
++        uint64_t size;
++    } win[BCM2711_HDMI_WINDOWS] = {
++        [BCM2711_HDMI_CORE] = { &core_ops, "hdmi", BCM2711_HDMI_CORE_SIZE },
++        [BCM2711_HDMI_AUTOI2C] = { &auto_ops, "auto-i2c",
++                                   BCM2711_HDMI_AUTOI2C_SIZE },
++        [BCM2711_HDMI_CEC] = { &cec_ops, "cec", BCM2711_HDMI_CEC_SIZE },
++        [BCM2711_HDMI_DDC] = { &ddc_ops, "ddc", BCM2711_HDMI_DDC_SIZE },
++    };
++
++    memory_region_init_io(&s->aon_mr, obj, &aon_ops, s,
++                          "bcm2711-hdmi-aon-intr", BCM2711_HDMI_AON_SIZE);
++    sysbus_init_mmio(sbd, &s->aon_mr);
++    sysbus_init_irq(sbd, &s->irq);
++
++    for (int i = 0; i < BCM2711_HDMI_PORTS; i++) {
++        BCM2711HDMIPort *p = &s->port[i];
++
++        p->hdmi = s;
++        p->index = i;
++        for (int w = 0; w < BCM2711_HDMI_WINDOWS; w++) {
++            g_autofree char *name = g_strdup_printf("bcm2711-hdmi%d-%s", i,
++                                                    win[w].name);
++
++            memory_region_init_io(&p->mr[w], obj, win[w].ops, p, name,
++                                  win[w].size);
++            sysbus_init_mmio(sbd, &p->mr[w]);
++        }
++        timer_init_ns(&p->ddc_timer, QEMU_CLOCK_VIRTUAL, ddc_timer_cb, p);
++        timer_init_ns(&p->cec_timer, QEMU_CLOCK_VIRTUAL, cec_timer_cb, p);
++        p->unimp_seen = bitmap_new(UNIMP_BITS);
++    }
++}
++
++static void hdmi_finalize(Object *obj)
++{
++    BCM2711HDMIState *s = BCM2711_HDMI(obj);
++
++    for (int i = 0; i < BCM2711_HDMI_PORTS; i++) {
++        timer_del(&s->port[i].ddc_timer);
++        timer_del(&s->port[i].cec_timer);
++        g_free(s->port[i].unimp_seen);
++    }
++}
++
++static const VMStateDescription vmstate_bcm2711_hdmi_port = {
++    .name = TYPE_BCM2711_HDMI "-port",
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .fields = (const VMStateField[]) {
++        VMSTATE_TIMER(ddc_timer, BCM2711HDMIPort),
++        VMSTATE_TIMER(cec_timer, BCM2711HDMIPort),
++        VMSTATE_UINT32_ARRAY(core, BCM2711HDMIPort,
++                             BCM2711_HDMI_CORE_SIZE / 4),
++        VMSTATE_BOOL(recenter_done, BCM2711HDMIPort),
++        VMSTATE_UINT32(ddc_chip, BCM2711HDMIPort),
++        VMSTATE_UINT32_ARRAY(ddc_data_in, BCM2711HDMIPort,
++                             BCM2711_HDMI_DDC_DATA_REGS),
++        VMSTATE_UINT32(ddc_cnt, BCM2711HDMIPort),
++        VMSTATE_UINT32(ddc_ctl, BCM2711HDMIPort),
++        VMSTATE_UINT32(ddc_enable, BCM2711HDMIPort),
++        VMSTATE_UINT32_ARRAY(ddc_data_out, BCM2711HDMIPort,
++                             BCM2711_HDMI_DDC_DATA_REGS),
++        VMSTATE_UINT32(ddc_ctlhi, BCM2711HDMIPort),
++        VMSTATE_UINT32(ddc_scl_param, BCM2711HDMIPort),
++        VMSTATE_BOOL(ddc_busy, BCM2711HDMIPort),
++        VMSTATE_BOOL(ddc_done, BCM2711HDMIPort),
++        VMSTATE_BOOL(ddc_noack, BCM2711HDMIPort),
++        VMSTATE_UINT32_ARRAY(autoi2c, BCM2711HDMIPort,
++                             BCM2711_HDMI_AUTOI2C_SIZE / 4),
++        VMSTATE_UINT32(auto_busy, BCM2711HDMIPort),
++        VMSTATE_UINT32(auto_done, BCM2711HDMIPort),
++        VMSTATE_UINT32_ARRAY(cec, BCM2711HDMIPort, BCM2711_HDMI_CEC_SIZE / 4),
++        VMSTATE_UINT32(cec_status, BCM2711HDMIPort),
++        VMSTATE_BOOL(cec_busy, BCM2711HDMIPort),
++        VMSTATE_BOOL(cec_acked, BCM2711HDMIPort),
++        VMSTATE_END_OF_LIST()
++    },
++};
++
++static const VMStateDescription vmstate_bcm2711_hdmi = {
++    .name = TYPE_BCM2711_HDMI,
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .fields = (const VMStateField[]) {
++        VMSTATE_UINT32(aon_status, BCM2711HDMIState),
++        VMSTATE_UINT32(aon_mask, BCM2711HDMIState),
++        VMSTATE_UINT32(aon_pci_mask, BCM2711HDMIState),
++        VMSTATE_STRUCT_ARRAY(port, BCM2711HDMIState, BCM2711_HDMI_PORTS, 1,
++                             vmstate_bcm2711_hdmi_port, BCM2711HDMIPort),
++        VMSTATE_END_OF_LIST()
++    },
++};
++
++static void hdmi_class_init(ObjectClass *klass, const void *data)
++{
++    DeviceClass *dc = DEVICE_CLASS(klass);
++    ResettableClass *rc = RESETTABLE_CLASS(klass);
++
++    rc->phases.hold = hdmi_reset_hold;
++    dc->vmsd = &vmstate_bcm2711_hdmi;
++    dc->desc = "BCM2711 HDMI0/1, DDC, CEC (no monitor attached)";
++}
++
++static const TypeInfo hdmi_types[] = {
++    {
++        .name = TYPE_BCM2711_HDMI,
++        .parent = TYPE_SYS_BUS_DEVICE,
++        .instance_size = sizeof(BCM2711HDMIState),
++        .instance_init = hdmi_init,
++        .instance_finalize = hdmi_finalize,
++        .class_init = hdmi_class_init,
++    },
++};
++
++DEFINE_TYPES(hdmi_types)
+diff --git a/hw/display/bcm2711_hvs.c b/hw/display/bcm2711_hvs.c
+new file mode 100644
+index 0000000..04a07fa
+--- /dev/null
++++ b/hw/display/bcm2711_hvs.c
+@@ -0,0 +1,468 @@
++/*
++ * BCM2711 HVS (Hardware Video Scaler, HVS5): registers, gamma and
++ * display-list memory, channel frame timing and interrupts
++ *
++ * The window (VC 0x7e400000, 32 KiB) holds the registers at 0x0000, the
++ * three channels' gamma tables at 0x2000 and the display-list memory at
++ * 0x4000 (vc4_regs.h, vc4_hvs.c). start4 gates its display bring-up on
++ * DISPID, swaps frames through DISPLISTx / DISPLACTx and posts its display
++ * events on each channel's VSTART; Linux's vc4 reads the frame counts and
++ * scan line from DISPSTATx and frees display lists on EOF.
++ *
++ * PV1 consumes HVS output 3. A running channel raises EOLN, EOF and
++ * VSTART at fixed
++ * points of each frame on QEMU_CLOCK_VIRTUAL; with DISPEIRQx and the
++ * flag's own enable set a flag holds VC interrupt 33. Everything else is
++ * memory that reads back what was written.
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ * Derived from pimu (https://github.com/rusty-pi/pimu),
++ * Copyright (c) 2026 Valtteri R, MIT License.
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#include "qemu/osdep.h"
++#include "qemu/bitmap.h"
++#include "qemu/log.h"
++#include "qemu/timer.h"
++#include "hw/core/irq.h"
++#include "hw/display/bcm2711_hvs.h"
++#include "migration/vmstate.h"
++
++/* Registers, vc4_regs.h (SCALER_* and the HVS5 SCALER5_* layouts) */
++#define HVS_DISPCTRL                0x00
++#define   DISPCTRL_ENABLE           (1u << 31)
++#define   DISPCTRL_DISPEIRQ(x)      (1u << (1 + (x)))
++#define   DISPCTRL_DSPEIVST(x)      (1u << (6 + 4 * (x)))
++#define   DISPCTRL_DSPEIEOF(x)      (1u << (7 + 4 * (x)))
++#define   DISPCTRL_DSPEIEOLN(x)     (1u << (8 + 4 * (x)))
++#define HVS_DISPSTAT                0x04
++/* On write, clears every flag */
++#define   DISPSTAT_IRQSCL           (1u << 0)
++#define   DISPSTAT_IRQDISP(x)       (1u << (1 + (x)))
++#define   DISPSTAT_EOF(x)           (1u << (8 + 8 * (x)))
++#define   DISPSTAT_EOLN(x)          (1u << (12 + 8 * (x)))
++/* pimu: start4's source-97 handler posts channel x's events on bit 14+8x */
++#define   DISPSTAT_VSTART(x)        (1u << (14 + 8 * (x)))
++#define HVS_DISPID                  0x08
++/* Measured on a Pi 4 (pimu); start4 gives up on its display without it */
++#define   DISPID_VALUE              0x64647276
++#define HVS_DISPLIST0               0x20
++#define HVS_DISPLACT0               0x30
++#define HVS_DISPLACT3               0x3c
++#define HVS_DISPCTRL0               0x40
++#define   DISPCTRLX_ENABLE          (1u << 31)
++#define HVS_DISPSTAT0               0x48
++#define   DISPSTATX_MODE_SHIFT      30
++#define   DISPSTATX_MODE_RUN        2
++#define   DISPSTATX_EMPTY           (1u << 28)
++#define   DISPSTATX_LINE_MASK       0xfff
++/* SCALER5_DISPSTAT1_FRCNT0 / _FRCNT1, SCALER5_DISPSTAT2_FRCNT2 */
++#define   DISPSTAT1_FRCNT0_SHIFT    20
++#define   DISPSTATX_FRCNT_SHIFT     14
++#define   FRCNT_MASK                0x3f
++#define HVS_CHAN_STRIDE             0x10
++
++#define HVS_DISPCTRLX(x)            (HVS_DISPCTRL0 + (x) * HVS_CHAN_STRIDE)
++#define HVS_DISPSTATX(x)            (HVS_DISPSTAT0 + (x) * HVS_CHAN_STRIDE)
++
++#define R(off)                      ((off) >> 2)
++
++/* The attached LT031 panel uses 720 active lines out of 750 at 60 Hz.
++ * Retain the firmware's 640x480 timing for the other channels. */
++enum { EV_EOLN, EV_EOF, EV_VSTART };
++
++static bool hvs_panel(BCM2711HVSState *s, int x)
++{
++    return extract32(s->regs[R(HVS_DISPCTRL)], 18, 2) == x &&
++           (s->regs[R(HVS_DISPCTRLX(x))] & 0x1fff) == 720;
++}
++
++static int64_t frame_period(BCM2711HVSState *s, int x)
++{
++    return hvs_panel(s, x) ? NANOSECONDS_PER_SECOND / 60 : 16683 * SCALE_US;
++}
++
++static int64_t event_offset(BCM2711HVSState *s, int x, int event)
++{
++    int64_t period = frame_period(s, x);
++
++    if (event == EV_EOF) {
++        return hvs_panel(s, x) ? period * 720 / 750 : period * 480 / 525;
++    }
++    return event == EV_EOLN ? period / 2 : period;
++}
++
++static uint32_t hvs_event_flag(int e, int x)
++{
++    switch (e) {
++    case EV_EOLN:
++        return DISPSTAT_EOLN(x);
++    case EV_EOF:
++        return DISPSTAT_EOF(x);
++    default:
++        return DISPSTAT_VSTART(x);
++    }
++}
++
++static uint32_t hvs_event_enable(int e, int x)
++{
++    switch (e) {
++    case EV_EOLN:
++        return DISPCTRL_DSPEIEOLN(x);
++    case EV_EOF:
++        return DISPCTRL_DSPEIEOF(x);
++    default:
++        return DISPCTRL_DSPEIVST(x);
++    }
++}
++
++/* Registers vc4_regs.h names, and the two memories */
++static bool hvs_known(hwaddr offset)
++{
++    if (offset >= BCM2711_HVS_GAMMA_START &&
++        offset < BCM2711_HVS_GAMMA_START + BCM2711_HVS_GAMMA_SIZE) {
++        return true;
++    }
++    if (offset >= BCM2711_HVS_DLIST_START) {
++        return true;
++    }
++    switch (offset) {
++    case 0x00 ... 0x18:     /* DISPCTRL .. DISPEOLN */
++    case 0x20 ... 0x70:     /* DISPLISTx, DISPLSTAT, DISPLACTx, channels */
++    case 0x78:              /* GAMADDR */
++    case 0x80 ... 0x8c:     /* OLEDOFFS, OLEDCOEF0-2 */
++    case 0xc0:
++    case 0xc8:
++    case 0xd0:              /* DISPSLAVE0-2 */
++    case 0xe0:              /* GAMDATA */
++        return true;
++    default:
++        return false;
++    }
++}
++
++static void hvs_log_unknown(BCM2711HVSState *s, hwaddr offset, bool write)
++{
++    if (hvs_known(offset) || test_and_set_bit(R(offset), s->unimp_seen)) {
++        return;
++    }
++    qemu_log_mask(LOG_UNIMP, "bcm2711-hvs: %s of unknown offset 0x%04"
++                  HWADDR_PRIx " (stored)\n", write ? "write" : "read",
++                  offset);
++}
++
++static bool hvs_channel_on(BCM2711HVSState *s, int x)
++{
++    return (s->regs[R(HVS_DISPCTRL)] & DISPCTRL_ENABLE) &&
++           (s->regs[R(HVS_DISPCTRLX(x))] & DISPCTRLX_ENABLE);
++}
++
++static bool hvs_irq_enabled(BCM2711HVSState *s, int x, int e)
++{
++    uint32_t ctrl = s->regs[R(HVS_DISPCTRL)];
++
++    return (ctrl & DISPCTRL_ENABLE) && (ctrl & DISPCTRL_DISPEIRQ(x)) &&
++           (ctrl & hvs_event_enable(e, x));
++}
++
++static uint64_t *hvs_seen(BCM2711HVSState *s, int x, int e)
++{
++    return &s->seen[x * BCM2711_HVS_EVENTS + e];
++}
++
++/* A channel's frames are timed from the moment it starts running */
++static void hvs_start_stop(BCM2711HVSState *s, int64_t now)
++{
++    for (int x = 0; x < BCM2711_HVS_CHANNELS; x++) {
++        bool on = hvs_channel_on(s, x);
++
++        if (on && !s->running[x]) {
++            s->epoch[x] = now;
++            for (int e = 0; e < BCM2711_HVS_EVENTS; e++) {
++                *hvs_seen(s, x, e) = 0;
++            }
++        }
++        s->running[x] = on;
++    }
++}
++
++/*
++ * Raise the flags of the events up to @now. A jump across several frames
++ * raises each once (they are flags, not counts); the frame counter counts
++ * every VSTART.
++ */
++static void hvs_advance(BCM2711HVSState *s, int64_t now)
++{
++    for (int x = 0; x < BCM2711_HVS_CHANNELS; x++) {
++        if (!s->running[x]) {
++            continue;
++        }
++        for (int e = 0; e < BCM2711_HVS_EVENTS; e++) {
++            int64_t at = s->epoch[x] + event_offset(s, x, e);
++            uint64_t *seen = hvs_seen(s, x, e);
++            uint64_t n = now >= at ? (now - at) / frame_period(s, x) + 1 : 0;
++
++            if (n > *seen) {
++                s->dispstat |= hvs_event_flag(e, x);
++                if (e == EV_VSTART) {
++                    /* inferred: FRCNT counts frame starts, modulo 64 */
++                    s->frcnt[x] = (s->frcnt[x] + (n - *seen)) & FRCNT_MASK;
++                }
++                *seen = n;
++            }
++        }
++    }
++}
++
++/* DISPSTAT.IRQDISPx: one of channel x's flags is set with its enable */
++static bool hvs_irq_from(BCM2711HVSState *s, int x)
++{
++    for (int e = 0; e < BCM2711_HVS_EVENTS; e++) {
++        if ((s->dispstat & hvs_event_flag(e, x)) && hvs_irq_enabled(s, x, e)) {
++            return true;
++        }
++    }
++    return false;
++}
++
++/* Level, held while a flag with its interrupt enabled is set */
++static void hvs_update_irq(BCM2711HVSState *s)
++{
++    bool level = false;
++
++    for (int x = 0; x < BCM2711_HVS_CHANNELS; x++) {
++        level |= hvs_irq_from(s, x);
++    }
++    qemu_set_irq(s->irq, level);
++}
++
++/* Wake for the next event that raises the interrupt */
++static void hvs_schedule(BCM2711HVSState *s)
++{
++    int64_t when = INT64_MAX;
++
++    for (int x = 0; x < BCM2711_HVS_CHANNELS; x++) {
++        if (!s->running[x]) {
++            continue;
++        }
++        for (int e = 0; e < BCM2711_HVS_EVENTS; e++) {
++            if (hvs_irq_enabled(s, x, e) &&
++                !(s->dispstat & hvs_event_flag(e, x))) {
++                when = MIN(when, s->epoch[x] + event_offset(s, x, e) +
++                                 (int64_t)*hvs_seen(s, x, e) * frame_period(s, x));
++            }
++        }
++    }
++    if (when == INT64_MAX) {
++        timer_del(&s->timer);
++    } else {
++        timer_mod(&s->timer, when);
++    }
++}
++
++static void hvs_sync(BCM2711HVSState *s, int64_t now)
++{
++    hvs_advance(s, now);
++    hvs_update_irq(s);
++    hvs_schedule(s);
++}
++
++static void hvs_timer_cb(void *opaque)
++{
++    BCM2711HVSState *s = opaque;
++
++    hvs_sync(s, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL));
++}
++
++/*
++ * DISPSTATx: a running channel reads MODE run and the line it composes,
++ * a stopped one MODE disabled with its FIFO EMPTY (start4 pauses a channel
++ * at once only in that state). DISPSTAT1 also carries channel 0's frame
++ * count, DISPSTAT1 and DISPSTAT2 their own.
++ */
++static uint32_t hvs_dispstatx(BCM2711HVSState *s, int x, int64_t now)
++{
++    uint32_t v;
++
++    if (s->running[x]) {
++        int lines = hvs_panel(s, x) ? 750 : 525;
++        int64_t in_frame = (now - s->epoch[x]) % frame_period(s, x);
++
++        v = DISPSTATX_MODE_RUN << DISPSTATX_MODE_SHIFT;
++        v |= (in_frame * lines / frame_period(s, x)) & DISPSTATX_LINE_MASK;
++    } else {
++        v = DISPSTATX_EMPTY;
++    }
++    if (x == 1) {
++        v |= (uint32_t)s->frcnt[0] << DISPSTAT1_FRCNT0_SHIFT;
++    }
++    if (x >= 1) {
++        v |= (uint32_t)s->frcnt[x] << DISPSTATX_FRCNT_SHIFT;
++    }
++    return v;
++}
++
++static uint64_t hvs_read(void *opaque, hwaddr offset, unsigned size)
++{
++    BCM2711HVSState *s = opaque;
++    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
++    uint32_t v;
++
++    switch (offset) {
++    case HVS_DISPSTAT:
++        hvs_sync(s, now);
++        v = s->dispstat;
++        for (int x = 0; x < BCM2711_HVS_CHANNELS; x++) {
++            if (hvs_irq_from(s, x)) {
++                v |= DISPSTAT_IRQDISP(x);
++            }
++        }
++        return v;
++    case HVS_DISPID:
++        return DISPID_VALUE;
++    case HVS_DISPLACT0 ... HVS_DISPLACT3:
++        /*
++         * The list each channel is scanning out. With no scan-out to wait
++         * for, it catches up with DISPLISTx at once (pimu): the
++         * bootloader's frame swap spins until they match.
++         */
++        return s->regs[R(offset - HVS_DISPLACT0 + HVS_DISPLIST0)];
++    case HVS_DISPSTATX(0):
++    case HVS_DISPSTATX(1):
++    case HVS_DISPSTATX(2):
++        hvs_sync(s, now);
++        return hvs_dispstatx(s, (offset - HVS_DISPSTAT0) / HVS_CHAN_STRIDE,
++                             now);
++    default:
++        hvs_log_unknown(s, offset, false);
++        return s->regs[R(offset)];
++    }
++}
++
++static void hvs_write(void *opaque, hwaddr offset, uint64_t value,
++                      unsigned size)
++{
++    BCM2711HVSState *s = opaque;
++    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
++
++    switch (offset) {
++    case HVS_DISPID:
++    case HVS_DISPLACT0 ... HVS_DISPLACT3:
++    case HVS_DISPSTATX(0):
++    case HVS_DISPSTATX(1):
++    case HVS_DISPSTATX(2):
++        /* Read-only */
++        return;
++    case HVS_DISPSTAT:
++        hvs_advance(s, now);
++        if (value & DISPSTAT_IRQSCL) {
++            s->dispstat = 0;
++        } else {
++            s->dispstat &= ~value;
++        }
++        hvs_sync(s, now);
++        return;
++    case HVS_DISPCTRL:
++    case HVS_DISPCTRLX(0):
++    case HVS_DISPCTRLX(1):
++    case HVS_DISPCTRLX(2):
++        /* Flags up to now come from the old configuration */
++        hvs_advance(s, now);
++        s->regs[R(offset)] = value;
++        hvs_start_stop(s, now);
++        hvs_sync(s, now);
++        return;
++    default:
++        hvs_log_unknown(s, offset, true);
++        s->regs[R(offset)] = value;
++        return;
++    }
++}
++
++static const MemoryRegionOps hvs_ops = {
++    .read = hvs_read,
++    .write = hvs_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++    .impl.min_access_size = 4,
++    .impl.max_access_size = 4,
++    .valid.min_access_size = 4,
++    .valid.max_access_size = 4,
++};
++
++static void hvs_reset_hold(Object *obj, ResetType type)
++{
++    BCM2711HVSState *s = BCM2711_HVS(obj);
++
++    timer_del(&s->timer);
++    memset(s->regs, 0, sizeof(s->regs));
++    s->dispstat = 0;
++    for (int x = 0; x < BCM2711_HVS_CHANNELS; x++) {
++        s->running[x] = false;
++        s->epoch[x] = 0;
++        s->frcnt[x] = 0;
++    }
++    memset(s->seen, 0, sizeof(s->seen));
++    qemu_set_irq(s->irq, 0);
++}
++
++static void hvs_init(Object *obj)
++{
++    BCM2711HVSState *s = BCM2711_HVS(obj);
++
++    memory_region_init_io(&s->iomem, obj, &hvs_ops, s, "bcm2711-hvs",
++                          BCM2711_HVS_SIZE);
++    sysbus_init_mmio(SYS_BUS_DEVICE(obj), &s->iomem);
++    sysbus_init_irq(SYS_BUS_DEVICE(obj), &s->irq);
++    timer_init_ns(&s->timer, QEMU_CLOCK_VIRTUAL, hvs_timer_cb, s);
++    s->unimp_seen = bitmap_new(BCM2711_HVS_SIZE / 4);
++}
++
++static void hvs_finalize(Object *obj)
++{
++    BCM2711HVSState *s = BCM2711_HVS(obj);
++
++    timer_del(&s->timer);
++    g_free(s->unimp_seen);
++}
++
++static const VMStateDescription vmstate_bcm2711_hvs = {
++    .name = TYPE_BCM2711_HVS,
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .fields = (const VMStateField[]) {
++        VMSTATE_UINT32_ARRAY(regs, BCM2711HVSState, BCM2711_HVS_SIZE / 4),
++        VMSTATE_UINT32(dispstat, BCM2711HVSState),
++        VMSTATE_BOOL_ARRAY(running, BCM2711HVSState, BCM2711_HVS_CHANNELS),
++        VMSTATE_INT64_ARRAY(epoch, BCM2711HVSState, BCM2711_HVS_CHANNELS),
++        VMSTATE_UINT64_ARRAY(seen, BCM2711HVSState,
++                             BCM2711_HVS_CHANNELS * BCM2711_HVS_EVENTS),
++        VMSTATE_UINT8_ARRAY(frcnt, BCM2711HVSState, BCM2711_HVS_CHANNELS),
++        VMSTATE_TIMER(timer, BCM2711HVSState),
++        VMSTATE_END_OF_LIST()
++    },
++};
++
++static void hvs_class_init(ObjectClass *klass, const void *data)
++{
++    DeviceClass *dc = DEVICE_CLASS(klass);
++    ResettableClass *rc = RESETTABLE_CLASS(klass);
++
++    rc->phases.hold = hvs_reset_hold;
++    dc->vmsd = &vmstate_bcm2711_hvs;
++    dc->desc = "BCM2711 HVS (hardware video scaler)";
++}
++
++static const TypeInfo hvs_types[] = {
++    {
++        .name = TYPE_BCM2711_HVS,
++        .parent = TYPE_SYS_BUS_DEVICE,
++        .instance_size = sizeof(BCM2711HVSState),
++        .instance_init = hvs_init,
++        .instance_finalize = hvs_finalize,
++        .class_init = hvs_class_init,
++    },
++};
++
++DEFINE_TYPES(hvs_types)
+diff --git a/hw/display/meson.build b/hw/display/meson.build
+index e730c28..0b74f2e 100644
+--- a/hw/display/meson.build
++++ b/hw/display/meson.build
+@@ -142,3 +142,4 @@ endif
+ system_ss.add(when: 'CONFIG_OMAP', if_true: files('omap_lcdc.c'))
+ 
+ modules += { 'hw-display': hw_display_modules }
++system_ss.add(when: 'CONFIG_BCM2711', if_true: files('bcm2711_hvs.c', 'bcm2711_hdmi.c', 'bcm2711_dsi.c'))
+diff --git a/include/hw/display/bcm2711_hdmi.h b/include/hw/display/bcm2711_hdmi.h
+new file mode 100644
+index 0000000..8241e19
+--- /dev/null
++++ b/include/hw/display/bcm2711_hdmi.h
+@@ -0,0 +1,105 @@
++/*
++ * BCM2711 HDMI0 and HDMI1 with no monitor attached: core registers, DDC
++ * I2C masters and their auto-I2C sequencers, CEC, hotplug, and the
++ * always-on interrupt controller their events go through
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ * Derived from pimu (https://github.com/rusty-pi/pimu),
++ * Copyright (c) 2026 Valtteri R, MIT License.
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#ifndef HW_DISPLAY_BCM2711_HDMI_H
++#define HW_DISPLAY_BCM2711_HDMI_H
++
++#include "hw/core/sysbus.h"
++#include "qemu/timer.h"
++#include "qom/object.h"
++
++#define TYPE_BCM2711_HDMI "bcm2711-hdmi"
++OBJECT_DECLARE_SIMPLE_TYPE(BCM2711HDMIState, BCM2711_HDMI)
++
++#define BCM2711_HDMI_PORTS          2
++
++/*
++ * MMIO regions (bcm2711.dtsi). Region 0 is aon_intr, the L2 interrupt
++ * controller at VC 0x7ef00100 whose output is sysbus IRQ 0, VC interrupt
++ * 32 (HDMI CEC). Each connector p then has four windows, region
++ * BCM2711_HDMI_MMIO(p, w):
++ *                        HDMI0        HDMI1        size
++ *   BCM2711_HDMI_CORE    0x7ef00700   0x7ef05700   0x300  "hdmi"
++ *   BCM2711_HDMI_AUTOI2C 0x7ef00b00   0x7ef05b00   0x300  ddc "auto-i2c"
++ *   BCM2711_HDMI_CEC     0x7ef04300   0x7ef09300   0x100  "cec"
++ *   BCM2711_HDMI_DDC     0x7ef04500   0x7ef09500   0x100  ddc "bsc"
++ */
++#define BCM2711_HDMI_MMIO_AON       0
++#define BCM2711_HDMI_AON_SIZE       0x30
++enum {
++    BCM2711_HDMI_CORE,
++    BCM2711_HDMI_AUTOI2C,
++    BCM2711_HDMI_CEC,
++    BCM2711_HDMI_DDC,
++    BCM2711_HDMI_WINDOWS,
++};
++#define BCM2711_HDMI_MMIO(p, w)     (1 + (p) * BCM2711_HDMI_WINDOWS + (w))
++#define BCM2711_HDMI_CORE_SIZE      0x300
++#define BCM2711_HDMI_AUTOI2C_SIZE   0x300
++#define BCM2711_HDMI_CEC_SIZE       0x100
++#define BCM2711_HDMI_DDC_SIZE       0x100
++
++#define BCM2711_HDMI_DDC_DATA_REGS  8
++
++typedef struct BCM2711HDMIPort {
++    BCM2711HDMIState *hdmi;
++    int index;
++    MemoryRegion mr[BCM2711_HDMI_WINDOWS];
++    QEMUTimer ddc_timer;
++    QEMUTimer cec_timer;
++
++    /* Core: stored registers, and a FIFO recenter seen */
++    uint32_t core[BCM2711_HDMI_CORE_SIZE / 4];
++    bool recenter_done;
++
++    /* DDC master (i2c-brcmstb's struct bsc_regs) */
++    uint32_t ddc_chip;
++    uint32_t ddc_data_in[BCM2711_HDMI_DDC_DATA_REGS];
++    uint32_t ddc_cnt;
++    uint32_t ddc_ctl;
++    uint32_t ddc_enable;        /* IIC_ENABLE as written, status bits out */
++    uint32_t ddc_data_out[BCM2711_HDMI_DDC_DATA_REGS];
++    uint32_t ddc_ctlhi;
++    uint32_t ddc_scl_param;
++    bool ddc_busy;
++    bool ddc_done;
++    bool ddc_noack;
++
++    /* Auto-I2C sequencers: stored window, channels running and done */
++    uint32_t autoi2c[BCM2711_HDMI_AUTOI2C_SIZE / 4];
++    uint32_t auto_busy;
++    uint32_t auto_done;
++
++    /* CEC: stored registers, CNTRL_1's status bits, a transmit in flight */
++    uint32_t cec[BCM2711_HDMI_CEC_SIZE / 4];
++    uint32_t cec_status;
++    bool cec_busy;
++    bool cec_acked;
++
++    /* Offsets outside the known registers already logged (not migrated) */
++    unsigned long *unimp_seen;
++} BCM2711HDMIPort;
++
++struct BCM2711HDMIState {
++    SysBusDevice parent_obj;
++
++    MemoryRegion aon_mr;
++    qemu_irq irq;
++
++    uint32_t aon_status;
++    uint32_t aon_mask;
++    uint32_t aon_pci_mask;
++
++    BCM2711HDMIPort port[BCM2711_HDMI_PORTS];
++};
++
++#endif
+diff --git a/include/hw/display/bcm2711_hvs.h b/include/hw/display/bcm2711_hvs.h
+new file mode 100644
+index 0000000..b42a3de
+--- /dev/null
++++ b/include/hw/display/bcm2711_hvs.h
+@@ -0,0 +1,59 @@
++/*
++ * BCM2711 HVS (Hardware Video Scaler, HVS5): registers, gamma and
++ * display-list memory, channel frame timing and interrupts
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ * Derived from pimu (https://github.com/rusty-pi/pimu),
++ * Copyright (c) 2026 Valtteri R, MIT License.
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#ifndef HW_DISPLAY_BCM2711_HVS_H
++#define HW_DISPLAY_BCM2711_HVS_H
++
++#include "hw/core/sysbus.h"
++#include "qemu/timer.h"
++#include "qom/object.h"
++
++#define TYPE_BCM2711_HVS "bcm2711-hvs"
++OBJECT_DECLARE_SIMPLE_TYPE(BCM2711HVSState, BCM2711_HVS)
++
++/* MMIO region 0: VC 0x7e400000 (bcm2711.dtsi hvs@7e400000, reg size) */
++#define BCM2711_HVS_SIZE            0x8000
++#define BCM2711_HVS_CHANNELS        3
++/* Gamma PWL tables, 0x400 per channel (vc4_regs.h SCALER5_DSPGAMMA_*) */
++#define BCM2711_HVS_GAMMA_START     0x2000
++#define BCM2711_HVS_GAMMA_SIZE      0xc00
++/* Display-list memory, 4096 words (vc4_regs.h SCALER5_DLIST_START) */
++#define BCM2711_HVS_DLIST_START     0x4000
++#define BCM2711_HVS_DLIST_SIZE      0x4000
++/* The frame events of a channel: EOLN, EOF, VSTART */
++#define BCM2711_HVS_EVENTS          3
++
++struct BCM2711HVSState {
++    SysBusDevice parent_obj;
++
++    MemoryRegion iomem;
++    QEMUTimer timer;
++    qemu_irq irq;
++
++    /*
++     * The whole window as words: registers, gamma tables and display
++     * lists. A compositor reads a channel's list from
++     * regs[(BCM2711_HVS_DLIST_START >> 2) + DISPLACTx].
++     */
++    uint32_t regs[BCM2711_HVS_SIZE / 4];
++    uint32_t dispstat;          /* DISPSTAT flags, write-one-to-clear */
++
++    /* Per channel: running, frame 0's start, events seen, frame count */
++    bool running[BCM2711_HVS_CHANNELS];
++    int64_t epoch[BCM2711_HVS_CHANNELS];
++    uint64_t seen[BCM2711_HVS_CHANNELS * BCM2711_HVS_EVENTS];
++    uint8_t frcnt[BCM2711_HVS_CHANNELS];
++
++    /* Offsets outside the known registers already logged (not migrated) */
++    unsigned long *unimp_seen;
++};
++
++#endif

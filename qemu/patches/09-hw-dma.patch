@@ -1,0 +1,1375 @@
+hw/dma: BCM2711 DMA controller
+
+diff --git a/hw/dma/bcm2711_dma.c b/hw/dma/bcm2711_dma.c
+new file mode 100644
+index 0000000..6b29a9f
+--- /dev/null
++++ b/hw/dma/bcm2711_dma.c
+@@ -0,0 +1,1256 @@
++/*
++ * BCM2711 DMA controller: legacy, DMA Lite and DMA4 channels
++ *
++ * Three kinds of engine (BCM2711 ARM Peripherals 4.2, 4.5, 4.6):
++ *   - channels 0-6: full legacy engines, 32-bit VC (legacy master)
++ *     addresses, 2D mode, SRC/DEST_IGNORE;
++ *   - channels 7-10: DMA Lite, the same registers less 2D mode, STRIDE,
++ *     the ignore modes and a 16-bit length, at half the bandwidth;
++ *   - channels 11-14: DMA4, a register map of their own, 40-bit addresses
++ *     on the full 35-bit bus, CB addresses written >> 5.
++ * Channel 15 is the VPU's, apart at 0x7ee05000 with the legacy register
++ * layout. On a B0 it is a full legacy engine; on a C0 start4 hands it
++ * DMA4-layout control blocks (pimu, docs/boot-chain.md).
++ *
++ * Every channel loads 8-word control blocks (CBs) and walks their chain.
++ * Data moves on a QEMU_CLOCK_VIRTUAL timer per channel, at most
++ * DMA_STEP_BYTES a step, and the time the bytes take is charged before the
++ * next step; a CB's END / INT and the next CB come a step after its last
++ * bytes. A paced transfer samples its DREQ before every burst and waits
++ * for the line to rise when it reads low.
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ * Derived from pimu (https://github.com/rusty-pi/pimu), Copyright (c) 2026
++ * Valtteri R, MIT License.
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#include "qemu/osdep.h"
++#include "qemu/log.h"
++#include "qemu/bitops.h"
++#include "qapi/error.h"
++#include "system/memory.h"
++#include "hw/core/irq.h"
++#include "hw/core/qdev-properties.h"
++#include "hw/dma/bcm2711_dma.h"
++#include "migration/vmstate.h"
++
++enum {
++    DMA_KIND_FULL,          /* channels 0-6, and 15 on a B0 */
++    DMA_KIND_LITE,          /* channels 7-10 */
++    DMA_KIND_DMA4,          /* channels 11-14 */
++    DMA_KIND_VPU40,         /* channel 15 on a C0 */
++};
++
++/* Legacy channel registers (4.2.1.2 Table 37) */
++#define REG_CS              0x00
++#define REG_CONBLK_AD       0x04
++#define REG_TI              0x08
++#define REG_SOURCE_AD       0x0c
++#define REG_DEST_AD         0x10
++#define REG_TXFR_LEN        0x14
++#define REG_STRIDE          0x18
++#define REG_NEXTCONBK       0x1c
++#define REG_DEBUG           0x20
++
++/* DMA4 channel registers (4.2.1.2 Table 37, 11_CS .. 11_DEBUG2) */
++#define REG4_CS             0x00
++#define REG4_CB             0x04
++#define REG4_DEBUG          0x0c
++#define REG4_TI             0x10
++#define REG4_SRC            0x14
++#define REG4_SRCI           0x18
++#define REG4_DEST           0x1c
++#define REG4_DESTI          0x20
++#define REG4_LEN            0x24
++#define REG4_NEXT_CB        0x28
++#define REG4_DEBUG2         0x2c
++
++/* Controller-wide words in the first window */
++#define REG_INT_STATUS      0xfe0
++#define REG_ENABLE          0xff0
++#define CHAN_WINDOW_END     0xf00
++#define CHAN_STRIDE         0x100
++
++/* CS bits both layouts share */
++#define CS_ACTIVE           BIT(0)
++#define CS_END              BIT(1)
++#define CS_INT              BIT(2)
++#define CS_DREQ             BIT(3)
++
++/* Legacy CS (Table 38) */
++#define CS_PAUSED           BIT(4)
++#define CS_DREQ_STOPS_DMA   BIT(5)
++#define CS_ERROR            BIT(8)
++#define CS_ABORT            BIT(30)
++#define CS_RESET            BIT(31)
++/* ACTIVE, PRIORITY, PANIC_PRIORITY, WAIT_FOR_OUTSTANDING_WRITES, DISDEBUG */
++#define CS_RW               0x30ff0001
++
++/* DMA4 CS (Table 50) */
++#define CS4_RD_PAUSED       BIT(4)
++#define CS4_WR_PAUSED       BIT(5)
++#define CS4_DREQ_STOPS_DMA  BIT(6)
++#define CS4_ERROR           BIT(10)
++#define CS4_BUSY            BIT(24)
++#define CS4_ABORT           BIT(30)
++#define CS4_HALT            BIT(31)
++/*
++ * ACTIVE, QOS, PANIC_QOS, WAIT_FOR_OUTSTANDING_WRITES, DISDEBUG; and bits
++ * 9:8, reserved in Table 50, which Linux sets on every write
++ * (BCM2711_DMA40_PROT, "we always want to run in supervisor mode").
++ */
++#define CS4_RW              0x30ff0301
++
++/* Legacy TI (Table 40; Table 47 for Lite) */
++#define TI_INTEN            BIT(0)
++#define TI_TDMODE           BIT(1)
++#define TI_WAIT_RESP        BIT(3)
++#define TI_DEST_INC         BIT(4)
++#define TI_DEST_WIDTH       BIT(5)
++#define TI_DEST_DREQ        BIT(6)
++#define TI_DEST_IGNORE      BIT(7)
++#define TI_SRC_INC          BIT(8)
++#define TI_SRC_WIDTH        BIT(9)
++#define TI_SRC_DREQ         BIT(10)
++#define TI_SRC_IGNORE       BIT(11)
++#define TI_MASK_FULL        0x07fffffb
++#define TI_MASK_LITE        0x03fff779
++
++/* DMA4 TI (Table 53) */
++#define TI4_TDMODE          BIT(1)
++#define TI4_WAIT_RESP       BIT(2)
++#define TI4_WAIT_RD_RESP    BIT(3)
++#define TI4_S_DREQ          BIT(14)
++#define TI4_D_DREQ          BIT(15)
++#define TI4_MASK            0xfffffe0f
++
++/* DMA4 SRCI / DESTI (Tables 55, 57) */
++#define XI_INC              BIT(12)
++#define XI_IGNORE           BIT(15)
++
++/* Legacy DEBUG (Table 46; Table 49 for Lite) */
++#define DEBUG_ERRORS        0x7         /* W1C */
++#define DEBUG_READ_ERROR    BIT(2)
++#define DEBUG_VERSION       (2u << 25)
++#define DEBUG_LITE          BIT(28)
++
++/* DMA4 DEBUG (Table 52) */
++#define DEBUG4_WRITE_ERROR      BIT(0)
++#define DEBUG4_READ_ERROR       BIT(2)
++#define DEBUG4_READ_CB_ERROR    BIT(3)
++#define DEBUG4_ERRORS           0xf     /* cleared by reading */
++#define DEBUG4_INT_ON_ERROR     BIT(8)
++#define DEBUG4_HALT_ON_ERROR    BIT(9)
++#define DEBUG4_ABORT_ON_ERROR   BIT(10)
++#define DEBUG4_RW               0xf00
++#define DEBUG4_RESET            BIT(23)
++#define DEBUG4_VERSION          (1u << 28)
++
++/* ENABLE (Table 62): EN14..EN0, PAGE, PAGELITE */
++#define ENABLE_MASK         0xff007fff
++#define ENABLE_RESET        0x00007fff
++
++#define LEN_LINEAR          0x3fffffff
++#define LEN_LITE            0xffff
++#define CB_ALIGN            0x1f
++#define CB_WORDS            8
++
++/* inferred: the engines are clocked off the 500 MHz core clock */
++#define DMA_CYCLE_NS            2
++/* inferred: what fetching a CB costs */
++#define DMA_CB_FETCH_CYCLES     16
++/*
++ * inferred: cycles per beat. A full engine reads then writes each beat;
++ * a Lite one has half its bandwidth (4.5); a DMA4 engine overlaps its
++ * reads and writes (4.6).
++ */
++#define DMA_BEAT_CYCLES_FULL    4
++#define DMA_BEAT_CYCLES_LITE    8
++#define DMA_BEAT_CYCLES_DMA4    2
++/* inferred: the AXI response latency WAIT_RESP / WAIT_RD_RESP wait out */
++#define DMA_RESP_CYCLES         4
++/* Bytes a channel moves in one timer step before its time is charged */
++#define DMA_STEP_BYTES          4096
++
++#define GIB_MASK            0x3fffffffull
++
++/* A CB's transfer as the engine kind reads it */
++typedef struct DMAXfer {
++    bool tdmode;
++    bool src_inc, dst_inc;
++    bool src_read, dst_write;
++    bool src_dreq, dst_dreq;
++    bool paced;
++    unsigned permap;
++    unsigned src_beat, dst_beat;    /* bytes per beat */
++    unsigned burst;                 /* bytes per DREQ sample */
++    unsigned beat_cycles;
++    int32_t src_stride, dst_stride;
++    uint32_t len_mask;              /* the linear length field */
++} DMAXfer;
++
++typedef enum DMAMove {
++    DMA_MOVE_RUN,       /* moved data, go on after the time it took */
++    DMA_MOVE_STALL,     /* the DREQ reads low */
++    DMA_MOVE_STOP,      /* an error stopped the channel */
++} DMAMove;
++
++/* The channels behind each interrupt output, in BCM2711_DMA_VC_IRQ order */
++static const uint16_t dma_irq_chans[BCM2711_DMA_NUM_IRQS] = {
++    BIT(0), BIT(1), BIT(2), BIT(3), BIT(4), BIT(5), BIT(6),
++    BIT(7) | BIT(8), BIT(9) | BIT(10),
++    BIT(11), BIT(12), BIT(13), BIT(14),
++    BIT(15),
++};
++
++static void dma_decode(BCM2711DMAChan *ch, DMAXfer *x)
++{
++    memset(x, 0, sizeof(*x));
++    x->len_mask = LEN_LINEAR;
++
++    if (ch->kind == DMA_KIND_VPU40) {
++        /*
++         * inferred (pimu, src/machine.rs run_dma_legacy): channel 15 runs a
++         * DMA4-layout CB as a linear, unpaced copy with both addresses
++         * incrementing, whatever SRCI / DESTI say.
++         */
++        x->src_inc = x->dst_inc = true;
++        x->src_read = x->dst_write = true;
++        x->src_beat = x->dst_beat = 16;
++        x->beat_cycles = DMA_BEAT_CYCLES_DMA4;
++        return;
++    }
++
++    if (ch->kind == DMA_KIND_DMA4) {
++        unsigned s_waits = extract32(ch->ti, 16, 8);
++        unsigned d_waits = extract32(ch->ti, 24, 8);
++
++        x->tdmode = ch->ti & TI4_TDMODE;
++        x->src_inc = ch->srci & XI_INC;
++        x->dst_inc = ch->desti & XI_INC;
++        /* SRCI.IGNORE writes zero data; DESTI.IGNORE reads but drops it */
++        x->src_read = !(ch->srci & XI_IGNORE);
++        x->dst_write = !(ch->desti & XI_IGNORE);
++        /* SIZE: 32 << n bits; "cannot be set larger than 128 bits" */
++        x->src_beat = 4 << MIN(extract32(ch->srci, 13, 2), 2);
++        x->dst_beat = 4 << MIN(extract32(ch->desti, 13, 2), 2);
++        x->permap = extract32(ch->ti, 9, 5);
++        x->src_dreq = ch->ti & TI4_S_DREQ;
++        x->dst_dreq = ch->ti & TI4_D_DREQ;
++        /* inferred: BURST_LENGTH 0 is one beat, n is n beats */
++        if (x->src_dreq) {
++            x->burst = MAX(extract32(ch->srci, 8, 4), 1) * x->src_beat;
++        } else {
++            x->burst = MAX(extract32(ch->desti, 8, 4), 1) * x->dst_beat;
++        }
++        x->beat_cycles = DMA_BEAT_CYCLES_DMA4 + s_waits + d_waits +
++                         (ch->ti & TI4_WAIT_RESP ? DMA_RESP_CYCLES : 0) +
++                         (ch->ti & TI4_WAIT_RD_RESP ? DMA_RESP_CYCLES : 0);
++        x->src_stride = (int16_t)extract32(ch->srci, 16, 16);
++        x->dst_stride = (int16_t)extract32(ch->desti, 16, 16);
++    } else {
++        bool lite = ch->kind == DMA_KIND_LITE;
++        unsigned waits = extract32(ch->ti, 21, 5);
++
++        /* Lite TIs were loaded without TDMODE and the ignore bits */
++        x->tdmode = ch->ti & TI_TDMODE;
++        x->src_inc = ch->ti & TI_SRC_INC;
++        x->dst_inc = ch->ti & TI_DEST_INC;
++        /* SRC_IGNORE also zeroes the write strobes: nothing is written */
++        x->src_read = !(ch->ti & TI_SRC_IGNORE);
++        x->dst_write = !(ch->ti & (TI_SRC_IGNORE | TI_DEST_IGNORE));
++        x->src_beat = ch->ti & TI_SRC_WIDTH ? 16 : 4;
++        x->dst_beat = ch->ti & TI_DEST_WIDTH ? 16 : 4;
++        x->permap = extract32(ch->ti, 16, 5);
++        x->src_dreq = ch->ti & TI_SRC_DREQ;
++        x->dst_dreq = ch->ti & TI_DEST_DREQ;
++        /* inferred: BURST_LENGTH 0 is one beat, n is n beats */
++        x->burst = MAX(extract32(ch->ti, 12, 4), 1) *
++                   (x->src_dreq ? x->src_beat : x->dst_beat);
++        /* WAITS cycles are burnt after each read and each write */
++        x->beat_cycles = (lite ? DMA_BEAT_CYCLES_LITE : DMA_BEAT_CYCLES_FULL) +
++                         2 * waits +
++                         (ch->ti & TI_WAIT_RESP ? DMA_RESP_CYCLES : 0);
++        x->src_stride = (int16_t)extract32(ch->stride, 0, 16);
++        x->dst_stride = (int16_t)extract32(ch->stride, 16, 16);
++        x->len_mask = lite ? LEN_LITE : LEN_LINEAR;
++    }
++    /* PERMAP 0 is DREQ 0, which is always on: no pacing */
++    x->paced = x->permap && (x->src_dreq || x->dst_dreq);
++}
++
++/* XLENGTH / YLENGTH left; a linear transfer is all XLENGTH */
++static void dma_get_len(BCM2711DMAChan *ch, const DMAXfer *x,
++                        uint32_t *xl, uint32_t *yl)
++{
++    if (x->tdmode) {
++        *xl = extract32(ch->len, 0, 16);
++        *yl = extract32(ch->len, 16, 14);
++    } else {
++        *xl = ch->len & x->len_mask;
++        *yl = 0;
++    }
++}
++
++static void dma_set_len(BCM2711DMAChan *ch, const DMAXfer *x,
++                        uint32_t xl, uint32_t yl)
++{
++    ch->len = x->tdmode ? (yl << 16) | xl : xl;
++}
++
++static uint64_t dma_src_addr(BCM2711DMAChan *ch)
++{
++    if (ch->kind == DMA_KIND_DMA4) {
++        return deposit64(ch->src, 32, 8, ch->srci);
++    }
++    return ch->src;
++}
++
++static uint64_t dma_dst_addr(BCM2711DMAChan *ch)
++{
++    if (ch->kind == DMA_KIND_DMA4) {
++        return deposit64(ch->dest, 32, 8, ch->desti);
++    }
++    return ch->dest;
++}
++
++static void dma_set_addrs(BCM2711DMAChan *ch, uint64_t sa, uint64_t da)
++{
++    ch->src = sa;
++    ch->dest = da;
++    if (ch->kind == DMA_KIND_DMA4) {
++        ch->srci = deposit32(ch->srci, 0, 8, sa >> 32);
++        ch->desti = deposit32(ch->desti, 0, 8, da >> 32);
++    }
++}
++
++/*
++ * Where a channel's bus address lands. DMA4 engines address the full
++ * 35-bit map and bypass the paging (4.6). The legacy and Lite engines use
++ * legacy master addresses (1.2.4): their uncached 0xc0000000 window lands
++ * on the 1 GB SDRAM page ENABLE.PAGE / PAGELITE selects, the rest is the
++ * VC bus. inferred: channel 15, not in ENABLE, is not paged; on a C0 its
++ * DMA4-layout CBs carry VC bus addresses (pimu folds them into the first
++ * GB of SDRAM).
++ */
++static AddressSpace *dma_xlate(BCM2711DMAState *s, BCM2711DMAChan *ch,
++                               uint64_t addr, hwaddr *out)
++{
++    if (ch->kind == DMA_KIND_DMA4) {
++        *out = addr & MAKE_64BIT_MASK(0, 40);
++        return &s->sys_as;
++    }
++    addr = (uint32_t)addr;
++    if (ch->index != 15 && addr >= 0xc0000000) {
++        unsigned page = extract32(s->enable,
++                                  ch->kind == DMA_KIND_LITE ? 28 : 24, 4);
++
++        *out = ((hwaddr)page << 30) | (addr & GIB_MASK);
++        return &s->sys_as;
++    }
++    *out = addr;
++    return &s->vc_as;
++}
++
++/*
++ * One side of a transfer. An incrementing side is a block of bytes; a
++ * fixed one repeats the configured transfer width at the same address
++ * (Tables 40, 47, 55, 57). inferred: a partial fixed beat uses a full beat.
++ */
++static MemTxResult dma_read_side(BCM2711DMAState *s, BCM2711DMAChan *ch,
++                                 uint64_t addr, const DMAXfer *x,
++                                 uint8_t *buf, uint32_t len)
++{
++    MemTxResult r = MEMTX_OK;
++    hwaddr a;
++    AddressSpace *as = dma_xlate(s, ch, addr, &a);
++
++    if (x->src_inc) {
++        return address_space_read(as, a, MEMTXATTRS_UNSPECIFIED, buf, len);
++    }
++    for (uint32_t off = 0; off < len; off += x->src_beat) {
++        uint8_t word[16];
++
++        r |= address_space_read(as, a, MEMTXATTRS_UNSPECIFIED, word,
++                                x->src_beat);
++        memcpy(buf + off, word, MIN(x->src_beat, len - off));
++    }
++    return r;
++}
++
++static MemTxResult dma_write_side(BCM2711DMAState *s, BCM2711DMAChan *ch,
++                                  uint64_t addr, const DMAXfer *x,
++                                  const uint8_t *buf, uint32_t len)
++{
++    MemTxResult r = MEMTX_OK;
++    hwaddr a;
++    AddressSpace *as = dma_xlate(s, ch, addr, &a);
++
++    if (x->dst_inc) {
++        return address_space_write(as, a, MEMTXATTRS_UNSPECIFIED, buf, len);
++    }
++    for (uint32_t off = 0; off < len; off += x->dst_beat) {
++        uint8_t word[16] = { 0 };
++
++        memcpy(word, buf + off, MIN(x->dst_beat, len - off));
++        r |= address_space_write(as, a, MEMTXATTRS_UNSPECIFIED, word,
++                                 x->dst_beat);
++    }
++    return r;
++}
++
++static bool dma_dreq_level(BCM2711DMAState *s, unsigned permap)
++{
++    /* DREQ 0 is permanently on (4.2.1.3) */
++    return permap == 0 || (s->dreq & BIT(permap));
++}
++
++static bool dma_enabled(BCM2711DMAState *s, BCM2711DMAChan *ch)
++{
++    /* inferred: a channel whose ENABLE bit is clear does not run */
++    return ch->index == 15 || (s->enable & BIT(ch->index));
++}
++
++static bool dma_running(BCM2711DMAState *s, BCM2711DMAChan *ch)
++{
++    return (ch->cs & CS_ACTIVE) && dma_enabled(s, ch);
++}
++
++static bool dma_cb_done(BCM2711DMAChan *ch)
++{
++    DMAXfer x;
++    uint32_t xl, yl;
++
++    dma_decode(ch, &x);
++    dma_get_len(ch, &x, &xl, &yl);
++    return !xl && !yl;
++}
++
++/* Waiting on a low DREQ in the middle of a CB */
++static bool dma_stalled(BCM2711DMAState *s, BCM2711DMAChan *ch,
++                        const DMAXfer *x)
++{
++    return ch->loaded && (ch->cs & CS_ACTIVE) && x->paced &&
++           !dma_dreq_level(s, x->permap) && !dma_cb_done(ch);
++}
++
++static void dma_update_irq(BCM2711DMAState *s)
++{
++    uint32_t ints = 0;
++
++    for (int n = 0; n < BCM2711_DMA_NCHANS; n++) {
++        if (s->chan[n].cs & CS_INT) {
++            ints |= BIT(n);
++        }
++    }
++    for (int i = 0; i < BCM2711_DMA_NUM_IRQS; i++) {
++        qemu_set_irq(s->irq[i], !!(ints & dma_irq_chans[i]));
++    }
++}
++
++static void dma_kick(BCM2711DMAState *s, BCM2711DMAChan *ch)
++{
++    /* It starts when ACTIVE is set and the CB address is non-zero */
++    if (dma_running(s, ch) && (ch->loaded || ch->cb) &&
++        !timer_pending(ch->timer)) {
++        timer_mod(ch->timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL));
++    }
++}
++
++static void dma_chan_reset(BCM2711DMAState *s, BCM2711DMAChan *ch)
++{
++    if (ch->timer) {
++        timer_del(ch->timer);
++    }
++    ch->cs = 0;
++    ch->cb = 0;
++    ch->ti = 0;
++    ch->src = 0;
++    ch->srci = 0;
++    ch->dest = 0;
++    ch->desti = 0;
++    ch->len = 0;
++    ch->stride = 0;
++    ch->next = 0;
++    /* ABORT_ON_ERROR resets to 1 (Table 52) */
++    ch->debug = ch->kind == DMA_KIND_DMA4 ? DEBUG4_ABORT_ON_ERROR : 0;
++    ch->xlen = 0;
++    ch->loaded = false;
++    ch->ti_valid = false;
++    ch->cb_error = false;
++}
++
++/*
++ * The end of a CB: END, INT if it asked for one, and the next CB address
++ * into CONBLK_AD / CB. A zero next address ends the chain and clears
++ * ACTIVE (Table 38 ACTIVE, Table 59).
++ */
++static void dma_finish_cb(BCM2711DMAChan *ch)
++{
++    /* INTEN is bit 0 in both TI layouts */
++    bool inten = ch->ti & TI_INTEN;
++
++    if (ch->kind == DMA_KIND_DMA4 && ch->cb_error &&
++        (ch->debug & DEBUG4_INT_ON_ERROR)) {
++        inten = true;
++    }
++    ch->cs |= CS_END | (inten ? CS_INT : 0);
++    ch->cb = ch->next;
++    ch->loaded = false;
++    if (!ch->cb) {
++        ch->cs &= ~CS_ACTIVE;
++    }
++}
++
++/*
++ * A bus error. The legacy engines latch read errors only, and stop with
++ * ACTIVE clear and INT set (4.4). A DMA4 engine latches every kind, then
++ * halts or aborts the CB as DEBUG says (Table 52), or ploughs on.
++ * Returns whether the channel goes on.
++ */
++static bool dma_fault(BCM2711DMAChan *ch, uint32_t dma4_bit)
++{
++    if (ch->kind != DMA_KIND_DMA4) {
++        if (dma4_bit == DEBUG4_WRITE_ERROR) {
++            return true;
++        }
++        ch->debug |= DEBUG_READ_ERROR;
++        ch->cs = (ch->cs & ~CS_ACTIVE) | CS_INT;
++        return false;
++    }
++    ch->debug |= dma4_bit;
++    ch->cb_error = true;
++    /* inferred: a CB that cannot be read has no NEXT_CB to go on to */
++    if (dma4_bit == DEBUG4_READ_CB_ERROR ||
++        (ch->debug & DEBUG4_HALT_ON_ERROR)) {
++        ch->cs &= ~CS_ACTIVE;
++        ch->loaded = false;
++        if (ch->debug & DEBUG4_INT_ON_ERROR) {
++            ch->cs |= CS_INT;
++        }
++        return false;
++    }
++    if (ch->debug & DEBUG4_ABORT_ON_ERROR) {
++        ch->len = 0;
++    }
++    return true;
++}
++
++static bool dma_load_cb(BCM2711DMAState *s, BCM2711DMAChan *ch)
++{
++    uint32_t w[CB_WORDS];
++    AddressSpace *as;
++    hwaddr a;
++
++    if (ch->kind == DMA_KIND_DMA4) {
++        as = &s->sys_as;
++        a = (hwaddr)ch->cb << 5;
++    } else if (ch->kind == DMA_KIND_VPU40) {
++        /*
++         * inferred (pimu, run_dma_legacy): a CONBLK_AD with alias bits
++         * (31:30) set is a raw VC bus address, anything else a DMA4-style
++         * address >> 5, of which the low 32 bits are a VC bus address.
++         */
++        as = &s->vc_as;
++        a = ch->cb >> 30 ? ch->cb : (uint32_t)(ch->cb << 5);
++    } else {
++        /* The address is 256-bit aligned: the bottom 5 bits are ignored */
++        as = dma_xlate(s, ch, ch->cb & ~CB_ALIGN, &a);
++    }
++    if (address_space_read(as, a, MEMTXATTRS_UNSPECIFIED, w, sizeof(w)) !=
++        MEMTX_OK) {
++        dma_fault(ch, DEBUG4_READ_CB_ERROR);
++        return false;
++    }
++    for (int i = 0; i < CB_WORDS; i++) {
++        w[i] = le32_to_cpu(w[i]);
++    }
++
++    switch (ch->kind) {
++    case DMA_KIND_FULL:
++    case DMA_KIND_LITE:
++        /* Table 34; Table 35 for Lite, whose word 4 is reserved */
++        ch->ti = w[0] & (ch->kind == DMA_KIND_LITE ? TI_MASK_LITE
++                                                   : TI_MASK_FULL);
++        ch->src = w[1];
++        ch->dest = w[2];
++        ch->len = w[3] & (ch->kind == DMA_KIND_LITE ? LEN_LITE : LEN_LINEAR);
++        ch->stride = ch->kind == DMA_KIND_LITE ? 0 : w[4];
++        ch->next = w[5] & ~CB_ALIGN;
++        break;
++    default:
++        /* Table 36: TI, SRC, SRCI, DEST, DESTI, LEN, NEXT_CB */
++        ch->ti = w[0] & TI4_MASK;
++        ch->src = w[1];
++        ch->srci = w[2];
++        ch->dest = w[3];
++        ch->desti = w[4];
++        ch->len = w[5] & LEN_LINEAR;
++        ch->stride = 0;
++        ch->next = w[6];
++        break;
++    }
++    ch->xlen = extract32(ch->len, 0, 16);
++    ch->loaded = true;
++    ch->ti_valid = true;
++    ch->cb_error = false;
++    return true;
++}
++
++/* Move up to DMA_STEP_BYTES of the loaded CB, adding the cycles taken */
++static DMAMove dma_move(BCM2711DMAState *s, BCM2711DMAChan *ch,
++                        uint64_t *cycles)
++{
++    uint8_t buf[DMA_STEP_BYTES];
++    DMAMove ret = DMA_MOVE_RUN;
++    uint64_t sa = dma_src_addr(ch);
++    uint64_t da = dma_dst_addr(ch);
++    uint32_t xl, yl, moved = 0;
++    DMAXfer x;
++
++    dma_decode(ch, &x);
++    dma_get_len(ch, &x, &xl, &yl);
++
++    while (moved < DMA_STEP_BYTES && (xl || yl)) {
++        uint32_t fault = 0;
++        uint32_t n;
++
++        if (!xl) {
++            /* 2D: the next row */
++            yl--;
++            xl = ch->xlen;
++            sa += x.src_stride;
++            da += x.dst_stride;
++            continue;
++        }
++        if (x.paced && !dma_dreq_level(s, x.permap)) {
++            ret = DMA_MOVE_STALL;
++            break;
++        }
++        n = MIN(xl, x.paced ? x.burst : DMA_STEP_BYTES - moved);
++        n = MIN(n, DMA_STEP_BYTES);
++        /* Keep each access inside one 1 GB window */
++        if (x.src_inc) {
++            n = MIN(n, (GIB_MASK + 1) - (sa & GIB_MASK));
++        }
++        if (x.dst_inc) {
++            n = MIN(n, (GIB_MASK + 1) - (da & GIB_MASK));
++        }
++
++        if (!x.src_read) {
++            memset(buf, 0, n);
++        } else if (dma_read_side(s, ch, sa, &x, buf, n) != MEMTX_OK) {
++            fault = DEBUG4_READ_ERROR;
++        }
++        if (fault && ch->kind != DMA_KIND_DMA4) {
++            /* 4.4: stopped at the failing read, to be restarted */
++            dma_fault(ch, fault);
++            ret = DMA_MOVE_STOP;
++            break;
++        }
++        if (!fault && x.dst_write &&
++            dma_write_side(s, ch, da, &x, buf, n) != MEMTX_OK) {
++            fault = DEBUG4_WRITE_ERROR;
++        }
++
++        *cycles += (uint64_t)MAX(DIV_ROUND_UP(n, x.src_beat),
++                                 DIV_ROUND_UP(n, x.dst_beat)) * x.beat_cycles;
++        if (x.src_inc) {
++            sa += n;
++        }
++        if (x.dst_inc) {
++            da += n;
++        }
++        xl -= n;
++        moved += n;
++        if (!xl && yl) {
++            yl--;
++            xl = ch->xlen;
++            sa += x.src_stride;
++            da += x.dst_stride;
++        }
++
++        if (fault) {
++            dma_set_addrs(ch, sa, da);
++            dma_set_len(ch, &x, xl, yl);
++            /* dma_fault may zero the length to abort the CB */
++            return dma_fault(ch, fault) ? DMA_MOVE_RUN : DMA_MOVE_STOP;
++        }
++    }
++    dma_set_addrs(ch, sa, da);
++    dma_set_len(ch, &x, xl, yl);
++    return ret;
++}
++
++static void dma_step(void *opaque)
++{
++    BCM2711DMAChan *ch = opaque;
++    BCM2711DMAState *s = ch->s;
++    uint64_t cycles = 0;
++
++    if (!dma_running(s, ch)) {
++        return;
++    }
++    if (ch->loaded && dma_cb_done(ch)) {
++        dma_finish_cb(ch);
++    }
++    if (!ch->loaded) {
++        if (!(ch->cs & CS_ACTIVE) || !ch->cb || !dma_load_cb(s, ch)) {
++            dma_update_irq(s);
++            return;
++        }
++        cycles = DMA_CB_FETCH_CYCLES;
++    } else {
++        switch (dma_move(s, ch, &cycles)) {
++        case DMA_MOVE_STOP:
++            dma_update_irq(s);
++            return;
++        case DMA_MOVE_STALL:
++            if (!cycles) {
++                /* dma_set_dreq kicks the channel when the line rises */
++                dma_update_irq(s);
++                return;
++            }
++            break;
++        case DMA_MOVE_RUN:
++            break;
++        }
++    }
++    dma_update_irq(s);
++    timer_mod(ch->timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) +
++                         MAX(cycles, 1) * DMA_CYCLE_NS);
++}
++
++static uint32_t dma_int_status(BCM2711DMAState *s)
++{
++    uint32_t v = 0;
++
++    for (int n = 0; n < BCM2711_DMA_NCHANS; n++) {
++        if (s->chan[n].cs & CS_INT) {
++            v |= BIT(n);
++        }
++    }
++    return v;
++}
++
++static void dma_log_unimp(BCM2711DMAChan *ch, const char *what,
++                          hwaddr offset)
++{
++    qemu_log_mask(LOG_UNIMP, "bcm2711-dma: %s of channel %u +0x%02" HWADDR_PRIx
++                  "\n", what, ch->index, offset);
++}
++
++static void dma_log_ro(BCM2711DMAChan *ch, hwaddr offset)
++{
++    /* Only CS, the CB address, NEXTCONBK and DEBUG are writable (4.2.1) */
++    qemu_log_mask(LOG_GUEST_ERROR, "bcm2711-dma: write to read-only "
++                  "register of channel %u +0x%02" HWADDR_PRIx "\n",
++                  ch->index, offset);
++}
++
++/* Legacy CS (Table 38) */
++static uint32_t dma_legacy_cs(BCM2711DMAState *s, BCM2711DMAChan *ch)
++{
++    uint32_t cs = ch->cs;
++    DMAXfer x;
++
++    dma_decode(ch, &x);
++    /* Valid once a CB has been loaded; reads 1 for PERMAP 0 */
++    if (ch->ti_valid && dma_dreq_level(s, x.permap)) {
++        cs |= CS_DREQ;
++    }
++    /* inferred: paused is ACTIVE clear with a chain still to run */
++    if (!(cs & CS_ACTIVE) && (ch->loaded || ch->cb)) {
++        cs |= CS_PAUSED;
++    }
++    if (dma_stalled(s, ch, &x)) {
++        cs |= CS_DREQ_STOPS_DMA;
++    }
++    if (ch->debug & DEBUG_ERRORS) {
++        cs |= CS_ERROR;
++    }
++    /* WAITING_FOR_OUTSTANDING_WRITES: writes complete as they are made */
++    return cs;
++}
++
++/* DMA4 CS (Table 50) */
++static uint32_t dma4_cs(BCM2711DMAState *s, BCM2711DMAChan *ch)
++{
++    uint32_t cs = ch->cs;
++    bool stalled;
++    DMAXfer x;
++
++    dma_decode(ch, &x);
++    stalled = dma_stalled(s, ch, &x);
++    /* Resets to 1: PERMAP 0 reads 1 */
++    if (dma_dreq_level(s, x.permap)) {
++        cs |= CS_DREQ;
++    }
++    /* inferred: the paused flags describe a loaded CB */
++    if (ch->loaded) {
++        if (!(cs & CS_ACTIVE) || (stalled && x.src_dreq)) {
++            cs |= CS4_RD_PAUSED;
++        }
++        if (!(cs & CS_ACTIVE) || (stalled && x.dst_dreq)) {
++            cs |= CS4_WR_PAUSED;
++        }
++    }
++    if (stalled) {
++        cs |= CS4_DREQ_STOPS_DMA;
++    }
++    if (ch->debug & DEBUG4_ERRORS) {
++        cs |= CS4_ERROR;
++    }
++    /*
++     * inferred: busy while a CB is loaded or about to be. The bootloader
++     * waits for it to clear with ACTIVE (pimu dma4 CS.BUSY).
++     * OUTSTANDING_TRANSACTIONS and WAITING_FOR_OUTSTANDING_WRITES stay 0:
++     * every access completes as it is made.
++     */
++    if (ch->loaded || ((cs & CS_ACTIVE) && ch->cb)) {
++        cs |= CS4_BUSY;
++    }
++    return cs;
++}
++
++static uint32_t dma_legacy_read(BCM2711DMAState *s, BCM2711DMAChan *ch,
++                                hwaddr offset)
++{
++    switch (offset) {
++    case REG_CS:
++        return dma_legacy_cs(s, ch);
++    case REG_CONBLK_AD:
++        return ch->cb;
++    case REG_TI:
++        return ch->ti;
++    case REG_SOURCE_AD:
++        return ch->src;
++    case REG_DEST_AD:
++        return ch->dest;
++    case REG_TXFR_LEN:
++        return ch->len;
++    case REG_STRIDE:
++        if (ch->kind == DMA_KIND_LITE) {
++            break;
++        }
++        return ch->stride;
++    case REG_NEXTCONBK:
++        return ch->next;
++    case REG_DEBUG:
++        /* DMA_ID, DMA_STATE and OUTSTANDING_WRITES read 0 */
++        return (ch->debug & DEBUG_ERRORS) | DEBUG_VERSION |
++               (ch->kind == DMA_KIND_LITE ? DEBUG_LITE : 0);
++    }
++    dma_log_unimp(ch, "read", offset);
++    return 0;
++}
++
++static void dma_legacy_write(BCM2711DMAState *s, BCM2711DMAChan *ch,
++                             hwaddr offset, uint32_t value)
++{
++    switch (offset) {
++    case REG_CS:
++        if (value & CS_RESET) {
++            /* inferred: RESET returns the channel to its reset state */
++            dma_chan_reset(s, ch);
++            break;
++        }
++        ch->cs &= ~(value & (CS_END | CS_INT));
++        ch->cs = (ch->cs & ~CS_RW) | (value & CS_RW);
++        if ((value & CS_ABORT) && ch->loaded) {
++            /*
++             * Abort the current CB, load the next and go on (Table 38).
++             * inferred: the aborted CB sets neither END nor INT.
++             */
++            ch->loaded = false;
++            ch->cb = ch->next;
++            if (!ch->cb) {
++                ch->cs &= ~CS_ACTIVE;
++            }
++        }
++        dma_kick(s, ch);
++        break;
++    case REG_CONBLK_AD:
++        ch->cb = value;
++        dma_kick(s, ch);
++        break;
++    case REG_NEXTCONBK:
++        /* Writable, to edit a paused chain; the bottom 5 bits read 0 */
++        ch->next = ch->kind == DMA_KIND_VPU40 ? value : value & ~CB_ALIGN;
++        break;
++    case REG_DEBUG:
++        ch->debug &= ~(value & DEBUG_ERRORS);
++        break;
++    case REG_TI:
++    case REG_SOURCE_AD:
++    case REG_DEST_AD:
++    case REG_TXFR_LEN:
++        dma_log_ro(ch, offset);
++        break;
++    case REG_STRIDE:
++        if (ch->kind != DMA_KIND_LITE) {
++            dma_log_ro(ch, offset);
++            break;
++        }
++        dma_log_unimp(ch, "write", offset);
++        break;
++    default:
++        dma_log_unimp(ch, "write", offset);
++        break;
++    }
++    dma_update_irq(s);
++}
++
++static uint32_t dma4_read(BCM2711DMAState *s, BCM2711DMAChan *ch,
++                          hwaddr offset)
++{
++    uint32_t v;
++
++    switch (offset) {
++    case REG4_CS:
++        return dma4_cs(s, ch);
++    case REG4_CB:
++        return ch->cb;
++    case REG4_DEBUG:
++        /* ID, W_STATE and R_STATE read 0; the error bits clear on read */
++        v = DEBUG4_VERSION | (ch->debug & (DEBUG4_RW | DEBUG4_ERRORS));
++        ch->debug &= ~DEBUG4_ERRORS;
++        return v;
++    case REG4_TI:
++        return ch->ti;
++    case REG4_SRC:
++        return ch->src;
++    case REG4_SRCI:
++        return ch->srci;
++    case REG4_DEST:
++        return ch->dest;
++    case REG4_DESTI:
++        return ch->desti;
++    case REG4_LEN:
++        return ch->len;
++    case REG4_NEXT_CB:
++        return ch->next;
++    case REG4_DEBUG2:
++        /* No reads or write responses are ever outstanding */
++        return 0;
++    }
++    dma_log_unimp(ch, "read", offset);
++    return 0;
++}
++
++static void dma4_write(BCM2711DMAState *s, BCM2711DMAChan *ch,
++                       hwaddr offset, uint32_t value)
++{
++    switch (offset) {
++    case REG4_CS:
++        ch->cs &= ~(value & (CS_END | CS_INT));
++        ch->cs = (ch->cs & ~CS4_RW) | (value & CS4_RW);
++        if (value & CS4_HALT) {
++            /*
++             * Zero the lengths, clear ACTIVE, back to idle with the
++             * aborted CB's address left in CB (Table 50).
++             * inferred: a halted CB sets neither END nor INT.
++             */
++            ch->len = 0;
++            ch->loaded = false;
++            ch->cs &= ~CS_ACTIVE;
++        } else if ((value & CS4_ABORT) && ch->loaded) {
++            /*
++             * Zero the lengths, which completes the CB, then go on to
++             * NEXT_CB if it is non-zero (Table 50).
++             */
++            ch->len = 0;
++            dma_finish_cb(ch);
++        }
++        dma_kick(s, ch);
++        break;
++    case REG4_CB:
++        ch->cb = value;
++        dma_kick(s, ch);
++        break;
++    case REG4_DEBUG:
++        if (value & DEBUG4_RESET) {
++            /* inferred: a hard reset of the whole channel */
++            dma_chan_reset(s, ch);
++            break;
++        }
++        ch->debug = (ch->debug & ~DEBUG4_RW) | (value & DEBUG4_RW);
++        break;
++    case REG4_NEXT_CB:
++        ch->next = value;
++        break;
++    case REG4_TI:
++    case REG4_SRC:
++    case REG4_SRCI:
++    case REG4_DEST:
++    case REG4_DESTI:
++    case REG4_LEN:
++    case REG4_DEBUG2:
++        dma_log_ro(ch, offset);
++        break;
++    default:
++        dma_log_unimp(ch, "write", offset);
++        break;
++    }
++    dma_update_irq(s);
++}
++
++static uint64_t dma_chan_read(BCM2711DMAState *s, int n, hwaddr offset)
++{
++    BCM2711DMAChan *ch = &s->chan[n];
++
++    if (ch->kind == DMA_KIND_DMA4) {
++        return dma4_read(s, ch, offset);
++    }
++    return dma_legacy_read(s, ch, offset);
++}
++
++static void dma_chan_write(BCM2711DMAState *s, int n, hwaddr offset,
++                           uint32_t value)
++{
++    BCM2711DMAChan *ch = &s->chan[n];
++
++    if (ch->kind == DMA_KIND_DMA4) {
++        dma4_write(s, ch, offset, value);
++    } else {
++        dma_legacy_write(s, ch, offset, value);
++    }
++}
++
++static uint64_t bcm2711_dma_read(void *opaque, hwaddr offset, unsigned size)
++{
++    BCM2711DMAState *s = opaque;
++
++    if (offset < CHAN_WINDOW_END) {
++        return dma_chan_read(s, offset / CHAN_STRIDE, offset % CHAN_STRIDE);
++    }
++    switch (offset) {
++    case REG_INT_STATUS:
++        /* Table 61: the INT bit of each channel, read-only */
++        return dma_int_status(s);
++    case REG_ENABLE:
++        return s->enable;
++    }
++    qemu_log_mask(LOG_UNIMP, "bcm2711-dma: read of +0x%03" HWADDR_PRIx "\n",
++                  offset);
++    return 0;
++}
++
++static void bcm2711_dma_write(void *opaque, hwaddr offset, uint64_t value,
++                              unsigned size)
++{
++    BCM2711DMAState *s = opaque;
++
++    if (offset < CHAN_WINDOW_END) {
++        dma_chan_write(s, offset / CHAN_STRIDE, offset % CHAN_STRIDE, value);
++        return;
++    }
++    switch (offset) {
++    case REG_INT_STATUS:
++        qemu_log_mask(LOG_GUEST_ERROR,
++                      "bcm2711-dma: write to read-only INT_STATUS\n");
++        return;
++    case REG_ENABLE:
++        s->enable = value & ENABLE_MASK;
++        for (int n = 0; n < BCM2711_DMA_NCHANS; n++) {
++            dma_kick(s, &s->chan[n]);
++        }
++        return;
++    }
++    qemu_log_mask(LOG_UNIMP, "bcm2711-dma: write of +0x%03" HWADDR_PRIx
++                  " = 0x%08" PRIx64 "\n", offset, value);
++}
++
++static uint64_t bcm2711_dma15_read(void *opaque, hwaddr offset, unsigned size)
++{
++    return dma_chan_read(opaque, 15, offset);
++}
++
++static void bcm2711_dma15_write(void *opaque, hwaddr offset, uint64_t value,
++                                unsigned size)
++{
++    dma_chan_write(opaque, 15, offset, value);
++}
++
++static const MemoryRegionOps bcm2711_dma_ops = {
++    .read = bcm2711_dma_read,
++    .write = bcm2711_dma_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++    .valid.min_access_size = 4,
++    .valid.max_access_size = 4,
++};
++
++static const MemoryRegionOps bcm2711_dma15_ops = {
++    .read = bcm2711_dma15_read,
++    .write = bcm2711_dma15_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++    .valid.min_access_size = 4,
++    .valid.max_access_size = 4,
++};
++
++/* A DREQ input: level-sensitive, gating the channels it paces (4.1) */
++static void bcm2711_dma_set_dreq(void *opaque, int line, int level)
++{
++    BCM2711DMAState *s = opaque;
++
++    if (line == 0) {
++        /* DREQ 0 is tied on */
++        return;
++    }
++    s->dreq = deposit32(s->dreq, line, 1, level != 0);
++    if (!level) {
++        return;
++    }
++    for (int n = 0; n < BCM2711_DMA_NCHANS; n++) {
++        BCM2711DMAChan *ch = &s->chan[n];
++        DMAXfer x;
++
++        if (!ch->loaded) {
++            continue;
++        }
++        dma_decode(ch, &x);
++        if (x.paced && x.permap == line) {
++            dma_kick(s, ch);
++        }
++    }
++}
++
++static void bcm2711_dma_reset_hold(Object *obj, ResetType type)
++{
++    BCM2711DMAState *s = BCM2711_DMA(obj);
++
++    /* The DREQ input levels belong to the peripherals driving them */
++    s->enable = ENABLE_RESET;
++    for (int n = 0; n < BCM2711_DMA_NCHANS; n++) {
++        dma_chan_reset(s, &s->chan[n]);
++    }
++    dma_update_irq(s);
++}
++
++static void bcm2711_dma_init(Object *obj)
++{
++    BCM2711DMAState *s = BCM2711_DMA(obj);
++    SysBusDevice *sbd = SYS_BUS_DEVICE(obj);
++
++    memory_region_init_io(&s->iomem, obj, &bcm2711_dma_ops, s,
++                          TYPE_BCM2711_DMA, 0x1000);
++    sysbus_init_mmio(sbd, &s->iomem);
++    memory_region_init_io(&s->iomem15, obj, &bcm2711_dma15_ops, s,
++                          TYPE_BCM2711_DMA "-chan15", CHAN_STRIDE);
++    sysbus_init_mmio(sbd, &s->iomem15);
++    for (int i = 0; i < BCM2711_DMA_NUM_IRQS; i++) {
++        sysbus_init_irq(sbd, &s->irq[i]);
++    }
++    qdev_init_gpio_in_named(DEVICE(obj), bcm2711_dma_set_dreq, "dreq",
++                            BCM2711_DMA_NUM_DREQ);
++}
++
++static void bcm2711_dma_realize(DeviceState *dev, Error **errp)
++{
++    BCM2711DMAState *s = BCM2711_DMA(dev);
++
++    if (!s->vc_bus_mr || !s->sys_bus_mr) {
++        error_setg(errp, "bcm2711-dma: 'vc-bus' and 'sys-bus' links must "
++                   "be set");
++        return;
++    }
++    if (s->stepping != BCM2711_DMA_STEPPING_B0 &&
++        s->stepping != BCM2711_DMA_STEPPING_C0) {
++        error_setg(errp, "bcm2711-dma: 'stepping' must be 0xb0 or 0xc0");
++        return;
++    }
++    address_space_init(&s->vc_as, s->vc_bus_mr, "bcm2711-dma-vc");
++    address_space_init(&s->sys_as, s->sys_bus_mr, "bcm2711-dma-sys");
++
++    for (int n = 0; n < BCM2711_DMA_NCHANS; n++) {
++        BCM2711DMAChan *ch = &s->chan[n];
++
++        ch->s = s;
++        ch->index = n;
++        if (n <= 6) {
++            ch->kind = DMA_KIND_FULL;
++        } else if (n <= 10) {
++            ch->kind = DMA_KIND_LITE;
++        } else if (n <= 14) {
++            ch->kind = DMA_KIND_DMA4;
++        } else {
++            /* pimu Stepping::dma_channel_15_is_40_bit */
++            ch->kind = s->stepping == BCM2711_DMA_STEPPING_C0 ?
++                       DMA_KIND_VPU40 : DMA_KIND_FULL;
++        }
++        ch->timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, dma_step, ch);
++    }
++}
++
++static const VMStateDescription vmstate_bcm2711_dma_chan = {
++    .name = TYPE_BCM2711_DMA "-chan",
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .fields = (const VMStateField[]) {
++        VMSTATE_UINT32(cs, BCM2711DMAChan),
++        VMSTATE_UINT32(cb, BCM2711DMAChan),
++        VMSTATE_UINT32(ti, BCM2711DMAChan),
++        VMSTATE_UINT32(src, BCM2711DMAChan),
++        VMSTATE_UINT32(srci, BCM2711DMAChan),
++        VMSTATE_UINT32(dest, BCM2711DMAChan),
++        VMSTATE_UINT32(desti, BCM2711DMAChan),
++        VMSTATE_UINT32(len, BCM2711DMAChan),
++        VMSTATE_UINT32(stride, BCM2711DMAChan),
++        VMSTATE_UINT32(next, BCM2711DMAChan),
++        VMSTATE_UINT32(debug, BCM2711DMAChan),
++        VMSTATE_UINT32(xlen, BCM2711DMAChan),
++        VMSTATE_BOOL(loaded, BCM2711DMAChan),
++        VMSTATE_BOOL(ti_valid, BCM2711DMAChan),
++        VMSTATE_BOOL(cb_error, BCM2711DMAChan),
++        VMSTATE_TIMER_PTR(timer, BCM2711DMAChan),
++        VMSTATE_END_OF_LIST()
++    }
++};
++
++static const VMStateDescription vmstate_bcm2711_dma = {
++    .name = TYPE_BCM2711_DMA,
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .fields = (const VMStateField[]) {
++        VMSTATE_STRUCT_ARRAY(chan, BCM2711DMAState, BCM2711_DMA_NCHANS, 1,
++                             vmstate_bcm2711_dma_chan, BCM2711DMAChan),
++        VMSTATE_UINT32(enable, BCM2711DMAState),
++        VMSTATE_UINT32(dreq, BCM2711DMAState),
++        VMSTATE_END_OF_LIST()
++    }
++};
++
++static const Property bcm2711_dma_properties[] = {
++    DEFINE_PROP_LINK("vc-bus", BCM2711DMAState, vc_bus_mr,
++                     TYPE_MEMORY_REGION, MemoryRegion *),
++    DEFINE_PROP_LINK("sys-bus", BCM2711DMAState, sys_bus_mr,
++                     TYPE_MEMORY_REGION, MemoryRegion *),
++    DEFINE_PROP_UINT8("stepping", BCM2711DMAState, stepping,
++                      BCM2711_DMA_STEPPING_C0),
++};
++
++static void bcm2711_dma_class_init(ObjectClass *klass, const void *data)
++{
++    DeviceClass *dc = DEVICE_CLASS(klass);
++    ResettableClass *rc = RESETTABLE_CLASS(klass);
++
++    dc->realize = bcm2711_dma_realize;
++    dc->vmsd = &vmstate_bcm2711_dma;
++    rc->phases.hold = bcm2711_dma_reset_hold;
++    device_class_set_props(dc, bcm2711_dma_properties);
++    dc->desc = "BCM2711 DMA controller";
++}
++
++static const TypeInfo bcm2711_dma_types[] = {
++    {
++        .name = TYPE_BCM2711_DMA,
++        .parent = TYPE_SYS_BUS_DEVICE,
++        .instance_size = sizeof(BCM2711DMAState),
++        .instance_init = bcm2711_dma_init,
++        .class_init = bcm2711_dma_class_init,
++    },
++};
++
++DEFINE_TYPES(bcm2711_dma_types)
+diff --git a/hw/dma/meson.build b/hw/dma/meson.build
+index cc7810b..215d466 100644
+--- a/hw/dma/meson.build
++++ b/hw/dma/meson.build
+@@ -12,3 +12,4 @@ system_ss.add(when: 'CONFIG_OMAP', if_true: files('omap_dma.c', 'soc_dma.c'))
+ system_ss.add(when: 'CONFIG_RASPI', if_true: files('bcm2835_dma.c'))
+ system_ss.add(when: 'CONFIG_SIFIVE_PDMA', if_true: files('sifive_pdma.c'))
+ system_ss.add(when: 'CONFIG_XLNX_CSU_DMA', if_true: files('xlnx_csu_dma.c'))
++system_ss.add(when: 'CONFIG_BCM2711', if_true: files('bcm2711_dma.c'))
+diff --git a/include/hw/dma/bcm2711_dma.h b/include/hw/dma/bcm2711_dma.h
+new file mode 100644
+index 0000000..23d6876
+--- /dev/null
++++ b/include/hw/dma/bcm2711_dma.h
+@@ -0,0 +1,96 @@
++/*
++ * BCM2711 DMA controller: legacy, DMA Lite and DMA4 channels
++ *
++ * Channels 0-14 sit at VC 0x7e007000, 0x100 apart, with the controller-wide
++ * INT_STATUS and ENABLE words at 0xfe0 and 0xff0; channel 15, the VPU's own,
++ * sits apart at VC 0x7ee05000 (BCM2711 ARM Peripherals 4.2).
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ * Derived from pimu (https://github.com/rusty-pi/pimu), Copyright (c) 2026
++ * Valtteri R, MIT License.
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#ifndef HW_DMA_BCM2711_DMA_H
++#define HW_DMA_BCM2711_DMA_H
++
++#include "hw/core/sysbus.h"
++#include "qemu/timer.h"
++#include "qom/object.h"
++
++#define TYPE_BCM2711_DMA "bcm2711-dma"
++OBJECT_DECLARE_SIMPLE_TYPE(BCM2711DMAState, BCM2711_DMA)
++
++#define BCM2711_DMA_NCHANS      16
++/* DREQ inputs, numbered as in BCM2711 ARM Peripherals 4.2.1.3 */
++#define BCM2711_DMA_NUM_DREQ    32
++
++/*
++ * Interrupt outputs: sysbus IRQ i drives VC peripheral interrupt
++ * BCM2711_DMA_VC_IRQ(i) (BCM2711 ARM Peripherals 6.2.4, Table 102):
++ * 0-6 are channels 0-6 (VC 16-22), 7 is channels 7 | 8 (VC 23), 8 is
++ * channels 9 | 10 (VC 24), 9-12 are channels 11-14 (VC 25-28) and 13 is
++ * channel 15 (VC 31).
++ */
++#define BCM2711_DMA_NUM_IRQS    14
++#define BCM2711_DMA_VC_IRQ(i)   ((i) < 13 ? 16 + (i) : 31)
++
++/* Values of the "stepping" property */
++#define BCM2711_DMA_STEPPING_B0 0xb0
++#define BCM2711_DMA_STEPPING_C0 0xc0
++
++typedef struct BCM2711DMAState BCM2711DMAState;
++
++typedef struct BCM2711DMAChan {
++    BCM2711DMAState *s;
++    QEMUTimer *timer;
++    uint8_t index;
++    uint8_t kind;
++
++    uint32_t cs;            /* the bits CS stores; the rest are computed */
++    uint32_t cb;            /* CONBLK_AD, or CB (address >> 5) on DMA4 */
++    uint32_t ti;
++    uint32_t src;           /* SOURCE_AD / SRC */
++    uint32_t srci;          /* DMA4 SRCI */
++    uint32_t dest;          /* DEST_AD / DEST */
++    uint32_t desti;         /* DMA4 DESTI */
++    uint32_t len;           /* TXFR_LEN / LEN, counting down */
++    uint32_t stride;
++    uint32_t next;          /* NEXTCONBK / NEXT_CB */
++    uint32_t debug;         /* the bits DEBUG stores */
++
++    uint32_t xlen;          /* XLENGTH of the loaded CB, reloaded per row */
++    bool loaded;            /* a CB is loaded and not yet finished */
++    bool ti_valid;          /* a CB has been loaded since reset */
++    bool cb_error;          /* an error was seen in the loaded CB */
++} BCM2711DMAChan;
++
++struct BCM2711DMAState {
++    SysBusDevice parent_obj;
++
++    MemoryRegion iomem;     /* VC 0x7e007000: channels 0-14 and globals */
++    MemoryRegion iomem15;   /* VC 0x7ee05000: channel 15 */
++
++    /*
++     * "vc-bus": the 32-bit legacy master view the legacy and Lite engines
++     * address (SDRAM aliases, peripherals at 0x7c000000), i.e. the VPU bus.
++     * "sys-bus": the full 35-bit address map the DMA4 engines address
++     * (SDRAM from 0, L2 aliases at 0x4_0000_0000 / 0x4_8000_0000, the
++     * peripherals at 0x4_7c00_0000, PCIe at 0x6_0000_0000), also where the
++     * legacy engines' paged 0xc0000000 window lands.
++     */
++    MemoryRegion *vc_bus_mr;
++    MemoryRegion *sys_bus_mr;
++    AddressSpace vc_as;
++    AddressSpace sys_as;
++
++    qemu_irq irq[BCM2711_DMA_NUM_IRQS];
++    BCM2711DMAChan chan[BCM2711_DMA_NCHANS];
++    uint32_t enable;
++    uint32_t dreq;          /* DREQ input levels, bit n is DREQ n */
++
++    uint8_t stepping;
++};
++
++#endif

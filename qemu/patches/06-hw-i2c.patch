@@ -1,0 +1,601 @@
+hw/i2c: BCM2835 I2C controllers
+
+diff --git a/hw/i2c/bcm2835_i2c.c b/hw/i2c/bcm2835_i2c.c
+index 34de1f3..a97f211 100644
+--- a/hw/i2c/bcm2835_i2c.c
++++ b/hw/i2c/bcm2835_i2c.c
+@@ -3,6 +3,10 @@
+  *
+  * Copyright (c) 2024 Rayhan Faizel <rayhan.faizel@gmail.com>
+  *
++ * bcm2711-i2c, the BCM2711's BSC masters: derived from pimu
++ * (https://github.com/rusty-pi/pimu), Copyright (c) 2026 Valtteri R,
++ * MIT License.
++ *
+  * SPDX-License-Identifier: MIT
+  *
+  * Permission is hereby granted, free of charge, to any person obtaining a copy
+@@ -25,6 +29,7 @@
+  */
+ 
+ #include "qemu/osdep.h"
++#include "trace.h"
+ #include "qemu/log.h"
+ #include "hw/i2c/bcm2835_i2c.h"
+ #include "hw/core/irq.h"
+@@ -216,20 +221,400 @@ static const MemoryRegionOps bcm2835_i2c_ops = {
+     },
+ };
+ 
++/*
++ * bcm2711-i2c: the BSC as BCM2711 ARM Peripherals chapter 3 and pimu
++ * (specs/bsc.toml, src/periph/bsc.rs) have it. One 16-byte FIFO serves
++ * both directions. A transfer starts on C.ST with C.I2CEN and holds S.TA
++ * while its bytes go over the wire at SCL = core_clock / CDIV, nine bit
++ * times a byte: the address, then each data byte, then STOP, after which
++ * S.DONE latches (with S.ERR if the address or a written byte went
++ * unacknowledged). A write that runs out of FIFO data, or a read that
++ * fills the FIFO, waits with SCL held. Nothing on the bus stretches the
++ * clock, so S.CLKT never latches.
++ *
++ * An ST written while a transfer is on the wire is a repeated start: the
++ * master takes it after the current transfer, without STOP or DONE in
++ * between (BCM2711 ARM Peripherals 3.3.2; start4 queues its register reads
++ * this way, Linux i2c-bcm2835 its write-then-read messages). An ST that
++ * comes too late wedges the master: neither is taken, TA stays up, DONE
++ * never lands and the byte in the shifter reads back out of the FIFO,
++ * until C.CLEAR or C <- 0 (pimu, measured on a 4B; the bootloader polls
++ * S.STATE between the two to avoid it). inferred: "too late" is once the
++ * last byte has been acknowledged and the master is putting STOP on the
++ * bus; pimu's measurement does not say when the window opens.
++ */
++
++/*
++ * inferred: the masters run off the 500 MHz VPU core clock (pimu), also
++ * while the bootloader still runs from the 54 MHz crystal.
++ */
++#define BSC_CORE_HZ         500000000LL
++#define BSC_BYTE_BITS       9
++#define BSC_STOP_BITS       1
++/* RXR at 3/4 of the FIFO, TXW below 1/4 (3.2 Table 26) */
++#define BSC_RXR_LEVEL       12
++#define BSC_TXW_LEVEL       4
++
++enum {
++    BSC_IDLE,
++    BSC_ADDR,       /* START and the address byte on the wire */
++    BSC_WAIT,       /* between bytes, until the FIFO lets it go on */
++    BSC_DATA,       /* a data byte on the wire */
++    BSC_STOP,       /* the STOP condition */
++};
++
++static void bsc_arm(BCM2835I2CState *s, int bits)
++{
++    /* CDIV is rounded down to an even number, and 0 is 32768 (3.2) */
++    int64_t cdiv = s->div & 0xfffe ? s->div & 0xfffe : 32768;
++
++    /*
++     * The wire keeps clocking while the host is busy. A delayed callback
++     * must not add its scheduling latency to every byte of the transfer.
++     */
++    s->edge_ns += bits * cdiv * NANOSECONDS_PER_SECOND / BSC_CORE_HZ;
++    timer_mod_ns(s->timer, s->edge_ns);
++}
++
++/* Bytes of the transfer the shifter has still to take */
++static uint32_t bsc_to_load(BCM2835I2CState *s)
++{
++    return s->remaining - (s->phase == BSC_DATA ? 1 : 0);
++}
++
++static uint32_t bsc_status(BCM2835I2CState *s)
++{
++    uint32_t n = fifo8_num_used(&s->fifo);
++    uint32_t st = s->s & (BCM2835_I2C_S_DONE | BCM2835_I2C_S_ERR |
++                          BCM2835_I2C_S_CLKT);
++    bool moving = s->active && !s->wedged;
++
++    if (s->active) {
++        /*
++         * STATE reads 0 when the master will take a fresh ST and 0xF while
++         * a transfer is still clocking out (pimu, measured on a 4B).
++         * inferred: 0xF for the whole transfer, not just the shifting.
++         */
++        st |= BCM2835_I2C_S_TA | (0xfu << BCM2835_I2C_S_STATE_SHIFT);
++    }
++    if (n == 0) {
++        st |= BCM2835_I2C_S_TXE;
++    }
++    if (n < BCM2711_I2C_FIFO_SIZE) {
++        st |= BCM2835_I2C_S_TXD;
++    }
++    if (n) {
++        st |= BCM2835_I2C_S_RXD;
++    }
++    if (n == BCM2711_I2C_FIFO_SIZE) {
++        st |= BCM2835_I2C_S_RXF;
++    }
++    if (moving && !s->reading && n < BSC_TXW_LEVEL && bsc_to_load(s) > n) {
++        st |= BCM2835_I2C_S_TXW;
++    }
++    if (moving && s->reading && n >= BSC_RXR_LEVEL) {
++        st |= BCM2835_I2C_S_RXR;
++    }
++    return st;
++}
++
++/* Every master's share of VC interrupt 53 (pimu) */
++static void bsc_update_irq(BCM2835I2CState *s)
++{
++    uint32_t st = bsc_status(s);
++
++    qemu_set_irq(s->irq,
++                 ((s->c & BCM2835_I2C_C_INTD) && (st & BCM2835_I2C_S_DONE)) ||
++                 ((s->c & BCM2835_I2C_C_INTT) && (st & BCM2835_I2C_S_TXW)) ||
++                 ((s->c & BCM2835_I2C_C_INTR) && (st & BCM2835_I2C_S_RXR)));
++}
++
++static void bsc_begin(BCM2835I2CState *s, bool read, uint8_t addr,
++                      uint32_t len, bool repeated)
++{
++    if (repeated && addr != s->addr) {
++        /* QEMU's bus would stay with the last slave across a restart */
++        i2c_end_transfer(s->bus);
++    }
++    s->active = true;
++    s->reading = read;
++    s->addr = addr;
++    s->remaining = len;
++    s->acked = i2c_start_transfer(s->bus, addr, read) == 0;
++    s->phase = BSC_ADDR;
++    bsc_arm(s, BSC_BYTE_BITS);
++}
++
++static void bsc_finish(BCM2835I2CState *s, bool err)
++{
++    trace_bcm2711_bsc_finish(s->addr, err, s->wedged);
++    i2c_end_transfer(s->bus);
++    s->phase = BSC_IDLE;
++    s->queued = false;
++    if (s->wedged) {
++        return;
++    }
++    s->active = false;
++    s->s |= BCM2835_I2C_S_DONE | (err ? BCM2835_I2C_S_ERR : 0);
++}
++
++/* Between bytes: go on if the FIFO lets the master */
++static void bsc_next(BCM2835I2CState *s)
++{
++    if (s->phase != BSC_WAIT) {
++        return;
++    }
++    if (s->remaining == 0) {
++        if (s->queued) {
++            s->queued = false;
++            bsc_begin(s, s->queued_read, s->queued_addr, s->queued_len, true);
++        } else {
++            s->phase = BSC_STOP;
++            bsc_arm(s, BSC_STOP_BITS);
++        }
++        return;
++    }
++    if (s->reading) {
++        if (fifo8_is_full(&s->fifo)) {
++            return;
++        }
++    } else {
++        if (fifo8_is_empty(&s->fifo)) {
++            return;
++        }
++        s->shifter = fifo8_pop(&s->fifo);
++    }
++    s->phase = BSC_DATA;
++    bsc_arm(s, BSC_BYTE_BITS);
++}
++
++static void bsc_timer(void *opaque)
++{
++    BCM2835I2CState *s = opaque;
++
++    switch (s->phase) {
++    case BSC_ADDR:
++        if (!s->acked) {
++            bsc_finish(s, true);
++            break;
++        }
++        s->phase = BSC_WAIT;
++        bsc_next(s);
++        break;
++    case BSC_DATA:
++        s->remaining--;
++        if (s->reading) {
++            s->shifter = i2c_recv(s->bus);
++            if (!s->wedged && !fifo8_is_full(&s->fifo)) {
++                fifo8_push(&s->fifo, s->shifter);
++            }
++        } else if (i2c_send(s->bus, s->shifter)) {
++            bsc_finish(s, true);
++            break;
++        }
++        s->phase = BSC_WAIT;
++        bsc_next(s);
++        break;
++    case BSC_STOP:
++        bsc_finish(s, false);
++        break;
++    }
++    bsc_update_irq(s);
++}
++
++/* C.CLEAR, or C <- 0, takes the master out of whatever it was doing */
++static void bsc_abort(BCM2835I2CState *s)
++{
++    fifo8_reset(&s->fifo);
++    if (s->phase != BSC_IDLE) {
++        timer_del(s->timer);
++        i2c_end_transfer(s->bus);
++    }
++    s->phase = BSC_IDLE;
++    s->active = false;
++    s->queued = false;
++    s->wedged = false;
++}
++
++static void bsc_start(BCM2835I2CState *s)
++{
++    bool read = s->c & BCM2835_I2C_C_READ;
++    uint8_t addr = s->a & 0x7f;
++    uint32_t len = s->dlen & 0xffff;
++
++    trace_bcm2711_bsc_start(addr, read, len, s->phase, bsc_status(s));
++    if (s->wedged) {
++        /* inferred: a wedged master takes no ST either */
++        return;
++    }
++    if (!s->active) {
++        s->edge_ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
++        bsc_begin(s, read, addr, len, false);
++        return;
++    }
++    if (s->phase != BSC_STOP) {
++        s->queued = true;
++        s->queued_read = read;
++        s->queued_addr = addr;
++        s->queued_len = len;
++        return;
++    }
++    s->wedged = true;
++    fifo8_reset(&s->fifo);
++}
++
++/* MMIO can run before the main loop dispatches an expired timer. */
++static void bsc_sync(BCM2835I2CState *s)
++{
++    int64_t now;
++
++    if (!s->active) {
++        return;
++    }
++    now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
++    while (timer_pending(s->timer) && s->edge_ns <= now) {
++        timer_del(s->timer);
++        bsc_timer(s);
++    }
++    if (s->phase == BSC_WAIT) {
++        /* No SCL edges while stretching for FIFO space or data. */
++        s->edge_ns = now;
++    }
++}
++
++static uint64_t bcm2711_i2c_read(void *opaque, hwaddr addr, unsigned size)
++{
++    BCM2835I2CState *s = opaque;
++    uint32_t val = 0;
++
++    bsc_sync(s);
++    switch (addr) {
++    case BCM2835_I2C_C:
++        val = s->c;
++        break;
++    case BCM2835_I2C_S:
++        val = bsc_status(s);
++        break;
++    case BCM2835_I2C_DLEN:
++        /* Bytes left while TA or DONE, else the last value written (3.2) */
++        val = s->active || (s->s & BCM2835_I2C_S_DONE) ? s->remaining
++                                                        : s->dlen;
++        break;
++    case BCM2835_I2C_A:
++        val = s->a;
++        break;
++    case BCM2835_I2C_FIFO:
++        /*
++         * An empty FIFO reads invalid data (3.2). inferred: the byte last
++         * on the wire, as a wedged 4B answered with S 0xf0000051 (pimu)
++         */
++        val = fifo8_is_empty(&s->fifo) ? s->shifter : fifo8_pop(&s->fifo);
++        bsc_next(s);
++        bsc_update_irq(s);
++        break;
++    case BCM2835_I2C_DIV:
++        val = s->div;
++        break;
++    case BCM2835_I2C_DEL:
++        val = s->del;
++        break;
++    case BCM2711_I2C_CLKT:
++        val = s->clkt;
++        break;
++    default:
++        qemu_log_mask(LOG_UNIMP, "bcm2711-i2c: read at +0x%02" HWADDR_PRIx
++                      "\n", addr);
++        break;
++    }
++    return val;
++}
++
++static void bcm2711_i2c_write(void *opaque, hwaddr addr, uint64_t value,
++                              unsigned size)
++{
++    BCM2835I2CState *s = opaque;
++
++    bsc_sync(s);
++    switch (addr) {
++    case BCM2835_I2C_C:
++        if ((value & BCM2835_I2C_C_CLEAR) || value == 0) {
++            bsc_abort(s);
++        }
++        /* ST and CLEAR are one-shot and read back 0 */
++        s->c = value & (BCM2835_I2C_C_I2CEN | BCM2835_I2C_C_INTR |
++                        BCM2835_I2C_C_INTT | BCM2835_I2C_C_INTD |
++                        BCM2835_I2C_C_READ);
++        if ((value & (BCM2835_I2C_C_I2CEN | BCM2835_I2C_C_ST)) ==
++            (BCM2835_I2C_C_I2CEN | BCM2835_I2C_C_ST)) {
++            bsc_start(s);
++        }
++        break;
++    case BCM2835_I2C_S:
++        s->s &= ~(value & (BCM2835_I2C_S_DONE | BCM2835_I2C_S_ERR |
++                           BCM2835_I2C_S_CLKT));
++        break;
++    case BCM2835_I2C_DLEN:
++        /* The length of the next ST; a transfer on the wire keeps its own */
++        s->dlen = value & 0xffff;
++        break;
++    case BCM2835_I2C_A:
++        s->a = value & 0x7f;
++        break;
++    case BCM2835_I2C_FIFO:
++        /* Writes to a full FIFO are ignored (3.2) */
++        if (!fifo8_is_full(&s->fifo)) {
++            fifo8_push(&s->fifo, value);
++        }
++        bsc_next(s);
++        break;
++    case BCM2835_I2C_DIV:
++        s->div = value & 0xffff;
++        break;
++    case BCM2835_I2C_DEL:
++        s->del = value;
++        break;
++    case BCM2711_I2C_CLKT:
++        s->clkt = value & 0xffff;
++        break;
++    default:
++        qemu_log_mask(LOG_UNIMP, "bcm2711-i2c: write at +0x%02" HWADDR_PRIx
++                      " = 0x%" PRIx64 "\n", addr, value);
++        return;
++    }
++    bsc_update_irq(s);
++}
++
++static const MemoryRegionOps bcm2711_i2c_ops = {
++    .read = bcm2711_i2c_read,
++    .write = bcm2711_i2c_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++    .valid = {
++        .min_access_size = 4,
++        .max_access_size = 4,
++    },
++};
++
+ static void bcm2835_i2c_realize(DeviceState *dev, Error **errp)
+ {
+     BCM2835I2CState *s = BCM2835_I2C(dev);
+     s->bus = i2c_init_bus(dev, NULL);
+ 
+-    memory_region_init_io(&s->iomem, OBJECT(dev), &bcm2835_i2c_ops, s,
+-                          TYPE_BCM2835_I2C, 0x24);
++    if (s->bcm2711) {
++        memory_region_init_io(&s->iomem, OBJECT(dev), &bcm2711_i2c_ops, s,
++                              TYPE_BCM2711_I2C, BCM2711_I2C_SIZE);
++        s->timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, bsc_timer, s);
++        fifo8_create(&s->fifo, BCM2711_I2C_FIFO_SIZE);
++    } else {
++        memory_region_init_io(&s->iomem, OBJECT(dev), &bcm2835_i2c_ops, s,
++                              TYPE_BCM2835_I2C, 0x24);
++    }
+     sysbus_init_mmio(SYS_BUS_DEVICE(dev), &s->iomem);
+     sysbus_init_irq(SYS_BUS_DEVICE(dev), &s->irq);
+ }
+ 
+-static void bcm2835_i2c_reset(DeviceState *dev)
++static void bcm2835_i2c_reset_hold(Object *obj, ResetType type)
+ {
+-    BCM2835I2CState *s = BCM2835_I2C(dev);
++    BCM2835I2CState *s = BCM2835_I2C(obj);
+ 
+     /* Reset values according to BCM2835 Peripheral Documentation */
+     s->c = 0x0;
+@@ -239,8 +624,56 @@ static void bcm2835_i2c_reset(DeviceState *dev)
+     s->div = 0x5dc;
+     s->del = 0x00300030;
+     s->clkt = 0x40;
++
++    if (s->bcm2711) {
++        /* S holds only the latched bits; the rest follows the FIFO */
++        s->s = 0;
++        bsc_abort(s);
++        s->remaining = 0;
++    }
+ }
+ 
++static void bcm2835_i2c_reset_exit(Object *obj, ResetType type)
++{
++    BCM2835I2CState *s = BCM2835_I2C(obj);
++
++    if (s->bcm2711) {
++        bsc_update_irq(s);
++    }
++}
++
++static bool bcm2711_i2c_needed(void *opaque)
++{
++    BCM2835I2CState *s = opaque;
++
++    return s->bcm2711;
++}
++
++static const VMStateDescription vmstate_bcm2711_i2c = {
++    .name = TYPE_BCM2835_I2C "/bcm2711",
++    .version_id = 2,
++    .minimum_version_id = 1,
++    .needed = bcm2711_i2c_needed,
++    .fields = (const VMStateField[]) {
++        VMSTATE_TIMER_PTR(timer, BCM2835I2CState),
++        VMSTATE_FIFO8(fifo, BCM2835I2CState),
++        VMSTATE_UINT8(phase, BCM2835I2CState),
++        VMSTATE_BOOL(active, BCM2835I2CState),
++        VMSTATE_BOOL(reading, BCM2835I2CState),
++        VMSTATE_UINT8(addr, BCM2835I2CState),
++        VMSTATE_UINT32(remaining, BCM2835I2CState),
++        VMSTATE_UINT8(shifter, BCM2835I2CState),
++        VMSTATE_BOOL(acked, BCM2835I2CState),
++        VMSTATE_BOOL(queued, BCM2835I2CState),
++        VMSTATE_BOOL(queued_read, BCM2835I2CState),
++        VMSTATE_UINT8(queued_addr, BCM2835I2CState),
++        VMSTATE_UINT32(queued_len, BCM2835I2CState),
++        VMSTATE_BOOL(wedged, BCM2835I2CState),
++        VMSTATE_INT64_V(edge_ns, BCM2835I2CState, 2),
++        VMSTATE_END_OF_LIST()
++    }
++};
++
+ static const VMStateDescription vmstate_bcm2835_i2c = {
+     .name = TYPE_BCM2835_I2C,
+     .version_id = 1,
+@@ -255,14 +688,20 @@ static const VMStateDescription vmstate_bcm2835_i2c = {
+         VMSTATE_UINT32(clkt, BCM2835I2CState),
+         VMSTATE_UINT32(last_dlen, BCM2835I2CState),
+         VMSTATE_END_OF_LIST()
++    },
++    .subsections = (const VMStateDescription * const []) {
++        &vmstate_bcm2711_i2c,
++        NULL
+     }
+ };
+ 
+ static void bcm2835_i2c_class_init(ObjectClass *klass, const void *data)
+ {
+     DeviceClass *dc = DEVICE_CLASS(klass);
++    ResettableClass *rc = RESETTABLE_CLASS(klass);
+ 
+-    device_class_set_legacy_reset(dc, bcm2835_i2c_reset);
++    rc->phases.hold = bcm2835_i2c_reset_hold;
++    rc->phases.exit = bcm2835_i2c_reset_exit;
+     dc->realize = bcm2835_i2c_realize;
+     dc->vmsd = &vmstate_bcm2835_i2c;
+ }
+@@ -274,9 +713,21 @@ static const TypeInfo bcm2835_i2c_info = {
+     .class_init = bcm2835_i2c_class_init,
+ };
+ 
++static void bcm2711_i2c_init(Object *obj)
++{
++    BCM2835_I2C(obj)->bcm2711 = true;
++}
++
++static const TypeInfo bcm2711_i2c_info = {
++    .name = TYPE_BCM2711_I2C,
++    .parent = TYPE_BCM2835_I2C,
++    .instance_init = bcm2711_i2c_init,
++};
++
+ static void bcm2835_i2c_register_types(void)
+ {
+     type_register_static(&bcm2835_i2c_info);
++    type_register_static(&bcm2711_i2c_info);
+ }
+ 
+ type_init(bcm2835_i2c_register_types)
+diff --git a/hw/i2c/trace-events b/hw/i2c/trace-events
+index 1ad0e95..7c0bc59 100644
+--- a/hw/i2c/trace-events
++++ b/hw/i2c/trace-events
+@@ -61,3 +61,7 @@ pca954x_read_data(uint8_t value) "PCA954X read data: 0x%02x"
+ 
+ imx_i2c_read(const char *id, const char *reg, uint64_t ofs, uint64_t value) "%s:[%s (0x%" PRIx64 ")] -> 0x%02" PRIx64
+ imx_i2c_write(const char *id, const char *reg, uint64_t ofs, uint64_t value) "%s:[%s (0x%" PRIx64 ")] <- 0x%02" PRIx64
++
++# bcm2835_i2c.c
++bcm2711_bsc_start(uint8_t addr, bool read, uint32_t len, int phase, uint32_t status) "addr 0x%02x read %d len %u phase %d status 0x%08x"
++bcm2711_bsc_finish(uint8_t addr, bool err, bool wedged) "addr 0x%02x err %d wedged %d"
+diff --git a/include/hw/i2c/bcm2835_i2c.h b/include/hw/i2c/bcm2835_i2c.h
+index 45f876d..24387ed 100644
+--- a/include/hw/i2c/bcm2835_i2c.h
++++ b/include/hw/i2c/bcm2835_i2c.h
+@@ -26,11 +26,22 @@
+ 
+ #include "hw/core/sysbus.h"
+ #include "hw/i2c/i2c.h"
++#include "qemu/fifo8.h"
++#include "qemu/timer.h"
+ #include "qom/object.h"
+ 
+ #define TYPE_BCM2835_I2C "bcm2835-i2c"
+ OBJECT_DECLARE_SIMPLE_TYPE(BCM2835I2CState, BCM2835_I2C)
+ 
++/*
++ * The BCM2711's BSC masters: a 16-byte FIFO, transfers that take their
++ * time on the wire at core_clock / DIV, CLKT at 0x1c (bcm2835_i2c.c).
++ */
++#define TYPE_BCM2711_I2C "bcm2711-i2c"
++#define BCM2711_I2C_CLKT    0x1c
++#define BCM2711_I2C_SIZE    0x20
++#define BCM2711_I2C_FIFO_SIZE   16
++
+ #define BCM2835_I2C_C       0x0                   /* Control */
+ #define BCM2835_I2C_S       0x4                   /* Status */
+ #define BCM2835_I2C_DLEN    0x8                   /* Data Length */
+@@ -48,6 +59,7 @@ OBJECT_DECLARE_SIMPLE_TYPE(BCM2835I2CState, BCM2835_I2C)
+ #define BCM2835_I2C_C_CLEAR     (BIT(5) | BIT(4)) /* Clear FIFO */
+ #define BCM2835_I2C_C_READ      BIT(0)            /* I2C read mode */
+ 
++#define BCM2835_I2C_S_STATE_SHIFT 28              /* Undocumented, 31:28 */
+ #define BCM2835_I2C_S_CLKT      BIT(9)            /* Clock stretch timeout */
+ #define BCM2835_I2C_S_ERR       BIT(8)            /* Slave error */
+ #define BCM2835_I2C_S_RXF       BIT(7)            /* RX FIFO full */
+@@ -77,4 +89,22 @@ struct BCM2835I2CState {
+     uint32_t clkt;
+ 
+     uint32_t last_dlen;
++
++    /* bcm2711-i2c: s holds the latched DONE / ERR / CLKT bits only */
++    bool bcm2711;
++    QEMUTimer *timer;
++    int64_t edge_ns;
++    Fifo8 fifo;
++    uint8_t phase;
++    bool active;            /* S.TA */
++    bool reading;
++    uint8_t addr;           /* A as the transfer started */
++    uint32_t remaining;     /* bytes not yet moved */
++    uint8_t shifter;        /* the byte on the wire */
++    bool acked;
++    bool queued;            /* an ST taken as a repeated start */
++    bool queued_read;
++    uint8_t queued_addr;
++    uint32_t queued_len;
++    bool wedged;
+ };

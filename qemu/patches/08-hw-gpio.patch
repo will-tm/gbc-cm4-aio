@@ -1,0 +1,1016 @@
+hw/gpio: BCM2711 GPIO and the FXL6408 expander
+
+diff --git a/hw/gpio/bcm2711_gpio.c b/hw/gpio/bcm2711_gpio.c
+new file mode 100644
+index 0000000..105b073
+--- /dev/null
++++ b/hw/gpio/bcm2711_gpio.c
+@@ -0,0 +1,729 @@
++/*
++ * BCM2711 GPIO block (0x7e200000): 58 pins, their functions, levels,
++ * pulls and event detect; and the pads GPIO 40..43 give the boot flash
++ *
++ * Registers from BCM2711 ARM Peripherals chapter 5, pimu specs/gpio.toml
++ * and src/periph/gpio.rs, and Linux's pinctrl-bcm2835 (rpi-6.6.y).
++ *
++ * A pin's GPLEV bit is its output latch while it is an output; otherwise
++ * what an external part drives onto it ("pin-in"), and with nothing
++ * driving it, its pull: a pull-up reads 1, a pull-down or none 0. Edge and
++ * level detect watch that level, so a pin the firmware drives itself
++ * latches GPEDS like any other.
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ * Derived from pimu (https://github.com/rusty-pi/pimu),
++ * Copyright (c) 2026 Valtteri R, MIT License.
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#include "qemu/osdep.h"
++#include "hw/sd/sd.h"
++#include "qemu/bitops.h"
++#include "qemu/log.h"
++#include "qapi/error.h"
++#include "hw/core/irq.h"
++#include "hw/core/qdev-properties.h"
++#include "hw/gpio/bcm2711_gpio.h"
++#include "migration/vmstate.h"
++
++#define GPFSEL0         0x00
++#define GPFSEL5         0x14
++#define GPSET0          0x1c
++#define GPSET1          0x20
++#define GPCLR0          0x28
++#define GPCLR1          0x2c
++#define GPLEV0          0x34
++#define GPLEV1          0x38
++#define GPEDS0          0x40
++#define GPEDS1          0x44
++#define GPREN0          0x4c
++#define GPREN1          0x50
++#define GPFEN0          0x58
++#define GPFEN1          0x5c
++#define GPHEN0          0x64
++#define GPHEN1          0x68
++#define GPLEN0          0x70
++#define GPLEN1          0x74
++#define GPAREN0         0x7c
++#define GPAREN1         0x80
++#define GPAFEN0         0x88
++#define GPAFEN1         0x8c
++/* BCM2835 pull control: kept, but the BCM2711 pads ignore it (5.2) */
++#define GPPUD           0x94
++#define GPPUDCLK0       0x98
++#define GPPUDCLK1       0x9c
++/*
++ * Undocumented; pimu PIN_MUX: bit 0 connects the Ethernet data path, bit 1
++ * puts the SD slot on the legacy EMMC (0x7e300000) instead of EMMC2.
++ */
++#define PIN_MUX         0xd0
++#define PIN_MUX_ETHERNET    (1u << 0)
++#define PIN_MUX_SD_LEGACY   (1u << 1)
++/* Undocumented; pimu PAD_CFG: the bootloader's DRAM bring-up writes it */
++#define PAD_CFG         0xd4
++#define PUP_PDN0        0xe4
++#define PUP_PDN3        0xf0
++
++#define PULL_UP         1
++
++/*
++ * GPSET, GPCLR and the reserved word between them read "gpio" (pimu,
++ * measured through /dev/gpiomem on a Pi 4B); the bootloader's activity
++ * LED read-modify-writes GPSET1, so the tag lands in the latch.
++ */
++#define GPIO_TAG        0x6770696f
++
++/* Ten pins a GPFSEL word; GPFSEL5 holds pins 50..57 (5.2) */
++static const uint32_t fsel_mask[6] = {
++    0x3fffffff, 0x3fffffff, 0x3fffffff, 0x3fffffff, 0x3fffffff, 0x00ffffff,
++};
++
++/* Pins 0..31, 32..57 */
++static const uint32_t bank_pins[2] = { 0xffffffff, 0x03ffffff };
++
++/*
++ * PUP_PDN out of reset: pins 0-8 up, 9-27 down, 28-29 none, 30-33 down,
++ * 34-36 up, 37-43 down, 44-45 none, 46-57 up (5.2 Tables 90-93, 5.3
++ * Table 94, release 4 of the datasheet).
++ */
++static const uint32_t pup_pdn_reset[4] = {
++    0xaaa95555, 0xa0aaaaaa, 0x50aaa95a, 0x00055555,
++};
++
++int bcm2711_gpio_fsel(BCM2711GPIOState *s, unsigned pin)
++{
++    if (pin >= BCM2711_GPIO_NPINS) {
++        return BCM2711_FSEL_INPUT;
++    }
++    return extract32(s->fsel[pin / 10], (pin % 10) * 3, 3);
++}
++
++static unsigned gpio_pull(BCM2711GPIOState *s, unsigned pin)
++{
++    return extract32(s->pup_pdn[pin / 16], (pin % 16) * 2, 2);
++}
++
++static bool gpio_latch(BCM2711GPIOState *s, unsigned pin)
++{
++    return extract32(s->latch[pin / 32], pin % 32, 1);
++}
++
++/* What the SoC puts on the pad: an output's latch, otherwise its pull */
++static bool gpio_drive(BCM2711GPIOState *s, unsigned pin)
++{
++    if (bcm2711_gpio_fsel(s, pin) == BCM2711_FSEL_OUTPUT) {
++        return gpio_latch(s, pin);
++    }
++    return gpio_pull(s, pin) == PULL_UP;
++}
++
++bool bcm2711_gpio_level(BCM2711GPIOState *s, unsigned pin)
++{
++    if (pin >= BCM2711_GPIO_NPINS) {
++        return false;
++    }
++    if (bcm2711_gpio_fsel(s, pin) == BCM2711_FSEL_OUTPUT) {
++        return gpio_latch(s, pin);
++    }
++    if (s->ext_driven[pin]) {
++        return s->ext_level[pin];
++    }
++    return gpio_pull(s, pin) == PULL_UP;
++}
++
++static uint32_t gpio_bank_bits(BCM2711GPIOState *s, unsigned bank,
++                               bool (*bit)(BCM2711GPIOState *, unsigned))
++{
++    uint32_t v = 0;
++
++    for (unsigned pin = bank * 32;
++         pin < MIN(BCM2711_GPIO_NPINS, (bank + 1) * 32); pin++) {
++        if (bit(s, pin)) {
++            v |= 1u << (pin % 32);
++        }
++    }
++    return v;
++}
++
++static uint32_t gpio_levels(BCM2711GPIOState *s, unsigned bank)
++{
++    return gpio_bank_bits(s, bank, bcm2711_gpio_level);
++}
++
++static uint32_t gpio_drives(BCM2711GPIOState *s, unsigned bank)
++{
++    return gpio_bank_bits(s, bank, gpio_drive);
++}
++
++/*
++ * The four interrupt lines: one per pad bank (GPIO 0-27, 28-45, 46-57)
++ * and one for any pin, each up while a GPEDS bit it covers is set (5.1;
++ * Linux bcm2835_gpio_irq_handler takes them the same way).
++ */
++static int gpio_irq_line(BCM2711GPIOState *s, int n)
++{
++    switch (n) {
++    case 0:
++        return (s->eds[0] & 0x0fffffff) != 0;
++    case 1:
++        return ((s->eds[0] & 0xf0000000) | (s->eds[1] & 0x00003fff)) != 0;
++    case 2:
++        return (s->eds[1] & 0x03ffc000) != 0;
++    default:
++        return s->eds[0] || s->eds[1];
++    }
++}
++
++static void gpio_set_outputs(BCM2711GPIOState *s, bool force)
++{
++    for (unsigned bank = 0; bank < 2; bank++) {
++        uint32_t drive = gpio_drives(s, bank);
++        uint32_t changed = force ? bank_pins[bank]
++                                 : drive ^ s->prev_drive[bank];
++
++        s->prev_drive[bank] = drive;
++        for (unsigned bit = 0; bit < 32; bit++) {
++            if (changed & (1u << bit)) {
++                qemu_set_irq(s->out[bank * 32 + bit], (drive >> bit) & 1);
++            }
++        }
++    }
++    for (int n = 0; n < BCM2711_GPIO_NIRQS; n++) {
++        int level = gpio_irq_line(s, n);
++
++        if (force || level != s->irq_level[n]) {
++            s->irq_level[n] = level;
++            qemu_set_irq(s->irq[n], level);
++        }
++    }
++    if (force || !!(s->pin_mux & PIN_MUX_ETHERNET) != s->eth_level) {
++        s->eth_level = !!(s->pin_mux & PIN_MUX_ETHERNET);
++        qemu_set_irq(s->eth_out, s->eth_level);
++    }
++}
++
++/*
++ * Latch what the detect enables make of the levels moving since the last
++ * look. A level detect latches again for as long as the pin stays at that
++ * level, so a GPEDS write clears it only until here (pimu).
++ */
++static void gpio_update(BCM2711GPIOState *s)
++{
++    for (unsigned bank = 0; bank < 2; bank++) {
++        uint32_t now = gpio_levels(s, bank);
++        uint32_t rose = now & ~s->prev_lev[bank];
++        uint32_t fell = s->prev_lev[bank] & ~now;
++        uint32_t eds = s->eds[bank];
++
++        eds |= rose & (s->ren[bank] | s->aren[bank]);
++        eds |= fell & (s->fen[bank] | s->afen[bank]);
++        eds |= now & s->hen[bank];
++        eds |= ~now & s->len[bank];
++        s->eds[bank] = eds & bank_pins[bank];
++        s->prev_lev[bank] = now;
++    }
++    gpio_set_outputs(s, false);
++}
++
++/* Tell the notifiers about every pin whose function changed */
++static void gpio_announce_fsel(BCM2711GPIOState *s)
++{
++    for (unsigned reg = 0; reg < 6; reg++) {
++        uint32_t was = s->fsel_announced[reg];
++        uint32_t now = s->fsel[reg];
++
++        if (was == now) {
++            continue;
++        }
++        s->fsel_announced[reg] = now;
++        for (unsigned i = 0; i < 10; i++) {
++            BCM2711GPIOFselChange c = {
++                .pin = reg * 10 + i,
++                .from = extract32(was, i * 3, 3),
++                .to = extract32(now, i * 3, 3),
++            };
++
++            if (c.pin < BCM2711_GPIO_NPINS && c.from != c.to) {
++                notifier_list_notify(&s->fsel_notifiers, &c);
++            }
++        }
++    }
++}
++
++void bcm2711_gpio_add_fsel_notifier(BCM2711GPIOState *s, Notifier *n)
++{
++    notifier_list_add(&s->fsel_notifiers, n);
++}
++
++/* What is on a host: nothing, the slot's memory card, or an SDIO card */
++static DeviceState *gpio_sd_card(SDBus *bus)
++{
++    BusChild *kid = bus ? QTAILQ_FIRST(&bus->qbus.children) : NULL;
++
++    return kid ? kid->child : NULL;
++}
++
++static bool gpio_is_sdio(DeviceState *card)
++{
++    return card && object_dynamic_cast(OBJECT(card), TYPE_SDIO_CARD);
++}
++
++/*
++ * PIN_MUX bit 1: the slot's card goes to the host the bit names. A card
++ * soldered to a host's own pads (the CM4's SDIO Wi-Fi on the legacy EMMC)
++ * is not the slot's and stays.
++ */
++static void gpio_route_sd(BCM2711GPIOState *s)
++{
++    bool legacy = s->pin_mux & PIN_MUX_SD_LEGACY;
++    SDBus *to = legacy ? s->sdbus_legacy : s->sdbus_emmc2;
++    SDBus *other = legacy ? s->sdbus_emmc2 : s->sdbus_legacy;
++
++    if (!s->sdbus_emmc2 && !s->sdbus_legacy) {
++        /* The board put its card on a host directly */
++        return;
++    }
++    if (!to) {
++        qemu_log_mask(LOG_UNIMP, "bcm2711-gpio: PIN_MUX puts the SD slot on "
++                      "%s, which is not connected\n",
++                      legacy ? "the legacy EMMC" : "EMMC2");
++        return;
++    }
++    if (gpio_is_sdio(gpio_sd_card(to))) {
++        qemu_log_mask(LOG_UNIMP, "bcm2711-gpio: PIN_MUX puts the SD slot on "
++                      "%s, which already drives an SDIO card\n",
++                      legacy ? "the legacy EMMC" : "EMMC2");
++        return;
++    }
++    if (gpio_sd_card(&s->sdbus)) {
++        sdbus_reparent_card(&s->sdbus, to);
++    }
++    if (other && gpio_sd_card(other) && !gpio_is_sdio(gpio_sd_card(other))) {
++        sdbus_reparent_card(other, to);
++    }
++}
++
++static uint32_t *gpio_detect_reg(BCM2711GPIOState *s, hwaddr offset)
++{
++    switch (offset) {
++    case GPREN0:
++    case GPREN1:
++        return &s->ren[(offset - GPREN0) / 4];
++    case GPFEN0:
++    case GPFEN1:
++        return &s->fen[(offset - GPFEN0) / 4];
++    case GPHEN0:
++    case GPHEN1:
++        return &s->hen[(offset - GPHEN0) / 4];
++    case GPLEN0:
++    case GPLEN1:
++        return &s->len[(offset - GPLEN0) / 4];
++    case GPAREN0:
++    case GPAREN1:
++        return &s->aren[(offset - GPAREN0) / 4];
++    case GPAFEN0:
++    case GPAFEN1:
++        return &s->afen[(offset - GPAFEN0) / 4];
++    default:
++        return NULL;
++    }
++}
++
++static uint64_t bcm2711_gpio_read(void *opaque, hwaddr offset, unsigned size)
++{
++    BCM2711GPIOState *s = opaque;
++    uint32_t *detect = gpio_detect_reg(s, offset);
++
++    if (detect) {
++        return *detect;
++    }
++    switch (offset) {
++    case GPFSEL0 ... GPFSEL5:
++        return s->fsel[offset / 4];
++    case GPSET0 ... GPCLR1:
++        return GPIO_TAG;
++    case GPLEV0:
++    case GPLEV1:
++        return gpio_levels(s, (offset - GPLEV0) / 4);
++    case GPEDS0:
++    case GPEDS1:
++        return s->eds[(offset - GPEDS0) / 4];
++    case GPPUD:
++        return s->pud;
++    case GPPUDCLK0:
++    case GPPUDCLK1:
++        return s->pudclk[(offset - GPPUDCLK0) / 4];
++    case PIN_MUX:
++        return s->pin_mux;
++    case PAD_CFG:
++        return s->pad_cfg;
++    case PUP_PDN0 ... PUP_PDN3:
++        return s->pup_pdn[(offset - PUP_PDN0) / 4];
++    default:
++        qemu_log_mask(LOG_UNIMP, "bcm2711-gpio: read at +0x%03" HWADDR_PRIx
++                      "\n", offset);
++        return 0;
++    }
++}
++
++static void bcm2711_gpio_write(void *opaque, hwaddr offset, uint64_t value,
++                               unsigned size)
++{
++    BCM2711GPIOState *s = opaque;
++    uint32_t *detect = gpio_detect_reg(s, offset);
++    uint32_t old;
++
++    if (detect) {
++        *detect = value;
++        gpio_update(s);
++        return;
++    }
++    switch (offset) {
++    case GPFSEL0 ... GPFSEL5:
++        s->fsel[offset / 4] = value & fsel_mask[offset / 4];
++        break;
++    case GPSET0:
++    case GPSET1:
++        /* Every bit lands in the latch; only outputs drive it */
++        s->latch[(offset - GPSET0) / 4] |= value;
++        break;
++    case GPCLR0:
++    case GPCLR1:
++        s->latch[(offset - GPCLR0) / 4] &= ~value;
++        break;
++    case GPLEV0:
++    case GPLEV1:
++        qemu_log_mask(LOG_GUEST_ERROR, "bcm2711-gpio: write to GPLEV%d\n",
++                      (int)(offset - GPLEV0) / 4);
++        return;
++    case GPEDS0:
++    case GPEDS1:
++        s->eds[(offset - GPEDS0) / 4] &= ~value;
++        break;
++    case GPPUD:
++        s->pud = value;
++        return;
++    case GPPUDCLK0:
++    case GPPUDCLK1:
++        s->pudclk[(offset - GPPUDCLK0) / 4] = value;
++        return;
++    case PIN_MUX:
++        old = s->pin_mux;
++        s->pin_mux = value;
++        if ((old ^ value) & PIN_MUX_SD_LEGACY) {
++            gpio_route_sd(s);
++        }
++        break;
++    case PAD_CFG:
++        s->pad_cfg = value;
++        return;
++    case PUP_PDN0 ... PUP_PDN3:
++        s->pup_pdn[(offset - PUP_PDN0) / 4] = value;
++        break;
++    default:
++        qemu_log_mask(LOG_UNIMP, "bcm2711-gpio: write at +0x%03" HWADDR_PRIx
++                      " = 0x%" PRIx64 "\n", offset, value);
++        return;
++    }
++    gpio_update(s);
++    gpio_announce_fsel(s);
++}
++
++static const MemoryRegionOps bcm2711_gpio_ops = {
++    .read = bcm2711_gpio_read,
++    .write = bcm2711_gpio_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++    .impl.min_access_size = 4,
++    .impl.max_access_size = 4,
++    .valid.min_access_size = 4,
++    .valid.max_access_size = 4,
++};
++
++/* "pin-in" n: what an external part drives onto pin n */
++static void bcm2711_gpio_pin_in(void *opaque, int pin, int level)
++{
++    BCM2711GPIOState *s = opaque;
++
++    s->ext_driven[pin] = level >= 0;
++    s->ext_level[pin] = level > 0;
++    gpio_update(s);
++}
++
++static void bcm2711_gpio_reset_hold(Object *obj, ResetType type)
++{
++    BCM2711GPIOState *s = BCM2711_GPIO(obj);
++
++    memset(s->fsel, 0, sizeof(s->fsel));
++    memset(s->latch, 0, sizeof(s->latch));
++    memset(s->eds, 0, sizeof(s->eds));
++    memset(s->ren, 0, sizeof(s->ren));
++    memset(s->fen, 0, sizeof(s->fen));
++    memset(s->hen, 0, sizeof(s->hen));
++    memset(s->len, 0, sizeof(s->len));
++    memset(s->aren, 0, sizeof(s->aren));
++    memset(s->afen, 0, sizeof(s->afen));
++    s->pud = 0;
++    memset(s->pudclk, 0, sizeof(s->pudclk));
++    memcpy(s->pup_pdn, pup_pdn_reset, sizeof(s->pup_pdn));
++    s->pin_mux = 0;
++    s->pad_cfg = 0;
++    for (unsigned bank = 0; bank < 2; bank++) {
++        s->prev_lev[bank] = gpio_levels(s, bank);
++    }
++    gpio_route_sd(s);
++}
++
++static void bcm2711_gpio_reset_exit(Object *obj, ResetType type)
++{
++    BCM2711GPIOState *s = BCM2711_GPIO(obj);
++
++    gpio_set_outputs(s, true);
++    gpio_announce_fsel(s);
++}
++
++static void bcm2711_gpio_init(Object *obj)
++{
++    BCM2711GPIOState *s = BCM2711_GPIO(obj);
++    DeviceState *dev = DEVICE(obj);
++
++    memory_region_init_io(&s->iomem, obj, &bcm2711_gpio_ops, s,
++                          TYPE_BCM2711_GPIO, BCM2711_GPIO_SIZE);
++    sysbus_init_mmio(SYS_BUS_DEVICE(obj), &s->iomem);
++    for (int n = 0; n < BCM2711_GPIO_NIRQS; n++) {
++        sysbus_init_irq(SYS_BUS_DEVICE(obj), &s->irq[n]);
++    }
++    qdev_init_gpio_in_named(dev, bcm2711_gpio_pin_in, "pin-in",
++                            BCM2711_GPIO_NPINS);
++    qdev_init_gpio_out_named(dev, s->out, "pin-out", BCM2711_GPIO_NPINS);
++    qdev_init_gpio_out_named(dev, &s->eth_out, "ethernet", 1);
++    qbus_init(&s->sdbus, sizeof(s->sdbus), TYPE_SD_BUS, dev, "sd-bus");
++    notifier_list_init(&s->fsel_notifiers);
++}
++
++static int bcm2711_gpio_post_load(void *opaque, int version_id)
++{
++    BCM2711GPIOState *s = opaque;
++
++    for (unsigned bank = 0; bank < 2; bank++) {
++        s->prev_lev[bank] = gpio_levels(s, bank);
++        s->prev_drive[bank] = gpio_drives(s, bank);
++    }
++    for (int n = 0; n < BCM2711_GPIO_NIRQS; n++) {
++        s->irq_level[n] = gpio_irq_line(s, n);
++    }
++    s->eth_level = !!(s->pin_mux & PIN_MUX_ETHERNET);
++    memcpy(s->fsel_announced, s->fsel, sizeof(s->fsel));
++    return 0;
++}
++
++static const VMStateDescription vmstate_bcm2711_gpio = {
++    .name = TYPE_BCM2711_GPIO,
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .post_load = bcm2711_gpio_post_load,
++    .fields = (const VMStateField[]) {
++        VMSTATE_UINT32_ARRAY(fsel, BCM2711GPIOState, 6),
++        VMSTATE_UINT32_ARRAY(latch, BCM2711GPIOState, 2),
++        VMSTATE_UINT32_ARRAY(eds, BCM2711GPIOState, 2),
++        VMSTATE_UINT32_ARRAY(ren, BCM2711GPIOState, 2),
++        VMSTATE_UINT32_ARRAY(fen, BCM2711GPIOState, 2),
++        VMSTATE_UINT32_ARRAY(hen, BCM2711GPIOState, 2),
++        VMSTATE_UINT32_ARRAY(len, BCM2711GPIOState, 2),
++        VMSTATE_UINT32_ARRAY(aren, BCM2711GPIOState, 2),
++        VMSTATE_UINT32_ARRAY(afen, BCM2711GPIOState, 2),
++        VMSTATE_UINT32(pud, BCM2711GPIOState),
++        VMSTATE_UINT32_ARRAY(pudclk, BCM2711GPIOState, 2),
++        VMSTATE_UINT32_ARRAY(pup_pdn, BCM2711GPIOState, 4),
++        VMSTATE_UINT32(pin_mux, BCM2711GPIOState),
++        VMSTATE_UINT32(pad_cfg, BCM2711GPIOState),
++        VMSTATE_UINT8_ARRAY(ext_driven, BCM2711GPIOState,
++                            BCM2711_GPIO_NPINS),
++        VMSTATE_UINT8_ARRAY(ext_level, BCM2711GPIOState, BCM2711_GPIO_NPINS),
++        VMSTATE_END_OF_LIST()
++    }
++};
++
++static const Property bcm2711_gpio_properties[] = {
++    DEFINE_PROP_LINK("sdbus-emmc2", BCM2711GPIOState, sdbus_emmc2,
++                     TYPE_SD_BUS, SDBus *),
++    DEFINE_PROP_LINK("sdbus-legacy", BCM2711GPIOState, sdbus_legacy,
++                     TYPE_SD_BUS, SDBus *),
++};
++
++static void bcm2711_gpio_class_init(ObjectClass *klass, const void *data)
++{
++    DeviceClass *dc = DEVICE_CLASS(klass);
++    ResettableClass *rc = RESETTABLE_CLASS(klass);
++
++    dc->vmsd = &vmstate_bcm2711_gpio;
++    dc->desc = "BCM2711 GPIO";
++    rc->phases.hold = bcm2711_gpio_reset_hold;
++    rc->phases.exit = bcm2711_gpio_reset_exit;
++    device_class_set_props(dc, bcm2711_gpio_properties);
++}
++
++/*
++ * The boot flash's pads. GPIO 40..42 carry SPI0 MISO, MOSI and SCLK on
++ * ALT4, and GPIO 43 its CE0 (5.3 Table 94; pimu specs/spi0.toml). A byte
++ * SPI0 shifts with the pins elsewhere goes to pads the flash is not on,
++ * and MISO reads idle-high (pimu).
++ */
++#define FLASH_PAD_MISO      40
++#define FLASH_PAD_SCLK      42
++#define FLASH_PAD_CS        43
++#define MISO_IDLE           0xff
++
++static void flash_pads_update_cs(BCM2711FlashPadsState *p, bool force)
++{
++    int level;
++
++    switch (bcm2711_gpio_fsel(p->gpio, FLASH_PAD_CS)) {
++    case BCM2711_FSEL_ALT4:
++        /* The firmware's flash sessions: SPI0's own CE0 */
++        level = p->spi_ce0;
++        break;
++    case BCM2711_FSEL_OUTPUT:
++        /* Linux spi-bcm2835 with dtoverlay=spi-gpio40-45: a GPIO select */
++        level = p->pin43;
++        break;
++    default:
++        /*
++         * inferred: the CM4 holds the flash's chip select up when GPIO 43
++         * lets go of it; the bootloader parks the pin as an input between
++         * sessions and toggles SCLK (GPIO 42) as its activity LED.
++         */
++        level = 1;
++        break;
++    }
++    if (force || level != p->cs_level) {
++        p->cs_level = level;
++        qemu_set_irq(p->flash_cs, level);
++    }
++}
++
++static void flash_pads_fsel_changed(Notifier *n, void *data)
++{
++    BCM2711FlashPadsState *p = container_of(n, BCM2711FlashPadsState,
++                                            fsel_changed);
++    BCM2711GPIOFselChange *c = data;
++
++    if (c->pin == FLASH_PAD_CS) {
++        flash_pads_update_cs(p, false);
++    }
++}
++
++static void flash_pads_spi_ce0(void *opaque, int n, int level)
++{
++    BCM2711FlashPadsState *p = opaque;
++
++    p->spi_ce0 = level;
++    flash_pads_update_cs(p, false);
++}
++
++static void flash_pads_pin43(void *opaque, int n, int level)
++{
++    BCM2711FlashPadsState *p = opaque;
++
++    p->pin43 = level;
++    flash_pads_update_cs(p, false);
++}
++
++static uint32_t flash_pads_transfer(SSIPeripheral *dev, uint32_t val)
++{
++    BCM2711FlashPadsState *p = BCM2711_FLASH_PADS(dev);
++
++    for (unsigned pin = FLASH_PAD_MISO; pin <= FLASH_PAD_SCLK; pin++) {
++        if (bcm2711_gpio_fsel(p->gpio, pin) != BCM2711_FSEL_ALT4) {
++            return MISO_IDLE;
++        }
++    }
++    if (p->cs_level) {
++        /* Not selected: nothing drives MISO */
++        return MISO_IDLE;
++    }
++    return ssi_transfer(p->flash, val) & 0xff;
++}
++
++static void flash_pads_realize(SSIPeripheral *dev, Error **errp)
++{
++    BCM2711FlashPadsState *p = BCM2711_FLASH_PADS(dev);
++
++    if (!p->gpio) {
++        error_setg(errp, "bcm2711-flash-pads: 'gpio' link not set");
++        return;
++    }
++    p->fsel_changed.notify = flash_pads_fsel_changed;
++    bcm2711_gpio_add_fsel_notifier(p->gpio, &p->fsel_changed);
++}
++
++static void flash_pads_init(Object *obj)
++{
++    BCM2711FlashPadsState *p = BCM2711_FLASH_PADS(obj);
++    DeviceState *dev = DEVICE(obj);
++
++    p->flash = ssi_create_bus(dev, "flash");
++    qdev_init_gpio_in_named(dev, flash_pads_spi_ce0, "spi-ce0", 1);
++    qdev_init_gpio_in_named(dev, flash_pads_pin43, "pin43", 1);
++    qdev_init_gpio_out_named(dev, &p->flash_cs, "flash-cs", 1);
++    p->spi_ce0 = true;
++    p->cs_level = -1;
++}
++
++static void flash_pads_reset_exit(Object *obj, ResetType type)
++{
++    flash_pads_update_cs(BCM2711_FLASH_PADS(obj), true);
++}
++
++static const VMStateDescription vmstate_bcm2711_flash_pads = {
++    .name = TYPE_BCM2711_FLASH_PADS,
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .fields = (const VMStateField[]) {
++        VMSTATE_SSI_PERIPHERAL(parent_obj, BCM2711FlashPadsState),
++        VMSTATE_BOOL(spi_ce0, BCM2711FlashPadsState),
++        VMSTATE_BOOL(pin43, BCM2711FlashPadsState),
++        VMSTATE_INT32(cs_level, BCM2711FlashPadsState),
++        VMSTATE_END_OF_LIST()
++    }
++};
++
++static const Property flash_pads_properties[] = {
++    DEFINE_PROP_LINK("gpio", BCM2711FlashPadsState, gpio, TYPE_BCM2711_GPIO,
++                     BCM2711GPIOState *),
++};
++
++static void flash_pads_class_init(ObjectClass *klass, const void *data)
++{
++    DeviceClass *dc = DEVICE_CLASS(klass);
++    ResettableClass *rc = RESETTABLE_CLASS(klass);
++    SSIPeripheralClass *k = SSI_PERIPHERAL_CLASS(klass);
++
++    k->realize = flash_pads_realize;
++    k->transfer = flash_pads_transfer;
++    k->cs_polarity = SSI_CS_NONE;
++    rc->phases.exit = flash_pads_reset_exit;
++    dc->vmsd = &vmstate_bcm2711_flash_pads;
++    dc->desc = "BCM2711 GPIO 40-43 pads to the boot flash";
++    device_class_set_props(dc, flash_pads_properties);
++}
++
++static const TypeInfo bcm2711_gpio_types[] = {
++    {
++        .name = TYPE_BCM2711_GPIO,
++        .parent = TYPE_SYS_BUS_DEVICE,
++        .instance_size = sizeof(BCM2711GPIOState),
++        .instance_init = bcm2711_gpio_init,
++        .class_init = bcm2711_gpio_class_init,
++    },
++    {
++        .name = TYPE_BCM2711_FLASH_PADS,
++        .parent = TYPE_SSI_PERIPHERAL,
++        .instance_size = sizeof(BCM2711FlashPadsState),
++        .instance_init = flash_pads_init,
++        .class_init = flash_pads_class_init,
++    },
++};
++
++DEFINE_TYPES(bcm2711_gpio_types)
+diff --git a/hw/gpio/fxl6408.c b/hw/gpio/fxl6408.c
+new file mode 100644
+index 0000000..aefd839
+--- /dev/null
++++ b/hw/gpio/fxl6408.c
+@@ -0,0 +1,131 @@
++/*
++ * FXL6408 eight-bit I2C GPIO expander on the CM4 firmware bus.
++ * Derived from pimu (https://github.com/rusty-pi/pimu),
++ * Copyright (c) 2026 Valtteri R, MIT License.
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++#include "qemu/osdep.h"
++#include "hw/i2c/i2c.h"
++#include "hw/core/irq.h"
++#include "migration/vmstate.h"
++
++#define TYPE_FXL6408 "fxl6408"
++OBJECT_DECLARE_SIMPLE_TYPE(FXL6408State, FXL6408)
++
++enum {
++    ID = 1, FXL_DIR = 3, OUT = 5, HIGH_Z = 7, DEFAULT_LEVEL = 9,
++    PULL_ENABLE = 11, PULL_UP = 13, INPUT = 15, MASK = 17, STATUS = 19,
++};
++
++struct FXL6408State {
++    I2CSlave parent_obj;
++    uint8_t regs[STATUS + 1];
++    uint8_t ptr;
++    bool address;
++    qemu_irq pins[8];
++};
++
++static void fxl_update(FXL6408State *s)
++{
++    uint8_t *r = s->regs;
++    uint8_t driven = r[FXL_DIR] & ~r[HIGH_Z];
++
++    r[INPUT] = (r[OUT] & driven) | (r[PULL_ENABLE] & r[PULL_UP] & ~driven);
++    r[STATUS] = (r[INPUT] ^ r[DEFAULT_LEVEL]) & ~r[FXL_DIR] & ~r[MASK];
++    for (int i = 0; i < 8; i++) {
++        qemu_set_irq(s->pins[i], (r[INPUT] >> i) & 1);
++    }
++}
++
++static void fxl_defaults(FXL6408State *s)
++{
++    memset(s->regs, 0, sizeof(s->regs));
++    s->regs[ID] = 0xa0;
++    s->regs[HIGH_Z] = 0xff;
++    s->regs[PULL_ENABLE] = 0xff;
++    fxl_update(s);
++}
++
++static void fxl_reset(Object *obj, ResetType type)
++{
++    FXL6408State *s = FXL6408(obj);
++
++    s->ptr = 0;
++    s->address = false;
++    fxl_defaults(s);
++}
++
++static int fxl_event(I2CSlave *dev, enum i2c_event event)
++{
++    FXL6408(dev)->address = event == I2C_START_SEND;
++    return 0;
++}
++
++static int fxl_send(I2CSlave *dev, uint8_t byte)
++{
++    FXL6408State *s = FXL6408(dev);
++    uint8_t reg;
++
++    if (s->address) {
++        s->address = false;
++        s->ptr = byte;
++        return 0;
++    }
++    reg = s->ptr++;
++    if (reg == ID && (byte & 1)) {
++        fxl_defaults(s);
++    } else if ((reg & 1) && reg >= FXL_DIR && reg <= MASK && reg != INPUT) {
++        s->regs[reg] = byte;
++        fxl_update(s);
++    }
++    return 0;
++}
++
++static uint8_t fxl_recv(I2CSlave *dev)
++{
++    FXL6408State *s = FXL6408(dev);
++    uint8_t reg = s->ptr++;
++
++    return reg < sizeof(s->regs) ? s->regs[reg] : 0;
++}
++
++static const VMStateDescription fxl_vmstate = {
++    .name = TYPE_FXL6408,
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .fields = (const VMStateField[]) {
++        VMSTATE_I2C_SLAVE(parent_obj, FXL6408State),
++        VMSTATE_UINT8_ARRAY(regs, FXL6408State, STATUS + 1),
++        VMSTATE_UINT8(ptr, FXL6408State),
++        VMSTATE_BOOL(address, FXL6408State),
++        VMSTATE_END_OF_LIST()
++    },
++};
++
++static void fxl_init(Object *obj)
++{
++    qdev_init_gpio_out(DEVICE(obj), FXL6408(obj)->pins, 8);
++}
++
++static void fxl_class_init(ObjectClass *oc, const void *data)
++{
++    I2CSlaveClass *ic = I2C_SLAVE_CLASS(oc);
++
++    ic->event = fxl_event;
++    ic->send = fxl_send;
++    ic->recv = fxl_recv;
++    RESETTABLE_CLASS(oc)->phases.hold = fxl_reset;
++    DEVICE_CLASS(oc)->vmsd = &fxl_vmstate;
++}
++
++static const TypeInfo fxl_types[] = {
++    {
++        .name = TYPE_FXL6408,
++        .parent = TYPE_I2C_SLAVE,
++        .instance_size = sizeof(FXL6408State),
++        .instance_init = fxl_init,
++        .class_init = fxl_class_init,
++    },
++};
++
++DEFINE_TYPES(fxl_types)
+diff --git a/hw/gpio/meson.build b/hw/gpio/meson.build
+index 6a67ee9..45a7b72 100644
+--- a/hw/gpio/meson.build
++++ b/hw/gpio/meson.build
+@@ -19,3 +19,4 @@ system_ss.add(when: 'CONFIG_ASPEED_SOC', if_true: files('aspeed_gpio.c'))
+ system_ss.add(when: 'CONFIG_ASPEED_SOC', if_true: files('aspeed_sgpio.c'))
+ system_ss.add(when: 'CONFIG_SIFIVE_GPIO', if_true: files('sifive_gpio.c'))
+ system_ss.add(when: 'CONFIG_PCF8574', if_true: files('pcf8574.c'))
++system_ss.add(when: 'CONFIG_BCM2711', if_true: files('bcm2711_gpio.c', 'fxl6408.c'))
+diff --git a/include/hw/gpio/bcm2711_gpio.h b/include/hw/gpio/bcm2711_gpio.h
+new file mode 100644
+index 0000000..887758e
+--- /dev/null
++++ b/include/hw/gpio/bcm2711_gpio.h
+@@ -0,0 +1,127 @@
++/*
++ * BCM2711 GPIO block (0x7e200000): 58 pins, their functions, levels,
++ * pulls and event detect; and the pads GPIO 40..43 give the boot flash
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ * Derived from pimu (https://github.com/rusty-pi/pimu),
++ * Copyright (c) 2026 Valtteri R, MIT License.
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#ifndef HW_GPIO_BCM2711_GPIO_H
++#define HW_GPIO_BCM2711_GPIO_H
++
++#include "hw/core/sysbus.h"
++#include "hw/sd/sd.h"
++#include "hw/ssi/ssi.h"
++#include "qemu/notify.h"
++#include "qom/object.h"
++
++#define TYPE_BCM2711_GPIO "bcm2711-gpio"
++OBJECT_DECLARE_SIMPLE_TYPE(BCM2711GPIOState, BCM2711_GPIO)
++
++#define BCM2711_GPIO_NPINS      58
++#define BCM2711_GPIO_SIZE       0x1000
++/* Interrupt outputs: pad banks 0-27, 28-45, 46-57, then any pin */
++#define BCM2711_GPIO_NIRQS      4
++
++/* GPFSEL encodings */
++#define BCM2711_FSEL_INPUT      0
++#define BCM2711_FSEL_OUTPUT     1
++#define BCM2711_FSEL_ALT5       2
++#define BCM2711_FSEL_ALT4       3
++#define BCM2711_FSEL_ALT0       4
++#define BCM2711_FSEL_ALT1       5
++#define BCM2711_FSEL_ALT2       6
++#define BCM2711_FSEL_ALT3       7
++
++/*
++ * Named GPIO inputs "pin-in" 0..57 carry what an external part drives
++ * onto the pin: 0 low, any positive level high, BCM2711_GPIO_FLOAT for
++ * nothing, which leaves the pin to its pull.
++ */
++#define BCM2711_GPIO_FLOAT      (-1)
++
++/* What an FSEL notifier is handed, once per pin whose function changed */
++typedef struct BCM2711GPIOFselChange {
++    unsigned pin;
++    int from;
++    int to;
++} BCM2711GPIOFselChange;
++
++struct BCM2711GPIOState {
++    SysBusDevice parent_obj;
++
++    MemoryRegion iomem;
++    qemu_irq irq[BCM2711_GPIO_NIRQS];
++    qemu_irq out[BCM2711_GPIO_NPINS];
++    qemu_irq eth_out;
++
++    /* The card sits here until PIN_MUX says which host it is on */
++    SDBus sdbus;
++    SDBus *sdbus_emmc2;
++    SDBus *sdbus_legacy;
++
++    NotifierList fsel_notifiers;
++
++    uint32_t fsel[6];
++    uint32_t latch[2];
++    uint32_t eds[2];
++    uint32_t ren[2], fen[2], hen[2], len[2], aren[2], afen[2];
++    uint32_t pud;
++    uint32_t pudclk[2];
++    uint32_t pup_pdn[4];
++    uint32_t pin_mux;
++    uint32_t pad_cfg;
++
++    /* External drivers; a board part, so a SoC reset leaves them */
++    uint8_t ext_driven[BCM2711_GPIO_NPINS];
++    uint8_t ext_level[BCM2711_GPIO_NPINS];
++
++    /* Derived: what edge detect and the output lines last saw */
++    uint32_t prev_lev[2];
++    uint32_t prev_drive[2];
++    uint32_t fsel_announced[6];
++    int irq_level[BCM2711_GPIO_NIRQS];
++    int eth_level;
++};
++
++/* A pin's three GPFSEL bits (BCM2711_FSEL_*) */
++int bcm2711_gpio_fsel(BCM2711GPIOState *s, unsigned pin);
++
++/* A pin's GPLEV bit */
++bool bcm2711_gpio_level(BCM2711GPIOState *s, unsigned pin);
++
++/*
++ * Call n->notify(n, BCM2711GPIOFselChange *) whenever a pin's function
++ * changes, by a GPFSEL write or a reset; the change is in place by then.
++ */
++void bcm2711_gpio_add_fsel_notifier(BCM2711GPIOState *s, Notifier *n);
++
++/*
++ * The pads between SPI0 and the CM4's boot flash. An SSI peripheral on
++ * SPI0's bus with the flash on its own bus "flash": SPI0's bytes reach the
++ * flash only while GPIO 40..42 are on ALT4 (SPI0 MISO, MOSI, SCLK), and the
++ * flash's chip select (named GPIO output "flash-cs") follows GPIO 43: SPI0's
++ * CE0 on ALT4, the pin's own level as an output, the board's pull-up
++ * otherwise. Inputs: "spi-ce0" from SPI0's native CE0, "pin43" from the
++ * GPIO block's "pin-out" 43; link "gpio" to the GPIO block.
++ */
++#define TYPE_BCM2711_FLASH_PADS "bcm2711-flash-pads"
++OBJECT_DECLARE_SIMPLE_TYPE(BCM2711FlashPadsState, BCM2711_FLASH_PADS)
++
++struct BCM2711FlashPadsState {
++    SSIPeripheral parent_obj;
++
++    SSIBus *flash;
++    BCM2711GPIOState *gpio;
++    Notifier fsel_changed;
++    qemu_irq flash_cs;
++
++    bool spi_ce0;
++    bool pin43;
++    int cs_level;
++};
++
++#endif

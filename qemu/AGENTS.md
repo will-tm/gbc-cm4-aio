@@ -25,9 +25,11 @@ python3 ui/tools/make_board_assets.py   # regenerate ui/assets from the KiCad bo
 ## The machine is a patch series
 
 `patches/*.patch` on QEMU v11.0.0 (`98b060d`) are the source of truth;
-`qemu-src/` is a gitignored clone. Work in `qemu-src/`, commit there, and
-regenerate with `git format-patch 98b060d..HEAD -o ../patches/`. Subjects
-use QEMU's prefixes (`hw/arm: ...`, `hw/videocore: ...`, `hw/misc: ...`).
+`qemu-src/` is a gitignored clone. Edit `qemu-src/` and regenerate with
+`python3 -I tools/make_patches.py`: one patch per file group (a QEMU
+directory and its headers, such as `hw/videocore/`), so no two patches touch
+the same file. A new file outside every group stops the script: add it to
+a group in `GROUPS`, whose subjects use QEMU's prefixes (`hw/arm: ...`).
 Every patch must pass `perl scripts/checkpatch.pl --no-signoff -q`.
 
 ## Layout in qemu-src

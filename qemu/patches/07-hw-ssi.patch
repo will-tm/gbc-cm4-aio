@@ -1,0 +1,284 @@
+hw/ssi: BCM2835 SPI controllers
+
+diff --git a/hw/ssi/bcm2835_spi.c b/hw/ssi/bcm2835_spi.c
+index 01763c4..8050f84 100644
+--- a/hw/ssi/bcm2835_spi.c
++++ b/hw/ssi/bcm2835_spi.c
+@@ -3,6 +3,10 @@
+  *
+  * Copyright (c) 2024 Rayhan Faizel <rayhan.faizel@gmail.com>
+  *
++ * bcm2711-spi, the BCM2711's SPI0: derived from pimu
++ * (https://github.com/rusty-pi/pimu), Copyright (c) 2026 Valtteri R,
++ * MIT License.
++ *
+  * Permission is hereby granted, free of charge, to any person obtaining a copy
+  * of this software and associated documentation files (the "Software"), to deal
+  * in the Software without restriction, including without limitation the rights
+@@ -85,6 +89,23 @@ static void bcm2835_spi_update_tx_flags(BCM2835SPIState *s)
+     }
+ }
+ 
++/*
++ * bcm2711-spi: CEn is asserted while CS.TA is set and CS.CS selects it,
++ * active low unless its CS.CSPOLn bit is set (BCM2711 ARM Peripherals 9.5).
++ * inferred: CS.CSPOL (bit 6) is not consulted; Linux sets it together with
++ * CSPOLn and the firmware sets neither.
++ */
++static void bcm2711_spi_update_ce(BCM2835SPIState *s)
++{
++    for (int n = 0; n < BCM2711_SPI_NUM_CE; n++) {
++        bool active_high = s->cs & (BCM2835_SPI_CS_CSPOL0 << n);
++        bool asserted = (s->cs & BCM2835_SPI_CS_TA) &&
++                        (s->cs & BCM2835_SPI_CS_CS) == n;
++
++        qemu_set_irq(s->ce[n], asserted == active_high);
++    }
++}
++
+ static void bcm2835_spi_flush_tx_fifo(BCM2835SPIState *s)
+ {
+     uint8_t tx_byte, rx_byte;
+@@ -99,6 +120,55 @@ static void bcm2835_spi_flush_tx_fifo(BCM2835SPIState *s)
+     bcm2835_spi_update_rx_flags(s);
+ }
+ 
++/*
++ * bcm2711-spi CS write. CLEAR_RX / CLEAR_TX are one-shot and read back 0;
++ * a DMA transfer shifts the DLEN bytes from the TA that starts it (pimu).
++ */
++static void bcm2711_spi_write_cs(BCM2835SPIState *s, uint32_t value)
++{
++    bool was_ta = s->cs & BCM2835_SPI_CS_TA;
++
++    s->cs = (value & ~(RO_MASK | BCM2835_SPI_CLEAR_RX |
++                       BCM2835_SPI_CLEAR_TX)) | (s->cs & RO_MASK);
++    if (!(s->cs & BCM2835_SPI_CS_TA)) {
++        s->cs &= ~(BCM2835_SPI_CS_DONE | BCM2835_SPI_CS_RXR);
++    }
++    if (value & BCM2835_SPI_CLEAR_RX) {
++        fifo8_reset(&s->rx_fifo);
++        bcm2835_spi_update_rx_flags(s);
++    }
++    if (value & BCM2835_SPI_CLEAR_TX) {
++        fifo8_reset(&s->tx_fifo);
++    }
++    bcm2835_spi_update_tx_flags(s);
++    if (!was_ta && (s->cs & BCM2835_SPI_CS_TA) &&
++        (s->cs & BCM2835_SPI_CS_DMAEN)) {
++        s->dma_left = s->dlen;
++    }
++    if (s->cs & BCM2835_SPI_CS_LEN) {
++        qemu_log_mask(LOG_UNIMP, "%s: LoSSI not supported\n", __func__);
++    }
++    bcm2711_spi_update_ce(s);
++    bcm2835_spi_update_int(s);
++}
++
++/*
++ * bcm2711-spi FIFO write with DMAEN: four bytes, low byte first, and none
++ * past the DLEN the transfer started with, so the last word of an odd
++ * length is partial (pimu; Linux bcm2835_wr_fifo_count).
++ */
++static void bcm2711_spi_write_fifo_word(BCM2835SPIState *s, uint32_t value)
++{
++    unsigned n = MIN(s->dma_left, 4);
++
++    s->dma_left -= n;
++    for (unsigned i = 0; i < n && !fifo8_is_full(&s->tx_fifo); i++) {
++        fifo8_push(&s->tx_fifo, value >> (8 * i));
++    }
++    bcm2835_spi_flush_tx_fifo(s);
++    bcm2835_spi_update_int(s);
++}
++
+ static uint64_t bcm2835_spi_read(void *opaque, hwaddr addr, unsigned size)
+ {
+     BCM2835SPIState *s = opaque;
+@@ -110,7 +180,16 @@ static uint64_t bcm2835_spi_read(void *opaque, hwaddr addr, unsigned size)
+         break;
+     case BCM2835_SPI_FIFO:
+         bcm2835_spi_flush_tx_fifo(s);
+-        if (s->cs & BCM2835_SPI_CS_RXD) {
++        if (s->bcm2711 && (s->cs & BCM2835_SPI_CS_DMAEN)) {
++            /*
++             * pimu: with DMAEN the FIFO is 32 bits wide, four bytes a
++             * word, low byte first (Linux bcm2835_rd_fifo_count)
++             */
++            for (int i = 0; i < 4 && !fifo8_is_empty(&s->rx_fifo); i++) {
++                readval |= (uint32_t)fifo8_pop(&s->rx_fifo) << (8 * i);
++            }
++            bcm2835_spi_update_rx_flags(s);
++        } else if (s->cs & BCM2835_SPI_CS_RXD) {
+             readval = fifo8_pop(&s->rx_fifo);
+             bcm2835_spi_update_rx_flags(s);
+         }
+@@ -143,6 +222,10 @@ static void bcm2835_spi_write(void *opaque, hwaddr addr,
+ 
+     switch (addr) {
+     case BCM2835_SPI_CS:
++        if (s->bcm2711) {
++            bcm2711_spi_write_cs(s, value);
++            break;
++        }
+         s->cs = (value & ~RO_MASK) | (s->cs & RO_MASK);
+         if (!(s->cs & BCM2835_SPI_CS_TA)) {
+             /* Clear DONE and RXR if TA is off */
+@@ -186,7 +269,12 @@ static void bcm2835_spi_write(void *opaque, hwaddr addr,
+          * which is currently unimplemented. Moreover, Linux does not make
+          * use of this and directly modifies the CS and DLEN registers.
+          */
+-        if (s->cs & BCM2835_SPI_CS_TA) {
++        if (s->bcm2711 && !(s->cs & BCM2835_SPI_CS_TA)) {
++            qemu_log_mask(LOG_UNIMP, "%s: FIFO write with TA clear\n",
++                          __func__);
++        } else if (s->bcm2711 && (s->cs & BCM2835_SPI_CS_DMAEN)) {
++            bcm2711_spi_write_fifo_word(s, value);
++        } else if (s->cs & BCM2835_SPI_CS_TA) {
+             if (s->cs & BCM2835_SPI_CS_TXD) {
+                 fifo8_push(&s->tx_fifo, value & 0xff);
+                 bcm2835_spi_update_tx_flags(s);
+@@ -232,10 +320,14 @@ static void bcm2835_spi_realize(DeviceState *dev, Error **errp)
+ 
+     fifo8_create(&s->tx_fifo, FIFO_SIZE);
+     fifo8_create(&s->rx_fifo, FIFO_SIZE);
++
++    if (s->bcm2711) {
++        qdev_init_gpio_out_named(dev, s->ce, "ce", BCM2711_SPI_NUM_CE);
++    }
+ }
+-static void bcm2835_spi_reset(DeviceState *dev)
++static void bcm2835_spi_reset_hold(Object *obj, ResetType type)
+ {
+-    BCM2835SPIState *s = BCM2835_SPI(dev);
++    BCM2835SPIState *s = BCM2835_SPI(obj);
+ 
+     fifo8_reset(&s->tx_fifo);
+     fifo8_reset(&s->rx_fifo);
+@@ -246,8 +338,36 @@ static void bcm2835_spi_reset(DeviceState *dev)
+     s->dlen = 0;
+     s->ltoh = 0x1;
+     s->dc = 0x30201020;
++    s->dma_left = 0;
++}
++
++static void bcm2835_spi_reset_exit(Object *obj, ResetType type)
++{
++    BCM2835SPIState *s = BCM2835_SPI(obj);
++
++    if (s->bcm2711) {
++        bcm2711_spi_update_ce(s);
++    }
++}
++
++static bool bcm2711_spi_needed(void *opaque)
++{
++    BCM2835SPIState *s = opaque;
++
++    return s->bcm2711;
+ }
+ 
++static const VMStateDescription vmstate_bcm2711_spi = {
++    .name = TYPE_BCM2835_SPI "/bcm2711",
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .needed = bcm2711_spi_needed,
++    .fields = (const VMStateField[]) {
++        VMSTATE_UINT32(dma_left, BCM2835SPIState),
++        VMSTATE_END_OF_LIST()
++    }
++};
++
+ static const VMStateDescription vmstate_bcm2835_spi = {
+     .name = TYPE_BCM2835_SPI,
+     .version_id = 1,
+@@ -261,14 +381,20 @@ static const VMStateDescription vmstate_bcm2835_spi = {
+         VMSTATE_UINT32(ltoh, BCM2835SPIState),
+         VMSTATE_UINT32(dc, BCM2835SPIState),
+         VMSTATE_END_OF_LIST()
++    },
++    .subsections = (const VMStateDescription * const []) {
++        &vmstate_bcm2711_spi,
++        NULL
+     }
+ };
+ 
+ static void bcm2835_spi_class_init(ObjectClass *klass, const void *data)
+ {
+     DeviceClass *dc = DEVICE_CLASS(klass);
++    ResettableClass *rc = RESETTABLE_CLASS(klass);
+ 
+-    device_class_set_legacy_reset(dc, bcm2835_spi_reset);
++    rc->phases.hold = bcm2835_spi_reset_hold;
++    rc->phases.exit = bcm2835_spi_reset_exit;
+     dc->realize = bcm2835_spi_realize;
+     dc->vmsd = &vmstate_bcm2835_spi;
+ }
+@@ -280,9 +406,21 @@ static const TypeInfo bcm2835_spi_info = {
+     .class_init = bcm2835_spi_class_init,
+ };
+ 
++static void bcm2711_spi_init(Object *obj)
++{
++    BCM2835_SPI(obj)->bcm2711 = true;
++}
++
++static const TypeInfo bcm2711_spi_info = {
++    .name = TYPE_BCM2711_SPI,
++    .parent = TYPE_BCM2835_SPI,
++    .instance_init = bcm2711_spi_init,
++};
++
+ static void bcm2835_spi_register_types(void)
+ {
+     type_register_static(&bcm2835_spi_info);
++    type_register_static(&bcm2711_spi_info);
+ }
+ 
+ type_init(bcm2835_spi_register_types)
+diff --git a/include/hw/ssi/bcm2835_spi.h b/include/hw/ssi/bcm2835_spi.h
+index d5891fd..d0e9abe 100644
+--- a/include/hw/ssi/bcm2835_spi.h
++++ b/include/hw/ssi/bcm2835_spi.h
+@@ -30,6 +30,13 @@
+ #define TYPE_BCM2835_SPI "bcm2835-spi"
+ OBJECT_DECLARE_SIMPLE_TYPE(BCM2835SPIState, BCM2835_SPI)
+ 
++/*
++ * The BCM2711's SPI0: a 32-bit FIFO bounded by DLEN while CS.DMAEN is set,
++ * and its native chip selects CE0..CE2 on named GPIO outputs "ce", at the
++ * level of the pad (active low unless CS.CSPOLn).
++ */
++#define TYPE_BCM2711_SPI "bcm2711-spi"
++
+ /*
+  * Though BCM2835 documentation says FIFOs have a capacity of 16,
+  * FIFOs are actually 16 words in size or effectively 64 bytes when operating
+@@ -47,6 +54,7 @@ OBJECT_DECLARE_SIMPLE_TYPE(BCM2835SPIState, BCM2835_SPI)
+ #define BCM2835_SPI_LTOH        0x10
+ #define BCM2835_SPI_DC          0x14
+ 
++#define BCM2835_SPI_CS_CSPOL0   BIT(21)
+ #define BCM2835_SPI_CS_RXF      BIT(20)
+ #define BCM2835_SPI_CS_RXR      BIT(19)
+ #define BCM2835_SPI_CS_TXD      BIT(18)
+@@ -60,6 +68,9 @@ OBJECT_DECLARE_SIMPLE_TYPE(BCM2835SPIState, BCM2835_SPI)
+ #define BCM2835_SPI_CS_TA       BIT(7)
+ #define BCM2835_SPI_CLEAR_RX    BIT(5)
+ #define BCM2835_SPI_CLEAR_TX    BIT(4)
++#define BCM2835_SPI_CS_CS       0x3
++
++#define BCM2711_SPI_NUM_CE      3
+ 
+ struct BCM2835SPIState {
+     /* <private> */
+@@ -78,4 +89,9 @@ struct BCM2835SPIState {
+ 
+     Fifo8 tx_fifo;
+     Fifo8 rx_fifo;
++
++    /* bcm2711-spi */
++    bool bcm2711;
++    qemu_irq ce[BCM2711_SPI_NUM_CE];
++    uint32_t dma_left;
+ };
