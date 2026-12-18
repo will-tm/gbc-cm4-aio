@@ -836,6 +836,17 @@ class V3DProbe(unittest.TestCase):
                 qt('clock_step 10000')
                 self.assertEqual(read(0x240000, 0), color, bias)
 
+            # A 2x2 R16 unorm image, swizzled R R R 1, in one linear utile.
+            image = (0xa60000 | (2 << 58) | (2 << 72) | (1 << 86) |
+                     (10 << 100) | (2 << 108) | (2 << 111) | (2 << 114) |
+                     (1 << 117))
+            put(0x640000, image.to_bytes(24, 'little'))
+            put(0x20850, struct.pack('<II', 0x100007, 9 << 16))
+            put(0xa60000, struct.pack('<H', 0x8000) + bytes(30))
+            write(CORE, 0x16c, 0x760000 + len(rcl))
+            qt('clock_step 10000')
+            self.assertEqual(read(0x240000, 0), 0xff808080)
+
             # A half-resolution R8 UIF image, swizzled R R R 1: one-byte
             # texels sit in 8x8 utiles, so texel (8,0) is at byte 64 and
             # texel (0,8) at byte 128.
@@ -938,6 +949,33 @@ class V3DProbe(unittest.TestCase):
                 self.assertEqual(read(CORE, 0x50), 1)
                 write(CORE, 0x58, 1)
                 self.assertEqual(read(0x300000, 0) & mask, expected, format)
+
+        self.run_qtest(check)
+
+    def test_f16_target(self):
+        # A 64 bpp RGBA16F target (64x32 tiles) loads an RGBA8 pixel into
+        # the f16 tile buffer and stores it as RGBA16F, eight bytes a texel.
+        def check(qt, read, write, asserted):
+            generic = (bytes.fromhex('7d1e00b00100b400000000002400 1a3802360000000015001d')
+                       + struct.pack('<QI', (18 << 12) | (1 << 4), 0x300000)
+                       + bytes([27, 18]))
+            setup = bytearray(self.render_setup())
+            struct.pack_into('<HH', setup, 2, 4, 4)
+            setup[6] = 0x41                         # maximum 64 bpp
+            setup[19:21] = bytes([0x91, 0x01])      # RT0 64 bpp, 16F
+            struct.pack_into('<Q', setup, 44, 0x100101010000)
+            struct.pack_into('<I', setup, len(setup) - 4, 0x6200b4 + len(generic))
+            data = setup + bytes.fromhex('170000 0d')
+            write(0x240000, 0, 0xff0080ff)
+            qt('writeb 0x560000 18')
+            qt(f'write 0x640000 {len(data)} 0x{data.hex()}')
+            qt(f'write 0x6200b4 {len(generic)} 0x{generic.hex()}')
+            write(CORE, 0x164, 0x640000)
+            write(CORE, 0x16c, 0x640000 + len(data))
+            qt('clock_step 10000')
+            self.assertEqual(read(CORE, 0x50), 1)
+            half = struct.unpack('<Q', struct.pack('<4e', 1.0, 128 / 255, 0, 1.0))[0]
+            self.assertEqual(read(0x300000, 0) | read(0x300000, 4) << 32, half)
 
         self.run_qtest(check)
 
