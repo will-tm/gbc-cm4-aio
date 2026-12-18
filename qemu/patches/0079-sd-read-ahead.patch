@@ -1,0 +1,112 @@
+diff --git a/hw/sd/sd.c b/hw/sd/sd.c
+index 70e273b..a6ced3a 100644
+--- a/hw/sd/sd.c
++++ b/hw/sd/sd.c
+@@ -199,6 +199,13 @@ struct SDState {
+     uint32_t data_offset;
+     size_t data_size;
+     uint8_t data[512];
++    /*
++     * Host-side read-ahead of the backing image, a cache the guest cannot
++     * see: one host read serves a run of sequential blocks.
++     */
++    uint8_t *ra_buf;
++    uint64_t ra_addr;
++    uint32_t ra_len;
+     struct {
+         uint32_t write_counter;
+         uint8_t key[RPMB_KEY_MAC_LEN];
+@@ -942,6 +949,13 @@ static inline uint64_t sd_addr_to_wpnum(uint64_t addr)
+     return addr >> (HWBLOCK_SHIFT + SECTOR_SHIFT + WPGROUP_SHIFT);
+ }
+ 
++#define SD_READ_AHEAD (64 * KiB)
++
++static void sd_read_ahead_drop(SDState *sd)
++{
++    sd->ra_len = 0;
++}
++
+ static void sd_reset(DeviceState *dev)
+ {
+     SDState *sd = SDMMC_COMMON(dev);
+@@ -950,6 +964,7 @@ static void sd_reset(DeviceState *dev)
+     uint64_t sect;
+ 
+     trace_sdcard_reset();
++    sd_read_ahead_drop(sd);
+     if (sd->blk) {
+         blk_get_geometry(sd->blk, &sect);
+     } else {
+@@ -1008,6 +1023,7 @@ static void sd_cardchange(void *opaque, bool load, Error **errp)
+     bool inserted = sd_get_inserted(sd);
+     bool readonly = sd_get_readonly(sd);
+ 
++    sd_read_ahead_drop(sd);
+     sd->media_present = inserted;
+     if (inserted) {
+         trace_sdcard_inserted(readonly);
+@@ -1097,6 +1113,8 @@ static int sd_vmstate_pre_load(void *opaque)
+ {
+     SDState *sd = opaque;
+ 
++    sd_read_ahead_drop(sd);
++
+     /* If the OCR state is not included (prior versions, or not
+      * needed), then the OCR must be set as powered up. If the OCR state
+      * is included, this will be replaced by the state restore.
+@@ -1148,17 +1166,45 @@ static const VMStateDescription sd_vmstate = {
+ 
+ static void sd_blk_read(SDState *sd, uint64_t addr, uint32_t len)
+ {
++    int64_t end;
++
+     trace_sdcard_read_block(addr, len);
+     addr += sd_part_offset(sd);
+-    if (!sd->blk || blk_pread(sd->blk, addr, len, sd->data, 0) < 0) {
++    if (!sd->blk) {
+         fprintf(stderr, "sd_blk_read: read error on host side\n");
++        return;
+     }
++    if (addr < sd->ra_addr || addr + len > sd->ra_addr + sd->ra_len) {
++        end = blk_getlength(sd->blk);
++        sd->ra_len = 0;
++        if (end > 0 && addr + len <= end) {
++            uint32_t n = MIN(SD_READ_AHEAD, end - addr);
++
++            if (!sd->ra_buf) {
++                sd->ra_buf = g_malloc(SD_READ_AHEAD);
++            }
++            if (blk_pread(sd->blk, addr, n, sd->ra_buf, 0) >= 0) {
++                sd->ra_addr = addr;
++                sd->ra_len = n;
++            }
++        }
++        if (!sd->ra_len) {
++            if (blk_pread(sd->blk, addr, len, sd->data, 0) < 0) {
++                fprintf(stderr, "sd_blk_read: read error on host side\n");
++            }
++            return;
++        }
++    }
++    memcpy(sd->data, sd->ra_buf + (addr - sd->ra_addr), len);
+ }
+ 
+ static void sd_blk_write(SDState *sd, uint64_t addr, uint32_t len)
+ {
+     trace_sdcard_write_block(addr, len);
+     addr += sd_part_offset(sd);
++    if (addr < sd->ra_addr + sd->ra_len && addr + len > sd->ra_addr) {
++        sd_read_ahead_drop(sd);
++    }
+     if (!sd->blk || blk_pwrite(sd->blk, addr, len, sd->data, 0) < 0) {
+         fprintf(stderr, "sd_blk_write: write error on host side\n");
+     }
+@@ -3091,6 +3137,7 @@ static void sd_instance_finalize(Object *obj)
+     SDState *sd = SDMMC_COMMON(obj);
+ 
+     timer_free(sd->ocr_power_timer);
++    g_free(sd->ra_buf);
+ }
+ 
+ static void sd_blk_size_error(SDState *sd, int64_t blk_size,
