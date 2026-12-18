@@ -18,6 +18,7 @@ only. Usage: python3 ui/server.py [--port 8079] [--serial PATH]
 
 import argparse
 import base64
+import collections
 import codecs
 import json
 import mmap
@@ -74,7 +75,7 @@ class Board:
         self.state = {"serialConnected": False, "power": False, "powerSwitch": False,
                       "usb": False, "jack": False,
                       "battery": 80, "sound": False, "leds": {},
-                      "wifi": None}
+                      "wifi": None, "fps": None}
         self.inputs = {}
         self.frame = None
         self.mirror = None
@@ -383,6 +384,30 @@ def display_relay(board, path):
             time.sleep(0.5)
 
 
+def fps_relay(board):
+    """Count the distinct frames the panel showed in the last second."""
+    shown, last_seq, last, report = collections.deque(), None, None, 0
+    while True:
+        seq = struct.unpack_from('=I', board.mirror)[0]
+        if seq and seq != last_seq:
+            start = 4 + (seq & 1) * SLOT
+            pixels = board.mirror[start:start + SLOT]
+            if seq == struct.unpack_from('=I', board.mirror)[0]:
+                last_seq = seq
+                if pixels != last:
+                    shown.append(time.monotonic())
+                    last = pixels
+        now = time.monotonic()
+        while shown and shown[0] < now - 1:
+            shown.popleft()
+        if now >= report:
+            report = now + 0.5
+            fps = len(shown) if board.state["power"] and seq else None
+            if fps != board.state["fps"]:
+                board.update(fps=fps)
+        time.sleep(0.004)
+
+
 def audio_relay(board, path):
     """Forward PCM1 packets to Web Audio; resync after short writes."""
     while True:
@@ -409,6 +434,8 @@ def audio_relay(board, path):
 
 
 def start_relays(args):
+    if Handler.board.mirror is not None:
+        threading.Thread(target=fps_relay, args=(Handler.board,), daemon=True).start()
     if args.audio:
         threading.Thread(target=audio_relay, args=(Handler.board, args.audio),
                          daemon=True).start()
