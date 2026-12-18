@@ -31,8 +31,10 @@ def prepare(state):
                 old = b'console=tty3 loglevel=3'
                 if data.count(old) != 1:
                     raise ValueError('Unexpected Batocera console settings')
+                # PL011 is Bluetooth's UART: early output goes to the mini UART
                 data = data.replace(old, b'console=tty3 console=ttyS0,115200 '
-                                    b'earlycon=pl011,mmio32,0xfe201000 loglevel=7')
+                                    b'earlycon=uart8250,mmio32,0xfe215040 '
+                                    b'loglevel=7')
             subprocess.run(['mcopy', '-o', '-i', volume, '-', filename], input=data, check=True)
         diag = Path(tmp) / 'diagnostic.bin'
         diag.write_bytes(rom.replace(b'BOOT_UART=0', b'BOOT_UART=1'))
