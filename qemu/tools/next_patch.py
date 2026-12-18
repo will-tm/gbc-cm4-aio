@@ -5,7 +5,9 @@ Applies patches/*.patch to a throwaway worktree of QEMU v11.0.0, commits
 that as the baseline, overlays every file qemu-src changes or adds, and
 writes the difference as patches/NNNN-NAME.patch. Run checkpatch on it.
 
-    python3 -I tools/next_patch.py NAME
+    python3 -I tools/next_patch.py NAME [--only PATH ...]
+
+--only limits the patch to those qemu-src paths (files or directories).
 """
 
 import argparse
@@ -45,6 +47,8 @@ def changed_files(tree):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("name", help="short name, e.g. max17048-fuel-gauge")
+    ap.add_argument("--only", nargs="+", metavar="PATH",
+                    help="qemu-src paths to include, files or directories")
     args = ap.parse_args()
 
     patches = sorted(p for p in os.listdir(PATCHES) if p.endswith(".patch"))
@@ -60,7 +64,10 @@ def main():
             git("add", "-A", cwd=tree)
             git("-c", "user.name=next_patch", "-c", "user.email=next_patch@localhost",
                 "commit", "-q", "--allow-empty", "-m", "baseline", cwd=tree)
-            files = list(changed_files(tree))
+            files = [rel for rel in changed_files(tree)
+                     if not args.only or any(
+                         rel == o or rel.startswith(o.rstrip("/") + "/")
+                         for o in args.only)]
             if not files:
                 sys.exit("qemu-src matches patches/: nothing to write")
             for rel in files:
