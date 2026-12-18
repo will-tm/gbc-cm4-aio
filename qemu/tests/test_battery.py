@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 BSC1 = 0xfe804000   # I2C1 on GPIO2/3
 C, S, DLEN, A, FIFO = 0x0, 0x4, 0x8, 0xc, 0x10
-C_I2CEN, C_ST, C_CLEAR, C_READ = 1 << 15, 1 << 7, 3 << 4, 1
+C_I2CEN, C_ST, C_CLEAR, C_READ, C_INTD = 1 << 15, 1 << 7, 3 << 4, 1, 1 << 8
 S_DONE, S_ERR = 1 << 1, 1 << 8
 GPLEV0 = 0xfe200034
 LED_3V3, LED_PG, LED_CHG, LED_FULL = 1, 1 << 4, 1 << 5, 1 << 6
@@ -87,6 +87,25 @@ class Battery(unittest.TestCase):
             qt('writel 0xfe2000e4 0x1000')
 
             self.assertEqual(reg(0x08), 0x0012)               # VERSION
+
+            # Linux's write-then-read with its read ST 2 ms late: the master
+            # holds SCL after the write, so the read is a repeated start
+            # with no DONE latched in between.
+            qt(f'writel 0x{BSC1 + S:x} 0x{S_DONE | S_ERR:x}')
+            qt(f'writel 0x{BSC1 + C:x} 0x{C_CLEAR:x}')
+            qt(f'writel 0x{BSC1 + A:x} 0x36')
+            qt(f'writel 0x{BSC1 + DLEN:x} 1')
+            qt(f'writel 0x{BSC1 + FIFO:x} 0x08')
+            qt(f'writel 0x{BSC1 + C:x} 0x{C_I2CEN | C_ST:x}')
+            qt('clock_step 2000000')
+            qt(f'writel 0x{BSC1 + DLEN:x} 2')
+            qt(f'writel 0x{BSC1 + C:x} 0x{C_I2CEN | C_ST | C_READ | C_INTD:x}')
+            self.assertFalse(qt(f'readl 0x{BSC1 + S:x}') & S_DONE)
+            qt('clock_step 2000000')
+            status = qt(f'readl 0x{BSC1 + S:x}')
+            self.assertTrue(status & S_DONE and not status & S_ERR, hex(status))
+            self.assertEqual([qt(f'readl 0x{BSC1 + FIFO:x}') & 0xff
+                              for _ in range(2)], [0x00, 0x12])
             self.assertEqual(reg(0x0c), 0x971c)               # CONFIG reset
             self.assertTrue(reg(0x1a) & 0x0100)               # STATUS.RI
             reg(0x1a, 0)

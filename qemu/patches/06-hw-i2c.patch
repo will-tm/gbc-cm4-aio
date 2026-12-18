@@ -1,7 +1,7 @@
 hw/i2c: BCM2835 I2C controllers
 
 diff --git a/hw/i2c/bcm2835_i2c.c b/hw/i2c/bcm2835_i2c.c
-index 34de1f3..a97f211 100644
+index 34de1f3..c91cf5a 100644
 --- a/hw/i2c/bcm2835_i2c.c
 +++ b/hw/i2c/bcm2835_i2c.c
 @@ -3,6 +3,10 @@
@@ -23,7 +23,7 @@ index 34de1f3..a97f211 100644
  #include "qemu/log.h"
  #include "hw/i2c/bcm2835_i2c.h"
  #include "hw/core/irq.h"
-@@ -216,20 +221,400 @@ static const MemoryRegionOps bcm2835_i2c_ops = {
+@@ -216,20 +221,450 @@ static const MemoryRegionOps bcm2835_i2c_ops = {
      },
  };
  
@@ -164,19 +164,46 @@ index 34de1f3..a97f211 100644
 +    s->s |= BCM2835_I2C_S_DONE | (err ? BCM2835_I2C_S_ERR : 0);
 +}
 +
++/*
++ * emulation, not hardware: a guest with another message to send leaves
++ * C.INTD clear (Linux i2c-bcm2835 sets it on the last message only) and
++ * writes its ST while the last byte is on the wire, about 90 us at
++ * 100 kHz. A vCPU the host deschedules there misses that window, which
++ * the hardware's CPU never does: the master would put STOP on the bus and
++ * the late ST wedges it or starts a transfer behind a stale DONE. Hold
++ * SCL instead until the guest writes C or reads S, as if it had been on
++ * time: a repeated start then follows at once, and a STOP is dated from
++ * the hold, so a guest that polls finds DONE as it would have.
++ */
++static bool bsc_hold(BCM2835I2CState *s)
++{
++    return !s->queued && !(s->c & BCM2835_I2C_C_INTD);
++}
++
++/* All bytes moved: a queued ST is a repeated start, else STOP */
++static void bsc_end(BCM2835I2CState *s)
++{
++    if (s->queued) {
++        s->queued = false;
++        bsc_begin(s, s->queued_read, s->queued_addr, s->queued_len, true);
++    } else {
++        s->phase = BSC_STOP;
++        bsc_arm(s, BSC_STOP_BITS);
++    }
++}
++
 +/* Between bytes: go on if the FIFO lets the master */
 +static void bsc_next(BCM2835I2CState *s)
 +{
-+    if (s->phase != BSC_WAIT) {
++    if (s->phase != BSC_WAIT || s->held) {
 +        return;
 +    }
 +    if (s->remaining == 0) {
-+        if (s->queued) {
-+            s->queued = false;
-+            bsc_begin(s, s->queued_read, s->queued_addr, s->queued_len, true);
++        if (bsc_hold(s)) {
++            s->held = true;
++            s->held_ns = s->edge_ns;
 +        } else {
-+            s->phase = BSC_STOP;
-+            bsc_arm(s, BSC_STOP_BITS);
++            bsc_end(s);
 +        }
 +        return;
 +    }
@@ -240,6 +267,27 @@ index 34de1f3..a97f211 100644
 +    s->active = false;
 +    s->queued = false;
 +    s->wedged = false;
++    s->held = false;
++}
++
++/* The guest has caught up: the master takes its ST or puts STOP */
++static void bsc_release(BCM2835I2CState *s)
++{
++    int64_t now;
++
++    if (!s->held) {
++        return;
++    }
++    s->held = false;
++    if (!s->queued) {
++        s->edge_ns = s->held_ns;
++    }
++    bsc_end(s);
++    now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
++    while (timer_pending(s->timer) && s->edge_ns <= now) {
++        timer_del(s->timer);
++        bsc_timer(s);
++    }
 +}
 +
 +static void bsc_start(BCM2835I2CState *s)
@@ -299,6 +347,7 @@ index 34de1f3..a97f211 100644
 +        val = s->c;
 +        break;
 +    case BCM2835_I2C_S:
++        bsc_release(s);
 +        val = bsc_status(s);
 +        break;
 +    case BCM2835_I2C_DLEN:
@@ -354,6 +403,7 @@ index 34de1f3..a97f211 100644
 +            (BCM2835_I2C_C_I2CEN | BCM2835_I2C_C_ST)) {
 +            bsc_start(s);
 +        }
++        bsc_release(s);
 +        break;
 +    case BCM2835_I2C_S:
 +        s->s &= ~(value & (BCM2835_I2C_S_DONE | BCM2835_I2C_S_ERR |
@@ -428,7 +478,7 @@ index 34de1f3..a97f211 100644
  
      /* Reset values according to BCM2835 Peripheral Documentation */
      s->c = 0x0;
-@@ -239,8 +624,56 @@ static void bcm2835_i2c_reset(DeviceState *dev)
+@@ -239,8 +674,58 @@ static void bcm2835_i2c_reset(DeviceState *dev)
      s->div = 0x5dc;
      s->del = 0x00300030;
      s->clkt = 0x40;
@@ -459,7 +509,7 @@ index 34de1f3..a97f211 100644
 +
 +static const VMStateDescription vmstate_bcm2711_i2c = {
 +    .name = TYPE_BCM2835_I2C "/bcm2711",
-+    .version_id = 2,
++    .version_id = 3,
 +    .minimum_version_id = 1,
 +    .needed = bcm2711_i2c_needed,
 +    .fields = (const VMStateField[]) {
@@ -478,6 +528,8 @@ index 34de1f3..a97f211 100644
 +        VMSTATE_UINT32(queued_len, BCM2835I2CState),
 +        VMSTATE_BOOL(wedged, BCM2835I2CState),
 +        VMSTATE_INT64_V(edge_ns, BCM2835I2CState, 2),
++        VMSTATE_BOOL_V(held, BCM2835I2CState, 3),
++        VMSTATE_INT64_V(held_ns, BCM2835I2CState, 3),
 +        VMSTATE_END_OF_LIST()
 +    }
 +};
@@ -485,7 +537,7 @@ index 34de1f3..a97f211 100644
  static const VMStateDescription vmstate_bcm2835_i2c = {
      .name = TYPE_BCM2835_I2C,
      .version_id = 1,
-@@ -255,14 +688,20 @@ static const VMStateDescription vmstate_bcm2835_i2c = {
+@@ -255,14 +740,20 @@ static const VMStateDescription vmstate_bcm2835_i2c = {
          VMSTATE_UINT32(clkt, BCM2835I2CState),
          VMSTATE_UINT32(last_dlen, BCM2835I2CState),
          VMSTATE_END_OF_LIST()
@@ -507,7 +559,7 @@ index 34de1f3..a97f211 100644
      dc->realize = bcm2835_i2c_realize;
      dc->vmsd = &vmstate_bcm2835_i2c;
  }
-@@ -274,9 +713,21 @@ static const TypeInfo bcm2835_i2c_info = {
+@@ -274,9 +765,21 @@ static const TypeInfo bcm2835_i2c_info = {
      .class_init = bcm2835_i2c_class_init,
  };
  
@@ -542,7 +594,7 @@ index 1ad0e95..7c0bc59 100644
 +bcm2711_bsc_start(uint8_t addr, bool read, uint32_t len, int phase, uint32_t status) "addr 0x%02x read %d len %u phase %d status 0x%08x"
 +bcm2711_bsc_finish(uint8_t addr, bool err, bool wedged) "addr 0x%02x err %d wedged %d"
 diff --git a/include/hw/i2c/bcm2835_i2c.h b/include/hw/i2c/bcm2835_i2c.h
-index 45f876d..24387ed 100644
+index 45f876d..8ca02f0 100644
 --- a/include/hw/i2c/bcm2835_i2c.h
 +++ b/include/hw/i2c/bcm2835_i2c.h
 @@ -26,11 +26,22 @@
@@ -576,7 +628,7 @@ index 45f876d..24387ed 100644
  #define BCM2835_I2C_S_CLKT      BIT(9)            /* Clock stretch timeout */
  #define BCM2835_I2C_S_ERR       BIT(8)            /* Slave error */
  #define BCM2835_I2C_S_RXF       BIT(7)            /* RX FIFO full */
-@@ -77,4 +89,22 @@ struct BCM2835I2CState {
+@@ -77,4 +89,24 @@ struct BCM2835I2CState {
      uint32_t clkt;
  
      uint32_t last_dlen;
@@ -598,4 +650,6 @@ index 45f876d..24387ed 100644
 +    uint8_t queued_addr;
 +    uint32_t queued_len;
 +    bool wedged;
++    bool held;              /* SCL held for a guest that is late, see bsc_hold */
++    int64_t held_ns;        /* when the hold began */
  };
