@@ -1,0 +1,1972 @@
+diff --git a/hw/videocore/bcm2711-v3d-host.inc.c b/hw/videocore/bcm2711-v3d-host.inc.c
+index dac1cf1..5de96db 100644
+--- a/hw/videocore/bcm2711-v3d-host.inc.c
++++ b/hw/videocore/bcm2711-v3d-host.inc.c
+@@ -31,7 +31,8 @@
+ #include "qemu/units.h"
+ 
+ #define HOST_TEXTURES 64
+-#define HOST_VERTEX_FLOATS 20
++/* Position, then MAX_VARYINGS planes, then MAX_VARYINGS constants */
++#define HOST_VERTEX_FLOATS (4 + 2 * MAX_VARYINGS)
+ 
+ typedef struct HostProgram {
+     V3DGLSLShader sh;
+@@ -210,16 +211,15 @@ static bool host_context_create(HostGL *h)
+ static const char host_vs_text[] =
+     "#version 410 core\n"
+     "layout(location = 0) in vec4 pos;\n"
+-    "layout(location = 1) in vec4 p0;\n"
+-    "layout(location = 2) in vec4 p1;\n"
+-    "layout(location = 3) in vec4 c0;\n"
+-    "layout(location = 4) in vec4 c1;\n"
++    "layout(location = 1) in vec4 p[6];\n"
++    "layout(location = 7) in vec4 c[6];\n"
+     "uniform vec2 size;\n"
+-    "noperspective out vec4 vp0, vp1;\n"
+-    "flat out vec4 vc0, vc1;\n"
++    "noperspective out vec4 vp[6];\n"
++    "noperspective out float pw;\n"
++    "flat out vec4 vc[6];\n"
+     "void main() {\n"
+     "  gl_Position = vec4(pos.xy / size * 2.0 - 1.0, pos.z * 2.0 - 1.0, 1.0);\n"
+-    "  vp0 = p0; vp1 = p1; vc0 = c0; vc1 = c1;\n"
++    "  vp = p; vc = c; pw = pos.w;\n"
+     "}\n";
+ 
+ static GLuint host_compile(GLenum type, const char *text, char *log,
+@@ -284,7 +284,7 @@ static HostGL *host_init(BCM2711V3D *s)
+     glGenBuffers(1, &h->vbo);
+     glBindVertexArray(h->vao);
+     glBindBuffer(GL_ARRAY_BUFFER, h->vbo);
+-    for (unsigned i = 0; i < 5; i++) {
++    for (unsigned i = 0; i < HOST_VERTEX_FLOATS / 4; i++) {
+         glEnableVertexAttribArray(i);
+         glVertexAttribPointer(i, 4, GL_FLOAT, GL_FALSE,
+                               HOST_VERTEX_FLOATS * 4,
+@@ -441,23 +441,44 @@ static uint64_t host_hash(uint64_t h, const uint8_t *p, size_t len)
+  * A level-zero RGBA8 or RG8 texture as tmu_sample() reads it, as a GL
+  * texture bound to `unit`.
+  */
++/* fetch: a texel fetch, with no sampler state (p1 unused) */
++#ifndef GL_TEXTURE_MAX_ANISOTROPY_EXT
++#define GL_TEXTURE_MAX_ANISOTROPY_EXT 0x84fe
++#endif
++
++static const GLint gl_wraps[] = {
++    GL_REPEAT, GL_CLAMP_TO_EDGE, GL_MIRRORED_REPEAT,
++};
++
+ static bool host_texture(HostFrame *f, HostGL *h, uint32_t p0, uint32_t p1,
+-                         unsigned unit)
++                         bool fetch, unsigned words, unsigned unit)
+ {
+     V3DMemory *m = &f->mem;
+     uint32_t tex = p0 & ~15u, sampler = p1 & ~7u;
+     uint32_t base, d0, d1, f0, f1, flags, wrap_word;
+     uint64_t dims, format, bound, hash = 0;
+-    unsigned w, h_, rows, type, layout, wrap;
++    unsigned w, h_, rows, type, layout, wrap, cpp;
+     HostTexture *t = NULL, *victim = &h->textures[0];
+     GLint swizzle[4];
+-    bool rg;
+ 
+-    if ((p0 & 15) != 3 || (p1 & 3) ||
++    /*
++     * p0 3:0 return the words read: R G, then B A, as f16 pairs, or with
++     * p1 bit 0 R then G as 32-bit words. Not modelled here: p1 bit 1,
++     * unnormalized coordinates.
++     */
++    snprintf(f->detail, sizeof(f->detail), "p0 %08x p1 %08x, %u words%s",
++             p0, p1, words, fetch ? ", fetch" : "");
++    if ((p0 & 15) != (words == 1 ? 1 : 3) || (p1 & 2) ||
+         !host_word(m, tex, &base) || !host_word(m, tex + 4, &d0) ||
+         !host_word(m, tex + 8, &d1) || !host_word(m, tex + 12, &f0) ||
+-        !host_word(m, tex + 16, &f1) || !host_word(m, sampler, &flags) ||
+-        !host_word(m, sampler + 4, &wrap_word)) {
++        !host_word(m, tex + 16, &f1)) {
++        return false;
++    }
++    if (fetch) {
++        flags = 3;      /* nearest: texelFetch does not filter */
++        wrap_word = 0;
++    } else if (!host_word(m, sampler, &flags) ||
++               !host_word(m, sampler + 4, &wrap_word)) {
+         return false;
+     }
+     dims = d0 | (uint64_t)d1 << 32;
+@@ -465,22 +486,16 @@ static bool host_texture(HostFrame *f, HostGL *h, uint32_t p0, uint32_t p1,
+     wrap = extract32(wrap_word, 16, 6);
+     w = extract64(dims, 26, 14);
+     h_ = extract64(dims, 40, 14);
+-    rows = DIV_ROUND_UP(h_, 8) + extract64(format, 32, 4);
+     type = extract64(format, 4, 7);
+-    layout = format & BIT_ULL(36) ? 5 : 4;
+-    if (!(format & BIT_ULL(38))) {
+-        unsigned utile = tex_16bit(type) ? 8 : 4;
+-
+-        if (w <= utile || h_ <= 4) {
+-            layout = 1;
+-        } else if (w <= 2 * utile) {
+-            layout = 2;
+-        } else if (w <= 4 * utile) {
+-            layout = 3;
+-        }
+-    }
++    cpp = tex_cpp(type);
++    rows = tex_rows(format, h_, cpp);
++    layout = tex_layout(format, w, h_, cpp);
++    snprintf(f->detail, sizeof(f->detail),
++             "%ux%u type %u format %016" PRIx64 " flags %x wrap %x", w, h_,
++             type, format, flags, wrap);
+     if (!w || !h_ || (base & 63) || !tex_type_ok(type) ||
+-        extract64(format, 24, 8) || (flags & 8) || (wrap & ~0x09)) {
++        extract64(format, 24, 8) || !wrap_ok(wrap) ||
++        (wrap & 7) == 4 || (wrap >> 3 & 7) == 4) {
+         return false;
+     }
+     for (unsigned k = 0; k < 4; k++) {
+@@ -494,7 +509,6 @@ static bool host_texture(HostFrame *f, HostGL *h, uint32_t p0, uint32_t p1,
+         }
+         swizzle[k] = gl_swizzle[sw];
+     }
+-    rg = tex_16bit(type);
+ 
+     /* A texture hashed earlier in this job is still current. */
+     for (unsigned i = 0; i < HOST_TEXTURES; i++) {
+@@ -513,18 +527,22 @@ static bool host_texture(HostFrame *f, HostGL *h, uint32_t p0, uint32_t p1,
+         goto params;
+     }
+ 
+-    /* Bytes the tiled image can occupy, then a hash of them. */
+-    {
+-        unsigned xs = rg ? (w - 1) / 2 : w - 1;
+-
+-        if (layout <= 3) {
+-            bound = tiled_offset(xs, h_ - 1, rows, layout) + 256;
+-        } else {
+-            unsigned brows = layout == 5 ? MAX(rows, ((h_ - 1) / 8 | 16) + 1)
+-                                         : rows;
++    /*
++     * Bytes the tiled image occupies, then a hash of them. Mesa pads small
++     * layouts to whole utiles, or to one or two columns of blocks.
++     */
++    if (layout == 1) {
++        bound = (uint64_t)ROUND_UP(w, utile_w(cpp)) *
++                ROUND_UP(h_, utile_h(cpp)) * cpp;
++    } else if (layout <= 3) {
++        bound = (uint64_t)ROUND_UP(w, 2 * utile_w(cpp) * (layout - 1)) *
++                ROUND_UP(h_, 2 * utile_h(cpp)) * cpp;
++    } else {
++        unsigned bw = 2 * utile_w(cpp), bh = 2 * utile_h(cpp);
++        unsigned brows = layout == 5 ? MAX(rows, ((h_ - 1) / bh | 16) + 1)
++                                     : rows;
+ 
+-            bound = ((uint64_t)(xs / 8 / 4 + 1) * brows * 4) * 256;
+-        }
++        bound = ((uint64_t)((w - 1) / bw / 4 + 1) * brows * 4) * 256;
+     }
+     if (bound > 64 * MiB || base > UINT32_MAX - bound) {
+         return false;
+@@ -562,8 +580,7 @@ static bool host_texture(HostFrame *f, HostGL *h, uint32_t p0, uint32_t p1,
+         t = victim;
+         for (unsigned y = 0; y < h_; y++) {
+             for (unsigned x = 0; x < w; x++) {
+-                uint32_t va = base + tiled_offset(rg ? x / 2 : x, y, rows,
+-                                                  layout);
++                uint32_t va = base + tiled_offset(x, y, rows, layout, cpp);
+                 uint32_t value;
+ 
+                 if ((va & ~4095u) != page_va) {
+@@ -576,9 +593,10 @@ static bool host_texture(HostFrame *f, HostGL *h, uint32_t p0, uint32_t p1,
+                     page_va = va & ~4095u;
+                     page_pa = pa & ~4095ull;
+                 }
+-                value = ldl_le_p(m->sdram + page_pa + (va & 4095));
+-                if (rg) {
+-                    value = tex_rgba8(type, extract32(value, (x & 1) * 16, 16));
++                value = ldl_le_p(m->sdram + page_pa + (va & 4092));
++                if (cpp != 4) {
++                    value = tex_rgba8(type, extract32(value, (va & 3) * 8,
++                                                      cpp * 8));
+                 }
+                 texels[y * w + x] = value;
+             }
+@@ -587,8 +605,19 @@ static bool host_texture(HostFrame *f, HostGL *h, uint32_t p0, uint32_t p1,
+             glGenTextures(1, &t->name);
+         }
+         glBindTexture(GL_TEXTURE_2D, t->name);
+-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h_, 0, GL_RGBA,
+-                     GL_UNSIGNED_BYTE, texels);
++        if (type == TEX_DEPTH_COMP16) {
++            /* 16-bit depth samples as (d, 0, 0, 1) */
++            g_autofree uint16_t *depth = g_new(uint16_t, (size_t)w * h_);
++
++            for (size_t i = 0; i < (size_t)w * h_; i++) {
++                depth[i] = texels[i];
++            }
++            glTexImage2D(GL_TEXTURE_2D, 0, GL_R16, w, h_, 0, GL_RED,
++                         GL_UNSIGNED_SHORT, depth);
++        } else {
++            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h_, 0, GL_RGBA,
++                         GL_UNSIGNED_BYTE, texels);
++        }
+         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
+         t->base = base;
+         t->w = w;
+@@ -608,10 +637,11 @@ params:
+                     flags & 1 ? GL_NEAREST : GL_LINEAR);
+     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER,
+                     flags & 2 ? GL_NEAREST : GL_LINEAR);
+-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S,
+-                    wrap & 1 ? GL_CLAMP_TO_EDGE : GL_REPEAT);
+-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T,
+-                    wrap & 8 ? GL_CLAMP_TO_EDGE : GL_REPEAT);
++    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, gl_wraps[wrap & 7]);
++    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, gl_wraps[wrap >> 3 & 7]);
++    /* Sampler bit 3 enables anisotropy, word 1 bits 30:29 2x to 16x */
++    glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY_EXT,
++                    flags & 8 ? 2 << extract32(wrap_word, 29, 2) : 1);
+     glTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_RGBA, swizzle);
+     return true;
+ }
+@@ -622,7 +652,7 @@ params:
+  */
+ static bool host_shade(HostFrame *f, const uint8_t *shader, unsigned attrs,
+                        const uint32_t *indices, unsigned count,
+-                       float (*out)[3 + MAX_VARYINGS], uint64_t viewport)
++                       float (*out)[4 + MAX_VARYINGS], uint64_t viewport)
+ {
+     CoordBatch *b = f->batch;
+     V3DQPUBus bus = {
+@@ -661,19 +691,27 @@ static bool host_shade(HostFrame *f, const uint8_t *shader, unsigned attrs,
+         for (unsigned j = 0; j < n; j++) {
+             int32_t x = b->output[0][j], y = b->output[1][j];
+ 
++            float iw = gpu_float(b->output[3][j]);
++
+             if (x < -0x800000 || x >= 0x800000 ||
+-                y < -0x800000 || y >= 0x800000 ||
+-                (varyings && b->output[3][j] != gpu_bits(1.0f))) {
++                y < -0x800000 || y >= 0x800000) {
+                 return false;
+             }
++            if (!(iw > 0) || !isfinite(iw)) {
++                if (varyings) {
++                    return false;
++                }
++                iw = 1;
++            }
+             out[i + j][0] = (x + viewport_origin(viewport)) / 256.0f;
+             out[i + j][1] = (y + viewport_origin(viewport >> 32)) / 256.0f;
+             out[i + j][2] = gpu_float(b->output[2][j]);
++            out[i + j][3] = iw;     /* 1/Wc */
+             for (unsigned v = 0; v < varyings; v++) {
+                 if (!(b->written[4 + v] & BIT(j))) {
+                     return false;
+                 }
+-                out[i + j][3 + v] = gpu_float(b->output[4 + v][j]);
++                out[i + j][4 + v] = gpu_float(b->output[4 + v][j]);
+             }
+         }
+     }
+@@ -711,34 +749,36 @@ static bool host_prepare(HostFrame *f, HostGL *h, const BinDraw *d,
+ {
+     uint8_t shader[MAX_SHADER_RECORD];
+     uint32_t indices[DRAW_VERTICES];
+-    float shaded[DRAW_VERTICES][3 + MAX_VARYINGS];
++    float shaded[DRAW_VERTICES][4 + MAX_VARYINGS];
+     unsigned attrs = d->shader_ref & 31;
+     uint8_t cfg0 = state_byte(d, 96, 0), cfg1 = state_byte(d, 96, 1);
+     uint8_t cfg2 = state_byte(d, 96, 2);
+-    bool stencil = cfg2 & 4, blend = cfg2 & 8, write_z = cfg1 & 0x80;
++    bool stencil = cfg2 & 4, blend = cfg2 & 8;
+     uint64_t viewport = d->state[108 - FIRST_STATE];
+     uint8_t colour_mask = state_byte(d, 87, 0);
+     unsigned mode = d->mode;
+     HostProgram *p;
+-    uint32_t uniforms;
++    uint32_t uniforms, flat, linear;
+ 
+     c->d = d;
+-    if ((cfg0 & ~4) != 3 || (cfg1 & 0x7f) != 0x70 || (cfg2 & ~15) ||
+-        (write_z && (cfg2 & 3)) ||
++    if ((cfg0 & ~15) || (cfg1 & 0x0f) || (cfg2 & ~15) ||
++        ((cfg0 & 8) && (d->state[106 - FIRST_STATE] >> 32)) ||
+         (uint32_t)d->state[91 - FIRST_STATE] != 0x3f80000f ||
+         mode < 4 || mode > 6 || d->bytes > 4 || d->count < 3 ||
+         (mode == 4 && d->count % 3) || d->count > DRAW_VERTICES) {
++        qemu_log_mask(LOG_UNIMP, "v3d: host draw configuration %02x %02x "
++                      "%02x, sample state %08x, mode %u, %u vertices\n",
++                      cfg0, cfg1, cfg2,
++                      (uint32_t)d->state[91 - FIRST_STATE], mode, d->count);
+         f->error = "draw state";
+         return false;
+     }
+-    if (blend && (state_byte(d, 83, 0) & 1)) {
+-        uint32_t factors = d->state[84 - FIRST_STATE] & 0xffffff;
+-
+-        if (!((state_byte(d, 84, 3) & 1) &&
+-              (factors == 0x760760 || factors == 0x710710))) {
+-            f->error = "blend";
+-            return false;
+-        }
++    if (blend && (state_byte(d, 83, 0) & 1) &&
++        !blend_supported(d->state[84 - FIRST_STATE])) {
++        f->error = "blend";
++        snprintf(f->detail, sizeof(f->detail), "configuration %08x",
++                 (uint32_t)d->state[84 - FIRST_STATE]);
++        return false;
+     }
+     if (stencil && (state_byte(d, 80, 3) & 0x30) != 0x30) {
+         f->error = "stencil faces";
+@@ -771,7 +811,9 @@ static bool host_prepare(HostFrame *f, HostGL *h, const BinDraw *d,
+             return false;
+         }
+     }
+-    if (p->sh.z_unif >= 0 && c->unif[p->sh.z_unif] != 0xffffff84) {
++    /* TLB Z writes: invariant (0x84) or per pixel (0x8c) */
++    if (p->sh.z_unif >= 0 && c->unif[p->sh.z_unif] != 0xffffff84 &&
++        c->unif[p->sh.z_unif] != 0xffffff8c) {
+         f->error = "tlbu config";
+         return false;
+     }
+@@ -786,8 +828,10 @@ static bool host_prepare(HostFrame *f, HostGL *h, const BinDraw *d,
+         }
+     }
+     c->p = p;
++    flat = d->state[98 - FIRST_STATE];
++    linear = d->state[100 - FIRST_STATE];
+ 
+-    /* Triangles in render_list() order, first vertex provoking. */
++    /* Triangles in render_list() order; planes through the first vertex */
+     c->first = f->vertices->len;
+     for (unsigned i = 0; i + 2 < d->count; i += mode == 4 ? 3 : 1) {
+         unsigned flip = mode == 5 && (i & 1);
+@@ -798,16 +842,25 @@ static bool host_prepare(HostFrame *f, HostGL *h, const BinDraw *d,
+                       ((double)shaded[tri[2]][0] - v0[0]) *
+                       ((double)shaded[tri[1]][1] - v0[1]);
+ 
+-        if (area == 0) {
++        if (area == 0 || !face_visible(cfg0, area)) {
+             continue;
+         }
+         for (unsigned k = 0; k < 3; k++) {
+             const float *v = shaded[tri[k]];
+-            float out[HOST_VERTEX_FLOATS] = { v[0], v[1], v[2], 0 };
++            float out[HOST_VERTEX_FLOATS] = { v[0], v[1], v[2], v[3] };
+ 
++            /*
++             * Planes of (v - C) / Wc, of v - C without perspective, or
++             * the OpenGL provoking (last) vertex's value when flat.
++             */
+             for (unsigned n = 0; n < shader[3]; n++) {
+-                out[4 + n] = v[3 + n] - v0[3 + n];
+-                out[12 + n] = v0[3 + n];
++                if (flat & BIT(n)) {
++                    out[4 + MAX_VARYINGS + n] = shaded[tri[2]][4 + n];
++                    continue;
++                }
++                out[4 + n] = (v[4 + n] - v0[4 + n]) *
++                             (linear & BIT(n) ? 1 : v[3]);
++                out[4 + MAX_VARYINGS + n] = v0[4 + n];
+             }
+             g_array_append_vals(f->vertices, out, 1);
+         }
+@@ -830,12 +883,17 @@ static bool host_emit(HostFrame *f, HostGL *h, const HostCmd *c)
+     }
+     glUseProgram(p->program);
+     for (unsigned l = 0; l < p->sh.lookups; l++) {
+-        if (!host_texture(f, h, c->unif[p->sh.lookup[l].config[0]],
+-                          c->unif[p->sh.lookup[l].config[1]], l)) {
++        const V3DGLSLLookup *lk = &p->sh.lookup[l];
++
++        if (!host_texture(f, h, c->unif[lk->config[0]],
++                          lk->config[1] == V3D_GLSL_NO_P1 ? 0 :
++                          c->unif[lk->config[1]],
++                          p->sh.lookup[l].fetch, p->sh.lookup[l].words, l)) {
+             f->error = "texture";
+             return false;
+         }
+     }
++    f->detail[0] = 0;
+     if (p->sh.uniforms) {
+         glUniform1uiv(p->u, p->sh.uniforms, c->unif);
+     }
+@@ -845,12 +903,49 @@ static bool host_emit(HostFrame *f, HostGL *h, const HostCmd *c)
+     glColorMask(!(colour_mask & 1), !(colour_mask & 2), !(colour_mask & 4),
+                 !(colour_mask & 8));
+     glDepthMask(!!(cfg1 & 0x80));
++    glDepthFunc(stencil_funcs[(cfg1 >> 4) & 7]);   /* the same order */
++    if (cfg0 & 8) {
++        /* Units count 24-bit steps, as the host's D24S8 buffer does */
++        uint64_t offset = d->state[106 - FIRST_STATE];
++
++        glEnable(GL_POLYGON_OFFSET_FILL);
++        glPolygonOffset(gpu_float((uint32_t)extract64(offset, 0, 16) << 16),
++                        gpu_float((uint32_t)extract64(offset, 16, 16) << 16));
++    } else {
++        glDisable(GL_POLYGON_OFFSET_FILL);
++    }
+     if ((cfg2 & 8) && (state_byte(d, 83, 0) & 1)) {
+-        bool straight = (d->state[84 - FIRST_STATE] & 0xffffff) == 0x760760;
++        static const GLenum factors[] = {
++            GL_ZERO, GL_ONE, GL_SRC_COLOR, GL_ONE_MINUS_SRC_COLOR,
++            GL_DST_COLOR, GL_ONE_MINUS_DST_COLOR, GL_SRC_ALPHA,
++            GL_ONE_MINUS_SRC_ALPHA, GL_DST_ALPHA, GL_ONE_MINUS_DST_ALPHA,
++            GL_CONSTANT_COLOR, GL_ONE_MINUS_CONSTANT_COLOR,
++            GL_CONSTANT_ALPHA, GL_ONE_MINUS_CONSTANT_ALPHA,
++            GL_SRC_ALPHA_SATURATE,
++        };
++        static const GLenum modes[] = {
++            GL_FUNC_ADD, GL_FUNC_SUBTRACT, GL_FUNC_REVERSE_SUBTRACT, GL_MIN,
++            GL_MAX,
++        };
++        uint32_t bc = d->state[84 - FIRST_STATE];
++        uint64_t k = d->state[86 - FIRST_STATE];
++        float kc[4];
+ 
++        for (unsigned i = 0; i < 4; i++) {
++            union { uint32_t u; float f; } c = {
++                .u = v3d_qpu_f16_to_f32(extract64(k, 16 * i, 16)),
++            };
++
++            kc[i] = c.f;
++        }
+         glEnable(GL_BLEND);
+-        glBlendEquation(GL_FUNC_ADD);
+-        glBlendFunc(straight ? GL_SRC_ALPHA : GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
++        glBlendEquationSeparate(modes[extract32(bc, 12, 4)],
++                                modes[extract32(bc, 0, 4)]);
++        glBlendFuncSeparate(factors[extract32(bc, 16, 4)],
++                            factors[extract32(bc, 20, 4)],
++                            factors[extract32(bc, 4, 4)],
++                            factors[extract32(bc, 8, 4)]);
++        glBlendColor(kc[0], kc[1], kc[2], kc[3]);
+     } else {
+         glDisable(GL_BLEND);
+     }
+diff --git a/hw/videocore/bcm2711-v3d.c b/hw/videocore/bcm2711-v3d.c
+index 6578b8d..aa23e5f 100644
+--- a/hw/videocore/bcm2711-v3d.c
++++ b/hw/videocore/bcm2711-v3d.c
+@@ -76,7 +76,9 @@ static const uint8_t state_size[] = {
+     [91] = 5, /* sample state */
+     [96] = 4, /* configuration bits */
+     [97] = 1, /* zero flat shade flags */
++    [98] = 5, /* flat shade flags */
+     [99] = 1, /* zero non-perspective flags */
++    [100] = 5, /* non-perspective flags */
+     [104] = 5, /* point size */
+     [105] = 5, /* line width */
+     [106] = 9, /* depth offset */
+@@ -88,7 +90,7 @@ static const uint8_t state_size[] = {
+ };
+ 
+ #define DRAW_VERTICES 256
+-#define MAX_VARYINGS 8
++#define MAX_VARYINGS 24   /* the first block of varying flags */
+ #define SHADER_BYTES 36
+ #define ATTR_BYTES 16
+ #define MAX_SHADER_RECORD (SHADER_BYTES + 31 * ATTR_BYTES)
+@@ -273,7 +275,7 @@ static bool cle_byte(V3DMemory *s, uint32_t addr, uint8_t *byte)
+ typedef struct CoordBatch {
+     V3DMemory *mem;
+     V3DQPU qpu;
+-    uint32_t input[16][V3D_QPU_LANES];
++    uint32_t input[64][V3D_QPU_LANES];      /* 16 attributes of 4 */
+     uint32_t output[4 + MAX_VARYINGS][V3D_QPU_LANES];
+     uint16_t written[4 + MAX_VARYINGS];
+     unsigned inputs;
+@@ -404,6 +406,44 @@ static uint32_t gpu_bits(float value)
+     return bits.u;
+ }
+ 
++/*
++ * GL Shader State Attribute Record byte 4: vec size 1:0 (0 is 4), type
++ * 4:2 (half float, float, 16.16 fixed, byte, short, int, 2_10_10_10),
++ * signed 5, normalized 6, read as integer 7.
++ */
++static const uint8_t attr_bytes[8] = { 0, 2, 4, 4, 1, 2, 4, 4 };
++
++static uint32_t attr_value(uint8_t format, const uint8_t *raw, unsigned j)
++{
++    unsigned type = extract32(format, 2, 3);
++    bool is_signed = format & 0x20, normalized = format & 0x40;
++    unsigned bits = type == 7 ? (j == 3 ? 2 : 10) : 8 * attr_bytes[type];
++    uint32_t word = ldl_le_p(raw);
++    uint32_t u = type == 7 ? extract32(word, 10 * j, bits) :
++                 bits == 32 ? word : extract32(word, 0, bits);
++    int32_t v = is_signed ? sextract32(u, 0, bits) : (int32_t)u;
++    union { uint32_t u; float f; } h;
++
++    switch (type) {
++    case 1:
++        h.u = v3d_qpu_f16_to_f32(u);
++        return h.u;
++    case 3:
++        return gpu_bits(sextract32(u, 0, 32) / 65536.0f);
++    }
++    if (format & 0x80) {
++        return v;
++    }
++    if (!normalized) {
++        return gpu_bits(is_signed ? (float)v : (float)u);
++    }
++    if (is_signed) {
++        return gpu_bits(MAX(v / (float)((1u << (bits - 1)) - 1), -1.0f));
++    }
++    return gpu_bits(u / (float)(bits == 32 ? 4294967295.0 :
++                                (1ull << bits) - 1));
++}
++
+ static bool vertex_inputs(CoordBatch *b, const uint8_t *shader, unsigned attrs,
+                           const uint32_t *indices, unsigned count, bool render)
+ {
+@@ -415,16 +455,17 @@ static bool vertex_inputs(CoordBatch *b, const uint8_t *shader, unsigned attrs,
+     }
+     for (unsigned n = 0; n < attrs; n++) {
+         const uint8_t *a = shader + SHADER_BYTES + n * ATTR_BYTES;
+-        unsigned size = a[4] & 3 ? a[4] & 3 : 4;
+-        bool unorm = (a[4] & 0xfc) == 0x50;
++        unsigned type = extract32(a[4], 2, 3);
++        unsigned size = type == 7 ? 4 : a[4] & 3 ? a[4] & 3 : 4;
+         unsigned rows = render ? a[5] >> 4 : a[5] & 15;
+         uint32_t stride = ldl_le_p(a + 8);
++        unsigned bytes = attr_bytes[type];
+ 
+         if (!rows) {
+             continue;
+         }
+-        if ((!unorm && (a[4] >> 2) != 2) || rows > 4 ||
+-            b->inputs + rows > ARRAY_SIZE(b->input) || lduw_le_p(a + 6)) {
++        if (!bytes || rows > 4 || b->inputs + rows > ARRAY_SIZE(b->input) ||
++            lduw_le_p(a + 6)) {
+             qemu_log_mask(LOG_UNIMP, "v3d: attribute %u format 0x%02x, %u "
+                           "rows, divisor %u\n", n, a[4], rows,
+                           lduw_le_p(a + 6));
+@@ -432,24 +473,29 @@ static bool vertex_inputs(CoordBatch *b, const uint8_t *shader, unsigned attrs,
+         }
+         for (unsigned i = 0; i < count; i++) {
+             uint64_t addr = ldl_le_p(a) + (uint64_t)indices[i] * stride;
++            unsigned span = type == 7 ? 4 : bytes * MIN(rows, size);
+ 
+-            if (indices[i] > ldl_le_p(a + 12) ||
+-                addr > (1ULL << 32) - (unorm ? 1 : 4) * MIN(rows, size)) {
++            if (indices[i] > ldl_le_p(a + 12) || addr > (1ULL << 32) - span) {
+                 return false;
+             }
+             for (unsigned j = 0; j < rows; j++) {
+                 if (j >= size) {
+                     /* Components the attribute lacks read as (0, 0, 0, 1) */
+-                    b->input[b->inputs + j][i] = gpu_bits(j == 3 ? 1.0f : 0.0f);
+-                } else if (unorm) {
+-                    uint8_t v;
++                    b->input[b->inputs + j][i] = a[4] & 0x80 ?
++                        (j == 3) : gpu_bits(j == 3 ? 1.0f : 0.0f);
++                } else if (type == 2 || (type == 6 && (a[4] & 0x80))) {
++                    b->input[b->inputs + j][i] = shader_word(b, addr + j * 4);
++                } else {
++                    uint8_t raw[4];
+ 
+-                    if (!gpu_byte(b->mem, addr + j, &v, 0)) {
+-                        return false;
++                    for (unsigned k = 0; k < (type == 7 ? 4 : bytes); k++) {
++                        uint64_t at = addr + (type == 7 ? 0 : j * bytes) + k;
++
++                        if (!gpu_byte(b->mem, at, &raw[k], 0)) {
++                            return false;
++                        }
+                     }
+-                    b->input[b->inputs + j][i] = gpu_bits(v / 255.0f);
+-                } else {
+-                    b->input[b->inputs + j][i] = shader_word(b, addr + j * 4);
++                    b->input[b->inputs + j][i] = attr_value(a[4], raw, j);
+                 }
+             }
+         }
+@@ -708,7 +754,11 @@ static bool ptb_overlap(BCM2711V3D *s, unsigned first, int32_t left,
+  */
+ static bool ptb_tile(BCM2711V3D *s, unsigned tile)
+ {
+-    static const uint8_t saved[] = { 107, 108, 96, 91, 87, 80, 83, 84 };
++    static const uint8_t saved[] = {
++        107, 108, 96, 91, 87, 80, 83, 84, 86, 106,
++    };
++    uint32_t flat = s->state[98 - FIRST_STATE] & 0xffffff;
++    uint32_t linear = s->state[100 - FIRST_STATE] & 0xffffff;
+     uint64_t clip = s->state[107 - FIRST_STATE];
+     unsigned x = (tile % s->tiles_x) * s->tile_w;
+     unsigned y = (tile / s->tiles_x) * s->tile_h;
+@@ -747,21 +797,43 @@ static bool ptb_tile(BCM2711V3D *s, unsigned tile)
+             if (op == 80 && !stencil) {
+                 continue;
+             }
+-            if (op == 91 && stencil &&
+-                s->state[91 - FIRST_STATE] == 0x3f80000f) {
++            /*
++             * A draw's state has to fit its 64-byte block: leave out what
++             * render_list() assumes when it is missing.
++             */
++            if (op == 91 && s->state[91 - FIRST_STATE] == 0x3f80000f) {
+                 continue; /* implicit full sample coverage */
+             }
+-            if (len + state_size[op] + 20 > sizeof(list)) {
+-                return CLE_FAIL(s);
++            if (op == 87 && !s->state[87 - FIRST_STATE]) {
++                continue; /* all channels written */
++            }
++            if (op == 106 && !(s->state[96 - FIRST_STATE] & BIT(3))) {
++                continue; /* depth offset disabled */
+             }
+-            if ((op == 83 || op == 84) &&
++            if ((op == 83 || op == 84 || op == 86) &&
+                 !(s->state[96 - FIRST_STATE] & BIT(19))) {
+                 continue;
+             }
++            if (op == 86 && !s->state[86 - FIRST_STATE]) {
++                continue; /* zero blend constant */
++            }
++            if (len + state_size[op] + 20 > sizeof(list)) {
++                return CLE_FAIL(s);
++            }
+             list[len] = op;
+             stq_le_p(list + len + 1, s->state[op - FIRST_STATE]);
+             len += state_size[op];
+         }
++        if (flat || linear) {
++            /* 98, then the flat and non-perspective flags of V0-23 */
++            if (len + 7 + 20 > sizeof(list)) {
++                return CLE_FAIL(s);
++            }
++            list[len++] = 98;
++            stl_le_p(list + len, flat);
++            stl_le_p(list + len + 3, linear);
++            len += 6;
++        }
+         list[len++] = 64;
+         stl_le_p(list + len, s->shader_ref);
+         len += 4;
+@@ -846,7 +918,8 @@ static bool ptb_flush(BCM2711V3D *s)
+         uint32_t w = s->coords[3][i];
+         uint32_t z = s->coords[2][i] & 0x7fffffff;
+ 
+-        if (!w || w >= 0x7f800000 || (s->state[96 - FIRST_STATE] & 3) != 3) {
++        if (!w || w >= 0x7f800000) {
++            qemu_log_mask(LOG_UNIMP, "v3d: binning W 0x%08x\n", w);
+             return CLE_FAIL(s);
+         }
+         for (unsigned row = 0; row < 2; row++) {
+@@ -926,14 +999,24 @@ struct RenderTile {
+     uint64_t stencil_cfg;
+     bool stencil_enabled;
+     double z0, dzdx, dzdy;
+-    bool write_z, invariant_z;
++    bool write_z, invariant_z, frag_z;
++    uint32_t z[16];                     /* per-pixel Z the shader wrote */
++    unsigned depth_func;                /* NEVER .. ALWAYS, as in OpenGL */
++    bool depth_offset;
++    uint64_t offset;                    /* Depth Offset: factor, units, limit */
+     uint32_t color_mask;
+-    bool blend, blend_enabled, over, straight;
++    bool blend, blend_enabled;
++    uint8_t faces;      /* configuration bits 2:0 */
++    uint32_t blend_cfg;
++    float blend_const[4];
+     int64_t origin_x, origin_y;
+     double dx[MAX_VARYINGS], dy[MAX_VARYINGS];
+-    unsigned vary_index, params, result;
+-    bool has_t;
+-    uint32_t param[2], t[16], texels[2][16];
++    uint32_t vconst[MAX_VARYINGS];
++    double w0, dwdx, dwdy;              /* the plane of 1/Wc */
++    uint32_t flat, noperspective;
++    unsigned vary_index, params, result, results;
++    bool has_t, has_bias;
++    uint32_t param[2], t[16], bias[16], texels[4][16];
+     unsigned pairs;
+     uint32_t rgba[2][V3D_QPU_LANES];
+     const char *why;
+@@ -951,15 +1034,30 @@ static bool tile_fail(RenderTile *tile, const char *func, int line)
+ }
+ #define TILE_FAIL(tile) tile_fail(tile, __func__, __LINE__)
+ 
+-/* Mesa v3d_tiling.c: a 32-bit UIF block holds four 4x4 pixel utiles. */
++/*
++ * Mesa v3d_tiling.c: a 64-byte utile is 8 x 8 pixels of 1 byte, 8 x 4 of 2
++ * or 4 x 4 of 4, and a 256-byte block is 2 x 2 utiles.
++ */
++static unsigned utile_w(unsigned cpp)
++{
++    return cpp <= 2 ? 8 : 4;
++}
++
++static unsigned utile_h(unsigned cpp)
++{
++    return cpp == 1 ? 8 : 4;
++}
++
+ static uint64_t tiled_offset(unsigned x, unsigned y, unsigned rows,
+-                             unsigned fmt)
++                             unsigned fmt, unsigned cpp)
+ {
+-    unsigned bx = x / 8, by = y / 8;
++    unsigned uw = utile_w(cpp), uh = utile_h(cpp);
++    unsigned bx = x / (2 * uw), by = y / (2 * uh);
++    unsigned in_utile = (y % uh) * uw * cpp + (x % uw) * cpp;
+     uint64_t block;
+ 
+     if (fmt == 1) { /* single horizontal or vertical line of utiles */
+-        return (x / 4 + y / 4) * 64 + (y & 3) * 16 + (x & 3) * 4;
++        return (x / uw + y / uh) * 64 + in_utile;
+     }
+     if (fmt <= 3) { /* UB-linear: one or two columns of blocks */
+         block = by * (fmt - 1) + bx;
+@@ -969,11 +1067,49 @@ static uint64_t tiled_offset(unsigned x, unsigned y, unsigned rows,
+         }
+         block = ((uint64_t)(bx / 4) * rows + by) * 4 + (bx & 3);
+     }
+-    return block * 256 + (y & 4) * 32 + (x & 4) * 16 +
+-           (y & 3) * 16 + (x & 3) * 4;
++    return block * 256 + ((y / uh) & 1) * 128 + ((x / uw) & 1) * 64 +
++           in_utile;
++}
++
++/*
++ * Configuration bits 0 and 1 draw forward- and reverse-facing primitives;
++ * bit 2, "clockwise primitives", makes those of negative area in window
++ * coordinates forward-facing. Mesa sets it for counter-clockwise GL front
++ * faces ("seems backwards" in v3dx_emit.c).
++ */
++static bool face_visible(uint8_t faces, double area)
++{
++    bool forward = (area < 0) == !!(faces & 4);
++
++    return faces & (forward ? 1 : 2);
++}
++
++static bool depth_test(unsigned func, float z, float stored)
++{
++    switch (func) {
++    case 0:
++        return false;
++    case 1:
++        return z < stored;
++    case 2:
++        return z == stored;
++    case 3:
++        return z <= stored;
++    case 4:
++        return z > stored;
++    case 5:
++        return z != stored;
++    case 6:
++        return z >= stored;
++    default:
++        return true;
++    }
+ }
+ 
+-/* Mesa emit_smooth_varying: QPU multiplies the plane by W and adds r5. */
++/*
++ * Mesa emit_smooth_varying: the plane of (v - C) / Wc times W, plus r5 = C.
++ * Non-perspective varyings add r5 to a plane of v - C, flat ones use r5.
++ */
+ static void fragment_vary(void *opaque, V3DQPUThread *t, uint32_t *vary,
+                           uint32_t *constant)
+ {
+@@ -989,7 +1125,7 @@ static void fragment_vary(void *opaque, V3DQPUThread *t, uint32_t *vary,
+         double y = t->ycd[i] * 256 + 128 - tile->origin_y;
+ 
+         vary[i] = gpu_bits(x * tile->dx[n] + y * tile->dy[n]);
+-        constant[i] = tile->batch.output[4 + n][0];
++        constant[i] = tile->vconst[n];
+     }
+ }
+ 
+@@ -1008,7 +1144,7 @@ static void tmu_read(void *opaque, V3DQPUThread *t, uint32_t *out)
+ {
+     RenderTile *tile = opaque;
+ 
+-    if (tile->result >= 2) {
++    if (tile->result >= tile->results) {
+         tile->batch.failed = true;
+         return;
+     }
+@@ -1017,22 +1153,45 @@ static void tmu_read(void *opaque, V3DQPUThread *t, uint32_t *out)
+ 
+ /* V3D 4.2 texture data types (Mesa v3d_packet_v33.xml) */
+ enum {
++    TEX_R8 = 0,
+     TEX_RG8 = 2,
+     TEX_RGBA8 = 4,
+     TEX_RGB565 = 6,
+     TEX_RGBA4 = 7,
+     TEX_RGB5_A1 = 8,
++    TEX_DEPTH_COMP16 = 21,
+ };
+ 
+ static bool tex_type_ok(unsigned type)
+ {
+-    return type == TEX_RGBA8 || type == TEX_RG8 || type == TEX_RGB565 ||
+-           type == TEX_RGBA4 || type == TEX_RGB5_A1;
++    return type == TEX_R8 || type == TEX_RGBA8 || type == TEX_RG8 ||
++           type == TEX_RGB565 ||
++           type == TEX_RGBA4 || type == TEX_RGB5_A1 ||
++           type == TEX_DEPTH_COMP16;
++}
++
++static unsigned tex_cpp(unsigned type)
++{
++    return type == TEX_RGBA8 ? 4 : type == TEX_R8 ? 1 : 2;
+ }
+ 
+-static bool tex_16bit(unsigned type)
++/* Level 0's layout: Mesa v3d_setup_slices() picks a small one unless UIF */
++static unsigned tex_layout(uint64_t format, unsigned w, unsigned h,
++                           unsigned cpp)
+ {
+-    return type != TEX_RGBA8;
++    unsigned uw = utile_w(cpp);
++
++    if (format & BIT_ULL(38)) {
++        return format & BIT_ULL(36) ? 5 : 4;
++    }
++    return w <= uw || h <= utile_h(cpp) ? 1 : w <= 2 * uw ? 2 :
++           w <= 4 * uw ? 3 : 4;
++}
++
++/* Padded height of level 0 in UIF blocks: the image's plus ub_pad */
++static unsigned tex_rows(uint64_t format, unsigned h, unsigned cpp)
++{
++    return DIV_ROUND_UP(h, 2 * utile_h(cpp)) + extract64(format, 32, 4);
+ }
+ 
+ /* A component of n bits, widened to 8 by repeating its top bits */
+@@ -1042,13 +1201,15 @@ static uint32_t widen(uint32_t v, unsigned n)
+ }
+ 
+ /*
+- * A 16-bit texel as RGBA8, R in the low byte. Bit layouts follow Mesa's
+- * v3d format table: RGB565 is B5G6R5_UNORM, RGBA4 A4B4G4R4, RGB5_A1
++ * An 8- or 16-bit texel as RGBA8, R in the low byte. Bit layouts follow
++ * Mesa's v3d format table: RGB565 is B5G6R5_UNORM, RGBA4 A4B4G4R4, RGB5_A1
+  * A1B5G5R5, RG8 R8G8 (R low), each listing from the least significant bit.
+  */
+ static uint32_t tex_rgba8(unsigned type, uint32_t v)
+ {
+     switch (type) {
++    case TEX_R8:
++        return 0xff000000 | v;
+     case TEX_RG8:
+         return 0xff000000 | (v & 0xffff);
+     case TEX_RGB565:
+@@ -1069,31 +1230,114 @@ static uint32_t tex_rgba8(unsigned type, uint32_t v)
+     }
+ }
+ 
+-/* 16-bit types pack two neighbouring texels into each 32-bit UIF word. */
+ static uint32_t tmu_texel(CoordBatch *b, uint32_t base, unsigned x, unsigned y,
+                           unsigned rows, unsigned layout, unsigned type)
+ {
+-    bool half = tex_16bit(type);
+-    uint64_t addr = base + tiled_offset(half ? x / 2 : x, y, rows, layout);
++    unsigned cpp = tex_cpp(type);
++    uint64_t addr = base + tiled_offset(x, y, rows, layout, cpp);
+     uint32_t value;
+ 
+     if (addr > UINT32_MAX) {
+         b->failed = true;
+         return 0;
+     }
+-    value = shader_word(b, addr);
+-    return half ? tex_rgba8(type, extract32(value, (x & 1) * 16, 16)) : value;
++    value = shader_word(b, addr & ~3ull);
++    return cpp == 4 ? value :
++           tex_rgba8(type, extract32(value, (addr & 3) * 8, cpp * 8));
++}
++
++/*
++ * The texture type with a colour output format's memory layout (Mesa
++ * v3d42_format_table), or -1.
++ */
++static int rt_type(unsigned format)
++{
++    switch (format) {
++    case 4:     /* ABGR1555 */
++        return TEX_RGB5_A1;
++    case 6:     /* ABGR4444 */
++        return TEX_RGBA4;
++    case 7:     /* BGR565 */
++        return TEX_RGB565;
++    case 27:
++        return TEX_RGBA8;
++    case 29:
++        return TEX_RG8;
++    case 30:
++        return TEX_R8;
++    default:
++        return -1;
++    }
+ }
+ 
+-static float texel_pos(float coord, unsigned size, bool linear, bool repeat)
++/* n bits of an 8-bit channel, rounded to nearest */
++static uint32_t narrow(uint32_t v, unsigned n)
++{
++    return (v * ((1u << n) - 1) + 127) / 255;
++}
++
++/* An RGBA8 tile buffer colour (R low) as a 16-bit texel; tex_rgba8 inverse */
++static uint32_t rt_pack(unsigned type, uint32_t c)
++{
++    uint32_t r = c & 255, g = (c >> 8) & 255, b = (c >> 16) & 255;
++    uint32_t a = c >> 24;
++
++    switch (type) {
++    case TEX_RGB565:
++        return narrow(r, 5) << 11 | narrow(g, 6) << 5 | narrow(b, 5);
++    case TEX_RGBA4:
++        return narrow(r, 4) << 12 | narrow(g, 4) << 8 | narrow(b, 4) << 4 |
++               narrow(a, 4);
++    case TEX_RGB5_A1:
++        return narrow(r, 5) << 11 | narrow(g, 5) << 6 | narrow(b, 5) << 1 |
++               (a >= 128);
++    default:
++        return c & 0xffff;
++    }
++}
++
++/* A texel's R, G, B and A in [0, 1]; depth samples as (d, 0, 0, 1) */
++static void texel_channels(unsigned type, uint32_t texel, float *c)
++{
++    if (type == TEX_DEPTH_COMP16) {
++        c[0] = texel / 65535.0f;
++        c[1] = c[2] = 0;
++        c[3] = 1;
++        return;
++    }
++    for (unsigned k = 0; k < 4; k++) {
++        c[k] = extract32(texel, 8 * k, 8) / 255.0f;
++    }
++}
++
++/*
++ * Sampler wrap modes: 0 repeat, 1 clamp to edge, 2 mirrored repeat,
++ * 4 mirror once. Border (3) is not modelled.
++ */
++static bool wrap_ok(unsigned wrap)
++{
++    return (wrap & 7) != 3 && (wrap & 7) <= 4 &&
++           (wrap >> 3 & 7) != 3 && (wrap >> 3 & 7) <= 4;
++}
++
++/*
++ * A coordinate in texels. Mirrored modes reflect the coordinate, then
++ * clamp: a texel at a mirror edge is its own neighbour.
++ */
++static float texel_pos(float coord, unsigned size, bool linear, unsigned mode)
+ {
+     float p;
+ 
+-    if (repeat) {
++    if (mode == 0) {
+         coord -= floorf(coord);
++    } else if (mode == 2) {
++        coord -= 2 * floorf(coord / 2);
++        coord = coord > 1 ? 2 - coord : coord;
++    } else if (mode == 4) {
++        coord = fabsf(coord);
+     }
+     p = coord * size - (linear ? 0.5f : 0.0f);
+-    if (repeat) {
++    if (mode == 0) {
+         p = p < 0 ? p + size : p;
+         return p < size ? p : 0;
+     }
+@@ -1101,10 +1345,15 @@ static float texel_pos(float coord, unsigned size, bool linear, bool repeat)
+     return !(p > 0) ? 0 : MIN(p, size - 1);
+ }
+ 
+-/* Level-zero normalized sampling, with independent S/T wrap modes. */
+-static bool tmu_sample(RenderTile *tile, const uint32_t *u)
++/*
++ * Level-zero normalized sampling, with independent S/T wrap modes.
++ * Anisotropic filtering (sampler bit 3) filters isotropically here.
++ */
++/* fetch: TMUSF, integer coordinates of level 0, no filtering or wrap */
++static bool tmu_sample(RenderTile *tile, const uint32_t *u, bool fetch)
+ {
+     CoordBatch *b = &tile->batch;
++    bool out32 = tile->params == 2 && (tile->param[1] & 1);
+     uint32_t tex = tile->param[0] & ~15u;
+     uint32_t sampler = tile->param[1] & ~7u;
+     uint32_t base, flags, wrap;
+@@ -1112,8 +1361,20 @@ static bool tmu_sample(RenderTile *tile, const uint32_t *u)
+     unsigned w, h, rows, type, layout;
+     bool linear = false;
+ 
+-    if (tile->params != 2 || (tile->param[0] & 15) != 3 ||
+-        (tile->param[1] & 3) || !tile->has_t || tile->result != 2) {
++    /*
++     * p0 3:0 pick the words returned: R G and B A as f16 pairs, or R, G,
++     * B, A as floats when p1 bit 0 (32-bit output) is set. Bit 1 asks for
++     * unnormalized coordinates. A fetch has no sampler, and p1 comes only
++     * when not at its default.
++     */
++    if ((tile->params != 2 && !(fetch && tile->params == 1)) ||
++        !(tile->param[0] & 15) ||
++        (!out32 && (tile->param[0] & 12)) ||
++        (!fetch && (tile->param[1] & 2)) || !tile->has_t ||
++        tile->result != tile->results) {
++        qemu_log_mask(LOG_UNIMP, "v3d: TMU lookup with %u parameters "
++                      "0x%08x 0x%08x%s\n", tile->params, tile->param[0],
++                      tile->param[1], fetch ? ", texel fetch" : "");
+         return TILE_FAIL(tile);
+     }
+     base = shader_word(b, tex);
+@@ -1121,28 +1382,16 @@ static bool tmu_sample(RenderTile *tile, const uint32_t *u)
+     dims |= (uint64_t)shader_word(b, tex + 8) << 32;
+     format = shader_word(b, tex + 12);
+     format |= (uint64_t)shader_word(b, tex + 16) << 32;
+-    flags = shader_word(b, sampler);
+-    wrap = extract32(shader_word(b, sampler + 4), 16, 6);
++    flags = fetch ? 3 : shader_word(b, sampler);     /* fetch: no filter */
++    wrap = fetch ? 0 : extract32(shader_word(b, sampler + 4), 16, 6);
+     w = extract64(dims, 26, 14);
+     h = extract64(dims, 40, 14);
+-    rows = DIV_ROUND_UP(h, 8) + extract64(format, 32, 4);
+     type = extract64(format, 4, 7);
+-    layout = format & BIT_ULL(36) ? 5 : 4;
+-    /* Mesa v3d_resource.c selects a small layout unless level 0 is UIF. */
+-    if (!(format & BIT_ULL(38))) {
+-        unsigned utile = tex_16bit(type) ? 8 : 4;
+-
+-        if (w <= utile || h <= 4) {
+-            layout = 1;
+-        } else if (w <= 2 * utile) {
+-            layout = 2;
+-        } else if (w <= 4 * utile) {
+-            layout = 3;
+-        }
+-    }
++    rows = tex_rows(format, h, tex_cpp(type));
++    layout = tex_layout(format, w, h, tex_cpp(type));
+     if (!w || !h || (base & 63) || !tex_type_ok(type) ||
+         extract64(format, 24, 8) ||
+-        (flags & 8) || (wrap & ~0x09) || b->failed) {
++        !wrap_ok(wrap) || b->failed) {
+         qemu_log_mask(LOG_UNIMP, "v3d: texture %ux%u at 0x%08x type %u "
+                       "format 0x%016" PRIx64 " sampler 0x%08x wrap 0x%02x\n",
+                       w, h, base, type, format, flags, wrap);
+@@ -1150,32 +1399,40 @@ static bool tmu_sample(RenderTile *tile, const uint32_t *u)
+     }
+     for (unsigned i = 0; i < 16; i++) {
+         /* Adjacent lanes 0,1,2 of each quad supply the XY derivatives. */
+-        if (!(i & 3)) {
++        if (!(i & 3) && !fetch) {
+             float du = gpu_float(u[i]), dv = gpu_float(tile->t[i]);
+             float ux = (gpu_float(u[i + 1]) - du) * w;
+             float uy = (gpu_float(u[i + 2]) - du) * w;
+             float vx = (gpu_float(tile->t[i + 1]) - dv) * h;
+             float vy = (gpu_float(tile->t[i + 2]) - dv) * h;
+-            bool minify = MAX(ux * ux + vx * vx, uy * uy + vy * vy) > 1;
++            float rho2 = MAX(ux * ux + vx * vx, uy * uy + vy * vy);
++            /* LOD = log2(rho) + bias; above 0 is minification */
++            bool minify = rho2 * (tile->has_bias ?
++                                  exp2f(2 * gpu_float(tile->bias[i])) : 1) > 1;
+ 
+             linear = !(flags & (minify ? BIT(1) : BIT(0)));
+         }
+-        float sx = texel_pos(gpu_float(u[i]), w, linear, !(wrap & 1));
+-        float sy = texel_pos(gpu_float(tile->t[i]), h, linear, !(wrap & 8));
++        float sx = fetch ? MIN(u[i], w - 1) :
++                   texel_pos(gpu_float(u[i]), w, linear, wrap & 7);
++        float sy = fetch ? MIN(tile->t[i], h - 1) :
++                   texel_pos(gpu_float(tile->t[i]), h, linear, wrap >> 3 & 7);
+         unsigned x = sx, y = sy;
+         float fx = sx - x, fy = sy - y;
+-        uint16_t color[4];
++        float color[4], ch[4][4];
+         uint32_t taps[4];
+ 
+         taps[0] = tmu_texel(b, base, x, y, rows, layout, type);
+         if (linear) {
+-            unsigned x1 = x + 1 < w ? x + 1 : (wrap & 1 ? x : 0);
+-            unsigned y1 = y + 1 < h ? y + 1 : (wrap & 8 ? y : 0);
++            unsigned x1 = x + 1 < w ? x + 1 : (wrap & 7 ? x : 0);
++            unsigned y1 = y + 1 < h ? y + 1 : (wrap >> 3 & 7 ? y : 0);
+ 
+             taps[1] = tmu_texel(b, base, x1, y, rows, layout, type);
+             taps[2] = tmu_texel(b, base, x, y1, rows, layout, type);
+             taps[3] = tmu_texel(b, base, x1, y1, rows, layout, type);
+         }
++        for (unsigned k = 0; k < (linear ? 4 : 1); k++) {
++            texel_channels(type, taps[k], ch[k]);
++        }
+         for (unsigned k = 0; k < 4; k++) {
+             unsigned sw = extract64(format, 12 + 3 * k, 3);
+             float c;
+@@ -1184,27 +1441,41 @@ static bool tmu_sample(RenderTile *tile, const uint32_t *u)
+                 return TILE_FAIL(tile);
+             }
+             if (sw < 2) {
+-                c = sw * 255;
++                c = sw;
+             } else {
+-                unsigned shift = (sw - 2) * 8;
++                unsigned j = sw - 2;
+ 
+-                c = extract32(taps[0], shift, 8);
++                c = ch[0][j];
+                 if (linear) {
+-                    float bottom = extract32(taps[2], shift, 8);
++                    float bottom = ch[2][j];
+ 
+-                    c += fx * (extract32(taps[1], shift, 8) - c);
+-                    bottom += fx * (extract32(taps[3], shift, 8) - bottom);
++                    c += fx * (ch[1][j] - c);
++                    bottom += fx * (ch[3][j] - bottom);
+                     c += fy * (bottom - c);
+                 }
+             }
+-            color[k] = v3d_qpu_f32_to_f16(gpu_bits(c / 255.0f));
++            color[k] = c;
++        }
++        unsigned word = 0;
++
++        for (unsigned k = 0; k < 4; k++) {
++            if (!(tile->param[0] & BIT(k))) {
++                continue;
++            }
++            if (out32) {
++                tile->texels[word++][i] = gpu_bits(color[k]);
++            } else if (k < 2) {
++                tile->texels[word++][i] =
++                    v3d_qpu_f32_to_f16(gpu_bits(color[2 * k])) |
++                    (uint32_t)v3d_qpu_f32_to_f16(
++                        gpu_bits(color[2 * k + 1])) << 16;
++            }
+         }
+-        tile->texels[0][i] = color[0] | (uint32_t)color[1] << 16;
+-        tile->texels[1][i] = color[2] | (uint32_t)color[3] << 16;
+     }
++    tile->results = ctpop32(tile->param[0] & (out32 ? 15 : 3));
+     tile->result = 0;
+     tile->params = 0;
+-    tile->has_t = false;
++    tile->has_t = tile->has_bias = false;
+     return !b->failed;
+ }
+ 
+@@ -1220,19 +1491,38 @@ static void fragment_write(void *opaque, V3DQPUThread *t, unsigned waddr,
+         tile->invariant_z = true;
+         return;
+     }
++    /* Per-pixel Z, gl_FragDepth, clamped as for a fixed-point buffer */
++    if (waddr == V3D_QPU_WADDR_TLBU && unif == 0xffffff8c &&
++        lanes == UINT16_MAX) {
++        for (unsigned i = 0; i < 16; i++) {
++            float z = gpu_float(data[i]);
++
++            tile->z[i] = gpu_bits(!(z > 0) ? 0 : MIN(z, 1.0f));
++        }
++        tile->frag_z = true;
++        return;
++    }
+     if (waddr == V3D_QPU_WADDR_TMUT && lanes == UINT16_MAX) {
+         memcpy(tile->t, data, sizeof(tile->t));
+         tile->has_t = true;
+         return;
+     }
+-    if (waddr == V3D_QPU_WADDR_TMUS && lanes == UINT16_MAX) {
+-        if (!tmu_sample(tile, data)) {
++    if (waddr == V3D_QPU_WADDR_TMUB && lanes == UINT16_MAX) {
++        memcpy(tile->bias, data, sizeof(tile->bias));
++        tile->has_bias = true;
++        return;
++    }
++    if ((waddr == V3D_QPU_WADDR_TMUS || waddr == V3D_QPU_WADDR_TMUSF) &&
++        lanes == UINT16_MAX) {
++        if (!tmu_sample(tile, data, waddr == V3D_QPU_WADDR_TMUSF)) {
+             tile->batch.failed = true;
+         }
+         return;
+     }
+     if (waddr != V3D_QPU_WADDR_TLB || lanes != UINT16_MAX ||
+         tile->pairs >= ARRAY_SIZE(tile->rgba)) {
++        qemu_log_mask(LOG_UNIMP, "v3d: fragment write to waddr %u, lanes "
++                      "0x%04x, uniform 0x%08x\n", waddr, lanes, unif);
+         tile->batch.failed = true;
+         return;
+     }
+@@ -1250,18 +1540,73 @@ static unsigned unorm8(uint16_t half)
+     return value >= 1 ? 255 : (unsigned)(value * 255 + 0.5f);
+ }
+ 
+-/* ADD with ONE or SRC_ALPHA, INV_SRC_ALPHA for both RGB and alpha. */
+-static uint32_t source_over(uint32_t src, uint32_t dst, bool straight)
++/*
++ * Blend Cfg (v3d_packet_v33.xml): alpha mode 3:0, source factor 7:4,
++ * destination factor 11:8; colour mode 15:12, factors 19:16 and 23:20;
++ * render target mask 27:24. Modes ADD, SUB, RSUB, MIN and MAX.
++ */
++static bool blend_supported(uint32_t cfg)
++{
++    return (cfg & BIT(24)) && extract32(cfg, 0, 4) <= 4 &&
++           extract32(cfg, 12, 4) <= 4 && extract32(cfg, 4, 4) <= 14 &&
++           extract32(cfg, 8, 4) <= 14 && extract32(cfg, 16, 4) <= 14 &&
++           extract32(cfg, 20, 4) <= 14;
++}
++
++/* Blend Factor: ZERO, ONE, then source, destination and constant pairs */
++static float blend_factor(unsigned f, const float *src, const float *dst,
++                          const float *k, unsigned ch)
+ {
++    switch (f) {
++    case 0:
++        return 0;
++    case 1:
++        return 1;
++    case 2:
++    case 3:
++        return f & 1 ? 1 - src[ch] : src[ch];
++    case 4:
++    case 5:
++        return f & 1 ? 1 - dst[ch] : dst[ch];
++    case 6:
++    case 7:
++        return f & 1 ? 1 - src[3] : src[3];
++    case 8:
++    case 9:
++        return f & 1 ? 1 - dst[3] : dst[3];
++    case 10:
++    case 11:
++        return f & 1 ? 1 - k[ch] : k[ch];
++    case 12:
++    case 13:
++        return f & 1 ? 1 - k[3] : k[3];
++    default:    /* SRC_ALPHA_SATURATE */
++        return ch == 3 ? 1 : MIN(src[3], 1 - dst[3]);
++    }
++}
++
++static uint32_t blend(uint32_t src, uint32_t dst, uint32_t cfg,
++                      const float *k)
++{
++    float s[4], d[4];
+     uint32_t out = 0;
+-    unsigned inv = 255 - (src >> 24);
+-    unsigned factor = straight ? src >> 24 : 255;
+ 
+-    for (unsigned i = 0; i < 32; i += 8) {
+-        unsigned c = (extract32(src, i, 8) * factor +
+-                      extract32(dst, i, 8) * inv + 127) / 255;
++    for (unsigned ch = 0; ch < 4; ch++) {
++        s[ch] = extract32(src, 8 * ch, 8) / 255.0f;
++        d[ch] = extract32(dst, 8 * ch, 8) / 255.0f;
++    }
++    for (unsigned ch = 0; ch < 4; ch++) {
++        unsigned shift = ch == 3 ? 0 : 12;
++        unsigned mode = extract32(cfg, shift, 4);
++        float a = s[ch] * blend_factor(extract32(cfg, shift + 4, 4), s, d, k,
++                                       ch);
++        float b = d[ch] * blend_factor(extract32(cfg, shift + 8, 4), s, d, k,
++                                       ch);
++        float v = mode == 0 ? a + b : mode == 1 ? a - b : mode == 2 ? b - a :
++                  mode == 3 ? MIN(s[ch], d[ch]) : MAX(s[ch], d[ch]);
+ 
+-        out |= MIN(c, 255u) << i;
++        v = MIN(MAX(v, 0.0f), 1.0f);
++        out |= (uint32_t)(v * 255 + 0.5f) << (8 * ch);
+     }
+     return out;
+ }
+@@ -1350,19 +1695,23 @@ static bool fragment_quad(RenderTile *tile, unsigned x, unsigned y,
+     uint64_t steps, budget = 256;
+     uint32_t depth[16];
+ 
+-    tile->invariant_z = false;
++    tile->invariant_z = tile->frag_z = false;
+     tile->pairs = tile->params = tile->vary_index = 0;
+-    tile->result = 2;
+-    tile->has_t = false;
++    tile->result = tile->results = 0;
++    tile->has_t = tile->has_bias = false;
+     b->fragment = true;
+     v3d_qpu_init(&b->qpu, &bus, 0);
+     t = v3d_qpu_thread_start(&b->qpu, 0, code & 1 ? 4 : 2,
+                              code & ~7u, uniforms, code & 2);
+     for (unsigned i = 0; i < 16; i++) {
+-        v3d_qpu_reg(t, 0)[i] = v3d_qpu_reg(t, 1)[i] = gpu_bits(1.0f);
+         t->msf[i] = (mask >> i) & 1;
+         t->xcd[i] = tile->x + x + (i & 1) + ((i >> 1) & 2);
+         t->ycd[i] = tile->y + y + ((i >> 1) & 1) + ((i >> 2) & 2);
++        /* W and centroid W (single-sample): 1 / the interpolated 1/Wc */
++        v3d_qpu_reg(t, 0)[i] = v3d_qpu_reg(t, 1)[i] = gpu_bits(1.0 /
++            (tile->w0 +
++             (t->xcd[i] * 256 + 128 - tile->origin_x) * tile->dwdx +
++             (t->ycd[i] * 256 + 128 - tile->origin_y) * tile->dwdy));
+         depth[i] = gpu_bits(tile->z0 +
+             (t->xcd[i] * 256 + 128 - tile->origin_x) * tile->dzdx +
+             (t->ycd[i] * 256 + 128 - tile->origin_y) * tile->dzdy);
+@@ -1373,8 +1722,9 @@ static bool fragment_quad(RenderTile *tile, unsigned x, unsigned y,
+         budget -= steps;
+     } while (!b->failed && budget && stop == V3D_QPU_STOP_THRSW);
+     if (b->failed || stop != V3D_QPU_STOP_END ||
+-        (tile->pairs != 2 && !(tile->invariant_z && !tile->pairs &&
+-                               tile->color_mask == UINT32_MAX))) {
++        (tile->pairs != 2 &&
++         !((tile->invariant_z || tile->frag_z) && !tile->pairs &&
++           tile->color_mask == UINT32_MAX))) {
+         return TILE_FAIL(tile);
+     }
+     for (unsigned i = 0; i < 16; i++) {
+@@ -1392,12 +1742,20 @@ static bool fragment_quad(RenderTile *tile, unsigned x, unsigned y,
+                               tile->stencil_cfg)) {
+                 continue;
+             }
+-            if (tile->write_z) {
++            {
+                 unsigned px = t->xcd[i] - tile->x, py = t->ycd[i] - tile->y;
+-                tile->depth[py][px] = depth[i];
++                uint32_t z = tile->frag_z ? tile->z[i] : depth[i];
++
++                if (!depth_test(tile->depth_func, gpu_float(z),
++                                gpu_float(tile->depth[py][px]))) {
++                    continue;
++                }
++                if (tile->write_z) {
++                    tile->depth[py][px] = z;
++                }
+             }
+             if (tile->blend && tile->blend_enabled) {
+-                src = source_over(src, *dst, tile->straight);
++                src = blend(src, *dst, tile->blend_cfg, tile->blend_const);
+             }
+             *dst = (*dst & tile->color_mask) | (src & ~tile->color_mask);
+         }
+@@ -1418,26 +1776,40 @@ static bool raster_triangle(RenderTile *tile, const uint32_t *indices)
+     uint32_t code = ldl_le_p(tile->shader + 20);
+     uint32_t uniforms = ldl_le_p(tile->shader + 24);
+     V3DQPUThread *t;
++    V3DQPUStop stop;
++    uint64_t executed;
+     int64_t vx[3], vy[3], area;
+-    double z1, z2;
++    double z1, z2, iw[3];
+     unsigned left = extract64(tile->clip, 0, 16);
+     unsigned bottom = extract64(tile->clip, 16, 16);
+     unsigned right = left + extract64(tile->clip, 32, 16);
+     unsigned top = bottom + extract64(tile->clip, 48, 16);
+ 
+-    /* Smooth varyings, no system values. */
++    /* No system values */
+     b->fragment = false;
+     b->inputs = 0;
+     memset(b->written, 0, sizeof(b->written));
+-    if (tile->shader[3] > MAX_VARYINGS || (tile->shader[0] & 0xe1) ||
+-        !vertex_inputs(b, tile->shader, tile->attrs, indices, 3, true)) {
++    if (tile->shader[3] > MAX_VARYINGS || (tile->shader[0] & 0xe1)) {
++        qemu_log_mask(LOG_UNIMP, "v3d: shader record flags 0x%02x, %u "
++                      "varyings\n", tile->shader[0], tile->shader[3]);
++        return TILE_FAIL(tile);
++    }
++    if (!vertex_inputs(b, tile->shader, tile->attrs, indices, 3, true)) {
++        qemu_log_mask(LOG_UNIMP, "v3d: vertex inputs of %u attributes, "
++                      "indices %u %u %u\n", tile->attrs, indices[0],
++                      indices[1], indices[2]);
+         return TILE_FAIL(tile);
+     }
+     v3d_qpu_init(&b->qpu, &bus, 0);
+     t = v3d_qpu_thread_start(&b->qpu, 0, code & 1 ? 4 : 2,
+                              code & ~7u, uniforms, code & 2);
+-    if (v3d_qpu_run(t, 256, NULL) != V3D_QPU_STOP_END || b->failed ||
++    stop = v3d_qpu_run(t, 256, &executed);
++    if (stop != V3D_QPU_STOP_END || b->failed ||
+         (b->written[0] & b->written[1] & 7) != 7) {
++        qemu_log_mask(LOG_UNIMP, "v3d: vertex shader 0x%08x stop %u at pc "
++                      "0x%08x after %" PRIu64 " instructions%s, %u inputs, "
++                      "%u varyings\n", code & ~7u, stop, t->pc, executed,
++                      b->failed ? ", failed" : "", b->inputs, tile->shader[3]);
+         return TILE_FAIL(tile);
+     }
+     for (unsigned i = 0; i < 3; i++) {
+@@ -1451,7 +1823,7 @@ static bool raster_triangle(RenderTile *tile, const uint32_t *indices)
+     }
+     area = (vx[1] - vx[0]) * (vy[2] - vy[0]) -
+            (vx[2] - vx[0]) * (vy[1] - vy[0]);
+-    if (!area) {
++    if (!area || !face_visible(tile->faces, area)) {
+         return true;
+     }
+     tile->origin_x = vx[0];
+@@ -1462,19 +1834,58 @@ static bool raster_triangle(RenderTile *tile, const uint32_t *indices)
+ 
+     tile->dzdx = (z1 * (vy[2] - vy[0]) - z2 * (vy[1] - vy[0])) / area;
+     tile->dzdy = (z2 * (vx[1] - vx[0]) - z1 * (vx[2] - vx[0])) / area;
++    if (tile->depth_offset) {
++        /*
++         * v3d_packet_v42.xml: factor and units are the top halves of
++         * floats; units count steps of a 24-bit buffer. Slopes are per
++         * pixel; positions are in 1/256ths.
++         */
++        uint32_t bf_factor = extract64(tile->offset, 0, 16) << 16;
++        uint32_t bf_units = extract64(tile->offset, 16, 16) << 16;
++        float factor = gpu_float(bf_factor), units = gpu_float(bf_units);
++        float limit = gpu_float(tile->offset >> 32);
++        double slope = MAX(fabs(tile->dzdx), fabs(tile->dzdy)) * 256;
++        double offset = factor * slope + units / 16777216.0;
++
++        if (limit > 0) {
++            offset = MIN(offset, limit);
++        } else if (limit < 0) {
++            offset = MAX(offset, limit);
++        }
++        tile->z0 += offset;
++    }
++    /* The vertex shader's fourth output is 1/Wc */
++    for (unsigned i = 0; i < 3; i++) {
++        iw[i] = gpu_float(b->output[3][i]);
++        if (!(iw[i] > 0) || !isfinite(iw[i])) {
++            if (tile->shader[3]) {
++                return TILE_FAIL(tile);
++            }
++            iw[0] = iw[1] = iw[2] = 1;
++            break;
++        }
++    }
++    tile->w0 = iw[0];
++    tile->dwdx = ((iw[1] - iw[0]) * (vy[2] - vy[0]) -
++                  (iw[2] - iw[0]) * (vy[1] - vy[0])) / area;
++    tile->dwdy = ((iw[2] - iw[0]) * (vx[1] - vx[0]) -
++                  (iw[1] - iw[0]) * (vx[2] - vx[0])) / area;
+     for (unsigned n = 0; n < tile->shader[3]; n++) {
+         uint32_t *v = b->output[4 + n];
+-        double d1 = gpu_float(v[1]) - gpu_float(v[0]);
+-        double d2 = gpu_float(v[2]) - gpu_float(v[0]);
++        bool linear = tile->noperspective & BIT(n);
++        double d1 = (gpu_float(v[1]) - gpu_float(v[0])) * (linear ? 1 : iw[1]);
++        double d2 = (gpu_float(v[2]) - gpu_float(v[0])) * (linear ? 1 : iw[2]);
+ 
+         if ((b->written[4 + n] & 7) != 7) {
+             return TILE_FAIL(tile);
+         }
+-        for (unsigned i = 0; i < 3; i++) {
+-            if (b->output[3][i] != gpu_bits(1.0f)) {
+-                return TILE_FAIL(tile);
+-            }
++        if (tile->flat & BIT(n)) {
++            /* OpenGL provoking vertex: the last of the triangle */
++            tile->dx[n] = tile->dy[n] = 0;
++            tile->vconst[n] = v[2];
++            continue;
+         }
++        tile->vconst[n] = v[0];
+         tile->dx[n] = (d1 * (vy[2] - vy[0]) - d2 * (vy[1] - vy[0])) / area;
+         tile->dy[n] = (d2 * (vx[1] - vx[0]) - d1 * (vx[2] - vx[0])) / area;
+     }
+@@ -1543,6 +1954,8 @@ next_block:
+         }
+         if (op == 16 || op == 64) {
+             len = 4;
++        } else if (op == 98) {
++            len = 6;            /* ptb_tile's flat, non-perspective flags */
+         } else if (op == 36 || op == 32) {
+             len = 9;
+         } else if (op < ARRAY_SIZE(state_size) && state_size[op]) {
+@@ -1563,18 +1976,34 @@ next_block:
+         case 108:
+             tile->viewport = ldq_le_p(arg);
+             break;
++        case 98:
++            tile->flat = ldl_le_p(arg) & 0xffffff;
++            tile->noperspective = ldl_le_p(arg + 3) & 0xffffff;
++            break;
++        case 106:
++            tile->offset = ldq_le_p(arg);
++            break;
+         case 96:
++            tile->faces = arg[0] & 7;
+             tile->stencil_enabled = arg[2] & 4;
+             tile->stencil_cfg = 0;
+             tile->blend = arg[2] & 8;
+-            tile->blend_enabled = tile->over = false;
++            tile->blend_enabled = false;
++            tile->blend_cfg = 0;
++            memset(tile->blend_const, 0, sizeof(tile->blend_const));
+             tile->write_z = arg[1] & 0x80;
++            tile->depth_func = extract32(arg[1], 4, 3);
++            tile->depth_offset = arg[0] & 8;
+             /*
+-             * With ALWAYS and no Z writes, early depth scheduling does not
+-             * alter coverage or depth storage.
++             * Mesa enables early Z only for shaders that neither discard
++             * nor write Z, where testing after shading gives the same
++             * coverage and depth. Stencil ops after a depth test that can
++             * fail are not modelled.
+              */
+-            if ((arg[0] & ~4) != 3 || (arg[1] & 0x7f) != 0x70 ||
+-                (arg[2] & ~15) || (tile->write_z && (arg[2] & 3))) {
++            if ((arg[0] & ~15) || (arg[1] & 0x0f) || (arg[2] & ~15) ||
++                (tile->stencil_enabled && tile->depth_func != 7)) {
++                qemu_log_mask(LOG_UNIMP, "v3d: configuration bits "
++                              "%02x %02x %02x\n", arg[0], arg[1], arg[2]);
+                 return TILE_FAIL(tile);
+             }
+             break;
+@@ -1588,9 +2017,16 @@ next_block:
+             tile->blend_enabled = arg[0] & 1;
+             break;
+         case 84:
+-            tile->straight = (ldl_le_p(arg) & 0xffffff) == 0x760760;
+-            tile->over = (arg[3] & 1) && (tile->straight ||
+-                          (ldl_le_p(arg) & 0xffffff) == 0x710710);
++            tile->blend_cfg = ldl_le_p(arg);
++            break;
++        case 86:    /* red, green, blue, alpha as f16 */
++            for (unsigned k = 0; k < 4; k++) {
++                union { uint32_t u; float f; } c = {
++                    .u = v3d_qpu_f16_to_f32(lduw_le_p(arg + 2 * k)),
++                };
++
++                tile->blend_const[k] = MIN(MAX(c.f, 0.0f), 1.0f);
++            }
+             break;
+         case 91:
+             if (ldl_le_p(arg) != 0x3f80000f) {
+@@ -1621,7 +2057,8 @@ next_block:
+ 
+             if (mode < 4 || mode > 6 || bytes > 4 || count < 3 ||
+                 (mode == 4 && count % 3) || count > DRAW_VERTICES ||
+-                (tile->blend && tile->blend_enabled && !tile->over) ||
++                (tile->blend && tile->blend_enabled &&
++                 !blend_supported(tile->blend_cfg)) ||
+                 !vertex_indices(s, first, count, bytes, indices)) {
+                 return TILE_FAIL(tile);
+             }
+@@ -1635,6 +2072,9 @@ next_block:
+                     return TILE_FAIL(tile);
+                 }
+             }
++            /* ptb_tile() leaves out these packets at their defaults */
++            tile->flat = tile->noperspective = 0;
++            tile->color_mask = 0;
+             break;
+         }
+         default:
+@@ -1645,11 +2085,41 @@ next_block:
+     return TILE_FAIL(tile);
+ }
+ 
+-/* D24S8 uses bits 31:8 for depth and 7:0 for stencil. */
++/*
++ * D24S8 uses bits 31:8 for depth and 7:0 for stencil; D16 and D32F have
++ * depth only.
++ */
+ static void transfer_zs(RenderTile *tile, unsigned x, unsigned y, uint8_t *ptr,
+-                        unsigned buffer, bool store, bool clear)
++                        unsigned buffer, bool store, bool clear,
++                        unsigned format)
+ {
+-    uint32_t packed = ldl_le_p(ptr);
++    uint32_t packed;
++
++    if (format == 40) {
++        if (store) {
++            stl_le_p(ptr, tile->depth[y][x]);
++            if (clear) {
++                tile->depth[y][x] = tile->owner->render_cfg[2] >> 16;
++            }
++        } else {
++            tile->depth[y][x] = ldl_le_p(ptr);
++        }
++        return;
++    }
++    if (format == 42) {
++        if (store) {
++            double z = gpu_float(tile->depth[y][x]);
++
++            stw_le_p(ptr, !(z > 0) ? 0 : z >= 1 ? 0xffff : z * 0xffff + 0.5);
++            if (clear) {
++                tile->depth[y][x] = tile->owner->render_cfg[2] >> 16;
++            }
++        } else {
++            tile->depth[y][x] = gpu_bits(lduw_le_p(ptr) / 65535.0f);
++        }
++        return;
++    }
++    packed = ldl_le_p(ptr);
+ 
+     if (buffer != 10) {
+         if (store) {
+@@ -1690,27 +2160,37 @@ static bool render_transfer(RenderTile *tile, const uint8_t *arg, bool store)
+     V3DMemory *m = store ? &s->mem : tile->batch.mem;
+     unsigned fmt = extract64(cfg, 4, 3);
+     unsigned buffer = cfg & 15;
++    unsigned format = extract64(cfg, 12, 6);
++    bool depth_only = buffer == 9 && (format == 40 || format == 42);
++    int type = buffer ? -1 : rt_type(format);
++    unsigned cpp = type >= 0 ? tex_cpp(type) : format == 42 ? 2 : 4;
++    unsigned uw = utile_w(cpp), uh = utile_h(cpp);
+ 
+     /* Stride is bytes for raster, padded height in blocks for UIF. */
+     if ((base & 3) || (buffer && (buffer < 9 || buffer > 11)) ||
+-        (cfg & 0xbff80) != ((buffer ? 43 : 27) << 12) ||
++        (cfg & 0x80f80) || (!buffer && type < 0) ||
++        (buffer && format != 43 && !depth_only) ||
+         (buffer && (cfg & BIT(20)))) {
++        qemu_log_mask(LOG_UNIMP, "v3d: tile %s buffer %u format %u, "
++                      "configuration 0x%016" PRIx64 "\n",
++                      store ? "store" : "load", buffer,
++                      (unsigned)extract64(cfg, 12, 6), cfg);
+         return TILE_FAIL(tile);
+     }
+     if (!fmt) {
+-        if ((stride & 3) || stride < 4 * (tile->x + tile->width)) {
++        if ((stride & 3) || stride < cpp * (tile->x + tile->width)) {
+             return TILE_FAIL(tile);
+         }
+     } else if (fmt == 1) {
+-        if (tile->x + tile->width > 4 && tile->y + tile->height > 4) {
++        if (tile->x + tile->width > uw && tile->y + tile->height > uh) {
+             return TILE_FAIL(tile);
+         }
+     } else if (fmt <= 3) {
+-        if (tile->x + tile->width > 8 * (fmt - 1)) {
++        if (tile->x + tile->width > 2 * uw * (fmt - 1)) {
+             return TILE_FAIL(tile);
+         }
+     } else if (fmt > 5 || (fmt == 5 && (stride & 31)) ||
+-               stride * 8 < tile->y + tile->height) {
++               stride * 2 * uh < tile->y + tile->height) {
+         return TILE_FAIL(tile);
+     }
+     uint64_t page = UINT64_MAX, page_pa = 0;
+@@ -1721,12 +2201,14 @@ static bool render_transfer(RenderTile *tile, const uint8_t *arg, bool store)
+             unsigned n = tile->width - x;
+ 
+             if (fmt) {
+-                addr += tiled_offset(tile->x + x, tile->y + y, stride, fmt);
+-                n = MIN(n, 4 - (x & 3));
++                addr += tiled_offset(tile->x + x, tile->y + y, stride, fmt,
++                                     cpp);
++                n = MIN(n, uw - (tile->x + x) % uw);
+             } else {
+-                addr += (uint64_t)(tile->y + y) * stride + (tile->x + x) * 4;
++                addr += (uint64_t)(tile->y + y) * stride +
++                        (tile->x + x) * cpp;
+             }
+-            n = MIN(n, (4096 - (addr & 4095)) / 4);
++            n = MIN(n, (4096 - (addr & 4095)) / cpp);
+ 
+             /* One translation per page: the MMU maps whole pages. */
+             if (addr <= UINT32_MAX && (addr & ~4095ull) == page) {
+@@ -1738,28 +2220,35 @@ static bool render_transfer(RenderTile *tile, const uint8_t *arg, bool store)
+                 page = addr & ~4095ull;
+                 page_pa = pa & ~4095ull;
+             }
+-            if (4 * n > s->mem.ram_size - pa) {
++            if (cpp * n > s->mem.ram_size - pa) {
+                 return TILE_FAIL(tile);
+             }
+             for (unsigned i = 0; i < n; i++) {
+-                uint8_t *ptr = ram + pa + i * 4;
++                uint8_t *ptr = ram + pa + i * cpp;
+                 uint32_t *pixel = &tile->pixels[y][x];
+                 uint32_t c;
+ 
+                 if (buffer) {
+                     transfer_zs(tile, x++, y, ptr, buffer, store,
+-                                cfg & BIT(18));
++                                cfg & BIT(18), format);
+                     continue;
+                 }
+                 x++;
+-                c = store ? *pixel : ldl_le_p(ptr);
++                c = store ? *pixel : cpp == 4 ? ldl_le_p(ptr) :
++                    tex_rgba8(type, cpp == 2 ? lduw_le_p(ptr) : *ptr);
+ 
+                 if (cfg & BIT(20)) {
+                     c = (c & 0xff00ff00) | ((c & 255) << 16) |
+                         ((c >> 16) & 255);
+                 }
+                 if (store) {
+-                    stl_le_p(ptr, c);
++                    if (cpp == 4) {
++                        stl_le_p(ptr, c);
++                    } else if (cpp == 2) {
++                        stw_le_p(ptr, rt_pack(type, c));
++                    } else {
++                        *ptr = c;
++                    }
+                     if (cfg & BIT(18)) {
+                         *pixel = s->clear_color;
+                     }
+@@ -1768,7 +2257,7 @@ static bool render_transfer(RenderTile *tile, const uint8_t *arg, bool store)
+                 }
+             }
+             if (store) {
+-                memory_region_set_dirty(s->ram, pa, n * 4);
++                memory_region_set_dirty(s->ram, pa, n * cpp);
+             }
+         }
+     }
+@@ -1787,9 +2276,14 @@ static bool prepare_tile(BCM2711V3D *s, unsigned col, unsigned row,
+     bool loaded = false, stored = false, ended = false;
+     uint32_t pc = s->generic_start;
+ 
++    /*
++     * One render target; any internal depth type (32F, 24 or 16 bits at
++     * 7-10): the tile buffer keeps depth as floats.
++     */
+     if ((s->supertile & 0xffff) || (s->supertile >> 61) ||
+         extract64(s->render_cfg[0], 40, 4) ||
+-        (s->render_cfg[1] & 0xfff) != 0x81 ||
++        (s->render_cfg[1] & 0x87f) != 0x01 ||
++        extract64(s->render_cfg[1], 7, 4) > 2 ||
+         nx != DIV_ROUND_UP(width, 64) || ny != DIV_ROUND_UP(height, 64) ||
+         col >= nx || row >= ny || addr > UINT32_MAX || !s->list_block ||
+         s->generic_end <= pc || s->generic_end - pc > 256) {
+@@ -2186,6 +2680,22 @@ static bool render_step(BCM2711V3D *s, uint8_t op)
+  * Packet opcodes from Mesa's v3d_packet_v33.xml for 4.2. Stop at the first
+  * unsupported packet, leaving CTnCA for the scheduler's hang detector.
+  */
++/*
++ * Flat shade and non-perspective flags (v3d_packet_v42.xml): bits 0-3 pick
++ * the block of 24 varyings bits 8-31 describe; bits 4-5 and 6-7 say what
++ * happens to the blocks below and above it (0 keep, 1 zero, 2 set).
++ * The model has at most MAX_VARYINGS, block 0.
++ */
++static uint64_t varying_flags(uint64_t old, uint32_t packet)
++{
++    unsigned action = extract32(packet, 4, 2);
++
++    if (!extract32(packet, 0, 4)) {
++        return extract32(packet, 8, 24);
++    }
++    return action == 1 ? 0 : action == 2 ? 0xffffff : old;
++}
++
+ static bool cle_step(BCM2711V3D *s, unsigned q)
+ {
+     uint32_t pc = s->pc[q];
+@@ -2206,6 +2716,23 @@ static bool cle_step(BCM2711V3D *s, unsigned q)
+     if (q && op >= 19) {
+         return render_step(s, op);
+     }
++    if (!q && (op == 97 || op == 99)) {
++        /* Zero all flat shade / non-perspective flags */
++        s->state[op + 1 - FIRST_STATE] = 0;
++        s->pc[q]++;
++        return true;
++    }
++    if (!q && (op == 98 || op == 100)) {
++        uint64_t *flags = &s->state[op - FIRST_STATE];
++
++        if (!cle_operand(s, q, bytes, 4)) {
++            return CLE_FAIL(s);
++        }
++        *flags = varying_flags(*flags, ldl_le_p(bytes));
++        trace_bcm2711_v3d_state(op, *flags);
++        s->pc[q] += 5;
++        return true;
++    }
+     if (!q && op < ARRAY_SIZE(state_size) && state_size[op]) {
+         unsigned len = state_size[op];
+ 
+@@ -2391,7 +2918,7 @@ static bool tfu_step(BCM2711V3D *s)
+ 
+         for (unsigned x = 0; x < w;) {
+             uint64_t in = src + ((uint64_t)y * stride + x) * 4;
+-            uint64_t to = dst + tiled_offset(x, y, rows, fmt - 2);
++            uint64_t to = dst + tiled_offset(x, y, rows, fmt - 2, 4);
+             uint64_t pa, dest;
+             unsigned n = MIN(4 - (x & 3), w - x);
+ 
+diff --git a/hw/videocore/v3d-glsl.c b/hw/videocore/v3d-glsl.c
+index e79cab7..ccd95aa 100644
+--- a/hw/videocore/v3d-glsl.c
++++ b/hw/videocore/v3d-glsl.c
+@@ -67,7 +67,7 @@ typedef struct Tr {
+     unsigned unif;
+     unsigned configs;
+     uint16_t config[2];
+-    bool has_t;
++    bool has_t, has_bias;
+     unsigned results, result_lookup;
+     unsigned tmp;
+     Pending pend[8];
+@@ -534,11 +534,16 @@ static bool emit_write(Tr *t, unsigned waddr, bool magic, unsigned pack,
+         put(b, "    tlb%u = %s;\n", t->out->colour_writes++, v);
+         return true;
+     case V3D_QPU_WADDR_TLBU:
+-        /* Only the invariant Z write; the renderer checks its config. */
++        /* One Z write; host_prepare() checks its TLB config */
+         if (!always || t->out->z_unif >= 0 || unif < 0) {
+             return fail(t, "tlbu write");
+         }
+         t->out->z_unif = unif;
++        /*
++         * Per-pixel Z (Mesa: gl_FragDepth), or the invariant form, which
++         * writes the payload Z: the same value as the default depth.
++         */
++        put(b, "    gl_FragDepth = clamp(F(%s), 0.0, 1.0);\n", v);
+         return true;
+     case V3D_QPU_WADDR_TMUT:
+         if (!always) {
+@@ -547,23 +552,49 @@ static bool emit_write(Tr *t, unsigned waddr, bool magic, unsigned pack,
+         put(b, "    tmut = %s;\n", v);
+         t->has_t = true;
+         return true;
+-    case V3D_QPU_WADDR_TMUS: {
++    case V3D_QPU_WADDR_TMUB:
++        if (!always) {
++            return fail(t, "conditional tmu write");
++        }
++        put(b, "    tmub = %s;\n", v);
++        t->has_bias = true;
++        return true;
++    case V3D_QPU_WADDR_TMUS:
++    case V3D_QPU_WADDR_TMUSF: {
+         unsigned l = t->out->lookups;
+ 
+-        if (!always || t->configs != 2 || !t->has_t || t->results ||
+-            l >= V3D_GLSL_MAX_LOOKUPS) {
++        if (!always || (t->configs != 2 &&
++                        !(waddr == V3D_QPU_WADDR_TMUSF && t->configs == 1)) ||
++            !t->has_t || t->results > 1 || l >= V3D_GLSL_MAX_LOOKUPS) {
+             return fail(t, "texture lookup");
+         }
++        t->results = 0;     /* the previous lookup returned one word */
+         t->out->lookup[l].config[0] = t->config[0];
+-        t->out->lookup[l].config[1] = t->config[1];
++        t->out->lookup[l].config[1] = t->configs == 2 ? t->config[1] :
++                                      V3D_GLSL_NO_P1;
++        t->out->lookup[l].fetch = waddr == V3D_QPU_WADDR_TMUSF;
+         t->out->lookups++;
+         put(&t->decl, "  uint tr%u_0 = 0u, tr%u_1 = 0u;\n", l, l);
+-        put(b, "    vec4 tl%u = texture(tex%u, vec2(F(%s), F(tmut)));\n"
+-               "    tr%u_0 = pack2(tl%u.r, tl%u.g);\n"
+-               "    tr%u_1 = pack2(tl%u.b, tl%u.a);\n",
+-            l, l, v, l, l, l, l, l, l);
++        if (waddr == V3D_QPU_WADDR_TMUSF) {
++            /* Integer texel coordinates of level 0 */
++            put(b, "    vec4 tl%u = texelFetch(tex%u, "
++                   "min(ivec2(uvec2(%s, tmut)), textureSize(tex%u, 0) - 1), "
++                   "0);\n", l, l, v, l);
++        } else {
++            put(b, "    vec4 tl%u = texture(tex%u, vec2(F(%s), F(tmut))%s);\n",
++                l, l, v, t->has_bias ? ", F(tmub)" : "");
++        }
++        put(b, "    tr%u_0 = pack2(tl%u.r, tl%u.g);\n"
++               "    tr%u_1 = pack2(tl%u.b, tl%u.a);\n", l, l, l, l, l, l);
++        if (t->out->lookup[l].config[1] != V3D_GLSL_NO_P1) {
++            /* p1 bit 0: one 32-bit word per channel, R then G */
++            put(b, "    if ((u[%u] & 1u) != 0u) {\n"
++                   "      tr%u_0 = floatBitsToUint(tl%u.r);\n"
++                   "      tr%u_1 = floatBitsToUint(tl%u.g);\n"
++                   "    }\n", t->out->lookup[l].config[1], l, l, l, l);
++        }
+         t->configs = 0;
+-        t->has_t = false;
++        t->has_t = t->has_bias = false;
+         t->results = 2;
+         t->result_lookup = l;
+         return true;
+@@ -632,6 +663,7 @@ static bool emit_insn(Tr *t, const V3DQPUInsn *in)
+         }
+         put(b, "    uint sv = tr%u_%u;\n", t->result_lookup, 2 - t->results);
+         t->results--;
++        t->out->lookup[t->result_lookup].words = 2 - t->results;
+         sig_write = true;
+     }
+     if (in->sigs & V3D_QPU_SIG_LDVARY) {
+@@ -639,8 +671,7 @@ static bool emit_insn(Tr *t, const V3DQPUInsn *in)
+         if (vary >= V3D_GLSL_MAX_VARYINGS) {
+             return fail(t, "varyings");
+         }
+-        put(b, "    uint sv = B(%s[%u]);\n", vary < 4 ? "vp0" : "vp1",
+-            vary & 3);
++        put(b, "    uint sv = B(vp[%u][%u]);\n", vary / 4, vary & 3);
+         sig_write = true;
+     }
+ 
+@@ -675,8 +706,8 @@ static bool emit_insn(Tr *t, const V3DQPUInsn *in)
+             return fail(t, "pending writes");
+         }
+         put(&t->decl, "  uint p%u = 0u;\n  bool p%uc = false;\n", id, id);
+-        put(b, "    p%u = B(%s[%u]);\n    p%uc = true;\n", id,
+-            vary < 4 ? "vc0" : "vc1", vary & 3, id);
++        put(b, "    p%u = B(vc[%u][%u]);\n    p%uc = true;\n", id,
++            vary / 4, vary & 3, id);
+         t->pend[t->npend++] = (Pending){ .due = t->k + 1, .acc = 5, .id = id };
+     }
+     if (av) {
+@@ -839,8 +870,9 @@ static const char prelude[] =
+     "  uint x = uint(gl_FragCoord.x), y = uint(gl_FragCoord.y);\n"
+     "  return (x & 1u) | ((y & 1u) << 1) | ((x & 2u) << 1) | ((y & 2u) << 2);\n"
+     "}\n"
+-    "noperspective in vec4 vp0, vp1;\n"
+-    "flat in vec4 vc0, vc1;\n"
++    "noperspective in vec4 vp[6];\n"
++    "noperspective in float pw;\n"
++    "flat in vec4 vc[6];\n"
+     "layout(location = 0) out vec4 colour;\n";
+ 
+ /*
+@@ -1039,7 +1071,7 @@ bool v3d_glsl_fragment(V3DGLSLFetch fetch, void *opaque, uint32_t code,
+         fail(&t, "%u colour writes", out->colour_writes);
+         goto failed;
+     }
+-    if (t.results || t.configs || t.has_t) {
++    if (t.results > 1 || t.configs || t.has_t) {
+         fail(&t, "unfinished texture lookup");
+         goto failed;
+     }
+@@ -1058,12 +1090,12 @@ bool v3d_glsl_fragment(V3DGLSLFetch fetch, void *opaque, uint32_t code,
+                "  uint r0 = 0u, r1 = 0u, r2 = 0u, r3 = 0u, r4 = 0u, r5 = 0u;\n"
+                "  bool fa = false, fb = false;\n"
+                "  uint rtop = 0u, msf = 1u, revf = gl_FrontFacing ? 0u : 1u;\n"
+-               "  uint tmut = 0u, tlb0 = 0u, tlb1 = 0u;\n");
+-    /* Fragment payload: W, centroid W, Z */
++               "  uint tmut = 0u, tmub = 0u, tlb0 = 0u, tlb1 = 0u;\n");
++    /* Fragment payload: W and centroid W (1 / the plane of 1/Wc), Z */
+     for (unsigned n = 0; n < t.rf_size; n++) {
+         if (t.rf_used & (1ull << n)) {
+             put(&text, "  uint rf%u = %s;\n", n,
+-                n < 2 ? "0x3f800000u" : n == 2 ? "B(gl_FragCoord.z)" : "0u");
++                n < 2 ? "B(1.0 / pw)" : n == 2 ? "B(gl_FragCoord.z)" : "0u");
+         }
+     }
+     put(&text, "%s", t.decl.p ? t.decl.p : "");
+diff --git a/hw/videocore/v3d-glsl.h b/hw/videocore/v3d-glsl.h
+index 1c38f13..27275a9 100644
+--- a/hw/videocore/v3d-glsl.h
++++ b/hw/videocore/v3d-glsl.h
+@@ -25,7 +25,7 @@
+ #define V3D_GLSL_MAX_INSNS      512
+ #define V3D_GLSL_MAX_UNIFORMS   128
+ #define V3D_GLSL_MAX_LOOKUPS    8
+-#define V3D_GLSL_MAX_VARYINGS   8
++#define V3D_GLSL_MAX_VARYINGS   24      /* flag block 0, six vec4s */
+ #define V3D_GLSL_MAX_CHECKS     32
+ 
+ /*
+@@ -44,9 +44,15 @@ typedef struct V3DGLSLJump {
+     uint16_t from, to;
+ } V3DGLSLJump;
+ 
+-/* One texture lookup: the uniform indices of its two TMU config words */
++/*
++ * One texture lookup: the uniform indices of its TMU config words; a
++ * texel fetch may have no second word (V3D_GLSL_NO_P1).
++ */
++#define V3D_GLSL_NO_P1 0xffff
+ typedef struct V3DGLSLLookup {
+     uint16_t config[2];
++    bool fetch;
++    uint8_t words;      /* LDTMUs read: 1 is R and G only, 2 all four */
+ } V3DGLSLLookup;
+ 
+ typedef struct V3DGLSLShader {

@@ -326,8 +326,9 @@ class V3DProbe(unittest.TestCase):
             self.assertTrue(asserted())
             # Only the bottom-left tile overlaps this 20x40 triangle.
             self.assertEqual(qt('readb 0x300000'), 107)
-            self.assertEqual(qt('readb 0x300025'), 36)
-            self.assertEqual(qt('readb 0x30002f'), 18)
+            # Colour masks at their default (0) are left out of the list.
+            self.assertEqual(qt('readb 0x300020'), 36)
+            self.assertEqual(qt('readb 0x30002a'), 18)
             for addr in (0x300040, 0x400000, 0x5003c0):
                 self.assertEqual(qt(f'readb {addr:#x}'), 18)
             write(CORE, 0x58, 2)
@@ -344,12 +345,12 @@ class V3DProbe(unittest.TestCase):
             write(CORE, 0x168, 0x1000 + len(multi))
             qt('clock_step 10000')
             self.assertEqual(read(CORE, 0x134), 2)
-            self.assertEqual(qt('readb 0x30002f'), 16)
-            self.assertEqual(qt('readl 0x300030'), 0x565000)
+            self.assertEqual(qt('readb 0x30002a'), 16)
+            self.assertEqual(qt('readl 0x30002b'), 0x565000)
             self.assertEqual(qt('readb 0x600000'), 107)
-            self.assertEqual(qt('readb 0x60002f'), 18)
+            self.assertEqual(qt('readb 0x60002a'), 18)
             self.assertEqual(read(CORE, 0x300), 0x565040)
-            self.assertEqual(read(0x900000, 0), 0x56002f)
+            self.assertEqual(read(0x900000, 0), 0x56002a)
             self.assertEqual(qt('readb 0x300040'), 18)
 
             # An index offset is in bytes, even for 16- and 32-bit elements.
@@ -363,9 +364,9 @@ class V3DProbe(unittest.TestCase):
                 write(CORE, 0x168, 0x1000 + len(data))
                 qt('clock_step 10000')
                 self.assertEqual(read(CORE, 0x134), 3 + bits)
-                self.assertEqual(qt('readb 0x300025'), 32)
-                self.assertEqual(qt('readb 0x300026'), 4 | (bits << 6))
-                self.assertEqual(qt('readl 0x30002b'), 0x3080)
+                self.assertEqual(qt('readb 0x300020'), 32)
+                self.assertEqual(qt('readb 0x300021'), 4 | (bits << 6))
+                self.assertEqual(qt('readl 0x300026'), 0x3080)
                 write(CORE, 0x58, 2)
                 qt(f'writeb {0x202000 + len(cmd) - 6:#x} {127 + len(indices)}')
                 write(CORE, 0x168, 0x1000 + len(data))
@@ -383,9 +384,9 @@ class V3DProbe(unittest.TestCase):
             write(CORE, 0x168, 0x1000 + len(data))
             qt('clock_step 10000')
             self.assertEqual(read(CORE, 0x134), 6)
-            self.assertEqual(qt('readb 0x300026'), 5)
-            self.assertEqual(qt('readl 0x300027'), 4)
-            self.assertEqual(qt('readl 0x30002b'), 140)
+            self.assertEqual(qt('readb 0x300021'), 5)
+            self.assertEqual(qt('readl 0x300022'), 4)
+            self.assertEqual(qt('readl 0x300026'), 140)
 
             # A vertex outside the X clip plane is not clipped: within the
             # guard band the clip window bounds the pixels, whether or not
@@ -407,9 +408,9 @@ class V3DProbe(unittest.TestCase):
             qt(f'write 0x202000 {len(data)} 0x{data.hex()}')
             write(CORE, 0x168, 0x1000 + len(data))
             qt('clock_step 10000')
-            self.assertEqual(qt('readb 0x300026'), 6)
-            self.assertEqual(qt('readl 0x300027'), 144)
-            self.assertEqual(qt('readl 0x30002b'), 0)
+            self.assertEqual(qt('readb 0x300021'), 6)
+            self.assertEqual(qt('readl 0x300022'), 144)
+            self.assertEqual(qt('readl 0x300026'), 0)
 
             # Retain vertices 254 and 255 when the strip continues in
             # another tile block. Only triangle 254 has nonzero area.
@@ -422,8 +423,8 @@ class V3DProbe(unittest.TestCase):
             qt('clock_step 100000')
             self.assertEqual(read(CORE, 0x110), 0x1000 + len(data))
             self.assertEqual(qt('readb 0x300000'), 16)
-            self.assertEqual(qt('readb 0x600026'), 5)
-            self.assertEqual(qt('readl 0x60002b'), 254)
+            self.assertEqual(qt('readb 0x600021'), 5)
+            self.assertEqual(qt('readl 0x600026'), 254)
 
         with tempfile.TemporaryDirectory() as tmp:
             trace = Path(tmp) / 'coords.trace'
@@ -531,6 +532,13 @@ class V3DProbe(unittest.TestCase):
             self.assertEqual(read(0x240000, 0), 0xbf40007f)
             self.assertEqual(read(CORE, 0x138), 5)
             write(CORE, 0x58, 1)
+            # Colour MAX(ONE, ONE), alpha ADD(ONE, ONE) saturating.
+            maxed = blended.replace(bytes.fromhex('541007710f'), bytes.fromhex('541041110f'))
+            put(0x565000, maxed + tri + bytes([18]))
+            write(CORE, 0x16c, 0x640000 + len(rcl))
+            qt('clock_step 10000')
+            self.assertEqual(read(0x240000, 0), 0xff8000ff)
+            write(CORE, 0x58, 1)
             # First draw writes stencil 1 over a 32-pixel scissor with
             # colour masked. The next draw passes only where stencil == 1.
             mask = (bytes.fromhex('6b0000000020004000') + state[9:18] +
@@ -542,10 +550,27 @@ class V3DProbe(unittest.TestCase):
             put(0x640000 + 11, bytes(4))
             write(CORE, 0x16c, 0x640000 + len(rcl))
             qt('clock_step 10000')
-            self.assertEqual(read(CORE, 0x138), 6)
+            self.assertEqual(read(CORE, 0x138), 7)
             self.assertEqual(read(0x240000, 31 * 4), 0xffff0000)
             self.assertEqual(read(0x240000, 32 * 4), 0)
             write(CORE, 0x58, 1)
+            # Configuration bits 0 and 1 draw forward- and reverse-facing
+            # triangles; bit 2 swaps which winding is forward-facing.
+            drawn = {}
+            for frame, faces in enumerate([1, 2, 5, 6, 0], 8):
+                culled = state.replace(bytes.fromhex('60037000'),
+                                       bytes([0x60, faces, 0x70, 0]))
+                put(0x565000, culled + tri + bytes([18]))
+                write(CORE, 0x16c, 0x640000 + len(rcl))
+                qt('clock_step 10000')
+                self.assertEqual(read(CORE, 0x138), frame)
+                drawn[faces] = read(0x240000, 0) == 0xffff0000
+                write(CORE, 0x58, 1)
+            self.assertNotEqual(drawn[1], drawn[2])
+            self.assertEqual(drawn[1], drawn[6])
+            self.assertEqual(drawn[2], drawn[5])
+            self.assertFalse(drawn[0])
+            put(0x565000, state + tri + bytes([18]))
             # Unsupported fragment instructions cannot retire the job.
             put(0x20660, bytes(8))
             write(CORE, 0x16c, 0x640000 + len(rcl))
@@ -598,11 +623,17 @@ class V3DProbe(unittest.TestCase):
             qt('clock_step 10000')
             self.assertEqual(read(CORE, 0x138), 1)
             self.assertEqual(read(0x1160000, 0), 0xff112233)
-            # A different Z specifier cannot silently reuse invariant Z.
+            # Per-pixel Z (gl_FragDepth) renders too, colour still masked.
             write(0x1560000, 0, 0xffffff8c)
             write(CORE, 0x16c, 0x640000 + len(rcl))
             qt('clock_step 10000')
-            self.assertEqual(read(CORE, 0x138), 1)
+            self.assertEqual(read(CORE, 0x138), 2)
+            self.assertEqual(read(0x1160000, 0), 0xff112233)
+            # Another Z specifier is not silently taken for either.
+            write(0x1560000, 0, 0xffffff88)
+            write(CORE, 0x16c, 0x640000 + len(rcl))
+            qt('clock_step 10000')
+            self.assertEqual(read(CORE, 0x138), 2)
 
         self.run_qtest(check)
 
@@ -767,12 +798,35 @@ class V3DProbe(unittest.TestCase):
             put(0x640000, image.to_bytes(24, 'little'))
             put(0xa60000, struct.pack('<2I', 0xff000000, 0xffff0000))
             put(0xa60010, struct.pack('<2I', 0xff00ff00, 0xffffff00))
+            # Mirrored repeat (2) reflects: an edge texel is its own
+            # neighbour, as in clamp. Bit 3 enables anisotropy.
             for wrap, color in [(9, 0xff000000), (8, 0xff7f0000),
-                                (1, 0xff007f00), (0, 0xff7f7f00)]:
-                put(0x20850, struct.pack('<II', 0x100004, wrap << 16))
+                                (1, 0xff007f00), (0, 0xff7f7f00),
+                                (0x0a, 0xff000000), (0x02, 0xff007f00),
+                                (0x12, 0xff000000)]:
+                put(0x20850, struct.pack('<II', 0x10000c, wrap << 16))
                 write(CORE, 0x16c, 0x760000 + len(rcl))
                 qt('clock_step 10000')
                 self.assertEqual(read(0x240000, 0), color, wrap)
+
+            # A half-resolution R8 UIF image, swizzled R R R 1: one-byte
+            # texels sit in 8x8 utiles, so texel (8,0) is at byte 64 and
+            # texel (0,8) at byte 128.
+            image = (0xa60000 | (360 << 58) | (360 << 72) | (1 << 86) |
+                     (0 << 100) | (2 << 108) | (2 << 111) | (2 << 114) |
+                     (1 << 117) | (1 << 134))
+            put(0x640000, image.to_bytes(24, 'little'))
+            put(0x20850, bytes.fromhex('0700100000000900'))
+            put(0xa60000, bytes(256))
+            put(0xa60000, bytes([0x80, 0x10]))
+            put(0xa60040, bytes([0x40]))
+            put(0xa60080, bytes([0x20]))
+            write(CORE, 0x16c, 0x760000 + len(rcl))
+            qt('clock_step 10000')
+            for x, y, color in [(0, 0, 0xff808080), (2, 0, 0xff101010),
+                                (16, 0, 0xff404040), (0, 16, 0xff202020)]:
+                self.assertEqual(read(0x240000, 4 * x + y * 2880), color,
+                                 (x, y))
 
         self.run_qtest(check)
 
@@ -834,6 +888,29 @@ class V3DProbe(unittest.TestCase):
                 write(CORE, 0x58, 1)
                 for x, y, offset in offsets:
                     self.assertEqual(read(0x300000, offset), 0xff000000 + offset + width)
+
+            # Narrower colour formats share the texture types' layouts:
+            # ABGR1555 is A1B5G5R5, BGR565 B5G6R5, each from bit 0.
+            for format, mask, expected in [(4, 0xffff, 0xba21), (7, 0xffff, 0xba10),
+                                           (29, 0xffff, 0x40c0), (30, 0xff, 0xc0)]:
+                generic = (bytes.fromhex('7d1e00b00100b400000000002400 1a3802360000000015001d')
+                           + struct.pack('<QI', (format << 12) | (1 << 4), 0x300000)
+                           + bytes([27, 18]))
+                setup = bytearray(self.render_setup())
+                struct.pack_into('<HH', setup, 2, 4, 4)
+                struct.pack_into('<Q', setup, 44, 0x100101010000)
+                struct.pack_into('<I', setup, len(setup) - 4, 0x6200b4 + len(generic))
+                data = setup + bytes.fromhex('170000 0d')
+                write(0x240000, 0, 0xff8040c0)
+                write(0x300000, 0, 0)
+                qt(f'write 0x640000 {len(data)} 0x{data.hex()}')
+                qt(f'write 0x6200b4 {len(generic)} 0x{generic.hex()}')
+                write(CORE, 0x164, 0x640000)
+                write(CORE, 0x16c, 0x640000 + len(data))
+                qt('clock_step 10000')
+                self.assertEqual(read(CORE, 0x50), 1)
+                write(CORE, 0x58, 1)
+                self.assertEqual(read(0x300000, 0) & mask, expected, format)
 
         self.run_qtest(check)
 
