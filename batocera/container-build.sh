@@ -21,8 +21,11 @@ mkdir -p /home/batocera /work/output /work/dl /work/ccache /work/tmp
 chown batocera: /home/batocera /work /work/output /work/dl /work/ccache /work/tmp
 
 # The container's own disk may be full: temporary files go to /work too.
+# Packages without a Cargo.lock are vendored at download time: prefer the
+# crate versions the release's rustc supports over the newest ones.
 as_user() {
-    gosu batocera env HOME=/home/batocera TMPDIR=/work/tmp "$@"
+    gosu batocera env HOME=/home/batocera TMPDIR=/work/tmp \
+        CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS=fallback "$@"
 }
 batocera_make() {
     as_user make -C "$gbc/batocera-src" DIRECT_BUILD=1 BATCH_MODE=1 \
