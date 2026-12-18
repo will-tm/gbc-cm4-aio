@@ -11,6 +11,6 @@ here=$(cd "$(dirname "$0")" && pwd)
 cli=${KICAD_CLI:-$(command -v kicad-cli || echo /Applications/KiCad/KiCad.app/Contents/MacOS/kicad-cli)}
 
 "$cli" pcb render --output "$here/mainboard/pcb-3d.png" \
-    --side bottom --rotate '30,0,45' --width 1600 --height 1200 \
-    --quality high --floor \
+    --side bottom --rotate '-25,0,-20' --width 1600 --height 1200 \
+    --quality high --floor --zoom 0.9 \
     "$here/mainboard/gbc-cm4-aio.kicad_pcb"
