@@ -6,7 +6,7 @@ has its own guide in `qemu/AGENTS.md`.
 ## Layout
 
 - `hardware/`: KiCad 8 projects: `mainboard/` (v1.2) and the two display
-  adapters.
+  adapters; `board-map.md` says which CM4 GPIO drives what.
 - `qemu/`: the emulator, a patch series on QEMU v11.0.0 (`qemu/AGENTS.md`).
 - `batocera/`: the `gbc-aio-cm4` image, a patch series on Batocera 44
   (`batocera/README.md`).

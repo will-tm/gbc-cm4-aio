@@ -7,8 +7,8 @@ a Compute Module 4 Lite (4 GB, wireless) and the LT031MDZ4000 display
 adapter. The goal is an unmodified Batocera boot: the BCM2711's VideoCore VI VPU runs the CM4's EEPROM bootloader and
 `start4.elf`, which release the four Cortex-A72 cores into Linux. Nothing on
 the boot path is replaced by a host-side shortcut except the mask ROM, whose
-hand-off state is reproduced (`bcm2711_boot_rom`). Roadmap and board map:
-`TODO.md`.
+hand-off state is reproduced (`bcm2711_boot_rom`). Roadmap: `TODO.md`
+(local, not in git); board map: `../hardware/board-map.md`.
 
 ## Commands
 

@@ -60,7 +60,7 @@ The KiCad 8 projects are in [`hardware/`](hardware/):
 - [`ls029b3sx02-adapter`](hardware/ls029b3sx02-adapter/gbc-cm4-aio-flex.kicad_pro): an evaluation adapter for the Sharp
   LS029B3SX02.
 
-Which GPIO drives what is in the [board map](qemu/TODO.md#board-map-mainboard-v12-schematic).
+Which GPIO drives what is in the [board map](hardware/board-map.md).
 
 ## Software
 
@@ -82,8 +82,7 @@ cd qemu
 ```
 
 The UI draws the board in a clear Game Boy Color shell with the console beside it, and takes the buttons from the
-mouse or keyboard. [`qemu/AGENTS.md`](qemu/AGENTS.md) covers the layout and conventions;
-[`qemu/TODO.md`](qemu/TODO.md) lists what is still open.
+mouse or keyboard. [`qemu/AGENTS.md`](qemu/AGENTS.md) covers the layout and conventions.
 
 ## Controls
 
