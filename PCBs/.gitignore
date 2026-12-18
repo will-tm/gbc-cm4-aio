@@ -1,0 +1,31 @@
+# KiCad: https://kicad.org/help/file-formats/
+
+# Per-user project state and caches
+*.kicad_prl
+fp-info-cache*
+*.lck
+\#auto_saved_files\#
+
+# Backups and autosaves
+*-backups/
+_autosave-*
+*.bak
+*.bck
+*-bak
+*.000
+*~
+*.tmp
+*-save.pro
+*-save.kicad_pcb
+
+# Exports: netlists, autorouter, BOM, fabrication outputs
+*.net
+*.dsn
+*.ses
+*.xml
+*.csv
+gerber/
+gerbers/
+fabrication/
+production/
+*.zip
