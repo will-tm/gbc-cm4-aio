@@ -1,0 +1,116 @@
+From e9433aed8d4246518be0314c4975905286ec06a9 Mon Sep 17 00:00:00 2001
+From: will <will-tm@users.noreply.github.com>
+Date: Fri, 18 Dec 2026 04:25:23 -0500
+Subject: [PATCH 3/3] gbc-aio-cm4: MAX17048 fuel gauge
+
+The gbc-aio-fuel-gauge overlay puts the MAX17048G (U4) on I2C1 at 0x36,
+with its alert on GPIO6, so the max17040 driver reports the battery and
+EmulationStation shows its level.
+---
+ .../broadcom/gbc-aio-cm4/boot/config.txt      |  3 ++
+ .../gbc-aio-cm4/create-boot-script.sh         |  2 +-
+ .../linux_patches/linux-gbc-aio-cm4.patch     | 50 +++++++++++++++++--
+ 3 files changed, 51 insertions(+), 4 deletions(-)
+
+diff --git a/board/batocera/broadcom/gbc-aio-cm4/boot/config.txt b/board/batocera/broadcom/gbc-aio-cm4/boot/config.txt
+index 6711566..2109c6d 100644
+--- a/board/batocera/broadcom/gbc-aio-cm4/boot/config.txt
++++ b/board/batocera/broadcom/gbc-aio-cm4/boot/config.txt
+@@ -181,3 +181,6 @@ dtoverlay=gpio-key,gpio=22,active_low=1,gpio_pull=up,keycode=1   # CLICK -> Esca
+ 
+ # Gamepad: D-pad, A, B, X, Y, Start, Select
+ dtoverlay=gbc-aio-buttons
++
++# MAX17048G fuel gauge on I2C1: the battery level in EmulationStation
++dtoverlay=gbc-aio-fuel-gauge
+diff --git a/board/batocera/broadcom/gbc-aio-cm4/create-boot-script.sh b/board/batocera/broadcom/gbc-aio-cm4/create-boot-script.sh
+index 269201c..5059569 100755
+--- a/board/batocera/broadcom/gbc-aio-cm4/create-boot-script.sh
++++ b/board/batocera/broadcom/gbc-aio-cm4/create-boot-script.sh
+@@ -20,7 +20,7 @@ cp -pr "${BINARIES_DIR}/rpi-firmware/"*     "${BATOCERA_BINARIES_DIR}/boot/" ||
+ cp -f  "${BINARIES_DIR}/"*.dtb              "${BATOCERA_BINARIES_DIR}/boot/" || exit 1
+ cp     "${BOARD_DIR}/boot/config.txt"       "${BATOCERA_BINARIES_DIR}/boot/" || exit 1
+ cp     "${BOARD_DIR}/boot/cmdline.txt"      "${BATOCERA_BINARIES_DIR}/boot/" || exit 1
+-for dtbo in vc4-kms-dsi-lt031mdz4000 gbc-aio-buttons; do
++for dtbo in vc4-kms-dsi-lt031mdz4000 gbc-aio-buttons gbc-aio-fuel-gauge; do
+     cp "${BUILD_DIR}/linux-custom/arch/arm64/boot/dts/overlays/${dtbo}.dtbo" "${BATOCERA_BINARIES_DIR}/boot/overlays/" || exit 1
+ done
+ 
+diff --git a/board/batocera/broadcom/gbc-aio-cm4/linux_patches/linux-gbc-aio-cm4.patch b/board/batocera/broadcom/gbc-aio-cm4/linux_patches/linux-gbc-aio-cm4.patch
+index 8496804..1c9cbcc 100644
+--- a/board/batocera/broadcom/gbc-aio-cm4/linux_patches/linux-gbc-aio-cm4.patch
++++ b/board/batocera/broadcom/gbc-aio-cm4/linux_patches/linux-gbc-aio-cm4.patch
+@@ -1,16 +1,17 @@
+ diff --git a/arch/arm/boot/dts/overlays/Makefile b/arch/arm/boot/dts/overlays/Makefile
+-index 688e3f7..cb24f46 100644
++index 688e3f7..5bb8ddb 100644
+ --- a/arch/arm/boot/dts/overlays/Makefile
+ +++ b/arch/arm/boot/dts/overlays/Makefile
+-@@ -74,6 +74,7 @@ dtbo-$(CONFIG_ARCH_BCM2835) += \
++@@ -74,6 +74,8 @@ dtbo-$(CONFIG_ARCH_BCM2835) += \
+  	fbtft.dtbo \
+  	fe-pi-audio.dtbo \
+  	fsm-demo.dtbo \
+ +	gbc-aio-buttons.dtbo \
+++	gbc-aio-fuel-gauge.dtbo \
+  	gc9a01.dtbo \
+  	ghost-amp.dtbo \
+  	goodix.dtbo \
+-@@ -358,6 +359,7 @@ dtbo-$(CONFIG_ARCH_BCM2835) += \
++@@ -358,6 +360,7 @@ dtbo-$(CONFIG_ARCH_BCM2835) += \
+  	vc4-kms-dsi-ili79600-10-1inch.dtbo \
+  	vc4-kms-dsi-ili9881-5inch.dtbo \
+  	vc4-kms-dsi-ili9881-7inch.dtbo \
+@@ -106,6 +107,49 @@ index 0000000..320a740
+ +		};
+ +	};
+ +};
++diff --git a/arch/arm/boot/dts/overlays/gbc-aio-fuel-gauge-overlay.dts b/arch/arm/boot/dts/overlays/gbc-aio-fuel-gauge-overlay.dts
++new file mode 100644
++index 0000000..100cb82
++--- /dev/null
+++++ b/arch/arm/boot/dts/overlays/gbc-aio-fuel-gauge-overlay.dts
++@@ -0,0 +1,37 @@
+++// GBC CM4 AIO mainboard: the MAX17048G fuel gauge (U4) on I2C1, GPIO2/3,
+++// at 0x36. Its open-drain ALRT line goes to GPIO6.
+++/dts-v1/;
+++/plugin/;
+++
+++/ {
+++	compatible = "brcm,bcm2835";
+++
+++	fragment@0 {
+++		target = <&i2c_arm>;
+++		__overlay__ {
+++			#address-cells = <1>;
+++			#size-cells = <0>;
+++			status = "okay";
+++
+++			fuel_gauge: battery@36 {
+++				compatible = "maxim,max17048";
+++				reg = <0x36>;
+++				maxim,alert-low-soc-level = <10>;
+++				interrupt-parent = <&gpio>;
+++				interrupts = <6 8>; /* IRQ_TYPE_LEVEL_LOW */
+++				wakeup-source;
+++			};
+++		};
+++	};
+++
+++	fragment@1 {
+++		target = <&gpio>;
+++		__overlay__ {
+++			gbc_battery_pins: gbc_battery_pins {
+++				brcm,pins = <6>;
+++				brcm,function = <0>; /* input */
+++				brcm,pull = <2>; /* up */
+++			};
+++		};
+++	};
+++};
+ diff --git a/arch/arm/boot/dts/overlays/vc4-kms-dsi-lt031mdz4000-overlay.dts b/arch/arm/boot/dts/overlays/vc4-kms-dsi-lt031mdz4000-overlay.dts
+ new file mode 100644
+ index 0000000..18f31e4
+-- 
+2.54.0 (Apple Git-157)
+

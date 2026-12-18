@@ -45,7 +45,10 @@ filesystem (`/etc/inittab`). `0011` removes three waits from the firmware's
 boot: `boot_delay=3` (for USB boot drives the board does not have), the
 probe for an official DSI display (`display_auto_detect`), and the official
 touchscreen probe, which the board's `config.txt` meant to skip but
-misspelt as `lcd_ignore`. Only the boot partition changes.
+misspelt as `lcd_ignore`. Only the boot partition changes. `0012` adds the `gbc-aio-fuel-gauge`
+overlay: the MAX17048G on I2C1 at 0x36 (alert on GPIO6), so the `max17040`
+driver exposes the battery and EmulationStation shows its level. Rebuild
+`linux` before the boot partition.
 
 ```sh
 # From this project's qemu/ directory, with QEMU built and mtools installed:
