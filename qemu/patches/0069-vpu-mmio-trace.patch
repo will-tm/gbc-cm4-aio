@@ -1,0 +1,80 @@
+diff --git a/hw/misc/bcm2711_armctrl.c b/hw/misc/bcm2711_armctrl.c
+index 283dcad..e747a82 100644
+--- a/hw/misc/bcm2711_armctrl.c
++++ b/hw/misc/bcm2711_armctrl.c
+@@ -29,6 +29,7 @@
+ #include "qemu/osdep.h"
+ #include "qemu/log.h"
+ #include "hw/core/irq.h"
++#include "trace.h"
+ #include "hw/misc/bcm2711_armctrl.h"
+ #include "migration/vmstate.h"
+ #include "target/arm/arm-powerctl.h"
+@@ -103,6 +104,7 @@ static void bell_ring(BCM2711ArmCtrlState *s, unsigned bell)
+ 
+ static void armctrl_release(void)
+ {
++    trace_bcm2711_armctrl_release();
+     for (int cpu = 0; cpu < ARMC_NCPUS; cpu++) {
+         int ret = arm_set_cpu_on_and_reset(cpu);
+ 
+diff --git a/hw/misc/trace-events b/hw/misc/trace-events
+index 15920fd..f707a46 100644
+--- a/hw/misc/trace-events
++++ b/hw/misc/trace-events
+@@ -425,6 +425,9 @@ bcm2711_stub_write(uint64_t addr, unsigned size, uint64_t val) "0x%08" PRIx64 "
+ # gbc_power.c
+ gbc_power_step(int64_t mah, uint32_t uv, int32_t ua, int charge) "cell %" PRId64 " mAh %u uV %d uA charger %d"
+ 
++# bcm2711_armctrl.c
++bcm2711_armctrl_release(void) "the VPU releases the ARM cores"
++
+ # bcm2711_mbox.c
+ bcm2711_mbox_config(int m, bool vpu, uint64_t value) "MAIL%d config from vpu %d = 0x%08" PRIx64
+ bcm2711_mbox_vpu_irq(bool level, uint32_t pend0, uint32_t pend1) "VPU line %d pending MAIL0 0x%x MAIL1 0x%x"
+diff --git a/hw/videocore/bcm2711-vpu.c b/hw/videocore/bcm2711-vpu.c
+index 25cbdab..6426a6e 100644
+--- a/hw/videocore/bcm2711-vpu.c
++++ b/hw/videocore/bcm2711-vpu.c
+@@ -349,6 +349,16 @@ static bool vpu_bus_read(void *opaque, uint32_t addr, void *buf,
+         }
+         return true;
+     }
++    if (vpu_is_mmio(addr) &&
++        trace_event_get_state_backends(TRACE_BCM2711_VPU_MMIO_READ)) {
++        bool ok = address_space_read(&s->bus_as, addr, MEMTXATTRS_UNSPECIFIED,
++                                     buf, size) == MEMTX_OK;
++
++        trace_bcm2711_vpu_mmio_read(addr, size == 4 ? ldl_le_p(buf) :
++                                    size == 2 ? lduw_le_p(buf) :
++                                    *(uint8_t *)buf);
++        return ok;
++    }
+     return address_space_read(&s->bus_as, addr, MEMTXATTRS_UNSPECIFIED,
+                               buf, size) == MEMTX_OK;
+ }
+@@ -368,6 +378,11 @@ static bool vpu_bus_write(void *opaque, uint32_t addr, const void *buf,
+         }
+         return true;
+     }
++    if (vpu_is_mmio(addr)) {
++        trace_bcm2711_vpu_mmio_write(addr, size == 4 ? ldl_le_p(buf) :
++                                     size == 2 ? lduw_le_p(buf) :
++                                     *(const uint8_t *)buf);
++    }
+     return address_space_write(&s->bus_as, addr, MEMTXATTRS_UNSPECIFIED,
+                                buf, size) == MEMTX_OK;
+ }
+diff --git a/hw/videocore/trace-events b/hw/videocore/trace-events
+index f0683d9..eebec7c 100644
+--- a/hw/videocore/trace-events
++++ b/hw/videocore/trace-events
+@@ -5,6 +5,8 @@ bcm2711_vpu_batch(int core, uint32_t pc, uint32_t lr, int executed) "core %d pc
+ bcm2711_vpu_irq(int core, int src, unsigned prio) "core %d takes VC interrupt %d at priority %u"
+ bcm2711_vpu_line(int n, int level) "VC interrupt %d level %d"
+ bcm2711_vpu_pending_set(int core, int word, uint64_t value) "core %d sets pending word %d 0x%08" PRIx64
++bcm2711_vpu_mmio_read(uint32_t addr, uint32_t value) "0x%08x = 0x%08x"
++bcm2711_vpu_mmio_write(uint32_t addr, uint32_t value) "0x%08x := 0x%08x"
+ bcm2711_vpu_wakeup(uint32_t pc) "core 1 starts at 0x%08x"
+ bcm2711_vpu_regs(int core, uint32_t pc, int reg, uint32_t a, uint32_t b, uint32_t c, uint32_t d) "core %d pc 0x%08x r%d: %08x %08x %08x %08x"
+ 
