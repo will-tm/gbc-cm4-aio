@@ -1,0 +1,37 @@
+From 0612d63aede68f1ec549780b69aa7f03dca610f9 Mon Sep 17 00:00:00 2001
+From: will <will-tm@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 23:25:34 -0500
+Subject: [PATCH 2/2] es_input: GBC AIO Gamepad
+
+Map the board's gpio-keys gamepad: B confirms, Select is the hotkey, so
+Select+Start quits a game.
+---
+ .../controllers/es_input.cfg                        | 13 +++++++++++++
+ 1 file changed, 13 insertions(+)
+
+diff --git a/package/batocera/emulationstation/batocera-emulationstation/controllers/es_input.cfg b/package/batocera/emulationstation/batocera-emulationstation/controllers/es_input.cfg
+index 31c6dc3..3cfd4da 100644
+--- a/package/batocera/emulationstation/batocera-emulationstation/controllers/es_input.cfg
++++ b/package/batocera/emulationstation/batocera-emulationstation/controllers/es_input.cfg
+@@ -1,5 +1,18 @@
+ <?xml version="1.0"?>
+ <inputList>
++	<inputConfig type="joystick" deviceName="GBC AIO Gamepad" deviceGUID="19000000010000000100000000010000">
++		<input name="a" type="button" id="1" value="1" code="305" />
++		<input name="b" type="button" id="0" value="1" code="304" />
++		<input name="down" type="button" id="7" value="1" code="545" />
++		<input name="hotkey" type="button" id="4" value="1" code="314" />
++		<input name="left" type="button" id="8" value="1" code="546" />
++		<input name="right" type="button" id="9" value="1" code="547" />
++		<input name="select" type="button" id="4" value="1" code="314" />
++		<input name="start" type="button" id="5" value="1" code="315" />
++		<input name="up" type="button" id="6" value="1" code="544" />
++		<input name="x" type="button" id="2" value="1" code="307" />
++		<input name="y" type="button" id="3" value="1" code="308" />
++	</inputConfig>
+ 	<inputConfig type="keyboard" deviceName="Keyboard" deviceGUID="-1">
+ 		<input name="up" type="key" id="1073741906" value="1" />
+ 		<input name="down" type="key" id="1073741905" value="1" />
+-- 
+2.54.0 (Apple Git-157)
+

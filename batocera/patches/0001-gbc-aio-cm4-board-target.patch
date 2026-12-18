@@ -1,0 +1,1044 @@
+From a9970d4c3ff0134aefa4f0cbdf863175a4de1ff5 Mon Sep 17 00:00:00 2001
+From: will <will-tm@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 23:25:34 -0500
+Subject: [PATCH 1/2] gbc-aio-cm4: board target
+
+A BCM2711 target for the GBC CM4 AIO mainboard (CM4 Lite in a Game Boy
+Color shell). It builds on bcm2711: same kernel, defconfig, patches and
+overlay, plus
+
+- a kernel patch with the JDI LT031MDZ4000 DSI panel driver and its
+  overlay, and the gbc-aio-buttons overlay that makes the D-pad, A, B,
+  X, Y, Start and Select one gpio-keys gamepad;
+- config.txt for the board: panel, PCM5102A over I2S, the SW1 power
+  switch and GPIO11 latch, the navigation switch as volume and Escape
+  keys, and no boot delay or display and camera probes;
+- the serial console getty as xterm-256color.
+---
+ .../broadcom/gbc-aio-cm4/boot/cmdline.txt     |   1 +
+ .../broadcom/gbc-aio-cm4/boot/config.txt      | 183 ++++++
+ .../gbc-aio-cm4/create-boot-script.sh         |  35 +
+ .../broadcom/gbc-aio-cm4/fsoverlay/.gitkeep   |   0
+ .../broadcom/gbc-aio-cm4/genimage.cfg         |  53 ++
+ .../batocera/broadcom/gbc-aio-cm4/image.infos |   7 +
+ .../linux-defconfig-fragment.config           |   2 +
+ .../linux_patches/linux-gbc-aio-cm4.patch     | 619 ++++++++++++++++++
+ configs/batocera-gbc-aio-cm4.board            |  53 ++
+ 9 files changed, 953 insertions(+)
+ create mode 100644 board/batocera/broadcom/gbc-aio-cm4/boot/cmdline.txt
+ create mode 100644 board/batocera/broadcom/gbc-aio-cm4/boot/config.txt
+ create mode 100755 board/batocera/broadcom/gbc-aio-cm4/create-boot-script.sh
+ create mode 100644 board/batocera/broadcom/gbc-aio-cm4/fsoverlay/.gitkeep
+ create mode 100644 board/batocera/broadcom/gbc-aio-cm4/genimage.cfg
+ create mode 100644 board/batocera/broadcom/gbc-aio-cm4/image.infos
+ create mode 100644 board/batocera/broadcom/gbc-aio-cm4/linux-defconfig-fragment.config
+ create mode 100644 board/batocera/broadcom/gbc-aio-cm4/linux_patches/linux-gbc-aio-cm4.patch
+ create mode 100644 configs/batocera-gbc-aio-cm4.board
+
+diff --git a/board/batocera/broadcom/gbc-aio-cm4/boot/cmdline.txt b/board/batocera/broadcom/gbc-aio-cm4/boot/cmdline.txt
+new file mode 100644
+index 0000000..d64adb1
+--- /dev/null
++++ b/board/batocera/broadcom/gbc-aio-cm4/boot/cmdline.txt
+@@ -0,0 +1 @@
++console=tty3 loglevel=3 vt.global_cursor_default=0 logo.nologo dev=LABEL=BATOCERA rootwait fastboot noswap usbcore.autosuspend=-1 usbhid.mousepoll=8
+diff --git a/board/batocera/broadcom/gbc-aio-cm4/boot/config.txt b/board/batocera/broadcom/gbc-aio-cm4/boot/config.txt
+new file mode 100644
+index 0000000..6711566
+--- /dev/null
++++ b/board/batocera/broadcom/gbc-aio-cm4/boot/config.txt
+@@ -0,0 +1,183 @@
++# For more options and information see
++# http://rpf.io/configtxt
++# Some settings may impact device functionality. See link above for details
++
++# Load the 64-bit kernel
++arm_64bit=1
++
++# Run as fast as firmware / board allows
++arm_boost=1
++
++# Kernel
++kernel=boot/linux
++initramfs boot/initrd.lz4
++
++# Firmware configurations
++start_file=start4.elf
++fixup_file=fixup4.dat
++
++# sets the initial CEC name of the device
++cec_osd_name=batocera
++
++# uncomment will lead to "safe mode" settings being used to try to boot with maximum HDMI compatibility.
++#hdmi_safe=1
++
++# uncomment this if your display has a black border of unused pixels visible
++# and your display can output without overscan
++# at 0, it causes flickering on hdmi output
++disable_overscan=1
++
++# uncomment the following to adjust overscan. Use positive numbers if console
++# goes off screen, and negative if there is too much border
++#overscan_left=16
++#overscan_right=16
++#overscan_top=16
++#overscan_bottom=16
++
++# uncomment to force a console size. By default it will be display's size minus
++# overscan.
++#framebuffer_width=1280
++#framebuffer_height=720
++
++# uncomment if hdmi display is not detected and composite is being output
++#hdmi_force_hotplug=1
++
++# uncomment the hdmi_group command which defines the HDMI output group to be either...
++# 1 use CEA (Consumer Electronics Association, the standard typically used by TVs) or
++# 2 use DMT (Display Monitor Timings, the standard typically used by monitors).
++# This setting should be used in conjunction with hdmi_mode.
++#hdmi_group=2
++
++# uncomment to apply an appropriate CEA or DMT mode for your display
++# see the web site below for valid options depending on the hdmi_group setting
++# https://www.raspberrypi.org/documentation/configuration/config-txt/video.md
++#hdmi_mode=4
++
++# uncomment to force a HDMI mode rather than DVI. This can make audio work in
++# DMT (computer monitor) modes
++#hdmi_drive=2
++
++# uncomment will remove all other modes except the ones specified by hdmi_mode and hdmi_group from the internal list
++# meaning they will not appear in any enumerated lists of modes.
++# this option may help if a display seems to be ignoring the hdmi_mode and hdmi_group settings.
++#hdmi_force_mode=1
++
++# use this option to allow selection of 4k 60Hz refresh rates.
++# note, this will increase power consumption and increase the temperature of the Raspberry Pi.
++# it is not possible to output 4Kp60 on both micro HDMI ports simultaneously.
++#hdmi_enable_4kp60=1
++
++# forces the EDID content type to a specific value.
++# the options are:
++# 0 = EDID_ContentType_NODATA, content type none.
++# 1 = EDID_ContentType_Graphics, content type graphics, ITC must be set to 1
++# 2 = EDID_ContentType_Photo, content type photo
++# 3 = EDID_ContentType_Cinema, content type cinema
++# 4 = EDID_ContentType_Game, content type game
++#edid_content_type=4
++
++# if you plug your tv at the same time as your rpi and that the rpi switches from the hdmi or give a low resolution because tv had no enough time to initialize it
++# microSD only: no USB boot drive to wait for
++boot_delay=0
++
++# uncomment to enable composite output via 4 pole TRRS ("headphone") socket.
++# note: slightly slows down the entire system on Pi 4 models.
++#enable_tvout=1
++
++# uncomment for composite mode.
++# 0 Normal NTSC (default)
++# 1 Japanese version of NTSC – no pedestal
++# 2 Normal PAL
++# 3 Brazilian version of PAL – 525/60 rather than 625/50, different subcarrier
++# 16 Progressive scan NTSC
++# 18 Progressive scan PAL
++#sdtv_mode=2
++
++# uncomment to define the wide aspect ratio for composite video output above.
++# 1	4:3 (default)
++# 2	14:9
++# 3	16:9
++#sdtv_aspect=3
++
++# uncomment if you have slow sound issues on composite output
++#audio_pwm_mode=0
++
++# uncomment to pretend that all audio formats are supported by the display
++# allowing passthrough of DTS/AC3 even when this is not reported as supported.
++#hdmi_force_edid_audio=1
++
++# uncomment to pretend that all audio formats are unsupported by the display.
++# this means ALSA will default to the analogue audio (headphone) jack.
++# hdmi_ignore_edid_audio=1
++
++# uncomment to avoid the firmware parsing the EDID of any HDMI attached display
++# that way the Linux video mode system (KMS) will then parse the EDID itself and pick an appropriate mode.
++#disable_fw_kms_setup=1
++
++# uncomment for lirc-rpi
++#dtoverlay=lirc-rpi
++
++# uncomment if you don't want the rainbow at startup
++disable_splash=1
++
++# enable UART (required for for retroflag)
++# affect rpi performances
++# enable_uart=1
++
++# Uncomment some or all of these to enable the optional hardware interfaces
++#dtparam=i2c_arm=on
++#dtparam=i2s=on
++#dtparam=spi=on
++
++# Uncomment this to enable infrared communication.
++#dtoverlay=gpio-ir,gpio_pin=17
++#dtoverlay=gpio-ir-tx,gpio_pin=18
++
++# Automatically load overlays for detected DSI displays
++display_auto_detect=0
++
++# Enable audio (loads snd_bcm2835)
++# Audio goes out over I2S to the PCM5102A, not the PWM jack
++#dtparam=audio=on
++
++# Automatically load overlays for detected cameras
++camera_auto_detect=0
++
++# Automatically load overlays for detected DSI displays
++display_auto_detect=0
++
++# Enable DRM VC4 V3D driver
++dtoverlay=vc4-kms-v3d
++max_framebuffers=2
++
++# Run as fast as firmware/board allows
++arm_boost=1
++
++[DPI]
++# Put any DPI required display code here
++# i.e. Official 7" DSI Raspberry Pi Touch Display for 'Full' KMS
++ignore_lcd=1
++#dtoverlay=vc4-kms-dsi-7inch
++
++[all]
++
++# GBC CM4 AIO
++
++# JDI LT031MDZ4000 on DSI1
++dtoverlay=vc4-kms-dsi-lt031mdz4000
++
++# PCM5102A DAC on I2S
++dtoverlay=hifiberry-dac
++
++# SW1 senses on GPIO5; GPIO11 holds the power latch. SW1 holds the rails
++# while it is closed: halt until it opens.
++dtoverlay=gpio-poweroff,gpiopin=11,active_low,timeout_ms=4294967295
++dtoverlay=gpio-shutdown,gpio_pin=5,active_low=0
++
++# Navigation switch SW3
++dtoverlay=gpio-key,gpio=10,active_low=1,gpio_pull=up,keycode=115 # UP    -> Volume Up
++dtoverlay=gpio-key,gpio=27,active_low=1,gpio_pull=up,keycode=114 # DOWN  -> Volume Down
++dtoverlay=gpio-key,gpio=22,active_low=1,gpio_pull=up,keycode=1   # CLICK -> Escape
++
++# Gamepad: D-pad, A, B, X, Y, Start, Select
++dtoverlay=gbc-aio-buttons
+diff --git a/board/batocera/broadcom/gbc-aio-cm4/create-boot-script.sh b/board/batocera/broadcom/gbc-aio-cm4/create-boot-script.sh
+new file mode 100755
+index 0000000..269201c
+--- /dev/null
++++ b/board/batocera/broadcom/gbc-aio-cm4/create-boot-script.sh
+@@ -0,0 +1,35 @@
++#!/bin/bash
++
++# HOST_DIR = host dir
++# BOARD_DIR = board specific dir
++# BUILD_DIR = base dir/build
++# BINARIES_DIR = images dir
++# TARGET_DIR = target dir
++# BATOCERA_BINARIES_DIR = batocera binaries sub directory
++
++HOST_DIR=$1
++BOARD_DIR=$2
++BUILD_DIR=$3
++BINARIES_DIR=$4
++TARGET_DIR=$5
++BATOCERA_BINARIES_DIR=$6
++
++mkdir -p "${BATOCERA_BINARIES_DIR}/boot/boot" || exit 1
++
++cp -pr "${BINARIES_DIR}/rpi-firmware/"*     "${BATOCERA_BINARIES_DIR}/boot/" || exit 1
++cp -f  "${BINARIES_DIR}/"*.dtb              "${BATOCERA_BINARIES_DIR}/boot/" || exit 1
++cp     "${BOARD_DIR}/boot/config.txt"       "${BATOCERA_BINARIES_DIR}/boot/" || exit 1
++cp     "${BOARD_DIR}/boot/cmdline.txt"      "${BATOCERA_BINARIES_DIR}/boot/" || exit 1
++for dtbo in vc4-kms-dsi-lt031mdz4000 gbc-aio-buttons; do
++    cp "${BUILD_DIR}/linux-custom/arch/arm64/boot/dts/overlays/${dtbo}.dtbo" "${BATOCERA_BINARIES_DIR}/boot/overlays/" || exit 1
++done
++
++# Retroflag case overlay
++cp "${BINARIES_DIR}/retroflag/RetroFlag_pw_io.dtbo" "${BATOCERA_BINARIES_DIR}/boot/overlays/" || exit 1
++
++cp "${BINARIES_DIR}/Image"           "${BATOCERA_BINARIES_DIR}/boot/boot/linux"           || exit 1
++cp "${BINARIES_DIR}/initrd.lz4"      "${BATOCERA_BINARIES_DIR}/boot/boot/"                || exit 1
++cp "${BINARIES_DIR}/rootfs.squashfs" "${BATOCERA_BINARIES_DIR}/boot/boot/batocera.update" || exit 1
++cp "${BINARIES_DIR}/rufomaculata"    "${BATOCERA_BINARIES_DIR}/boot/boot/rufomaculata.update" || exit 1
++
++exit 0
+diff --git a/board/batocera/broadcom/gbc-aio-cm4/fsoverlay/.gitkeep b/board/batocera/broadcom/gbc-aio-cm4/fsoverlay/.gitkeep
+new file mode 100644
+index 0000000..e69de29
+diff --git a/board/batocera/broadcom/gbc-aio-cm4/genimage.cfg b/board/batocera/broadcom/gbc-aio-cm4/genimage.cfg
+new file mode 100644
+index 0000000..99cecaa
+--- /dev/null
++++ b/board/batocera/broadcom/gbc-aio-cm4/genimage.cfg
+@@ -0,0 +1,53 @@
++image boot.vfat {
++        vfat {
++                extraargs = "-F 32 -n BATOCERA"
++		@files
++        }
++
++        # Setting the size to 1200M exposes the error (from genimage command line):
++        # Total number of sectors (2457600) not a multiple of sectors per track (63)!
++        #
++        # Setting the size to 1201M exposes the error (from genimage command line):
++        # Total number of sectors (2459648) not a multiple of sectors per track (63)!
++        #
++        # Note (1): It seems the error only shows up in Ubuntu 17.04, but not in 16.04
++        # Note (2): The error message does not come from genimage nor mtools (likely from a library it links with)
++        #
++        # 1200M = 1200 x 1024 x 1024 bytes => 2457600 sectors => 512 bytes/sector => 39009.52 tracks
++        #
++        # So, the closest values to respect the 63 sectors/track constraints are 39009 and 39010:
++        # 39009 tracks * 63 sector / track = 2457567 * 512 bytes / sector = 1258274304 bytes (16896 bytes under 1200M)
++        # 39010 tracks * 63 sector / track = 2457630 * 512 bytes / sector = 1258306560 bytes (15360 bytes over 1200M)
++        #
++        # 81765 * 512 * 63 = 2637411840
++        # 2637411840 / 1024 / 1024 = 2515 MiB
++        size = 8G
++}
++
++image userdata.ext4 {
++	ext4 {
++		label = "SHARE"
++		use-mke2fs = "true"
++		extraargs = "-m 0"
++	}
++	size = "512M"
++	# include files from TARGET_DIR/userdata
++	mountpoint = "/userdata"
++}
++
++image batocera.img {
++	hdimage {
++		align = "1M"
++	}
++
++	partition vfat {
++		partition-type = 0xC
++		image = "boot.vfat"
++		offset = 1M
++	}
++
++	partition userdata {
++		partition-type = 0x83
++		image = "userdata.ext4"
++	}
++}
+diff --git a/board/batocera/broadcom/gbc-aio-cm4/image.infos b/board/batocera/broadcom/gbc-aio-cm4/image.infos
+new file mode 100644
+index 0000000..0c129bc
+--- /dev/null
++++ b/board/batocera/broadcom/gbc-aio-cm4/image.infos
+@@ -0,0 +1,7 @@
++images:
++  - name:   gbc-aio-cm4
++    family: bcm2711
++    hardwares:
++      - name:   GBC CM4 AIO
++        vendor: will-tm
++        type:   handheld
+diff --git a/board/batocera/broadcom/gbc-aio-cm4/linux-defconfig-fragment.config b/board/batocera/broadcom/gbc-aio-cm4/linux-defconfig-fragment.config
+new file mode 100644
+index 0000000..6753789
+--- /dev/null
++++ b/board/batocera/broadcom/gbc-aio-cm4/linux-defconfig-fragment.config
+@@ -0,0 +1,2 @@
++# The JDI LT031MDZ4000 panel on the display adapter
++CONFIG_DRM_PANEL_JDI_LT031MDZ4000=m
+diff --git a/board/batocera/broadcom/gbc-aio-cm4/linux_patches/linux-gbc-aio-cm4.patch b/board/batocera/broadcom/gbc-aio-cm4/linux_patches/linux-gbc-aio-cm4.patch
+new file mode 100644
+index 0000000..8496804
+--- /dev/null
++++ b/board/batocera/broadcom/gbc-aio-cm4/linux_patches/linux-gbc-aio-cm4.patch
+@@ -0,0 +1,619 @@
++diff --git a/arch/arm/boot/dts/overlays/Makefile b/arch/arm/boot/dts/overlays/Makefile
++index 688e3f7..cb24f46 100644
++--- a/arch/arm/boot/dts/overlays/Makefile
+++++ b/arch/arm/boot/dts/overlays/Makefile
++@@ -74,6 +74,7 @@ dtbo-$(CONFIG_ARCH_BCM2835) += \
++ 	fbtft.dtbo \
++ 	fe-pi-audio.dtbo \
++ 	fsm-demo.dtbo \
+++	gbc-aio-buttons.dtbo \
++ 	gc9a01.dtbo \
++ 	ghost-amp.dtbo \
++ 	goodix.dtbo \
++@@ -358,6 +359,7 @@ dtbo-$(CONFIG_ARCH_BCM2835) += \
++ 	vc4-kms-dsi-ili79600-10-1inch.dtbo \
++ 	vc4-kms-dsi-ili9881-5inch.dtbo \
++ 	vc4-kms-dsi-ili9881-7inch.dtbo \
+++	vc4-kms-dsi-lt031mdz4000.dtbo \
++ 	vc4-kms-dsi-lt070me05000.dtbo \
++ 	vc4-kms-dsi-lt070me05000-v2.dtbo \
++ 	vc4-kms-dsi-tdo-panel.dtbo \
++diff --git a/arch/arm/boot/dts/overlays/gbc-aio-buttons-overlay.dts b/arch/arm/boot/dts/overlays/gbc-aio-buttons-overlay.dts
++new file mode 100644
++index 0000000..320a740
++--- /dev/null
+++++ b/arch/arm/boot/dts/overlays/gbc-aio-buttons-overlay.dts
++@@ -0,0 +1,82 @@
+++// GBC CM4 AIO mainboard: the D-pad, A, B, X, Y, Start and Select contacts
+++// as one gamepad. Contacts short to ground; the SoC pulls them up.
+++/dts-v1/;
+++/plugin/;
+++
+++/ {
+++	compatible = "brcm,bcm2835";
+++
+++	fragment@0 {
+++		target = <&gpio>;
+++		__overlay__ {
+++			gbc_buttons_pins: gbc_buttons_pins {
+++				brcm,pins = <23 25 24 8 16 12 9 7 17 4>;
+++				brcm,function = <0>;
+++				brcm,pull = <2>;
+++			};
+++		};
+++	};
+++
+++	fragment@1 {
+++		target-path = "/";
+++		__overlay__ {
+++			gbc_buttons {
+++				compatible = "gpio-keys";
+++				label = "GBC AIO Gamepad";
+++				pinctrl-names = "default";
+++				pinctrl-0 = <&gbc_buttons_pins>;
+++
+++				up {
+++					label = "UP";
+++					linux,code = <0x220>; /* BTN_DPAD_UP */
+++					gpios = <&gpio 23 1>;
+++				};
+++				down {
+++					label = "DOWN";
+++					linux,code = <0x221>; /* BTN_DPAD_DOWN */
+++					gpios = <&gpio 25 1>;
+++				};
+++				left {
+++					label = "LEFT";
+++					linux,code = <0x222>; /* BTN_DPAD_LEFT */
+++					gpios = <&gpio 24 1>;
+++				};
+++				right {
+++					label = "RIGHT";
+++					linux,code = <0x223>; /* BTN_DPAD_RIGHT */
+++					gpios = <&gpio 8 1>;
+++				};
+++				a {
+++					label = "A";
+++					linux,code = <0x131>; /* BTN_EAST */
+++					gpios = <&gpio 16 1>;
+++				};
+++				b {
+++					label = "B";
+++					linux,code = <0x130>; /* BTN_SOUTH */
+++					gpios = <&gpio 12 1>;
+++				};
+++				x {
+++					label = "X";
+++					linux,code = <0x133>; /* BTN_NORTH */
+++					gpios = <&gpio 9 1>;
+++				};
+++				y {
+++					label = "Y";
+++					linux,code = <0x134>; /* BTN_WEST */
+++					gpios = <&gpio 7 1>;
+++				};
+++				start {
+++					label = "START";
+++					linux,code = <0x13b>; /* BTN_START */
+++					gpios = <&gpio 17 1>;
+++				};
+++				select {
+++					label = "SELECT";
+++					linux,code = <0x13a>; /* BTN_SELECT */
+++					gpios = <&gpio 4 1>;
+++				};
+++			};
+++		};
+++	};
+++};
++diff --git a/arch/arm/boot/dts/overlays/vc4-kms-dsi-lt031mdz4000-overlay.dts b/arch/arm/boot/dts/overlays/vc4-kms-dsi-lt031mdz4000-overlay.dts
++new file mode 100644
++index 0000000..18f31e4
++--- /dev/null
+++++ b/arch/arm/boot/dts/overlays/vc4-kms-dsi-lt031mdz4000-overlay.dts
++@@ -0,0 +1,54 @@
+++/dts-v1/;
+++/plugin/;
+++
+++/ {
+++	compatible = "brcm,bcm2835";
+++
+++	fragment@0 {
+++		target = <&dsi1>;
+++		__overlay__{
+++			status = "okay";
+++			#address-cells = <1>;
+++			#size-cells = <0>;
+++			port {
+++				dsi_out_port:endpoint {
+++					remote-endpoint = <&panel_dsi_port>;
+++				};
+++			};
+++
+++			lt031mdz4000:lt031mdz4000@0 {
+++				compatible    = "jdi,lt031mdz4000";
+++				status        = "okay";
+++				reg           = <0>;
+++				reset-gpios   = <&gpio 26 0>;   // LCD RST
+++				bl-en-gpios  = <&gpio 13 0>;    // LCD backlight enable
+++				port {
+++					panel_dsi_port: endpoint {
+++						remote-endpoint = <&dsi_out_port>;
+++					};
+++				};
+++			};
+++		};
+++	};
+++
+++	fragment@1 {
+++		target = <&gpio>;
+++		__overlay__ {
+++			lt031mdz4000_pins: lt031mdz4000_pins {
+++				brcm,pins = <13 26>;
+++				brcm,function = <1 1>; // out
+++				brcm,pull = <0 0>; // off
+++			};
+++		};
+++
+++	};
+++
+++	__overrides__ {
+++		reset = <&lt031mdz4000_pins>,"brcm,pins:8",
+++			<&lt031mdz4000>,"reset-gpios:4";
+++
+++		bl-en = <&lt031mdz4000_pins>,"brcm,pins:0",
+++			<&lt031mdz4000>,"bl-en-gpios:4";
+++
+++	};
+++};
++diff --git a/drivers/gpu/drm/panel/Kconfig b/drivers/gpu/drm/panel/Kconfig
++index ce23b83..b2d82dd 100644
++--- a/drivers/gpu/drm/panel/Kconfig
+++++ b/drivers/gpu/drm/panel/Kconfig
++@@ -347,6 +347,16 @@ config DRM_PANEL_JDI_LPM102A188A
++ 	  The panel has a 2560×1800 resolution. It provides a MIPI DSI interface
++ 	  to the host.
++ 
+++config DRM_PANEL_JDI_LT031MDZ4000
+++	tristate "JDI LT031MDZ4000 DSI panel"
+++	depends on OF
+++	depends on DRM_MIPI_DSI
+++	depends on BACKLIGHT_CLASS_DEVICE
+++	help
+++	  Say Y here if you want to enable support for the JDI LT031MDZ4000
+++	  720x720 MIPI DSI video mode panel, as on the GBC CM4 AIO's display
+++	  adapter.
+++
++ config DRM_PANEL_JDI_LT070ME05000
++ 	tristate "JDI LT070ME05000 WUXGA DSI panel"
++ 	depends on OF
++diff --git a/drivers/gpu/drm/panel/Makefile b/drivers/gpu/drm/panel/Makefile
++index 75f6bf2..c1932e9 100644
++--- a/drivers/gpu/drm/panel/Makefile
+++++ b/drivers/gpu/drm/panel/Makefile
++@@ -34,6 +34,7 @@ obj-$(CONFIG_DRM_PANEL_ILITEK_ILI9882T) += panel-ilitek-ili9882t.o
++ obj-$(CONFIG_DRM_PANEL_INNOLUX_EJ030NA) += panel-innolux-ej030na.o
++ obj-$(CONFIG_DRM_PANEL_INNOLUX_P079ZCA) += panel-innolux-p079zca.o
++ obj-$(CONFIG_DRM_PANEL_JADARD_JD9365DA_H3) += panel-jadard-jd9365da-h3.o
+++obj-$(CONFIG_DRM_PANEL_JDI_LT031MDZ4000) += panel-jdi-lt031mdz4000.o
++ obj-$(CONFIG_DRM_PANEL_JDI_LT070ME05000) += panel-jdi-lt070me05000.o
++ obj-$(CONFIG_DRM_PANEL_JDI_LPM102A188A) += panel-jdi-lpm102a188a.o
++ obj-$(CONFIG_DRM_PANEL_JDI_R63452) += panel-jdi-fhd-r63452.o
++diff --git a/drivers/gpu/drm/panel/panel-jdi-lt031mdz4000.c b/drivers/gpu/drm/panel/panel-jdi-lt031mdz4000.c
++new file mode 100644
++index 0000000..2893ff5
++--- /dev/null
+++++ b/drivers/gpu/drm/panel/panel-jdi-lt031mdz4000.c
++@@ -0,0 +1,412 @@
+++// SPDX-License-Identifier: GPL-2.0-only
+++
+++#include <linux/backlight.h>
+++#include <linux/delay.h>
+++#include <linux/gpio/consumer.h>
+++#include <linux/module.h>
+++#include <linux/of.h>
+++#include <linux/regulator/consumer.h>
+++
+++#include <video/mipi_display.h>
+++
+++#include <drm/drm_crtc.h>
+++#include <drm/drm_mipi_dsi.h>
+++#include <drm/drm_modes.h>
+++#include <drm/drm_panel.h>
+++
+++
+++struct jdi_panel {
+++	struct drm_panel base;
+++	struct mipi_dsi_device *dsi;
+++
+++	struct gpio_desc *bl_en_gpio;
+++	struct gpio_desc *reset_gpio;
+++
+++	bool prepared;
+++	bool enabled;
+++
+++	const struct drm_display_mode *mode;
+++};
+++
+++static inline struct jdi_panel *to_jdi_panel(struct drm_panel *panel)
+++{
+++	return container_of(panel, struct jdi_panel, base);
+++}
+++
+++static int jdi_panel_init(struct jdi_panel *jdi)
+++{
+++	struct mipi_dsi_device *dsi = jdi->dsi;
+++	struct device *dev = &jdi->dsi->dev;
+++	int ret;
+++
+++	dsi->mode_flags |= MIPI_DSI_MODE_LPM;
+++
+++	ret = mipi_dsi_dcs_soft_reset(dsi);
+++	if (ret < 0)
+++		return ret;
+++
+++	usleep_range(10000, 20000);
+++
+++	mipi_dsi_dcs_write(dsi,0xb0,(u8[]){0x00},1);
+++	msleep(5);
+++
+++	mipi_dsi_dcs_write(dsi,0xe4,(u8[]){0x00,0x00,0x00,0x00,0x08},5);
+++
+++	mipi_dsi_dcs_write(dsi,0xd0,(u8[]){0x45,0x45,0x71},3);
+++
+++	mipi_dsi_dcs_write(dsi,0x6f,(u8[]){0x01},1);
+++
+++	mipi_dsi_dcs_exit_sleep_mode(dsi);
+++	msleep(120);
+++
+++	mipi_dsi_dcs_write(dsi,0xd0,(u8[]){0x52,0x4a,0x71},3);
+++
+++	mipi_dsi_dcs_write(dsi,0xbe,(u8[]){0xff,0x0f,0x00,0x18,0x04,0x04,0x00,0x5d},8);
+++
+++	mipi_dsi_dcs_write(dsi,0xbb,(u8[]){0x2f},1);
+++
+++	mipi_dsi_dcs_write(dsi,0xb0,(u8[]){0x2f},1);
+++	msleep(20);
+++	dev_info(dev, "LCD init finished \n");
+++	return 0;
+++}
+++
+++static int jdi_panel_on(struct jdi_panel *jdi)
+++{
+++	struct mipi_dsi_device *dsi = jdi->dsi;
+++	struct device *dev = &jdi->dsi->dev;
+++	int ret;
+++
+++	dsi->mode_flags |= MIPI_DSI_MODE_LPM;
+++
+++	ret = mipi_dsi_dcs_set_display_on(dsi);
+++	if (ret < 0)
+++		dev_err(dev, "failed to set display on: %d\n", ret);
+++	msleep(120);
+++
+++	return ret;
+++}
+++
+++static void jdi_panel_off(struct jdi_panel *jdi)
+++{
+++	struct mipi_dsi_device *dsi = jdi->dsi;
+++	struct device *dev = &jdi->dsi->dev;
+++	int ret;
+++
+++	dsi->mode_flags &= ~MIPI_DSI_MODE_LPM;
+++
+++	ret = mipi_dsi_dcs_set_display_off(dsi);
+++	if (ret < 0)
+++		dev_err(dev, "failed to set display off: %d\n", ret);
+++
+++	ret = mipi_dsi_dcs_enter_sleep_mode(dsi);
+++	if (ret < 0)
+++		dev_err(dev, "failed to enter sleep mode: %d\n", ret);
+++
+++	msleep(100);
+++}
+++
+++static int jdi_panel_disable(struct drm_panel *panel)
+++{
+++	struct jdi_panel *jdi = to_jdi_panel(panel);
+++
+++	if (!jdi->enabled)
+++		return 0;
+++
+++	gpiod_set_value_cansleep(jdi->bl_en_gpio, 0);
+++
+++	jdi->enabled = false;
+++
+++	return 0;
+++}
+++
+++static int jdi_panel_unprepare(struct drm_panel *panel)
+++{
+++	struct jdi_panel *jdi = to_jdi_panel(panel);
+++
+++	if (!jdi->prepared)
+++		return 0;
+++
+++	jdi_panel_off(jdi);
+++	gpiod_set_value_cansleep(jdi->reset_gpio, 1);
+++	jdi->prepared = false;
+++	return 0;
+++}
+++
+++static int jdi_panel_prepare(struct drm_panel *panel)
+++{
+++	struct jdi_panel *jdi = to_jdi_panel(panel);
+++	struct device *dev = &jdi->dsi->dev;
+++	int ret;
+++
+++	if (jdi->prepared)
+++		return 0;
+++
+++	gpiod_set_value_cansleep(jdi->reset_gpio, 0);
+++	usleep_range(100, 120);
+++	gpiod_set_value_cansleep(jdi->reset_gpio, 1);
+++	usleep_range(80, 100);
+++	gpiod_set_value_cansleep(jdi->reset_gpio, 0);
+++	usleep_range(50, 100);
+++
+++
+++	ret = jdi_panel_init(jdi);
+++	if (ret < 0) {
+++		dev_err(dev, "failed to init panel: %d\n", ret);
+++		goto poweroff;
+++	}
+++
+++	ret = jdi_panel_on(jdi);
+++	if (ret < 0) {
+++		dev_err(dev, "failed to set panel on: %d\n", ret);
+++		goto poweroff;
+++	}
+++
+++	jdi->prepared = true;
+++
+++	return 0;
+++
+++poweroff:
+++
+++	gpiod_set_value_cansleep(jdi->reset_gpio, 1);
+++	return ret;
+++}
+++
+++static int jdi_panel_enable(struct drm_panel *panel)
+++{
+++	struct jdi_panel *jdi = to_jdi_panel(panel);
+++
+++	if (jdi->enabled)
+++		return 0;
+++	gpiod_set_value_cansleep(jdi->bl_en_gpio, 1);
+++	jdi->enabled = true;
+++
+++	return 0;
+++}
+++
+++static const struct drm_display_mode default_mode = {
+++
+++		.clock = (720 + 21 + 2 + 24) * (720 + 22 + 5 + 3) * 60 / 1000, // 34515KHz
+++		.hdisplay = 720,
+++		.hsync_start = 720 + 21,
+++		.hsync_end = 720 + 21 + 2,
+++		.htotal = 720 + 21 + 2 + 24,
+++
+++		.vdisplay = 720,
+++		.vsync_start = 720 + 22,
+++		.vsync_end = 720 + 22 + 5,
+++		.vtotal = 720 + 22 + 5 + 3,
+++		.flags = 0,
+++};
+++
+++static int jdi_panel_get_modes(struct drm_panel *panel,
+++			       struct drm_connector *connector)
+++{
+++	struct drm_display_mode *mode;
+++	struct jdi_panel *jdi = to_jdi_panel(panel);
+++	struct device *dev = &jdi->dsi->dev;
+++
+++	mode = drm_mode_duplicate(connector->dev, &default_mode);
+++	if (!mode) {
+++		dev_err(dev, "failed to add mode %ux%ux@%u\n",
+++			default_mode.hdisplay, default_mode.vdisplay,
+++			drm_mode_vrefresh(&default_mode));
+++		return -ENOMEM;
+++	}
+++
+++	drm_mode_set_name(mode);
+++
+++	drm_mode_probed_add(connector, mode);
+++
+++	connector->display_info.width_mm = 51;
+++	connector->display_info.height_mm = 51;
+++
+++	return 1;
+++}
+++
+++static const struct drm_panel_funcs jdi_panel_funcs = {
+++	.disable = jdi_panel_disable,
+++	.unprepare = jdi_panel_unprepare,
+++	.prepare = jdi_panel_prepare,
+++	.enable = jdi_panel_enable,
+++	.get_modes = jdi_panel_get_modes,
+++};
+++
+++static const struct of_device_id jdi_of_match[] = {
+++	{ .compatible = "jdi,lt031mdz4000", },
+++	{ }
+++};
+++MODULE_DEVICE_TABLE(of, jdi_of_match);
+++
+++
+++static int jdi_bl_update_status(struct backlight_device *bl)
+++{
+++	struct mipi_dsi_device *dsi = bl_get_data(bl);
+++	u16 brightness = backlight_get_brightness(bl);
+++	int ret;
+++
+++	dsi->mode_flags &= ~MIPI_DSI_MODE_LPM;
+++
+++	ret = mipi_dsi_dcs_set_display_brightness(dsi, brightness);
+++	if (ret < 0)
+++		return ret;
+++
+++	dsi->mode_flags |= MIPI_DSI_MODE_LPM;
+++
+++	return 0;
+++}
+++
+++static int jdi_bl_get_brightness(struct backlight_device *bl)
+++{
+++	struct mipi_dsi_device *dsi = bl_get_data(bl);
+++	u16 brightness;
+++	int ret;
+++
+++	dsi->mode_flags &= ~MIPI_DSI_MODE_LPM;
+++
+++	ret = mipi_dsi_dcs_get_display_brightness(dsi, &brightness);
+++	if (ret < 0)
+++		return ret;
+++
+++	dsi->mode_flags |= MIPI_DSI_MODE_LPM;
+++
+++	return brightness & 0xff;
+++}
+++
+++static const struct backlight_ops jdi_bl_ops = {
+++	.update_status = jdi_bl_update_status,
+++	.get_brightness = jdi_bl_get_brightness,
+++};
+++
+++static struct backlight_device *
+++jdi_create_backlight(struct mipi_dsi_device *dsi)
+++{
+++	struct device *dev = &dsi->dev;
+++	const struct backlight_properties props = {
+++		.type = BACKLIGHT_RAW,
+++		.brightness = 255,
+++		.max_brightness = 255,
+++	};
+++
+++	return devm_backlight_device_register(dev, dev_name(dev), dev, dsi,
+++					      &jdi_bl_ops, &props);
+++}
+++
+++
+++static int jdi_panel_add(struct jdi_panel *jdi)
+++{
+++	struct device *dev = &jdi->dsi->dev;
+++	int ret;
+++
+++	jdi->mode = &default_mode;
+++
+++	jdi->bl_en_gpio = devm_gpiod_get(dev, "bl-en", GPIOD_OUT_LOW);
+++	if (IS_ERR(jdi->bl_en_gpio)) {
+++		ret = PTR_ERR(jdi->bl_en_gpio);
+++		dev_err(dev, "cannot get enable-gpio %d\n", ret);
+++		return ret;
+++	}
+++
+++	jdi->reset_gpio = devm_gpiod_get(dev, "reset", GPIOD_OUT_HIGH);
+++	if (IS_ERR(jdi->reset_gpio)) {
+++		ret = PTR_ERR(jdi->reset_gpio);
+++		dev_err(dev, "cannot get reset-gpios %d\n", ret);
+++		return ret;
+++	}
+++
+++	jdi->base.prepare_prev_first = true;
+++	drm_panel_init(&jdi->base, &jdi->dsi->dev, &jdi_panel_funcs,
+++		       DRM_MODE_CONNECTOR_DSI);
+++
+++	jdi->base.backlight = jdi_create_backlight(jdi->dsi);
+++	if (IS_ERR(jdi->base.backlight)) {
+++		ret = PTR_ERR(jdi->base.backlight);
+++		return dev_err_probe(dev, ret, "Failed to create backlight\n");
+++	}
+++
+++	drm_panel_add(&jdi->base);
+++
+++	return 0;
+++}
+++
+++static void jdi_panel_del(struct jdi_panel *jdi)
+++{
+++	if (jdi->base.dev)
+++		drm_panel_remove(&jdi->base);
+++}
+++
+++static int jdi_panel_probe(struct mipi_dsi_device *dsi)
+++{
+++	struct jdi_panel *jdi;
+++	struct device *dev;
+++	int ret;
+++
+++	dsi->lanes = 2;
+++	dsi->format = MIPI_DSI_FMT_RGB888;
+++	dsi->mode_flags =  MIPI_DSI_MODE_VIDEO_HSE | MIPI_DSI_MODE_VIDEO |
+++			   MIPI_DSI_CLOCK_NON_CONTINUOUS;
+++
+++	jdi = devm_kzalloc(&dsi->dev, sizeof(*jdi), GFP_KERNEL);
+++	if (!jdi)
+++		return -ENOMEM;
+++
+++	mipi_dsi_set_drvdata(dsi, jdi);
+++
+++	jdi->dsi = dsi;
+++	dev = &jdi->dsi->dev;
+++
+++	dev_dbg(dev, "jdi_panel_add\n");
+++	ret = jdi_panel_add(jdi);
+++	if (ret < 0) {
+++		dev_err(dev, "jdi panel init error %d\n", ret);
+++		return ret;
+++	}
+++
+++	dev_dbg(dev, "mipi_dsi_attach\n");
+++	ret = mipi_dsi_attach(dsi);
+++	if (ret != 0) {
+++		dev_err(dev, "mipi dsi attach error %d\n", ret);
+++		return ret;
+++	}
+++
+++	return 0;
+++}
+++
+++static void jdi_panel_remove(struct mipi_dsi_device *dsi)
+++{
+++	struct jdi_panel *jdi = mipi_dsi_get_drvdata(dsi);
+++	int ret;
+++
+++	ret = jdi_panel_disable(&jdi->base);
+++	if (ret < 0)
+++		dev_err(&dsi->dev, "failed to disable panel: %d\n", ret);
+++
+++	ret = mipi_dsi_detach(dsi);
+++	if (ret < 0)
+++		dev_err(&dsi->dev, "failed to detach from DSI host: %d\n",
+++			ret);
+++
+++	jdi_panel_del(jdi);
+++}
+++
+++static void jdi_panel_shutdown(struct mipi_dsi_device *dsi)
+++{
+++	struct jdi_panel *jdi = mipi_dsi_get_drvdata(dsi);
+++
+++	jdi_panel_disable(&jdi->base);
+++}
+++
+++static struct mipi_dsi_driver jdi_panel_driver = {
+++	.driver = {
+++		.name = "panel-jdi-lt031mdz4000",
+++		.of_match_table = jdi_of_match,
+++	},
+++	.probe = jdi_panel_probe,
+++	.remove = jdi_panel_remove,
+++	.shutdown = jdi_panel_shutdown,
+++};
+++module_mipi_dsi_driver(jdi_panel_driver);
+++
+++MODULE_AUTHOR("JamWu <312023299@qq.com>");
+++MODULE_DESCRIPTION("JDI LT031MDZ4000 XGA");
+++MODULE_LICENSE("GPL v2");
+diff --git a/configs/batocera-gbc-aio-cm4.board b/configs/batocera-gbc-aio-cm4.board
+new file mode 100644
+index 0000000..138de04
+--- /dev/null
++++ b/configs/batocera-gbc-aio-cm4.board
+@@ -0,0 +1,53 @@
++include batocera-board.common
++
++# Target definition
++BR2_aarch64=y
++BR2_cortex_a72=y
++BR2_ARM_FPU_NEON_FP_ARMV8=y
++BR2_PACKAGE_BATOCERA_TARGET_BCM2711=y
++BR2_TARGET_OPTIMIZATION="-pipe -fsigned-char -mcpu=cortex-a72 -mtune=cortex-a72"
++#BR2_TARGET_GENERIC_GETTY_PORT="tty1"
++BR2_TARGET_GENERIC_GETTY_BAUDRATE_115200=y
++BR2_TARGET_GENERIC_GETTY_TERM="xterm-256color"
++BR2_GLOBAL_PATCH_DIR="$(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/patches $(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/broadcom/patches $(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/broadcom/bcm2711/patches"
++BR2_ROOTFS_OVERLAY="$(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/fsoverlay $(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/broadcom/bcm2711/fsoverlay $(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/broadcom/gbc-aio-cm4/fsoverlay"
++BR2_TARGET_ROOTFS_SQUASHFS4_ZSTD=y
++
++# Linux headers same as kernel, a 6.18 series
++BR2_KERNEL_HEADERS_AS_KERNEL=y
++BR2_PACKAGE_HOST_LINUX_HEADERS_CUSTOM_6_18=y
++
++# Kernel - Version: 6.18.54
++BR2_LINUX_KERNEL=y
++BR2_LINUX_KERNEL_CUSTOM_TARBALL=y
++BR2_LINUX_KERNEL_CUSTOM_TARBALL_LOCATION="$(call github,raspberrypi,linux,8946ad8626ecacee8a8a9cffa433a23f0b118dcd)/8946ad8626ecacee8a8a9cffa433a23f0b118dcd.tar.gz"
++BR2_LINUX_KERNEL_USE_CUSTOM_CONFIG=y
++BR2_LINUX_KERNEL_CUSTOM_CONFIG_FILE="$(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/broadcom/bcm2711/linux-defconfig.config"
++BR2_LINUX_KERNEL_PATCH="$(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/broadcom/linux_patches $(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/broadcom/gbc-aio-cm4/linux_patches"
++BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES="$(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/linux-defconfig-fragment.config $(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/broadcom/gbc-aio-cm4/linux-defconfig-fragment.config"
++BR2_LINUX_KERNEL_NEEDS_HOST_OPENSSL=y
++
++# Build the DTB from the kernel sources
++BR2_LINUX_KERNEL_DTS_SUPPORT=y
++BR2_LINUX_KERNEL_INTREE_DTS_NAME="broadcom/bcm2711-rpi-4-b broadcom/bcm2711-rpi-400 broadcom/bcm2711-rpi-cm4 broadcom/bcm2711-rpi-cm4s broadcom/bcm2711-rpi-cm4-io"
++
++# rpi4 firmware
++BR2_PACKAGE_RPI_FIRMWARE=y
++BR2_PACKAGE_RPI_FIRMWARE_VARIANT_PI4=y
++
++# gpu
++BR2_PACKAGE_BATOCERA_RPI_MESA3D=y
++BR2_PACKAGE_BATOCERA_WAYLAND_LABWC=y
++BR2_PACKAGE_BATOCERA_XWAYLAND=y
++
++# batocera splash screen
++BR2_PACKAGE_BATOCERA_SPLASH_MPV=y
++
++# Batocera system
++BR2_PACKAGE_BATOCERA_KODI21=y
++
++# FFMPEG HW Accelation
++BR2_PACKAGE_RPI_HEVC=y
++
++# GBC CM4 AIO: boot files, genimage and create-boot-script
++BR2_TARGET_BATOCERA_IMAGES="broadcom/gbc-aio-cm4"
+-- 
+2.54.0 (Apple Git-157)
+
