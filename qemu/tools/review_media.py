@@ -36,6 +36,9 @@ def prepare(state):
                                     b'earlycon=uart8250,mmio32,0xfe215040 '
                                     b'loglevel=7')
             subprocess.run(['mcopy', '-o', '-i', volume, '-', filename], input=data, check=True)
+        # As after a first boot: S08connman finds the card's Wi-Fi settings
+        subprocess.run([sys.executable, '-I', str(Path(__file__).with_name('card_wifi.py')),
+                        '--sync-boot', str(image)], check=True)
         diag = Path(tmp) / 'diagnostic.bin'
         diag.write_bytes(rom.replace(b'BOOT_UART=0', b'BOOT_UART=1'))
         for path in (diag, image):

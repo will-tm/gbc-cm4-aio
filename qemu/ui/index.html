@@ -404,6 +404,7 @@
     <div class="card">
       <h2>Board</h2>
       <div class="row"><span>Serial</span><b id="st-power">waiting</b></div>
+      <div class="row"><span>Wi-Fi</span><b id="st-wifi">&mdash;</b></div>
       <div class="row"><span>USB-C</span><b id="st-usb">unplugged</b></div>
       <div class="row"><span>Headphones</span><b id="st-jack">unplugged</b></div>
       <div class="row"><span>Charger</span><b id="st-charger">&mdash;</b></div>
@@ -699,6 +700,9 @@ function render() {
   pressables.usb_plug.setAttribute("opacity", state.usb ? 1 : 0);
   pressables.jack_plug.setAttribute("opacity", state.jack ? 1 : 0);
   document.getElementById("st-power").textContent = state.serialConnected ? "connected" : "disconnected";
+  document.getElementById("st-wifi").textContent = state.wifi ?
+    state.wifi.ssid + (state.wifi.secured ? " \u00b7 WPA2" : "") :
+    state.power ? "not connected" : "\u2014";
   document.getElementById("st-usb").textContent = state.usb ? "charger" : "unplugged";
   document.getElementById("st-jack").textContent = state.jack ? "plugged" : "unplugged";
   document.getElementById("st-charger").textContent =

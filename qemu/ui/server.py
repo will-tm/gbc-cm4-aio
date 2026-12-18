@@ -73,7 +73,8 @@ class Board:
         self.lock = threading.Lock()
         self.state = {"serialConnected": False, "power": False, "powerSwitch": False,
                       "usb": False, "jack": False,
-                      "battery": 80, "sound": False, "leds": {}}
+                      "battery": 80, "sound": False, "leds": {},
+                      "wifi": None}
         self.inputs = {}
         self.frame = None
         self.mirror = None
@@ -360,8 +361,13 @@ def display_relay(board, path):
                                 usb = qmp_command(stream, "qom-get", path="/machine",
                                                   property="usb-vbus")
                                 leds = {name: bool(bits >> i & 1) for i, name in enumerate(LEDS)}
+                                ssid = qmp_command(stream, "qom-get", path="/machine/wlan",
+                                                   property="link-ssid")
+                                secured = qmp_command(stream, "qom-get", path="/machine/wlan",
+                                                      property="link-secured")
                                 now = dict(power=running, powerSwitch=switch, leds=leds,
-                                           battery=battery, usb=usb)
+                                           battery=battery, usb=usb,
+                                           wifi={"ssid": ssid, "secured": secured} if ssid else None)
                                 if any(board.state[k] != v for k, v in now.items()):
                                     board.update(**now)
                             time.sleep(0.25)

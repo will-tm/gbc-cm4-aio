@@ -19,6 +19,10 @@
 #   --review enable firmware logging and ttyS0 on cloned media (mtools),
 #            then boot a snapshot of the initialized card when available
 #            (tools/prime_review.py), otherwise boot the fresh UART card
+# The CM4's Wi-Fi is on QEMU's user network (DHCP and NAT to the host's),
+# behind the chip model's access points; with e2fsprogs installed they
+# include the networks the card's batocera.conf joins (tools/card_wifi.py).
+#
 #   --no-host-gpu  draw V3D render jobs in software; by default the host's
 #            OpenGL draws them (macOS, or Linux with libepoxy), falling back
 #            to software per job
@@ -91,8 +95,15 @@ if [ -n "$review" ]; then
     set -- -snapshot "$@"
 fi
 
+if [ -f "$sd" ]; then
+    aps=$(python3 -I "$here/tools/card_wifi.py" "$sd" 2>/dev/null || true)
+    # -global values escape a comma by doubling it
+    [ -n "$aps" ] && set -- -global "cyw43455.aps=$(printf '%s' "$aps" |
+                                                     sed 's/,/,,/g')" "$@"
+fi
 set -- -M gbc-cm4-aio \
     -global bcm2711-v3d.host-gpu=$host_gpu \
+    -nic user,model=cyw43455 \
     -drive if=mtd,format=raw,file="$eeprom" \
     -d unimp,guest_errors -D "$state/qemu.log" "$@"
 if [ -f "$sd" ]; then
