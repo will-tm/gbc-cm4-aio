@@ -38,7 +38,10 @@ new cards only; an existing userdata keeps its own copy. Rebuild
 makes a software power-off with SW1 still closed halt quietly: the switch
 holds the rails, so `gpio-poweroff` waits for it to open instead of
 warning after 3 s and leaving the kernel to report RCU stalls. Only the
-boot partition changes.
+boot partition changes. `0010` starts the
+serial console's getty as `xterm-256color` instead of Buildroot's `vt100`,
+so full-screen tools such as htop get colours; regenerate the root
+filesystem (`/etc/inittab`).
 
 ```sh
 # From this project's qemu/ directory, with QEMU built and mtools installed:
