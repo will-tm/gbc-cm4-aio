@@ -1,0 +1,910 @@
+diff --git a/hw/arm/gbc-cm4-aio.c b/hw/arm/gbc-cm4-aio.c
+index cc4b9e3..433fb3d 100644
+--- a/hw/arm/gbc-cm4-aio.c
++++ b/hw/arm/gbc-cm4-aio.c
+@@ -19,6 +19,9 @@
+ #include "hw/core/qdev-clock.h"
+ #include "hw/audio/bcm2711_pcm.h"
+ #include "chardev/char.h"
++#include "chardev/char-fe.h"
++#include "hw/net/cyw43455_bt.h"
++#include "qemu/fifo8.h"
+ #include "hw/core/boards.h"
+ #include "hw/core/qdev-properties.h"
+ #include "hw/core/qdev-properties-system.h"
+@@ -61,8 +64,146 @@ struct GBCCM4AIOMachineState {
+     /* Power came back with SW1 closed: run once the reset is done */
+     bool autostart;
+     bool pwr_led_off_level;
++    CYW43455BTState *bt;
++    Notifier uart0_pins;
+ };
+ 
++/*
++ * UART0's pads. Its TXD0/RXD0 reach the TX/RX test points on GPIO14/15
++ * (ALT0) and the CM4's CYW43455 Bluetooth UART on GPIO32/33 (ALT3), as
++ * GPFSEL selects; a pad on another function carries nothing of UART0's.
++ */
++#define TYPE_CHARDEV_GBC_UART0 "chardev-gbc-uart0"
++OBJECT_DECLARE_SIMPLE_TYPE(GBCUart0Chardev, CHARDEV_GBC_UART0)
++
++struct GBCUart0Chardev {
++    Chardev parent;
++    CharFrontend pads;          /* the test points' serial port */
++    BCM2711GPIOState *gpio;
++    CYW43455BTState *bt;
++    Fifo8 from_bt;
++};
++
++static bool uart0_on(GBCUart0Chardev *u, unsigned pin, int fsel)
++{
++    return bcm2711_gpio_fsel(u->gpio, pin) == fsel;
++}
++
++static int uart0_write(Chardev *chr, const uint8_t *buf, int len)
++{
++    GBCUart0Chardev *u = CHARDEV_GBC_UART0(chr);
++
++    if (uart0_on(u, 14, BCM2711_FSEL_ALT0) && qemu_chr_fe_backend_connected(
++            &u->pads)) {
++        qemu_chr_fe_write_all(&u->pads, buf, len);
++    }
++    if (uart0_on(u, 32, BCM2711_FSEL_ALT3)) {
++        cyw43455_bt_receive(u->bt, buf, len);
++    }
++    return len;
++}
++
++/* The Bluetooth chip's bytes into UART0's receive FIFO, as it has room */
++static void uart0_accept_input(Chardev *chr)
++{
++    GBCUart0Chardev *u = CHARDEV_GBC_UART0(chr);
++
++    while (!fifo8_is_empty(&u->from_bt) && qemu_chr_be_can_write(chr)) {
++        uint32_t n = MIN(qemu_chr_be_can_write(chr),
++                         fifo8_num_used(&u->from_bt));
++        uint8_t buf[64];
++
++        n = MIN(n, sizeof(buf));
++        for (uint32_t i = 0; i < n; i++) {
++            buf[i] = fifo8_pop(&u->from_bt);
++        }
++        qemu_chr_be_write(chr, buf, n);
++    }
++}
++
++static void uart0_from_bt(void *opaque, const uint8_t *buf, int len)
++{
++    GBCUart0Chardev *u = opaque;
++
++    if (!uart0_on(u, 33, BCM2711_FSEL_ALT3)) {
++        return;
++    }
++    fifo8_push_all(&u->from_bt, buf,
++                   MIN((uint32_t)len, fifo8_num_free(&u->from_bt)));
++    uart0_accept_input(CHARDEV(u));
++}
++
++/* The test points: bytes reach RXD0 only while GPIO15 is on ALT0 */
++static int uart0_pads_can_read(void *opaque)
++{
++    GBCUart0Chardev *u = opaque;
++
++    if (!uart0_on(u, 15, BCM2711_FSEL_ALT0)) {
++        return 4096;
++    }
++    return qemu_chr_be_can_write(CHARDEV(u));
++}
++
++static void uart0_pads_read(void *opaque, const uint8_t *buf, int size)
++{
++    GBCUart0Chardev *u = opaque;
++
++    if (uart0_on(u, 15, BCM2711_FSEL_ALT0)) {
++        qemu_chr_be_write(CHARDEV(u), buf, size);
++    }
++}
++
++static void uart0_finalize(Object *obj)
++{
++    GBCUart0Chardev *u = CHARDEV_GBC_UART0(obj);
++
++    qemu_chr_fe_deinit(&u->pads, false);
++    fifo8_destroy(&u->from_bt);
++}
++
++static void uart0_class_init(ObjectClass *oc, const void *data)
++{
++    ChardevClass *cc = CHARDEV_CLASS(oc);
++
++    cc->chr_write = uart0_write;
++    cc->chr_accept_input = uart0_accept_input;
++}
++
++/* A pad changed function: input held back for it may flow now */
++static void uart0_pins_changed(Notifier *n, void *data)
++{
++    GBCCM4AIOMachineState *s = container_of(n, GBCCM4AIOMachineState,
++                                            uart0_pins);
++    Chardev *chr = qemu_chr_fe_get_driver(&s->soc.uart0.chr);
++    GBCUart0Chardev *u = CHARDEV_GBC_UART0(chr);
++
++    qemu_chr_fe_accept_input(&u->pads);
++    uart0_accept_input(chr);
++}
++
++static Chardev *uart0_pads_new(GBCCM4AIOMachineState *s)
++{
++    ChardevCommon common = {};
++    ChardevBackend backend = {
++        .type = CHARDEV_BACKEND_KIND_NULL,
++        .u.null.data = &common,
++    };
++    Chardev *chr = qemu_chardev_new("gbc-uart0", TYPE_CHARDEV_GBC_UART0,
++                                    &backend, NULL, &error_fatal);
++    GBCUart0Chardev *u = CHARDEV_GBC_UART0(chr);
++
++    u->gpio = &s->soc.gpio;
++    u->bt = s->bt;
++    fifo8_create(&u->from_bt, 4096);
++    if (serial_hd(0)) {
++        qemu_chr_fe_init(&u->pads, serial_hd(0), &error_fatal);
++        qemu_chr_fe_set_handlers(&u->pads, uart0_pads_can_read,
++                                 uart0_pads_read, NULL, NULL, u, NULL, true);
++    }
++    cyw43455_bt_attach(s->bt, uart0_from_bt, u);
++    return chr;
++}
++
+ /* LEDs, bit by bit, for the "leds" property */
+ enum {
+     LED_3V3,        /* D11 behind the lens: the 3.3 V rail */
+@@ -230,16 +371,22 @@ static void gbc_cm4_aio_init(MachineState *machine)
+     GBCCM4AIOMachineState *s = GBC_CM4_AIO_MACHINE(machine);
+     DriveInfo *dinfo;
+     I2CSlave *core, *rails;
+-    DeviceState *lcd, *pcm;
++    DeviceState *lcd, *pcm, *expander;
+ 
+     object_initialize_child(OBJECT(machine), "soc", &s->soc, TYPE_BCM2711);
+     object_property_set_link(OBJECT(&s->soc), "sdram", OBJECT(machine->ram),
+                              &error_abort);
+     qdev_prop_set_uint32(DEVICE(&s->soc), "board-rev", GBC_CM4_BOARD_REV);
+-    qdev_prop_set_chr(DEVICE(&s->soc.uart0), "chardev", serial_hd(0));
++    s->bt = CYW43455_BT(qdev_new(TYPE_CYW43455_BT));
++    object_property_add_child(OBJECT(machine), "bt", OBJECT(s->bt));
++    qdev_realize_and_unref(DEVICE(s->bt), NULL, &error_fatal);
++    qemu_register_resettable(OBJECT(s->bt));
++    qdev_prop_set_chr(DEVICE(&s->soc.uart0), "chardev", uart0_pads_new(s));
+     qdev_prop_set_chr(DEVICE(&s->soc.aux), "chardev", serial_hd(1));
+ 
+     qdev_realize(DEVICE(&s->soc), NULL, &error_fatal);
++    s->uart0_pins.notify = uart0_pins_changed;
++    bcm2711_gpio_add_fsel_notifier(&s->soc.gpio, &s->uart0_pins);
+     object_property_add_alias(OBJECT(machine), "ambient-mc",
+                               OBJECT(&s->soc.clkmon.avs), "ambient-mc");
+ 
+@@ -306,9 +453,12 @@ static void gbc_cm4_aio_init(MachineState *machine)
+     /* Firmware controls antenna and SD regulators via the expander. */
+     qemu_init_irq_child(OBJECT(machine), "pwr-led-off", &s->pwr_led_off,
+                         pwr_led_off, s, 0);
+-    qdev_connect_gpio_out(DEVICE(i2c_slave_create_simple(s->soc.bsc_vc.bus,
+-                                                         "fxl6408", 0x43)),
+-                          2, &s->pwr_led_off);
++    expander = DEVICE(i2c_slave_create_simple(s->soc.bsc_vc.bus,
++                                              "fxl6408", 0x43));
++    qdev_connect_gpio_out(expander, 2, &s->pwr_led_off);
++    /* inferred: CM4's expander lines are BT_ON, WL_ON, PWR_LED_OFF */
++    qdev_connect_gpio_out(expander, 0,
++                          qdev_get_gpio_in_named(DEVICE(s->bt), "reg-on", 0));
+ 
+     /* The CM4's PMICs on the VPU's own BSC */
+     rails = i2c_slave_create_simple(s->soc.bsc_vc.bus, TYPE_DA9090,
+@@ -407,6 +557,13 @@ static void gbc_cm4_aio_class_init(ObjectClass *oc, const void *data)
+ }
+ 
+ static const TypeInfo gbc_cm4_aio_types[] = {
++    {
++        .name = TYPE_CHARDEV_GBC_UART0,
++        .parent = TYPE_CHARDEV,
++        .instance_size = sizeof(GBCUart0Chardev),
++        .instance_finalize = uart0_finalize,
++        .class_init = uart0_class_init,
++    },
+     {
+         .name = TYPE_GBC_CM4_AIO_MACHINE,
+         .parent = TYPE_MACHINE,
+diff --git a/hw/net/cyw43455_bt.c b/hw/net/cyw43455_bt.c
+index ea6b8d2..ce15ff4 100644
+--- a/hw/net/cyw43455_bt.c
++++ b/hw/net/cyw43455_bt.c
+@@ -1,2 +1,616 @@
+-/* Placeholder: being written. */
++/*
++ * CYW43455 Bluetooth controller: HCI over the H4 UART transport
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ *
++ * The CM4's radio module answers the HCI commands Linux's hci_bcm and
++ * btbcm send while bringing it up (Broadcom vendor commands included:
++ * verbose config, controller features, UART baud rate, minidriver and
++ * RAM patch download, BD_ADDR) and those BlueZ's init sequence sends.
++ * There is no radio: inquiries and scans end with nothing found, and no
++ * connection is made. BT_REG_ON powers the chip; while it is low the
++ * controller drops what it receives and forgets its state.
++ *
++ * Command and event formats: Bluetooth Core 5.0 Vol 2 Part E. Broadcom
++ * vendor commands and reply lengths: Linux drivers/bluetooth/btbcm.c and
++ * hci_bcm.c.
++ */
++
+ #include "qemu/osdep.h"
++#include "qemu/bswap.h"
++#include "qemu/cutils.h"
++#include "qemu/log.h"
++#include "hw/core/irq.h"
++#include "hw/net/cyw43455_bt.h"
++#include "migration/vmstate.h"
++#include "trace.h"
++
++#define H4_COMMAND          0x01
++#define H4_ACL              0x02
++#define H4_SCO              0x03
++#define H4_EVENT            0x04
++
++#define EV_INQUIRY_COMPLETE 0x01
++#define EV_COMMAND_COMPLETE 0x0e
++#define EV_COMMAND_STATUS   0x0f
++
++#define ST_SUCCESS          0x00
++#define ST_UNKNOWN_COMMAND  0x01
++
++/*
++ * Version: HCI and LMP 5.0 (9), Broadcom (15). btbcm names subversion
++ * 0x6119 BCM4345C0, the patch file Raspberry Pi ships for this module.
++ * inferred: the ROM build (revision) and verbose config identifiers.
++ */
++#define HCI_VERSION         9
++#define HCI_REVISION        0x0000
++#define MANUFACTURER        0x000f
++#define LMP_SUBVERSION      0x6119
++#define CHIP_ID             0x6f
++#define TARGET_ID           0x01
++
++/* btbcm's default BCM4345C0 address, replaced through 0xfc01 */
++static const uint8_t default_bdaddr[6] = { 0xac, 0x1f, 0x00, 0xc0, 0x45, 0x43 };
++
++/*
++ * LMP features: LE (controller and host bits are separate), nothing for
++ * BR/EDR beyond the basics. inferred: the subset this model can honour.
++ */
++static const uint8_t lmp_features[8] = { 0, 0, 0, 0, 0x40, 0, 0, 0 };
++
++/*
++ * Supported commands (Core 5.0 Vol 2 Part E 6.27), octet.bit, for the
++ * commands below. inferred: the subset this model answers meaningfully.
++ */
++static const uint8_t supported_bits[][2] = {
++    { 0, 0 }, { 0, 1 },                     /* Inquiry, Inquiry Cancel */
++    { 5, 6 }, { 5, 7 },                     /* Set Event Mask, Reset */
++    { 6, 0 }, { 6, 5 }, { 6, 7 },           /* event filter, link keys */
++    { 7, 0 }, { 7, 1 }, { 7, 2 }, { 7, 3 }, /* name, accept timeout */
++    { 7, 4 }, { 7, 5 }, { 7, 6 }, { 7, 7 }, /* page timeout, scan enable */
++    { 8, 0 },                               /* Read Page Scan Activity */
++    { 9, 0 }, { 9, 1 }, { 9, 2 }, { 9, 3 }, /* class, voice setting */
++    { 14, 3 }, { 14, 5 }, { 14, 6 }, { 14, 7 }, /* version, features, buf */
++    { 15, 1 },                              /* Read BD_ADDR */
++    { 25, 0 }, { 25, 1 }, { 25, 2 }, { 25, 4 }, /* LE event mask .. addr */
++    { 25, 5 }, { 25, 6 }, { 25, 7 },        /* LE advertising */
++    { 26, 0 }, { 26, 1 }, { 26, 2 }, { 26, 3 }, /* LE adv, scan */
++    { 26, 6 }, { 26, 7 }, { 27, 0 }, { 27, 1 }, /* LE accept list */
++    { 27, 7 }, { 28, 3 },                   /* LE Rand, supported states */
++};
++
++static void bt_kick(CYW43455BTState *s)
++{
++    if (!fifo8_is_empty(&s->txq) && !timer_pending(&s->timer)) {
++        /* One UART byte is ten bit times */
++        timer_mod(&s->timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) +
++                  10 * NANOSECONDS_PER_SECOND / s->baud);
++    }
++}
++
++static void bt_send(void *opaque)
++{
++    CYW43455BTState *s = opaque;
++    uint8_t buf[64];
++    uint32_t n = 0;
++
++    while (n < sizeof(buf) && !fifo8_is_empty(&s->txq)) {
++        buf[n++] = fifo8_pop(&s->txq);
++    }
++    if (n && s->tx && s->reg_on) {
++        s->tx(s->tx_opaque, buf, n);
++    }
++    bt_kick(s);
++}
++
++static void bt_event(CYW43455BTState *s, uint8_t code, const uint8_t *p,
++                     unsigned len)
++{
++    if (!s->reg_on || fifo8_num_free(&s->txq) < len + 3) {
++        return;
++    }
++    fifo8_push(&s->txq, H4_EVENT);
++    fifo8_push(&s->txq, code);
++    fifo8_push(&s->txq, len);
++    fifo8_push_all(&s->txq, p, len);
++    bt_kick(s);
++}
++
++static void bt_complete(CYW43455BTState *s, uint16_t opcode,
++                        const uint8_t *ret, unsigned len)
++{
++    uint8_t p[3 + 252];
++
++    p[0] = 1;   /* Num_HCI_Command_Packets */
++    stw_le_p(p + 1, opcode);
++    memcpy(p + 3, ret, len);
++    bt_event(s, EV_COMMAND_COMPLETE, p, 3 + len);
++}
++
++static void bt_status(CYW43455BTState *s, uint16_t opcode, uint8_t status)
++{
++    uint8_t p[4] = { status, 1 };
++
++    stw_le_p(p + 2, opcode);
++    bt_event(s, EV_COMMAND_STATUS, p, sizeof(p));
++}
++
++/* HCI_Reset: the controller's defaults; UART framing and queue survive */
++static void bt_reset_state(CYW43455BTState *s)
++{
++    memset(s->event_mask, 0, sizeof(s->event_mask));
++    memset(s->le_event_mask, 0, sizeof(s->le_event_mask));
++    s->scan_enable = s->inquiry_mode = s->ssp_mode = s->le_host = 0;
++    memset(s->class_of_device, 0, sizeof(s->class_of_device));
++    memset(s->name, 0, sizeof(s->name));
++    pstrcpy((char *)s->name, sizeof(s->name), "BCM4345C0");
++    s->page_timeout = 0x2000;
++    s->accept_timeout = 0x7d00;
++    timer_del(&s->inquiry);
++}
++
++/* Power on, or held in reset: everything, the ROM address included */
++static void bt_power_on(CYW43455BTState *s)
++{
++    s->patchram = false;
++    s->baud = 115200;
++    s->rx_len = 0;
++    fifo8_reset(&s->txq);
++    timer_del(&s->timer);
++    memcpy(s->bdaddr, default_bdaddr, sizeof(s->bdaddr));
++    bt_reset_state(s);
++}
++
++static void bt_command(CYW43455BTState *s, uint16_t opcode, const uint8_t *p,
++                       unsigned len)
++{
++    uint8_t r[252] = { ST_SUCCESS };
++    unsigned n = 1;
++
++    trace_cyw43455_bt_command(opcode, len);
++    /* After the minidriver only RAM writes and the launch are answered */
++    if (s->patchram && opcode != 0xfc4c && opcode != 0xfc4e) {
++        bt_complete(s, opcode, (uint8_t[]){ ST_UNKNOWN_COMMAND }, 1);
++        return;
++    }
++    switch (opcode) {
++    /* Link control */
++    case 0x0401: /* Inquiry: LAP, length in 1.28 s units, responses */
++        if (len < 5 || !p[3] || p[3] > 0x30) {
++            bt_status(s, opcode, 0x12);
++            return;
++        }
++        bt_status(s, opcode, ST_SUCCESS);
++        timer_mod(&s->inquiry, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) +
++                  (int64_t)p[3] * 1280 * SCALE_MS);
++        return;
++    case 0x0402: /* Inquiry Cancel */
++        timer_del(&s->inquiry);
++        break;
++
++    /* Controller and baseband */
++    case 0x0c01: /* Set Event Mask */
++        if (len >= 8) {
++            memcpy(s->event_mask, p, 8);
++        }
++        break;
++    case 0x0c03: /* Reset */
++        bt_reset_state(s);
++        break;
++    case 0x0c05: /* Set Event Filter */
++    case 0x0c3a: /* Write Current IAC LAP */
++    case 0x0c1c: /* Write Page Scan Activity */
++    case 0x0c1e: /* Write Inquiry Scan Activity */
++    case 0x0c26: /* Write Voice Setting */
++    case 0x0c47: /* Write Page Scan Type */
++    case 0x0c52: /* Write Extended Inquiry Response */
++    case 0x0c63: /* Set Event Mask Page 2 */
++    case 0x0c7a: /* Write Secure Connections Host Support */
++    case 0x080f: /* Write Default Link Policy Settings */
++        break;
++    case 0x0c0d: /* Read Stored Link Key: max 8, none stored */
++        stw_le_p(r + 1, 8);
++        stw_le_p(r + 3, 0);
++        n = 5;
++        break;
++    case 0x0c12: /* Delete Stored Link Key: none deleted */
++        stw_le_p(r + 1, 0);
++        n = 3;
++        break;
++    case 0x0c13: /* Write Local Name */
++        memset(s->name, 0, sizeof(s->name));
++        memcpy(s->name, p, MIN(len, sizeof(s->name)));
++        break;
++    case 0x0c14: /* Read Local Name */
++        memcpy(r + 1, s->name, sizeof(s->name));
++        n = 1 + sizeof(s->name);
++        break;
++    case 0x0c15: /* Read Connection Accept Timeout */
++        stw_le_p(r + 1, s->accept_timeout);
++        n = 3;
++        break;
++    case 0x0c16: /* Write Connection Accept Timeout */
++        if (len >= 2) {
++            s->accept_timeout = lduw_le_p(p);
++        }
++        break;
++    case 0x0c17: /* Read Page Timeout */
++        stw_le_p(r + 1, s->page_timeout);
++        n = 3;
++        break;
++    case 0x0c18: /* Write Page Timeout */
++        if (len >= 2) {
++            s->page_timeout = lduw_le_p(p);
++        }
++        break;
++    case 0x0c19: /* Read Scan Enable */
++        r[1] = s->scan_enable;
++        n = 2;
++        break;
++    case 0x0c1a: /* Write Scan Enable */
++        if (len >= 1) {
++            s->scan_enable = p[0] & 3;
++        }
++        break;
++    case 0x0c1b: /* Read Page Scan Activity: 1.28 s interval, 11.25 ms */
++        stw_le_p(r + 1, 0x0800);
++        stw_le_p(r + 3, 0x0012);
++        n = 5;
++        break;
++    case 0x0c1d: /* Read Inquiry Scan Activity */
++        stw_le_p(r + 1, 0x1000);
++        stw_le_p(r + 3, 0x0012);
++        n = 5;
++        break;
++    case 0x0c23: /* Read Class of Device */
++        memcpy(r + 1, s->class_of_device, 3);
++        n = 4;
++        break;
++    case 0x0c24: /* Write Class of Device */
++        if (len >= 3) {
++            memcpy(s->class_of_device, p, 3);
++        }
++        break;
++    case 0x0c25: /* Read Voice Setting: CVSD, 2's complement, 16 bit */
++        stw_le_p(r + 1, 0x0060);
++        n = 3;
++        break;
++    case 0x0c38: /* Read Number of Supported IAC */
++        r[1] = 1;
++        n = 2;
++        break;
++    case 0x0c39: /* Read Current IAC LAP: the general inquiry LAP */
++        r[1] = 1;
++        r[2] = 0x33;
++        r[3] = 0x8b;
++        r[4] = 0x9e;
++        n = 5;
++        break;
++    case 0x0c44: /* Read Inquiry Mode */
++        r[1] = s->inquiry_mode;
++        n = 2;
++        break;
++    case 0x0c45: /* Write Inquiry Mode */
++        if (len >= 1) {
++            s->inquiry_mode = p[0];
++        }
++        break;
++    case 0x0c46: /* Read Page Scan Type */
++        r[1] = 0;
++        n = 2;
++        break;
++    case 0x0c55: /* Read Simple Pairing Mode */
++        r[1] = s->ssp_mode;
++        n = 2;
++        break;
++    case 0x0c56: /* Write Simple Pairing Mode */
++        if (len >= 1) {
++            s->ssp_mode = p[0];
++        }
++        break;
++    case 0x0c6c: /* Read LE Host Support */
++        r[1] = s->le_host;
++        r[2] = 0;
++        n = 3;
++        break;
++    case 0x0c6d: /* Write LE Host Support */
++        if (len >= 1) {
++            s->le_host = p[0];
++        }
++        break;
++
++    /* Informational */
++    case 0x1001: /* Read Local Version Information */
++        r[1] = HCI_VERSION;
++        stw_le_p(r + 2, HCI_REVISION);
++        r[4] = HCI_VERSION;
++        stw_le_p(r + 5, MANUFACTURER);
++        stw_le_p(r + 7, LMP_SUBVERSION);
++        n = 9;
++        break;
++    case 0x1002: /* Read Local Supported Commands */
++        for (unsigned i = 0; i < ARRAY_SIZE(supported_bits); i++) {
++            r[1 + supported_bits[i][0]] |= 1 << supported_bits[i][1];
++        }
++        n = 1 + 64;
++        break;
++    case 0x1003: /* Read Local Supported Features */
++        memcpy(r + 1, lmp_features, 8);
++        n = 9;
++        break;
++    case 0x1004: /* Read Local Extended Features: page 0 only */
++        r[1] = len ? p[0] : 0;
++        r[2] = 0;
++        if (!r[1]) {
++            memcpy(r + 3, lmp_features, 8);
++        }
++        n = 11;
++        break;
++    case 0x1005: /* Read Buffer Size: ACL 1021 x 8, SCO 64 x 1 */
++        stw_le_p(r + 1, 1021);
++        r[3] = 64;
++        stw_le_p(r + 4, 8);
++        stw_le_p(r + 6, 1);
++        n = 8;
++        break;
++    case 0x1009: /* Read BD_ADDR */
++        memcpy(r + 1, s->bdaddr, 6);
++        n = 7;
++        break;
++
++    /* LE controller */
++    case 0x2001: /* LE Set Event Mask */
++        if (len >= 8) {
++            memcpy(s->le_event_mask, p, 8);
++        }
++        break;
++    case 0x2002: /* LE Read Buffer Size: 251 x 8 */
++        stw_le_p(r + 1, 251);
++        r[3] = 8;
++        n = 4;
++        break;
++    case 0x2003: /* LE Read Local Supported Features: none beyond LE 4.0 */
++        n = 9;
++        break;
++    case 0x2005: /* LE Set Random Address */
++    case 0x2006: /* LE Set Advertising Parameters */
++    case 0x2008: /* LE Set Advertising Data */
++    case 0x2009: /* LE Set Scan Response Data */
++    case 0x200a: /* LE Set Advertising Enable */
++    case 0x200b: /* LE Set Scan Parameters */
++    case 0x200c: /* LE Set Scan Enable */
++    case 0x2010: /* LE Clear Accept List */
++    case 0x2011: /* LE Add Device To Accept List */
++    case 0x2012: /* LE Remove Device From Accept List */
++        break;
++    case 0x2007: /* LE Read Advertising Channel Tx Power: 4 dBm */
++        r[1] = 4;
++        n = 2;
++        break;
++    case 0x200f: /* LE Read Accept List Size */
++        r[1] = 8;
++        n = 2;
++        break;
++    case 0x2018: /* LE Rand */
++        for (unsigned i = 0; i < 8; i++) {
++            r[1 + i] = g_random_int();
++        }
++        n = 9;
++        break;
++    case 0x201c: /* LE Read Supported States: all combinations */
++        memset(r + 1, 0xff, 5);
++        r[6] = 0x03;
++        n = 9;
++        break;
++
++    /* Broadcom vendor commands (btbcm.c, hci_bcm.c) */
++    case 0xfc01: /* Write BD_ADDR */
++        if (len >= 6) {
++            memcpy(s->bdaddr, p, 6);
++        }
++        break;
++    case 0xfc18: /* Update UART Baud Rate: 2 reserved bytes, then the rate */
++        if (len >= 6 && ldl_le_p(p + 2)) {
++            s->baud = ldl_le_p(p + 2);
++        }
++        break;
++    case 0xfc1c: /* Write SCO PCM Int Param */
++    case 0xfc1e: /* Write PCM Data Format Param */
++    case 0xfc27: /* Write Sleep Mode */
++    case 0xfc45: /* Write UART Clock Setting */
++        break;
++    case 0xfc2e: /* Download Minidriver: RAM writes follow */
++        s->patchram = true;
++        break;
++    case 0xfc4c: /* Write RAM */
++        if (!s->patchram) {
++            r[0] = ST_UNKNOWN_COMMAND;
++        }
++        break;
++    case 0xfc4e: /* Launch RAM: the patched firmware restarts the chip */
++        s->patchram = false;
++        bt_complete(s, opcode, r, 1);
++        bt_reset_state(s);
++        s->baud = 115200;
++        return;
++    case 0xfc6e: /* Read Controller Features (btbcm expects 9 bytes) */
++        n = 9;
++        break;
++    case 0xfc79: /* Read Verbose Config Version Info (7 bytes) */
++        r[1] = CHIP_ID;
++        r[2] = TARGET_ID;
++        stw_le_p(r + 3, 0);
++        stw_le_p(r + 5, HCI_REVISION);
++        n = 7;
++        break;
++    default:
++        qemu_log_mask(LOG_UNIMP, "cyw43455-bt: HCI command 0x%04x\n", opcode);
++        r[0] = ST_UNKNOWN_COMMAND;
++        break;
++    }
++    bt_complete(s, opcode, r, n);
++}
++
++/* Whole H4 packets out of the byte stream */
++static void bt_parse(CYW43455BTState *s)
++{
++    for (;;) {
++        unsigned need;
++
++        if (!s->rx_len) {
++            return;
++        }
++        switch (s->rx[0]) {
++        case H4_COMMAND:
++            need = s->rx_len >= 4 ? 4 + s->rx[3] : 4;
++            break;
++        case H4_ACL:
++            need = s->rx_len >= 5 ? 5 + lduw_le_p(s->rx + 3) : 5;
++            break;
++        case H4_SCO:
++            need = s->rx_len >= 4 ? 4 + s->rx[3] : 4;
++            break;
++        default:
++            /* Not a packet start: the host lost sync. Drop a byte. */
++            qemu_log_mask(LOG_GUEST_ERROR, "cyw43455-bt: H4 type 0x%02x\n",
++                          s->rx[0]);
++            memmove(s->rx, s->rx + 1, --s->rx_len);
++            continue;
++        }
++        if (need > sizeof(s->rx)) {
++            /* No connections, so no ACL or SCO data is expected. */
++            s->rx_len = 0;
++            return;
++        }
++        if (s->rx_len < need) {
++            return;
++        }
++        if (s->rx[0] == H4_COMMAND) {
++            bt_command(s, lduw_le_p(s->rx + 1), s->rx + 4, s->rx[3]);
++        }
++        memmove(s->rx, s->rx + need, s->rx_len - need);
++        s->rx_len -= need;
++    }
++}
++
++void cyw43455_bt_receive(CYW43455BTState *s, const uint8_t *buf, int len)
++{
++    if (!s->reg_on) {
++        return;
++    }
++    while (len > 0) {
++        unsigned n = MIN((unsigned)len, sizeof(s->rx) - s->rx_len);
++
++        memcpy(s->rx + s->rx_len, buf, n);
++        s->rx_len += n;
++        buf += n;
++        len -= n;
++        bt_parse(s);
++    }
++}
++
++void cyw43455_bt_attach(CYW43455BTState *s, CYW43455BTTx *tx, void *opaque)
++{
++    s->tx = tx;
++    s->tx_opaque = opaque;
++}
++
++/* No radio, so an inquiry ends with nothing found */
++static void bt_inquiry_done(void *opaque)
++{
++    bt_event(opaque, EV_INQUIRY_COMPLETE, (uint8_t[]){ ST_SUCCESS }, 1);
++}
++
++/* BT_REG_ON: the chip is powered and held out of reset while it is high */
++static void bt_reg_on(void *opaque, int n, int level)
++{
++    CYW43455BTState *s = opaque;
++
++    if (!!level == s->reg_on) {
++        return;
++    }
++    trace_cyw43455_bt_reg_on(level);
++    s->reg_on = level;
++    bt_power_on(s);
++}
++
++static void bt_reset_hold(Object *obj, ResetType type)
++{
++    CYW43455BTState *s = CYW43455_BT(obj);
++
++    s->reg_on = false;
++    bt_power_on(s);
++}
++
++static void bt_init(Object *obj)
++{
++    CYW43455BTState *s = CYW43455_BT(obj);
++
++    fifo8_create(&s->txq, CYW43455_BT_TXQ);
++    timer_init_ns(&s->timer, QEMU_CLOCK_VIRTUAL, bt_send, s);
++    timer_init_ns(&s->inquiry, QEMU_CLOCK_VIRTUAL, bt_inquiry_done, s);
++    qdev_init_gpio_in_named(DEVICE(obj), bt_reg_on, "reg-on", 1);
++    bt_power_on(s);
++}
++
++static void bt_finalize(Object *obj)
++{
++    CYW43455BTState *s = CYW43455_BT(obj);
++
++    timer_del(&s->timer);
++    timer_del(&s->inquiry);
++    fifo8_destroy(&s->txq);
++}
++
++static const VMStateDescription bt_vmstate = {
++    .name = TYPE_CYW43455_BT,
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .fields = (const VMStateField[]) {
++        VMSTATE_TIMER(timer, CYW43455BTState),
++        VMSTATE_BOOL(reg_on, CYW43455BTState),
++        VMSTATE_BOOL(patchram, CYW43455BTState),
++        VMSTATE_UINT32(baud, CYW43455BTState),
++        VMSTATE_UINT8_ARRAY(rx, CYW43455BTState, CYW43455_BT_PACKET),
++        VMSTATE_UINT32(rx_len, CYW43455BTState),
++        VMSTATE_FIFO8(txq, CYW43455BTState),
++        VMSTATE_UINT8_ARRAY(event_mask, CYW43455BTState, 8),
++        VMSTATE_UINT8_ARRAY(le_event_mask, CYW43455BTState, 8),
++        VMSTATE_UINT8(scan_enable, CYW43455BTState),
++        VMSTATE_UINT8(inquiry_mode, CYW43455BTState),
++        VMSTATE_UINT8(ssp_mode, CYW43455BTState),
++        VMSTATE_UINT8(le_host, CYW43455BTState),
++        VMSTATE_UINT8_ARRAY(class_of_device, CYW43455BTState, 3),
++        VMSTATE_UINT8_ARRAY(name, CYW43455BTState, 248),
++        VMSTATE_UINT8_ARRAY(bdaddr, CYW43455BTState, 6),
++        VMSTATE_UINT16(page_timeout, CYW43455BTState),
++        VMSTATE_UINT16(accept_timeout, CYW43455BTState),
++        VMSTATE_TIMER(inquiry, CYW43455BTState),
++        VMSTATE_END_OF_LIST()
++    },
++};
++
++static void bt_class_init(ObjectClass *klass, const void *data)
++{
++    DeviceClass *dc = DEVICE_CLASS(klass);
++
++    dc->vmsd = &bt_vmstate;
++    dc->desc = "CYW43455 Bluetooth controller (HCI over H4 UART)";
++    dc->user_creatable = false;
++    RESETTABLE_CLASS(klass)->phases.hold = bt_reset_hold;
++}
++
++static const TypeInfo bt_types[] = {
++    {
++        .name = TYPE_CYW43455_BT,
++        .parent = TYPE_DEVICE,
++        .instance_size = sizeof(CYW43455BTState),
++        .instance_init = bt_init,
++        .instance_finalize = bt_finalize,
++        .class_init = bt_class_init,
++    },
++};
++
++DEFINE_TYPES(bt_types)
+diff --git a/hw/net/trace-events b/hw/net/trace-events
+index 001a20b..d1305f7 100644
+--- a/hw/net/trace-events
++++ b/hw/net/trace-events
+@@ -528,3 +528,7 @@ xen_netdev_rx(int dev, int idx, int status, int flags) "vif%u idx %d status %d f
+ ethlite_pkt_lost(uint32_t rx_ctrl) "rx_ctrl:0x%" PRIx32
+ ethlite_pkt_size_too_big(uint64_t size) "size:0x%" PRIx64
+ ethlite_pkt_tx_size_too_big(uint64_t size) "size:0x%" PRIx64
++
++# cyw43455_bt.c
++cyw43455_bt_command(uint16_t opcode, unsigned len) "HCI command 0x%04x, %u parameter bytes"
++cyw43455_bt_reg_on(int level) "BT_REG_ON %d"
+diff --git a/include/hw/net/cyw43455_bt.h b/include/hw/net/cyw43455_bt.h
+new file mode 100644
+index 0000000..82dd07e
+--- /dev/null
++++ b/include/hw/net/cyw43455_bt.h
+@@ -0,0 +1,54 @@
++/*
++ * CYW43455 Bluetooth controller: HCI over the H4 UART transport
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#ifndef HW_NET_CYW43455_BT_H
++#define HW_NET_CYW43455_BT_H
++
++#include "hw/core/qdev.h"
++#include "qemu/fifo8.h"
++#include "qemu/timer.h"
++#include "qom/object.h"
++
++#define TYPE_CYW43455_BT "cyw43455-bt"
++OBJECT_DECLARE_SIMPLE_TYPE(CYW43455BTState, CYW43455_BT)
++
++/* Bytes the controller sends towards the host's UART */
++typedef void CYW43455BTTx(void *opaque, const uint8_t *buf, int len);
++
++#define CYW43455_BT_PACKET  (3 + 255 + 1)
++#define CYW43455_BT_TXQ     4096
++
++struct CYW43455BTState {
++    DeviceState parent_obj;
++
++    CYW43455BTTx *tx;
++    void *tx_opaque;
++    QEMUTimer timer;            /* events leave after the UART's byte time */
++    QEMUTimer inquiry;          /* an inquiry's end */
++
++    bool reg_on;
++    bool patchram;              /* between download minidriver and launch */
++    uint32_t baud;
++    uint8_t rx[CYW43455_BT_PACKET];
++    uint32_t rx_len;
++    Fifo8 txq;
++    uint8_t event_mask[8], le_event_mask[8];
++    uint8_t scan_enable, inquiry_mode, ssp_mode, le_host;
++    uint8_t class_of_device[3];
++    uint8_t name[248];
++    uint8_t bdaddr[6];
++    uint16_t page_timeout, accept_timeout;
++};
++
++/* Connect the controller's transmit side to the host UART's receive side */
++void cyw43455_bt_attach(CYW43455BTState *s, CYW43455BTTx *tx, void *opaque);
++
++/* Bytes from the host's UART */
++void cyw43455_bt_receive(CYW43455BTState *s, const uint8_t *buf, int len);
++
++#endif
