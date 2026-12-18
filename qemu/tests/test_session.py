@@ -130,9 +130,10 @@ class SessionBoot(unittest.TestCase):
 
     def check_keys(self, vm, monitor, expect):
         # Hold A while traversing the D-pad to check independent pin levels.
-        keys = [('a', 31), ('right', 106), ('left', 105), ('up', 103), ('down', 108),
-                ('b', 30), ('start', 28), ('select', 57), ('nav_up', 115),
-                ('nav_down', 114), ('nav_click', 1)]
+        # The gamepad overlay reports BTN_* codes; the nav switch stays keys.
+        keys = [('a', 305), ('right', 547), ('left', 546), ('up', 544), ('down', 545),
+                ('b', 304), ('x', 307), ('y', 308), ('start', 315), ('select', 314),
+                ('nav_up', 115), ('nav_down', 114), ('nav_click', 1)]
         reader = b"""import glob, os, select, struct
 fds = [os.open(path, os.O_RDONLY) for path in glob.glob('/dev/input/event*')]
 print('evdev:ready')

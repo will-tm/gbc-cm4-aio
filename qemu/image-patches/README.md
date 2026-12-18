@@ -27,7 +27,14 @@ new ROM directories and preserves timestamps in the S12 overlay, so an
 unset real-time clock does not cause redundant copies. `0007` identifies
 SW1 by its GPIO5 input device in Triggerhappy. Opening the switch requests
 shutdown immediately; momentary power buttons retain Batocera's release
-handling. Reinstall `batocera-scripts` before rebuilding SquashFS.
+handling. Reinstall `batocera-scripts` before rebuilding SquashFS. `0008`
+replaces the per-button `gpio-key` keyboards with one `gpio-keys` gamepad,
+"GBC AIO Gamepad", from the `gbc-aio-buttons` overlay: D-pad, A, B, X, Y,
+Start and Select report `BTN_*` codes, so Batocera configures it as a
+controller (Select is the hotkey; Select+Start quits a game). The nav
+switch stays Volume Up/Down and Escape. Its `es_input.cfg` entry reaches
+new cards only; an existing userdata keeps its own copy. Rebuild
+`linux` and `batocera-emulationstation` before the boot partition.
 
 ```sh
 # From this project's qemu/ directory, with QEMU built and mtools installed:
