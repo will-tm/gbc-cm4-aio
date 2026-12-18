@@ -1,7 +1,7 @@
 From e9433aed8d4246518be0314c4975905286ec06a9 Mon Sep 17 00:00:00 2001
 From: will <will-tm@users.noreply.github.com>
 Date: Fri, 18 Dec 2026 04:25:23 -0500
-Subject: [PATCH 3/4] gbc-aio-cm4: MAX17048 fuel gauge
+Subject: [PATCH 3/5] gbc-aio-cm4: MAX17048 fuel gauge
 
 The gbc-aio-fuel-gauge overlay puts the MAX17048G (U4) on I2C1 at 0x36,
 with its alert on GPIO6, so the max17040 driver reports the battery and

@@ -1,7 +1,7 @@
 From a9970d4c3ff0134aefa4f0cbdf863175a4de1ff5 Mon Sep 17 00:00:00 2001
 From: will <will-tm@users.noreply.github.com>
 Date: Thu, 17 Dec 2026 23:25:34 -0500
-Subject: [PATCH 1/4] gbc-aio-cm4: board target
+Subject: [PATCH 1/5] gbc-aio-cm4: board target
 
 A BCM2711 target for the GBC CM4 AIO mainboard (CM4 Lite in a Game Boy
 Color shell). It builds on bcm2711: same kernel, defconfig, patches and

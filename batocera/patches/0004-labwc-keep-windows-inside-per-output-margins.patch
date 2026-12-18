@@ -1,0 +1,241 @@
+From bf7926ca453de130571b362132bc51377dae3d95 Mon Sep 17 00:00:00 2001
+From: will <will-tm@users.noreply.github.com>
+Date: Fri, 18 Dec 2026 13:39:34 -0500
+Subject: [PATCH 4/5] labwc: keep windows inside per-output margins
+
+A screen partly hidden behind a bezel or lens shows only part of its
+output. display.margin.<output>=LEFT TOP RIGHT BOTTOM (with board
+sysconfig defaults) becomes labwc <margin> elements, and labwc keeps
+fullscreen windows, not only new, maximized and tiled ones, inside them,
+centering smaller fullscreen surfaces there.
+---
+ .../labwc/006-fullscreen-inside-margins.patch | 103 ++++++++++++++++++
+ .../batocera-labwc/batocera_labwc/cli.py      |  22 ++++
+ .../batocera-labwc/batocera_labwc/config.py   |  15 +++
+ python-src/batocera-labwc/tests/test_cli.py   |  20 +++-
+ 4 files changed, 159 insertions(+), 1 deletion(-)
+ create mode 100644 package/batocera/utils/labwc/006-fullscreen-inside-margins.patch
+
+diff --git a/package/batocera/utils/labwc/006-fullscreen-inside-margins.patch b/package/batocera/utils/labwc/006-fullscreen-inside-margins.patch
+new file mode 100644
+index 0000000..9669591
+--- /dev/null
++++ b/package/batocera/utils/labwc/006-fullscreen-inside-margins.patch
+@@ -0,0 +1,103 @@
++view: keep fullscreen windows inside the <margin> settings
++
++A screen partly hidden behind a bezel or lens sets margins for the part
++that shows; fullscreen windows then fill that part, not the whole output,
++and smaller fullscreen surfaces center in it.
++
++diff --git a/docs/labwc-config.5.scd b/docs/labwc-config.5.scd
++--- a/docs/labwc-config.5.scd
+++++ b/docs/labwc-config.5.scd
++@@ -707,8 +707,8 @@
++ 
++ *<margin top="" bottom="" left="" right="" output="" />*
++ 	Specify the number of pixels to reserve at the edges of an output
++-	(typically a display/screen/monitor). New, maximized and tiled windows
++-	will not be placed in these areas. The use-case for *<margin>* is as a
+++	(typically a display/screen/monitor). New, maximized, tiled and
+++	fullscreen windows will not be placed in these areas. The use-case for *<margin>* is as a
++ 	workaround for clients such as panels that do NOT support the
++ 	wlr-layer-shell protocol.
++ 
++diff --git a/include/layers.h b/include/layers.h
++--- a/include/layers.h
+++++ b/include/layers.h
++@@ -43,6 +43,7 @@
++ void layers_finish(void);
++ 
++ void layers_arrange(struct output *output);
+++void layers_apply_margins(struct output *output, struct wlr_box *box);
++ void layer_try_set_focus(struct seat *seat,
++ 	struct wlr_layer_surface_v1 *layer_surface);
++ 
++diff --git a/src/layers.c b/src/layers.c
++--- a/src/layers.c
+++++ b/src/layers.c
++@@ -26,8 +26,8 @@
++ 
++ #define LAB_LAYERSHELL_VERSION 4
++ 
++-static void
++-apply_override(struct output *output, struct wlr_box *usable_area)
+++void
+++layers_apply_margins(struct output *output, struct wlr_box *usable_area)
++ {
++ 	struct usable_area_override *override;
++ 	wl_list_for_each(override, &rc.usable_area_overrides, link) {
++@@ -76,7 +76,7 @@
++ 		&full_area.width, &full_area.height);
++ 	struct wlr_box usable_area = full_area;
++ 
++-	apply_override(output, &usable_area);
+++	layers_apply_margins(output, &usable_area);
++ 
++ 	struct wlr_scene_output *scene_output =
++ 		wlr_scene_get_scene_output(server.scene, output->wlr_output);
++diff --git a/src/view.c b/src/view.c
++--- a/src/view.c
+++++ b/src/view.c
++@@ -20,6 +20,7 @@
++ #include "foreign-toplevel/foreign.h"
++ #include "input/keyboard.h"
++ #include "labwc.h"
+++#include "layers.h"
++ #include "menu/menu.h"
++ #include "output.h"
++ #include "placement.h"
++@@ -1253,6 +1254,8 @@
++ 	struct wlr_box box = { 0 };
++ 	wlr_output_layout_get_box(server.output_layout,
++ 		view->output->wlr_output, &box);
+++	/* Fullscreen windows also stay inside the <margin> settings */
+++	layers_apply_margins(view->output, &box);
++ 	view_move_resize(view, box);
++ }
++ 
++diff --git a/src/xdg.c b/src/xdg.c
++--- a/src/xdg.c
+++++ b/src/xdg.c
++@@ -18,6 +18,7 @@
++ #include "decorations.h"
++ #include "foreign-toplevel/foreign.h"
++ #include "labwc.h"
+++#include "layers.h"
++ #include "menu/menu.h"
++ #include "node.h"
++ #include "output.h"
++@@ -163,7 +164,8 @@
++ }
++ 
++ /*
++- * Centers any fullscreen view smaller than the full output size.
+++ * Centers any fullscreen view smaller than the full output size, inside
+++ * the <margin> settings.
++  * This should be called immediately before view_moved().
++  */
++ static void
++@@ -177,6 +179,7 @@
++ 	struct wlr_box output_box = {0};
++ 	wlr_output_layout_get_box(server.output_layout,
++ 		view->output->wlr_output, &output_box);
+++	layers_apply_margins(view->output, &output_box);
++ 	box_center(view->current.width, view->current.height, &output_box,
++ 		&output_box, &view->current.x, &view->current.y);
++ 
+diff --git a/python-src/batocera-labwc/batocera_labwc/cli.py b/python-src/batocera-labwc/batocera_labwc/cli.py
+index 3e3542a..c3115bd 100755
+--- a/python-src/batocera-labwc/batocera_labwc/cli.py
++++ b/python-src/batocera-labwc/batocera_labwc/cli.py
+@@ -26,6 +26,7 @@ import argparse
+ from pathlib import Path
+ 
+ from batocera_common.paths import BATOCERA_SHARE_DIR
++from batocera_common.settings import get_master_setting
+ 
+ from .config import RC_XML, LabWCConfig
+ from .outputs import layout_box
+@@ -87,6 +88,24 @@ def _apply_rules(config: LabWCConfig, rules: list[LabWCRule], primary: str, seco
+                     window_rule.span(layout_box((primary, secondary)) if primary and secondary else None)
+ 
+ 
++def _margins(outputs: list[str], /) -> list[tuple[str, int, int, int, int]]:
++    """`display.margin.<output>=LEFT TOP RIGHT BOTTOM`: the part of a screen a bezel or lens leaves visible"""
++    margins: list[tuple[str, int, int, int, int]] = []
++
++    for output in outputs:
++        value = get_master_setting(f'display.margin.{output}')
++        if value is None:
++            continue
++        try:
++            left, top, right, bottom = (int(part) for part in value.split())
++        except ValueError:
++            print(f'Ignoring display.margin.{output}={value}: expected LEFT TOP RIGHT BOTTOM')
++            continue
++        margins.append((output, left, top, right, bottom))
++
++    return margins
++
++
+ def main() -> None:
+     parser = argparse.ArgumentParser()
+     parser.add_argument('--config-path', type=Path, default=RC_XML, help='path to rc.xml', metavar='PATH')
+@@ -125,6 +144,9 @@ def main() -> None:
+         rules = _load_rules('_global' if args.rule_set is None else args.rule_set)
+         _apply_rules(config, rules, args.primary, args.secondary)
+ 
++    if args.primary is not None:
++        config.set_margins(_margins([output for output in (args.primary, args.secondary) if output]))
++
+     if args.touchscreen_outputs is not None:
+         outputs = [output for output in args.touchscreen_outputs if output]
+         if outputs:
+diff --git a/python-src/batocera-labwc/batocera_labwc/config.py b/python-src/batocera-labwc/batocera_labwc/config.py
+index 59b4806..5d39345 100644
+--- a/python-src/batocera-labwc/batocera_labwc/config.py
++++ b/python-src/batocera-labwc/batocera_labwc/config.py
+@@ -189,6 +189,21 @@ class LabWCConfig:
+             device = ET.SubElement(libinput, 'device', {'category': name})
+             ET.SubElement(device, 'calibrationMatrix').text = _TOUCH_CALIBRATION[rotation % 4]
+ 
++    def set_margins(self, margins: Sequence[tuple[str, int, int, int, int]]) -> None:
++        """<margin> elements, (output, left, top, right, bottom) in pixels, replacing any others.
++
++        labwc keeps new, maximized, tiled and fullscreen windows inside them.
++        """
++        for element in self.root.findall('./margin'):
++            self.root.remove(element)
++
++        for output, left, top, right, bottom in margins:
++            ET.SubElement(
++                self.root,
++                'margin',
++                {'output': output, 'left': str(left), 'top': str(top), 'right': str(right), 'bottom': str(bottom)},
++            )
++
+     def window_rule(self, /, *, identifier: str | None = None, title: str | None = None) -> WindowRule:
+         if identifier is None and title is None:
+             raise ValueError('Either identifier or title must be provided.')
+diff --git a/python-src/batocera-labwc/tests/test_cli.py b/python-src/batocera-labwc/tests/test_cli.py
+index 635fa0f..84a28e4 100644
+--- a/python-src/batocera-labwc/tests/test_cli.py
++++ b/python-src/batocera-labwc/tests/test_cli.py
+@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING
+ 
+ import pytest
+ 
+-from batocera_common.paths import BATOCERA_SHARE_DIR
++from batocera_common.paths import BATOCERA_SHARE_DIR, SYSCONFIG
+ from batocera_labwc.cli import main
+ from batocera_labwc.config import LabWCConfig
+ from batocera_labwc.outputs import Box
+@@ -628,6 +628,24 @@ class TestMain:
+         assert _touch_elements(ET.parse(rc_path).getroot()) == []
+         assert 'No primary output set' in capsys.readouterr().out
+ 
++    def test_margins_from_settings(
++        self,
++        rc_path: Path,
++        run_main: Callable[..., None],
++    ) -> None:
++        SYSCONFIG.parent.mkdir(parents=True, exist_ok=True)
++        SYSCONFIG.write_text('display.margin.DSI-1=37 54 43 90\ndisplay.margin.HDMI-A-1=oops\n')
++        config = LabWCConfig(path=rc_path)
++        config.set_margins([('HDMI-A-2', 1, 2, 3, 4)])
++        config.save()
++
++        run_main('--config-path', str(rc_path), '--primary=DSI-1', '--secondary=HDMI-A-1')
++
++        margins = ET.parse(rc_path).getroot().findall('./margin')
++        assert [dict(m.attrib) for m in margins] == [
++            {'output': 'DSI-1', 'left': '37', 'top': '54', 'right': '43', 'bottom': '90'},
++        ]
++
+     def test_reconfigure_after_save(
+         self,
+         rc_path: Path,
+-- 
+2.54.0 (Apple Git-157)
+
