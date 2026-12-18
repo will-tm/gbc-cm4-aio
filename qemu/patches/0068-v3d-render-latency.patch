@@ -1,0 +1,454 @@
+diff --git a/hw/videocore/bcm2711-v3d-host.inc.c b/hw/videocore/bcm2711-v3d-host.inc.c
+index c0d558e..1b21806 100644
+--- a/hw/videocore/bcm2711-v3d-host.inc.c
++++ b/hw/videocore/bcm2711-v3d-host.inc.c
+@@ -35,13 +35,14 @@
+ 
+ typedef struct HostProgram {
+     V3DGLSLShader sh;
++    uint64_t checked;           /* frame whose memory the words matched */
+     GLuint program;
+     GLint u, size, tex[V3D_GLSL_MAX_LOOKUPS];
+ } HostProgram;
+ 
+ typedef struct HostTexture {
+     uint32_t base, w, h, layout, type, rows;
+-    uint64_t hash, used;
++    uint64_t hash, used, checked;   /* checked: frame the hash was taken */
+     GLuint name;
+ } HostTexture;
+ 
+@@ -68,11 +69,12 @@ struct HostFrame {
+     unsigned ndraws;
+     RenderTile *tiles;
+     unsigned ntiles, width, height;
+-    bool load, draw, zs;
++    bool draw, zs, load_colour, load_zs;
+     uint32_t clear_colour, clear_depth;
+     uint8_t clear_stencil;
+     const char *error;
+     char detail[96];
++    int64_t t_start, t_loaded, t_prepared, t_drawn, t_read;
+     CoordBatch *batch;
+     GArray *vertices;
+     uint32_t *pixels, *zs_data;
+@@ -355,7 +357,8 @@ static HostProgram *host_program(HostFrame *f, HostGL *h, uint32_t code)
+     GLint ok;
+     char log[512];
+ 
+-    if (p) {
++    /* Code cannot change while the job runs: compare it once a frame. */
++    if (p && p->checked != h->frame) {
+         for (unsigned i = 0; i < p->sh.count; i++) {
+             uint64_t w;
+ 
+@@ -368,9 +371,11 @@ static HostProgram *host_program(HostFrame *f, HostGL *h, uint32_t code)
+         }
+     }
+     if (p) {
++        p->checked = h->frame;
+         return p->program ? p : NULL;
+     }
+     p = g_new0(HostProgram, 1);
++    p->checked = h->frame;
+     g_hash_table_insert(h->programs, GUINT_TO_POINTER(code), p);
+     if (!v3d_glsl_fragment(host_fetch, &f->mem, code, &p->sh)) {
+         trace_bcm2711_v3d_host_shader(code, p->sh.error);
+@@ -491,6 +496,23 @@ static bool host_texture(HostFrame *f, HostGL *h, uint32_t p0, uint32_t p1,
+     }
+     rg = type == 2;
+ 
++    /* A texture hashed earlier in this job is still current. */
++    for (unsigned i = 0; i < HOST_TEXTURES; i++) {
++        HostTexture *c = &h->textures[i];
++
++        if (c->name && c->checked == h->frame && c->base == base &&
++            c->w == w && c->h == h_ && c->layout == layout &&
++            c->type == type && c->rows == rows) {
++            t = c;
++            break;
++        }
++    }
++    if (t) {
++        glActiveTexture(GL_TEXTURE0 + unit);
++        glBindTexture(GL_TEXTURE_2D, t->name);
++        goto params;
++    }
++
+     /* Bytes the tiled image can occupy, then a hash of them. */
+     {
+         unsigned xs = rg ? (w - 1) / 2 : w - 1;
+@@ -578,6 +600,8 @@ static bool host_texture(HostFrame *f, HostGL *h, uint32_t p0, uint32_t p1,
+     } else {
+         glBindTexture(GL_TEXTURE_2D, t->name);
+     }
++    t->checked = h->frame;
++params:
+     t->used = h->frame;
+     /* Sampler bit 0 picks nearest magnification, bit 1 minification. */
+     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER,
+@@ -848,16 +872,43 @@ static bool host_emit(HostFrame *f, HostGL *h, const HostCmd *c)
+     return true;
+ }
+ 
++/*
++ * Run the tiles' deferred loads, here rather than under the BQL. They come
++ * before anything that can fail, as a software fallback needs them too.
++ */
++static void host_loads(HostFrame *f)
++{
++    for (unsigned i = 0; i < f->ntiles; i++) {
++        RenderTile *t = &f->tiles[i];
++
++        for (unsigned k = 0; k < t->nloads; k++) {
++            unsigned buffer = ldq_le_p(t->load[k]) & 15;
++
++            if (!render_transfer(t, t->load[k], false)) {
++                t->load_failed = true;
++                f->error = "tile load";
++            }
++            f->load_colour |= !buffer;
++            f->load_zs |= buffer >= 9;
++        }
++    }
++}
++
+ /* The pool thread's half: draw the frame, read it back into the tiles. */
+ static int host_frame_run(void *opaque)
+ {
+     HostFrame *f = opaque;
+     BCM2711V3D *s = f->s;
+-    HostGL *h = host_init(s);
++    HostGL *h;
+     size_t px = (size_t)f->width * f->height;
++    GLbitfield clear = 0;
+ 
++    f->t_start = g_get_monotonic_time();
++    host_loads(f);
++    f->t_loaded = g_get_monotonic_time();
++    h = f->error ? NULL : host_init(s);
+     if (!h) {
+-        f->error = "no host context";
++        f->error = f->error ?: "no host context";
+         goto done;
+     }
+     h->frame++;
+@@ -886,52 +937,61 @@ static int host_frame_run(void *opaque)
+     glBindFramebuffer(GL_FRAMEBUFFER, h->fbo);
+     glViewport(0, 0, f->width, f->height);
+     glBindVertexArray(h->vao);
+-    glEnable(GL_SCISSOR_TEST);
+     glEnable(GL_DEPTH_TEST);
+     glDepthFunc(GL_ALWAYS);
+ 
++    /* Loaded buffers come from the tiles, the rest start clear. */
+     f->pixels = g_new(uint32_t, px);
+-    f->zs_data = f->zs || f->load ? g_new(uint32_t, px) : NULL;
+-    if (f->load) {
+-        /* The tiles hold the clear values and whatever was loaded. */
+-        for (unsigned i = 0; i < f->ntiles; i++) {
+-            RenderTile *t = &f->tiles[i];
++    f->zs_data = f->zs || f->load_zs ? g_new(uint32_t, px) : NULL;
++    for (unsigned i = 0; i < f->ntiles && (f->load_colour || f->load_zs);
++         i++) {
++        RenderTile *t = &f->tiles[i];
+ 
+-            for (unsigned y = 0; y < t->height; y++) {
+-                for (unsigned x = 0; x < t->width; x++) {
+-                    size_t at = (size_t)(t->y + y) * f->width + t->x + x;
+-                    double z = gpu_float(t->depth[y][x]);
+-                    uint32_t d = !(z > 0) ? 0 : z >= 1 ? 0xffffff :
+-                                 z * 0xffffff + 0.5;
++        for (unsigned y = 0; y < t->height; y++) {
++            size_t row = (size_t)(t->y + y) * f->width + t->x;
+ 
+-                    f->pixels[at] = t->pixels[y][x];
+-                    f->zs_data[at] = d << 8 | t->stencil[y][x];
+-                }
++            if (f->load_colour) {
++                memcpy(f->pixels + row, t->pixels[y], t->width * 4);
++            }
++            for (unsigned x = 0; f->load_zs && x < t->width; x++) {
++                double z = gpu_float(t->depth[y][x]);
++                uint32_t d = !(z > 0) ? 0 : z >= 1 ? 0xffffff :
++                             z * 0xffffff + 0.5;
++
++                f->zs_data[row + x] = d << 8 | t->stencil[y][x];
+             }
+         }
++    }
++    if (f->load_colour) {
+         glBindTexture(GL_TEXTURE_2D, h->colour);
+         glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, f->width, f->height, GL_RGBA,
+                         GL_UNSIGNED_BYTE, f->pixels);
++    } else {
++        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
++        glClearColor(extract32(f->clear_colour, 0, 8) / 255.0,
++                     extract32(f->clear_colour, 8, 8) / 255.0,
++                     extract32(f->clear_colour, 16, 8) / 255.0,
++                     extract32(f->clear_colour, 24, 8) / 255.0);
++        clear |= GL_COLOR_BUFFER_BIT;
++    }
++    if (f->load_zs) {
+         glBindTexture(GL_TEXTURE_2D, h->zs);
+         glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, f->width, f->height,
+                         GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8, f->zs_data);
+     } else {
+         double z = gpu_float(f->clear_depth);
+ 
+-        glDisable(GL_SCISSOR_TEST);
+-        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+         glDepthMask(GL_TRUE);
+         glStencilMask(0xff);
+-        glClearColor(extract32(f->clear_colour, 0, 8) / 255.0,
+-                     extract32(f->clear_colour, 8, 8) / 255.0,
+-                     extract32(f->clear_colour, 16, 8) / 255.0,
+-                     extract32(f->clear_colour, 24, 8) / 255.0);
+         glClearDepth(!(z > 0) ? 0 : z >= 1 ? 1 : z);
+         glClearStencil(f->clear_stencil);
+-        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT |
+-                GL_STENCIL_BUFFER_BIT);
+-        glEnable(GL_SCISSOR_TEST);
++        clear |= GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT;
+     }
++    if (clear) {
++        glDisable(GL_SCISSOR_TEST);
++        glClear(clear);
++    }
++    glEnable(GL_SCISSOR_TEST);
+ 
+     if (f->draw && f->ndraws) {
+         g_autofree HostCmd *cmds = g_new(HostCmd, f->ndraws);
+@@ -944,6 +1004,7 @@ static int host_frame_run(void *opaque)
+                 goto release;
+             }
+         }
++        f->t_prepared = g_get_monotonic_time();
+         glBindBuffer(GL_ARRAY_BUFFER, h->vbo);
+         glBufferData(GL_ARRAY_BUFFER,
+                      (size_t)f->vertices->len * HOST_VERTEX_FLOATS * 4,
+@@ -955,12 +1016,14 @@ static int host_frame_run(void *opaque)
+         }
+     }
+ 
++    f->t_drawn = g_get_monotonic_time();
+     glReadPixels(0, 0, f->width, f->height, GL_RGBA, GL_UNSIGNED_BYTE,
+                  f->pixels);
+     if (f->zs) {
+         glReadPixels(0, 0, f->width, f->height, GL_DEPTH_STENCIL,
+                      GL_UNSIGNED_INT_24_8, f->zs_data);
+     }
++    f->t_read = g_get_monotonic_time();
+     if (glGetError() != GL_NO_ERROR) {
+         f->error = "GL error";
+         goto release;
+@@ -1036,13 +1099,13 @@ static void host_launch(BCM2711V3D *s, unsigned n)
+     for (unsigned i = 0; i < n; i++) {
+         RenderTile *t = &s->tiles[i];
+ 
+-        f->load |= t->loaded;
+         for (unsigned k = 0; k < t->stores; k++) {
+             unsigned buffer = ldq_le_p(t->store[k]) & 15;
+ 
+             f->zs |= buffer >= 9 && buffer <= 11;
+         }
+     }
++    trace_bcm2711_v3d_host_launch(n, f->ndraws);
+     s->host_frame = f;
+     s->batch_size = n;
+     qatomic_set(&s->workers, 1);
+@@ -1065,7 +1128,12 @@ static bool host_finish(BCM2711V3D *s)
+ 
+     if (ok) {
+         s->host_frames++;
+-        trace_bcm2711_v3d_host_frame(f->ntiles);
++        trace_bcm2711_v3d_host_frame(f->ntiles, f->t_loaded - f->t_start,
++                                     f->t_prepared ?
++                                     f->t_prepared - f->t_loaded : 0,
++                                     f->t_drawn - f->t_loaded,
++                                     f->t_read - f->t_drawn,
++                                     g_get_monotonic_time() - f->t_read);
+     } else {
+         trace_bcm2711_v3d_host_fallback(f->error, f->detail);
+     }
+diff --git a/hw/videocore/bcm2711-v3d.c b/hw/videocore/bcm2711-v3d.c
+index 4433370..0a17db6 100644
+--- a/hw/videocore/bcm2711-v3d.c
++++ b/hw/videocore/bcm2711-v3d.c
+@@ -852,41 +852,41 @@ static bool ptb_flush(BCM2711V3D *s)
+         }
+     }
+     /*
+-     * Linux v3d_irq.c: with the pool short of a growth block the PTB
+-     * raises OUTOMEM and waits for the kernel's overflow memory (BPOA,
+-     * BPOS).
++     * One draw goes into every tile in one step. Linux v3d_irq.c: with the
++     * pool short of a growth block the PTB raises OUTOMEM and waits for
++     * the kernel's overflow memory (BPOA, BPOS), resuming at this tile.
+      */
+-    if (s->append_tiles) {
+-        uint32_t block = 64u << extract64(s->bin_config, 2, 2);
+-
+-        if (s->bpcs < block || s->bpca > UINT32_MAX - block) {
+-            if (!s->outomem) {
+-                s->outomem = true;
+-                s->pending[1] |= INT_OUTOMEM;
+-                v3d_irq(s);
++    do {
++        if (s->append_tiles) {
++            uint32_t block = 64u << extract64(s->bin_config, 2, 2);
++
++            if (s->bpcs < block || s->bpca > UINT32_MAX - block) {
++                if (!s->outomem) {
++                    s->outomem = true;
++                    s->pending[1] |= INT_OUTOMEM;
++                    v3d_irq(s);
++                }
++                return true;
+             }
+-            return true;
+         }
+-    }
+-    if (!ptb_tile(s, s->flush_tile)) {
+-        return false;
+-    }
+-    if (++s->flush_tile == s->tiles_x * s->tiles_y) {
+-        bin_record(s, !s->chain_draw);
+-        if (s->chain_draw) {
+-            s->append_tiles = true;
+-            s->flush_tile = s->coord_count = 0;
+-            s->chain_draw = false;
+-            return true;
++        if (!ptb_tile(s, s->flush_tile)) {
++            return false;
+         }
+-        trace_bcm2711_v3d_binned(s->flush_tile, s->primitive == 4 ?
+-                                  s->coord_count / 3 : s->coord_count - 2);
+-        s->pc[0]++;
+-        s->flush_tile = 0;
+-        s->bfc++;
+-        s->pending[1] |= BIT(1); /* FLDONE, not FRDONE */
+-        v3d_irq(s);
++    } while (++s->flush_tile < s->tiles_x * s->tiles_y);
++    bin_record(s, !s->chain_draw);
++    if (s->chain_draw) {
++        s->append_tiles = true;
++        s->flush_tile = s->coord_count = 0;
++        s->chain_draw = false;
++        return true;
+     }
++    trace_bcm2711_v3d_binned(s->flush_tile, s->primitive == 4 ?
++                              s->coord_count / 3 : s->coord_count - 2);
++    s->pc[0]++;
++    s->flush_tile = 0;
++    s->bfc++;
++    s->pending[1] |= BIT(1); /* FLDONE, not FRDONE */
++    v3d_irq(s);
+     return true;
+ }
+ 
+@@ -895,6 +895,10 @@ struct RenderTile {
+     V3DMemory mem;
+     uint32_t list_addr;
+     bool draw, ok, loaded;
++    /* Loads recorded by prepare_tile() for the host frame to run */
++    bool defer_loads, load_failed;
++    unsigned nloads;
++    uint8_t load[3][12];
+     unsigned stores;
+     uint8_t store[3][12];
+     BCM2711V3D *owner;
+@@ -1612,6 +1616,8 @@ static bool render_transfer(RenderTile *tile, const uint8_t *arg, bool store)
+     unsigned stride = extract64(cfg, 28, 20);
+     uint32_t base = ldl_le_p(arg + 8);
+     uint8_t *ram = s->mem.sdram;
++    /* Stores retire under the BQL; a deferred load reports via the tile. */
++    V3DMemory *m = store ? &s->mem : tile->batch.mem;
+     unsigned fmt = extract64(cfg, 4, 3);
+     unsigned buffer = cfg & 15;
+ 
+@@ -1637,6 +1643,8 @@ static bool render_transfer(RenderTile *tile, const uint8_t *arg, bool store)
+                stride * 8 < tile->y + tile->height) {
+         return TILE_FAIL(tile);
+     }
++    uint64_t page = UINT64_MAX, page_pa = 0;
++
+     for (unsigned y = 0; y < tile->height; y++) {
+         for (unsigned x = 0; x < tile->width;) {
+             uint64_t pa, addr = base;
+@@ -1650,9 +1658,17 @@ static bool render_transfer(RenderTile *tile, const uint8_t *arg, bool store)
+             }
+             n = MIN(n, (4096 - (addr & 4095)) / 4);
+ 
+-            if (addr > UINT32_MAX ||
+-                !gpu_translate(&s->mem, addr, 3, store, &pa) ||
+-                4 * n > s->mem.ram_size - pa) {
++            /* One translation per page: the MMU maps whole pages. */
++            if (addr <= UINT32_MAX && (addr & ~4095ull) == page) {
++                pa = page_pa | (addr & 4095);
++            } else if (addr > UINT32_MAX ||
++                       !gpu_translate(m, addr, 3, store, &pa)) {
++                return TILE_FAIL(tile);
++            } else {
++                page = addr & ~4095ull;
++                page_pa = pa & ~4095ull;
++            }
++            if (4 * n > s->mem.ram_size - pa) {
+                 return TILE_FAIL(tile);
+             }
+             for (unsigned i = 0; i < n; i++) {
+@@ -1773,7 +1789,12 @@ static bool prepare_tile(BCM2711V3D *s, unsigned col, unsigned row,
+             }
+             tile->draw = true;
+         }
+-        if (op == 30 && (loaded || !render_transfer(tile, arg, false))) {
++        if (op == 30 && tile->defer_loads) {
++            if (loaded || tile->nloads >= ARRAY_SIZE(tile->load)) {
++                return TILE_FAIL(tile);
++            }
++            memcpy(tile->load[tile->nloads++], arg, 12);
++        } else if (op == 30 && (loaded || !render_transfer(tile, arg, false))) {
+             return TILE_FAIL(tile);
+         }
+         tile->loaded |= op == 30;
+@@ -1801,7 +1822,8 @@ static int shade_tile(void *opaque)
+     RenderTile *tile = opaque;
+     BCM2711V3D *s = tile->owner;
+ 
+-    tile->ok = !tile->draw || render_list(tile, tile->list_addr);
++    tile->ok = !tile->load_failed &&
++               (!tile->draw || render_list(tile, tile->list_addr));
+     if (qatomic_fetch_dec(&s->workers) == 1) {
+         qemu_bh_schedule(s->ready);
+     }
+@@ -1937,6 +1959,7 @@ static bool launch_tiles(BCM2711V3D *s, unsigned col, unsigned row)
+             for (unsigned i = 0; i < n; i++) {
+                 RenderTile *tile = &s->tiles[i];
+ 
++                tile->defer_loads = true;
+                 if (!prepare_tile(s, ids[i] % nx, ids[i] / nx, tile)) {
+                     g_clear_pointer(&s->tiles, g_free);
+                     return false;
+@@ -2677,7 +2700,8 @@ static int v3d_pre_save(void *opaque)
+             for (unsigned i = 0; i < s->batch_size; i++) {
+                 RenderTile *tile = &s->tiles[i];
+ 
+-                tile->ok = !tile->draw || render_list(tile, tile->list_addr);
++                tile->ok = !tile->load_failed &&
++                           (!tile->draw || render_list(tile, tile->list_addr));
+             }
+         }
+         finish_tiles(s);
+diff --git a/hw/videocore/trace-events b/hw/videocore/trace-events
+index f496ba1..f0683d9 100644
+--- a/hw/videocore/trace-events
++++ b/hw/videocore/trace-events
+@@ -27,6 +27,7 @@ bcm2711_v3d_reset(uint32_t ca0, uint32_t ea0, uint32_t ca1, uint32_t ea1) "CT0 0
+ bcm2711_v3d_submit(unsigned q, uint32_t start, uint32_t end) "CT%u 0x%08x..0x%08x"
+ bcm2711_v3d_tfu(unsigned w, unsigned h, uint32_t src, uint32_t dst) "%ux%u 0x%08x to 0x%08x"
+ bcm2711_v3d_host_shader(uint32_t code, const char *result) "fragment shader 0x%08x: %s"
+-bcm2711_v3d_host_frame(unsigned tiles) "%u tiles drawn on the host GPU"
++bcm2711_v3d_host_launch(unsigned tiles, unsigned draws) "%u tiles, %u draws"
++bcm2711_v3d_host_frame(unsigned tiles, int64_t load_us, int64_t prepare_us, int64_t draw_us, int64_t read_us, int64_t after_us) "%u tiles drawn on the host GPU: loads %" PRId64 " us, shading %" PRId64 " us, drawing %" PRId64 " us, readback %" PRId64 " us, then %" PRId64 " us"
+ bcm2711_v3d_host_fallback(const char *why, const char *detail) "software render: %s %s"
+ bcm2711_v3d_tile_fail(unsigned x, unsigned y, const char *func, int line) "tile %u,%u stopped at %s:%d"
