@@ -20,6 +20,8 @@ if [ "$(uname)" = Darwin ] && ! mount | grep -q " on $work "; then
 fi
 mkdir -p "$work/output" "$work/dl" "$work/ccache"
 
-exec make -C "$here/batocera-src" BATCH_MODE=1 \
+# Batocera needs GNU Make 4.3 or later; macOS ships 3.81 (brew install make)
+make=$(command -v gmake || echo make)
+exec "$make" -C "$here/batocera-src" BATCH_MODE=1 \
     OUTPUT_DIR="$work/output" DL_DIR="$work/dl" CCACHE_DIR="$work/ccache" \
     "${@:-gbc-aio-cm4-build}"
