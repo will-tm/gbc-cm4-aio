@@ -1,0 +1,33 @@
+diff --git a/board/batocera/broadcom/gbc-aio-cm4/boot/config.txt b/board/batocera/broadcom/gbc-aio-cm4/boot/config.txt
+index 33a05c3b61..2e6cdb046c 100644
+--- a/board/batocera/broadcom/gbc-aio-cm4/boot/config.txt
++++ b/board/batocera/broadcom/gbc-aio-cm4/boot/config.txt
+@@ -74,7 +74,8 @@ disable_overscan=1
+ #edid_content_type=4
+ 
+ # if you plug your tv at the same time as your rpi and that the rpi switches from the hdmi or give a low resolution because tv had no enough time to initialize it
+-boot_delay=3
++# microSD only: no USB boot drive to wait for
++boot_delay=0
+ 
+ # uncomment to enable composite output via 4 pole TRRS ("headphone") socket.
+ # note: slightly slows down the entire system on Pi 4 models.
+@@ -130,7 +131,8 @@ disable_splash=1
+ #dtoverlay=gpio-ir-tx,gpio_pin=18
+ 
+ # Automatically load overlays for detected DSI displays
+-display_auto_detect=1
++# The LT031MDZ4000 overlay below drives DSI1: no official display to probe
++display_auto_detect=0
+ 
+ # Enable audio (loads snd_bcm2835)
+ #dtparam=audio=on
+@@ -154,7 +156,7 @@ arm_boost=1
+ [all]
+ 
+ # LCD
+-lcd_ignore=1
++ignore_lcd=1
+ dtoverlay=vc4-kms-dsi-lt031mdz4000
+ 
+ # I2S

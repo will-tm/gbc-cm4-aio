@@ -41,7 +41,11 @@ warning after 3 s and leaving the kernel to report RCU stalls. Only the
 boot partition changes. `0010` starts the
 serial console's getty as `xterm-256color` instead of Buildroot's `vt100`,
 so full-screen tools such as htop get colours; regenerate the root
-filesystem (`/etc/inittab`).
+filesystem (`/etc/inittab`). `0011` removes three waits from the firmware's
+boot: `boot_delay=3` (for USB boot drives the board does not have), the
+probe for an official DSI display (`display_auto_detect`), and the official
+touchscreen probe, which the board's `config.txt` meant to skip but
+misspelt as `lcd_ignore`. Only the boot partition changes.
 
 ```sh
 # From this project's qemu/ directory, with QEMU built and mtools installed:
