@@ -34,7 +34,11 @@ Start and Select report `BTN_*` codes, so Batocera configures it as a
 controller (Select is the hotkey; Select+Start quits a game). The nav
 switch stays Volume Up/Down and Escape. Its `es_input.cfg` entry reaches
 new cards only; an existing userdata keeps its own copy. Rebuild
-`linux` and `batocera-emulationstation` before the boot partition.
+`linux` and `batocera-emulationstation` before the boot partition. `0009`
+makes a software power-off with SW1 still closed halt quietly: the switch
+holds the rails, so `gpio-poweroff` waits for it to open instead of
+warning after 3 s and leaving the kernel to report RCU stalls. Only the
+boot partition changes.
 
 ```sh
 # From this project's qemu/ directory, with QEMU built and mtools installed:
