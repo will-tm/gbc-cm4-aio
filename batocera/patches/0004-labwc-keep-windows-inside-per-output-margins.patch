@@ -1,7 +1,7 @@
 From ea2ddd804edd29bb501ba13d6eb2b96e1157c6e1 Mon Sep 17 00:00:00 2001
 From: will <will-tm@users.noreply.github.com>
 Date: Fri, 18 Dec 2026 13:39:34 -0500
-Subject: [PATCH 4/6] labwc: keep windows inside per-output margins
+Subject: [PATCH 4/7] labwc: keep windows inside per-output margins
 
 A screen partly hidden behind a bezel or lens shows only part of its
 output. display.margin.<output>=LEFT TOP RIGHT BOTTOM (with board
