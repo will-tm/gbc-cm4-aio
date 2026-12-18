@@ -1,0 +1,60 @@
+version: 2.1
+
+# The setup half of every pipeline: which workflows of .circleci/continue.yml
+# run, from the files the push changed. On main they are compared with the
+# commit before the push, elsewhere with main. A v* tag exports the boards'
+# fabrication files and publishes them as the tag's GitHub release.
+
+setup: true
+
+orbs:
+  continuation: circleci/continuation@1
+
+jobs:
+  setup:
+    docker:
+      - image: cimg/base:current
+    resource_class: small
+    steps:
+      - checkout
+      - run:
+          name: What this push changed
+          environment:
+            BASE_REVISION: << pipeline.git.base_revision >>
+          command: |
+            pcb=false release=false
+            if [ -n "${CIRCLE_TAG:-}" ]; then
+              case "$CIRCLE_TAG" in v*) release=true ;; esac
+              changed=""
+            else
+              git fetch --quiet origin main
+              if [ "$CIRCLE_BRANCH" = main ] && [ -n "$BASE_REVISION" ] &&
+                 git cat-file -e "$BASE_REVISION^{commit}" 2>/dev/null &&
+                 git merge-base --is-ancestor "$BASE_REVISION" HEAD; then
+                base=$BASE_REVISION
+              elif [ "$CIRCLE_BRANCH" = main ]; then
+                base=$(git rev-parse HEAD~1 2>/dev/null || git hash-object -t tree /dev/null)
+              else
+                base=$(git merge-base origin/main HEAD)
+              fi
+              changed=$(git diff --name-only "$base" HEAD)
+              echo "changed since $base:"; printf '  %s\n' $changed
+            fi
+            for f in $changed; do
+              case "$f" in
+                PCBs/mainboard/pcb-3d.png) ;;
+                PCBs/*|.circleci/*) pcb=true ;;
+              esac
+            done
+            printf '{"pcb":%s,"release":%s}\n' "$pcb" "$release" | tee /tmp/parameters.json
+      - continuation/continue:
+          configuration_path: .circleci/continue.yml
+          parameters: /tmp/parameters.json
+
+workflows:
+  setup:
+    jobs:
+      - setup:
+          filters:
+            tags:
+              only: /.*/

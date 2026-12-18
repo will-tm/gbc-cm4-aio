@@ -1,0 +1,95 @@
+version: 2.1
+
+# The jobs, continued from .circleci/config.yml with these parameters.
+#
+# Context (will-tm organization):
+#   github  GITHUB_TOKEN (contents: write on this repository): commit the
+#           refreshed PCB render, publish the release on a v* tag
+
+parameters:
+  pcb:
+    description: The boards changed; render the mainboard again.
+    type: boolean
+    default: false
+  release:
+    description: A v* tag; publish the boards' fabrication files.
+    type: boolean
+    default: false
+
+executors:
+  kicad:
+    docker:
+      - image: ghcr.io/kicad/kicad:nightly-full
+        user: root
+    resource_class: medium
+
+jobs:
+  # A 3D render of the mainboard with PCBs/render.sh. On main, the refreshed
+  # PCBs/mainboard/pcb-3d.png that the README shows is committed back; the
+  # commit skips CI.
+  pcb-render:
+    executor: kicad
+    steps:
+      - checkout
+      - run:
+          name: Render
+          command: KICAD_CLI=kicad-cli PCBs/render.sh
+      - store_artifacts:
+          path: PCBs/mainboard/pcb-3d.png
+      - run:
+          name: Commit the refreshed render
+          command: |
+            [ "$CIRCLE_BRANCH" = main ] || { echo "not main: artifact only"; exit 0; }
+            git add PCBs/mainboard/pcb-3d.png
+            if git diff --staged --quiet; then echo "render unchanged"; exit 0; fi
+            git -c user.name="circleci[bot]" -c user.email="circleci@users.noreply.github.com" \
+              commit -m "ci: refresh mainboard PCB 3D render [skip ci]"
+            git push "https://x-access-token:$GITHUB_TOKEN@github.com/$CIRCLE_PROJECT_USERNAME/$CIRCLE_PROJECT_REPONAME.git" HEAD:main
+
+  # Gerbers and drill files of every board, one zip per board.
+  gerbers:
+    executor: kicad
+    steps:
+      - checkout
+      - run:
+          name: Export
+          command: utils/ci/gerbers.sh out
+      - store_artifacts:
+          path: out
+          destination: gerbers
+      - persist_to_workspace:
+          root: .
+          paths: [out]
+
+  # The tag's GitHub release. A re-pushed tag replaces the release's files.
+  release:
+    docker:
+      - image: cimg/base:current
+    resource_class: small
+    steps:
+      - checkout
+      - attach_workspace:
+          at: .
+      - run:
+          name: Publish << pipeline.git.tag >>
+          command: utils/ci/release.sh "$CIRCLE_TAG" out/*.zip
+
+workflows:
+  pcb:
+    when: << pipeline.parameters.pcb >>
+    jobs:
+      - pcb-render:
+          context: github
+  release:
+    when: << pipeline.parameters.release >>
+    jobs:
+      - gerbers:
+          filters: &tags
+            tags:
+              only: /^v.*/
+            branches:
+              ignore: /.*/
+      - release:
+          requires: [gerbers]
+          context: github
+          filters: *tags

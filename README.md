@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/hero.png" alt="A clear Game Boy Color with the GBC CM4 AIO mainboard inside, running EmulationStation" width="360">
+<img src="assets/hero.png" alt="A clear Game Boy Color with the GBC CM4 AIO mainboard inside, running EmulationStation" height="200">
 
 # GBC CM4 AIO
 
@@ -30,7 +30,7 @@ image for it, and a QEMU machine that emulates the whole board.**
 
 ## Hardware
 
-<p align="center"><img src="https://github.com/will-tm/gbc-cm4-aio/assets/1313292/d78b77a7-ad92-41a5-a3d7-4e3578ecf0ef" alt="The GBC CM4 AIO mainboard" width="80%"></p>
+<p align="center"><img src="PCBs/mainboard/pcb-3d.png" alt="3D render of the GBC CM4 AIO mainboard's back, with the CM4, display connector, USB-C and audio parts" width="80%"></p>
 
 | Part    | Detail                                                                                   |
 | ------- | ---------------------------------------------------------------------------------------- |
@@ -86,6 +86,14 @@ mouse or keyboard. [`qemu/AGENTS.md`](qemu/AGENTS.md) covers the layout and conv
 | Power switch              | Power on; off shuts Linux down |
 
 The D-pad and face buttons form one gamepad, so Batocera's usual hotkeys apply, with SELECT as the hotkey.
+
+## Development
+
+- [`AGENTS.md`](AGENTS.md): the repository layout, and what to regenerate after a change.
+- [`qemu/AGENTS.md`](qemu/AGENTS.md): the emulator's patch series and device models.
+
+CircleCI renders the mainboard in 3D on board changes and commits the picture above on `main`. A `v*` tag exports
+every board's Gerbers and drill files and publishes them as the tag's GitHub release.
 
 ## Disclaimers
 

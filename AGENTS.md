@@ -1,0 +1,25 @@
+# AGENTS.md
+
+Guidance for coding agents working in this repository. The QEMU machine
+has its own guide in `qemu/AGENTS.md`.
+
+## Layout
+
+- `PCBs/`: KiCad 8 projects: `mainboard/` (v1.2) and the two display
+  adapters.
+- `qemu/`: the emulator, a patch series on QEMU v11.0.0 (`qemu/AGENTS.md`).
+- `qemu/image-patches/`: changes to the Batocera image tree.
+- `assets/hero.png`: the README's device picture, rendered from the web UI.
+- `.circleci/`, `utils/ci/`: CI.
+
+## After changing a board
+
+Render the mainboard again and commit the picture with the change:
+
+```sh
+PCBs/render.sh        # writes PCBs/mainboard/pcb-3d.png
+```
+
+CI renders it again on `main` and commits the result if it differs. A `v*`
+tag exports every board's Gerbers and drill files
+(`utils/ci/gerbers.sh`) and publishes them as the tag's GitHub release.
