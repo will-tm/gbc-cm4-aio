@@ -11,7 +11,7 @@ image for it, and a QEMU machine that emulates the whole board.**
 [![QEMU](https://img.shields.io/badge/QEMU-v11.0.0-ff6600)](qemu/)
 [![Batocera](https://img.shields.io/badge/Batocera-40-3f8ad8)](qemu/image-patches/)
 
-**[Hardware](#hardware) · [Software](#software) · [Emulator](#emulator) · [Controls](#controls) · [Status](#status)**
+**[Hardware](#hardware) · [Software](#software) · [Emulator](#emulator) · [Controls](#controls)**
 
 </div>
 
