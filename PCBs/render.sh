@@ -12,5 +12,5 @@ cli=${KICAD_CLI:-$(command -v kicad-cli || echo /Applications/KiCad/KiCad.app/Co
 
 "$cli" pcb render --output "$here/mainboard/pcb-3d.png" \
     --side bottom --rotate '-25,0,-20' --width 1600 --height 1200 \
-    --quality high --floor --zoom 0.9 \
+    --quality high --floor --zoom 0.9 --use-board-stackup-colors \
     "$here/mainboard/gbc-cm4-aio.kicad_pcb"
