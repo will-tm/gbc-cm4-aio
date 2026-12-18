@@ -570,6 +570,17 @@ class V3DProbe(unittest.TestCase):
             self.assertEqual(drawn[1], drawn[6])
             self.assertEqual(drawn[2], drawn[5])
             self.assertFalse(drawn[0])
+            # A point of size 4 on vertex 0, the top-left corner, covers
+            # the pixels whose centres are within 2 of it.
+            size = bytes([104]) + struct.pack('<f', 4.0)
+            put(0x565000, state + size + bytes.fromhex('24000100000000000000 12'))
+            write(CORE, 0x16c, 0x640000 + len(rcl))
+            qt('clock_step 10000')
+            self.assertEqual(read(CORE, 0x138), 13)
+            self.assertEqual([read(0x240000, (y * 720 + x) * 4)
+                              for x, y in [(0, 0), (1, 1), (2, 0), (0, 2)]],
+                             [0xffff0000, 0xffff0000, 0, 0])
+            write(CORE, 0x58, 1)
             put(0x565000, state + tri + bytes([18]))
             # Unsupported fragment instructions cannot retire the job.
             put(0x20660, bytes(8))
