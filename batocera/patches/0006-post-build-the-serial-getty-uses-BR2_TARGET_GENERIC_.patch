@@ -1,0 +1,29 @@
+From e70a268e234823c7fae66f8f16b6b6ecc080b884 Mon Sep 17 00:00:00 2001
+From: will <will-tm@users.noreply.github.com>
+Date: Fri, 18 Dec 2026 13:41:09 -0500
+Subject: [PATCH 6/6] post-build: the serial getty uses
+ BR2_TARGET_GENERIC_GETTY_TERM
+
+Boards that set a terminal type for the serial console get it instead of
+vt100, which stays the default.
+---
+ board/batocera/scripts/post-build-script.sh | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/board/batocera/scripts/post-build-script.sh b/board/batocera/scripts/post-build-script.sh
+index 2cdb06b..2dc9611 100755
+--- a/board/batocera/scripts/post-build-script.sh
++++ b/board/batocera/scripts/post-build-script.sh
+@@ -121,7 +121,8 @@ python "${BR2_EXTERNAL_BATOCERA_PATH}/package/batocera/core/batocera-scripts/scr
+ SYSTEM_GETTY_PORT=$(grep "BR2_TARGET_GENERIC_GETTY_PORT" "${BR2_CONFIG}" | sed 's/.*\"\(.*\)\"/\1/')
+ if ! [[ -z "${SYSTEM_GETTY_PORT}" ]]; then
+     SYSTEM_GETTY_BAUDRATE=$(grep -E "^BR2_TARGET_GENERIC_GETTY_BAUDRATE_[0-9]*=y$" "${BR2_CONFIG}" | sed -e s+'^BR2_TARGET_GENERIC_GETTY_BAUDRATE_\([0-9]*\)=y$'+'\1'+)
+-    sed -i -e '/# GENERIC_SERIAL$/s~^.*#~S0::respawn:/sbin/getty -n -L -l /usr/bin/batocera-autologin '${SYSTEM_GETTY_PORT}' '${SYSTEM_GETTY_BAUDRATE}' vt100 #~' \
++    SYSTEM_GETTY_TERM=$(grep "^BR2_TARGET_GENERIC_GETTY_TERM=" "${BR2_CONFIG}" | sed 's/.*\"\(.*\)\"/\1/')
++    sed -i -e '/# GENERIC_SERIAL$/s~^.*#~S0::respawn:/sbin/getty -n -L -l /usr/bin/batocera-autologin '${SYSTEM_GETTY_PORT}' '${SYSTEM_GETTY_BAUDRATE}' '${SYSTEM_GETTY_TERM:-vt100}' #~' \
+         ${TARGET_DIR}/etc/inittab
+ fi
+ 
+-- 
+2.54.0 (Apple Git-157)
+

@@ -1,7 +1,7 @@
-From 97491e248bc24d0a0c00d92d72d8e8672fc2878d Mon Sep 17 00:00:00 2001
+From 3966892d661cc20a7f2dbaf30140a1e2bb61cbf9 Mon Sep 17 00:00:00 2001
 From: will <will-tm@users.noreply.github.com>
 Date: Fri, 18 Dec 2026 12:36:53 -0500
-Subject: [PATCH 5/5] gbc-aio-cm4: draw inside the shell's lens
+Subject: [PATCH 5/6] gbc-aio-cm4: draw inside the shell's lens
 
 The shell's lens shows 640x576 of the 720x720 panel. The board's
 sysconfig batocera.conf sets labwc margins around that part, so every
