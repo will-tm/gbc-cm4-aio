@@ -2,6 +2,7 @@
 """Boot a disposable review card once and retain only its initialized disk."""
 import os
 from pathlib import Path
+import re
 import selectors
 import subprocess
 import sys
@@ -30,7 +31,8 @@ def prime(state):
                 selectors.DefaultSelector() as sel:
             try:
                 sel.register(vm.stdout, selectors.EVENT_READ)
-                deadline = time.monotonic() + 600
+                # Batocera 44 grows userdata to the card on first boot
+                deadline = time.monotonic() + 1800
                 sent = False
                 text = b''
                 while time.monotonic() < deadline and sel.select(max(0, deadline - time.monotonic())):
@@ -40,7 +42,7 @@ def prime(state):
                     sys.stdout.buffer.write(data)
                     sys.stdout.buffer.flush()
                     text = (text + data)[-4096:]
-                    if not sent and b'[root@BATOCERA /userdata/system]#' in text:
+                    if not sent and re.search(rb'\[root@BATOCERA [^\]]*\]# ', text):
                         # The card is a clone. Freeze ext4 before stopping the VM;
                         # no memory snapshot or host-side filesystem injection.
                         vm.stdin.write(b'test -s /userdata/system/data.version && sync && '

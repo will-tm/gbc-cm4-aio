@@ -820,6 +820,22 @@ class V3DProbe(unittest.TestCase):
                 qt('clock_step 10000')
                 self.assertEqual(read(0x240000, 0), color, wrap)
 
+            # Two levels: 16x16 level 0 in two block columns at the base
+            # pointer, its 8x8 level 1 in one column 256 bytes below.
+            # Unbiased, the quad magnifies level 0; a +8 fixed bias with
+            # nearest mip selection reads level 1.
+            image = (0xa60000 | (16 << 58) | (16 << 72) | (1 << 86) |
+                     (4 << 100) | (2 << 108) | (3 << 111) | (4 << 114) |
+                     (5 << 117) | (1 << 120))
+            put(0x640000, image.to_bytes(24, 'little'))
+            put(0xa60000, struct.pack('<I', 0xff404040) * 256)
+            put(0xa5ff00, struct.pack('<I', 0xffc0c0c0) * 64)
+            for bias, color in [(0, 0xff404040), (0x800, 0xffc0c0c0)]:
+                put(0x20850, struct.pack('<II', 0xf0000007, 9 << 16 | bias))
+                write(CORE, 0x16c, 0x760000 + len(rcl))
+                qt('clock_step 10000')
+                self.assertEqual(read(0x240000, 0), color, bias)
+
             # A half-resolution R8 UIF image, swizzled R R R 1: one-byte
             # texels sit in 8x8 utiles, so texel (8,0) is at byte 64 and
             # texel (0,8) at byte 128.
