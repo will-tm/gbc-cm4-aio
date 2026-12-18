@@ -1,31 +1,93 @@
+<div align="center">
+
+<img src="https://github.com/will-tm/gbc-cm4-aio/assets/1313292/d78b77a7-ad92-41a5-a3d7-4e3578ecf0ef" alt="The GBC CM4 AIO mainboard" width="480">
+
 # GBC CM4 AIO
 
-![aio-pcb](https://github.com/will-tm/gbc-cm4-aio/assets/1313292/d78b77a7-ad92-41a5-a3d7-4e3578ecf0ef)
+**A Raspberry Pi Compute Module 4 inside a Game Boy Color: a drop-in mainboard for the original shell, a Batocera
+image for it, and a QEMU machine that emulates the whole board.**
 
-## Description
- 
-This project is a drop-in replacement board that fits and Gameboy Color shell and use the same IPS display as used in GBC kits. The goal of this project is initially fun and a bit of challenge and besides that the love for the GBC form factor and the will to leverage the wide GBC modding community to create a unique and customizable handheld device.
+[![KiCad](https://img.shields.io/badge/KiCad-8-314cb0?logo=kicad&logoColor=white)](PCBs/mainboard/gbc-cm4-aio.kicad_pro)
+[![QEMU](https://img.shields.io/badge/QEMU-v11.0.0-ff6600)](qemu/)
+[![Batocera](https://img.shields.io/badge/Batocera-40-3f8ad8)](qemu/image-patches/)
 
-## Features
+**[Hardware](#hardware) · [Software](#software) · [Emulator](#emulator) · [Controls](#controls) · [Status](#status)**
 
-- GBC drop-in replacement board
-- CM4 core
-- 1800mAh battery
-- High resolution IPS display
-- PCM5102a audio DAC
-- Fuel gauge battery monitoring
+</div>
 
-## Requirements to Build the GBC CM4 AIO
+## New insides, same shell
 
-TBD
+- **Drop-in:** the board fits an unmodified Game Boy Color shell, with its buttons, lens, speaker grille and battery
+  bay.
+- **CM4:** a Compute Module 4 Lite (BCM2711, four Cortex-A72 cores, VideoCore VI) with Wi-Fi and Bluetooth, booting
+  from microSD.
+- **Display:** the 3.1" 720 × 720 IPS panel used in GBC kits, over DSI. The image is cropped to the 640 × 576 area
+  the lens shows.
+- **Sound:** a PCM5102A I2S DAC into a PAM8302A speaker amplifier and a headphone jack.
+- **Power:** an 1800 mAh cell with an MCP73871 charger on USB-C, a MAX17048 fuel gauge, and a latching power switch
+  that shuts Linux down cleanly.
+- **Software:** Batocera, with the board's display, buttons, audio and power switch configured.
 
-## Code 
+## Hardware
 
-TBD
+| Part    | Detail                                                                                   |
+| ------- | ---------------------------------------------------------------------------------------- |
+| Module  | Raspberry Pi CM4 Lite, 4 GB, wireless (rev 1.1)                                          |
+| Storage | microSD (J4)                                                                             |
+| Display | JDI LT031MDZ4000, 720 × 720 IPS, DSI1, on its adapter board                              |
+| Input   | D-pad, A, B, Start, Select, a three-way navigation switch (SW3), extra X/Y contacts (J6) |
+| Sound   | PCM5102A DAC (U5), PAM8302A amplifier, speaker and headphone jack (J2)                   |
+| Power   | MCP73871 charger (U9), TPS61022 boost, MAX17048G fuel gauge (U4), GPIO power latch (Q3)  |
+| USB     | USB-C (P1): charging and the CM4's USB 2.0                                               |
+| Radio   | The CM4's Wi-Fi and Bluetooth                                                            |
 
-## To-do
+The KiCad 8 projects are in [`PCBs/`](PCBs/):
 
-- [x] Hardware familiarization - CM$ board schematics
+- [`mainboard`](PCBs/mainboard/gbc-cm4-aio.kicad_pro): the GBC mainboard, v1.2.
+- [`lt031mdz4000-adapter`](PCBs/lt031mdz4000-adapter/gbc-cm4-aio-flex.kicad_pro): the DSI adapter for the
+  LT031MDZ4000 panel.
+- [`ls029b3sx02-adapter`](PCBs/ls029b3sx02-adapter/gbc-cm4-aio-flex.kicad_pro): an evaluation adapter for the Sharp
+  LS029B3SX02.
+
+Which GPIO drives what is in the [board map](qemu/TODO.md#board-map-mainboard-v12-schematic).
+
+## Software
+
+The image is Batocera 40 for the BCM2711, with a `gbc-aio-cm4` board target: its `config.txt` loads the
+LT031MDZ4000 panel overlay, the I2S DAC, the power switch and latch, and the button overlays. Changes to that tree
+are kept as patches in [`qemu/image-patches/`](qemu/image-patches/), with notes on what to rebuild for each.
+
+## Emulator
+
+[`qemu/`](qemu/) is a QEMU v11.0.0 machine, `-M gbc-cm4-aio`, that runs the unmodified image: the VideoCore VPU runs
+the CM4's EEPROM bootloader and `start4.elf`, which load Linux on the A72 cores. It models the board's parts: the
+panel over DSI, the V3D GPU (drawn on the host GPU), audio, the buttons, the battery and charger, Wi-Fi and
+Bluetooth.
+
+```sh
+cd qemu
+./setup.sh   # clone QEMU v11.0.0, apply the patch series, build
+./run.sh     # boot the image; the board UI opens at http://127.0.0.1:8079
+```
+
+The UI draws the board in a clear Game Boy Color shell with the console beside it, and takes the buttons from the
+mouse or keyboard. [`qemu/AGENTS.md`](qemu/AGENTS.md) covers the layout and conventions;
+[`qemu/TODO.md`](qemu/TODO.md) lists what is still open.
+
+## Controls
+
+| Input                     | Action                         |
+| ------------------------- | ------------------------------ |
+| SELECT + START            | Quit the game to the menu      |
+| Navigation switch up/down | Volume up/down                 |
+| Navigation switch click   | Escape                         |
+| Power switch              | Power on; off shuts Linux down |
+
+The D-pad and face buttons form one gamepad, so Batocera's usual hotkeys apply, with SELECT as the hotkey.
+
+## Status
+
+- [x] Hardware familiarization - CM4 board schematics
 - [x] Design v1.0 DSI test display board for LT031MDZ4000
 - [x] Order v1.0 DSI test display board for LT031MDZ4000
 - [x] Design v1.0 mainboard
@@ -36,10 +98,18 @@ TBD
 - [x] Design v1.1 mainboard
 - [x] Order v1.1 mainboard
 - [ ] Bring up v1.1 mainboard
-- [ ] Design flex PCB including ribbon cable to accomodate the final display
+- [ ] Design flex PCB including ribbon cable to accommodate the final display
 - [ ] Find a way to crop DSI panel as glass lens covers some of it
 - [ ] Put together a fully functional Linux image (ongoing)
 - [ ] Implement an on-screen indicator for volume, brightness control via GPIOs
 - [ ] Other optimizations/improvements/bug fixes
 - [ ] Create prototype showcase video
 - [ ] Final GitHub open source release & announcement!
+
+## Disclaimers
+
+GBC CM4 AIO is provided **as is, without any warranty**: you modify your device at your own risk.
+
+- It is an independent hardware and software project, not affiliated with or endorsed by Nintendo or Raspberry Pi.
+  Nintendo and Game Boy Color are trademarks of Nintendo.
+- No games are included.
