@@ -105,6 +105,18 @@ class Controls(unittest.TestCase):
                                                  struct.pack('<4sI', b'PCM1', 46875) +
                                                  ramp[(packet - 1)*1024:packet*1024])
                                 self.assertFalse(qt('readl 0xfe203000') & (1 << 15))
+                            # Frames written after their slots go out on arrival;
+                            # a slot still empty 4 ms on is an underrun.
+                            qt('writel 0xfe203000 0')
+                            qt('writel 0xfe203000 0x02000005')
+                            qt('clock_step 2000000')
+                            for _ in range(32):
+                                qt('writel 0xfe203004 0x00010001')
+                            cs = qt('readl 0xfe203000')
+                            self.assertTrue(cs & (1 << 21))
+                            self.assertFalse(cs & (1 << 15))
+                            qt('clock_step 5000000')
+                            self.assertTrue(qt('readl 0xfe203000') & (1 << 15))
                             command('system_reset')
                             command('query-status')
                             self.assertEqual(qt('readl 0xfe203010'), 0)
