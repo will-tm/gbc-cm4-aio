@@ -28,6 +28,15 @@ image for it, and a QEMU machine that emulates the whole board.**
   that shuts Linux down cleanly.
 - **Software:** Batocera, with the board's display, buttons, audio and power switch configured.
 
+## How it works
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/overview-dark.svg">
+    <img alt="A Raspberry Pi Compute Module 4 Lite boots Batocera from microSD and runs EmulationStation, RetroArch and the emulators. It reads the GPIO gamepad and volume switch, drives the JDI display over two DSI lanes and controls the backlight by PWM. The lens shows 640 × 576 of the 720 × 720 panel. An I2S DAC feeds the headphone jack and speaker amplifier. USB-C carries USB 2.0 and charges the 1800 mAh cell. A boost converter supplies 5 V, a fuel gauge monitors the cell and a latch keeps power on while Linux shuts down. A browser or phone connects over Wi-Fi and controllers connect over Bluetooth." src="assets/overview-light.svg">
+  </picture>
+</p>
+
 ## Hardware
 
 <p align="center"><img src="PCBs/mainboard/pcb-3d.png" alt="3D render of the GBC CM4 AIO mainboard's back, with the CM4, display connector, USB-C and audio parts" width="80%"></p>

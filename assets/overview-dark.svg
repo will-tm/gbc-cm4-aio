@@ -1,0 +1,104 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 682" width="800" height="682" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Helvetica,Arial,sans-serif">
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#656c76"/></marker></defs>
+<rect x="16" y="16" width="768" height="96" rx="14" fill="#3c1618" stroke="#f85149"/>
+<text x="36" y="36" font-size="11" font-weight="600" fill="#f85149" text-anchor="start" dominant-baseline="central" letter-spacing="1.4">YOUR DEVICES</text>
+<rect x="232" y="40" width="160" height="56" rx="8" fill="#0d1117" stroke="#f85149" stroke-width="1"/>
+<text x="312" y="68" font-size="14" font-weight="600" fill="#f85149" text-anchor="middle" dominant-baseline="central">Browser or phone</text>
+<rect x="408" y="40" width="160" height="56" rx="8" fill="#0d1117" stroke="#f85149" stroke-width="1"/>
+<text x="488" y="68" font-size="14" font-weight="600" fill="#f85149" text-anchor="middle" dominant-baseline="central">Controllers</text>
+<rect x="16" y="128" width="768" height="538" rx="14" fill="#151b23"/>
+<text x="36" y="148" font-size="11" font-weight="600" fill="#9198a1" text-anchor="start" dominant-baseline="central" letter-spacing="1.4">INSIDE THE SHELL</text>
+<path d="M312 98L312 166" stroke="#656c76" stroke-width="1.5" marker-end="url(#a)" marker-start="url(#a)"/>
+<text x="302" y="147" font-size="11.5" font-weight="600" fill="#e6edf3" text-anchor="end" dominant-baseline="central">Wi-Fi</text>
+<path d="M488 98L488 166" stroke="#656c76" stroke-width="1.5" marker-end="url(#a)" marker-start="url(#a)"/>
+<text x="498" y="147" font-size="11.5" font-weight="600" fill="#e6edf3" text-anchor="start" dominant-baseline="central">Bluetooth</text>
+<rect x="232" y="168" width="336" height="336" rx="10" fill="#0b2a33" stroke="#22d3ee" stroke-width="1.2"/>
+<text x="252" y="192" font-size="16" font-weight="700" fill="#67e8f9" text-anchor="start" dominant-baseline="central">Raspberry Pi Compute Module 4 Lite</text>
+<text x="252" y="220" font-size="11.5" font-weight="400" fill="#9198a1" text-anchor="start" dominant-baseline="central">BCM2711</text>
+<rect x="252" y="232" width="144" height="56" rx="8" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<text x="324" y="251" font-size="14" font-weight="600" fill="#e6edf3" text-anchor="middle" dominant-baseline="central">4 × Cortex-A72</text>
+<text x="324" y="271" font-size="11.5" font-weight="400" fill="#9198a1" text-anchor="middle" dominant-baseline="central">1.5 GHz</text>
+<rect x="404" y="232" width="144" height="56" rx="8" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<text x="476" y="251" font-size="14" font-weight="600" fill="#e6edf3" text-anchor="middle" dominant-baseline="central">VideoCore VI</text>
+<text x="476" y="271" font-size="11.5" font-weight="400" fill="#9198a1" text-anchor="middle" dominant-baseline="central">V3D GPU</text>
+<rect x="252" y="296" width="144" height="56" rx="8" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<text x="324" y="315" font-size="14" font-weight="600" fill="#e6edf3" text-anchor="middle" dominant-baseline="central">4 GB</text>
+<text x="324" y="335" font-size="11.5" font-weight="400" fill="#9198a1" text-anchor="middle" dominant-baseline="central">LPDDR4</text>
+<rect x="404" y="296" width="144" height="56" rx="8" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<text x="476" y="315" font-size="14" font-weight="600" fill="#e6edf3" text-anchor="middle" dominant-baseline="central">CYW43455</text>
+<text x="476" y="335" font-size="11.5" font-weight="400" fill="#9198a1" text-anchor="middle" dominant-baseline="central">Wi-Fi + Bluetooth</text>
+<text x="252" y="382" font-size="14" font-weight="600" fill="#e6edf3" text-anchor="start" dominant-baseline="central">Batocera</text>
+<text x="548" y="382" font-size="11.5" font-weight="400" fill="#9198a1" text-anchor="end" dominant-baseline="central">Boots from microSD</text>
+<rect x="252" y="409" width="6" height="6" rx="1" fill="#22d3ee"/>
+<text x="268" y="412" font-size="12.5" font-weight="400" fill="#e6edf3" text-anchor="start" dominant-baseline="central">EmulationStation</text>
+<rect x="252" y="435" width="6" height="6" rx="1" fill="#22d3ee"/>
+<text x="268" y="438" font-size="12.5" font-weight="400" fill="#e6edf3" text-anchor="start" dominant-baseline="central">RetroArch and emulators</text>
+<rect x="252" y="461" width="6" height="6" rx="1" fill="#22d3ee"/>
+<text x="268" y="464" font-size="12.5" font-weight="400" fill="#e6edf3" text-anchor="start" dominant-baseline="central">Power switch triggers clean Linux shutdown</text>
+<rect x="36" y="168" width="152" height="76" rx="8" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<text x="112" y="188" font-size="14" font-weight="600" fill="#e6edf3" text-anchor="middle" dominant-baseline="central">GPIO gamepad</text>
+<text x="112" y="208" font-size="11.5" font-weight="400" fill="#9198a1" text-anchor="middle" dominant-baseline="central">D-pad, A, B, X, Y</text>
+<text x="112" y="226" font-size="11.5" font-weight="400" fill="#9198a1" text-anchor="middle" dominant-baseline="central">Start, Select</text>
+<rect x="36" y="264" width="152" height="76" rx="8" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<text x="112" y="284" font-size="14" font-weight="600" fill="#e6edf3" text-anchor="middle" dominant-baseline="central">Nav switch · SW3</text>
+<text x="112" y="304" font-size="11.5" font-weight="400" fill="#9198a1" text-anchor="middle" dominant-baseline="central">SLLB510100</text>
+<text x="112" y="322" font-size="11.5" font-weight="400" fill="#9198a1" text-anchor="middle" dominant-baseline="central">Volume up/down, click</text>
+<rect x="36" y="360" width="152" height="56" rx="8" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<text x="112" y="379" font-size="14" font-weight="600" fill="#e6edf3" text-anchor="middle" dominant-baseline="central">microSD · J4</text>
+<text x="112" y="399" font-size="11.5" font-weight="400" fill="#9198a1" text-anchor="middle" dominant-baseline="central">Batocera image</text>
+<rect x="36" y="436" width="152" height="68" rx="8" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<text x="112" y="461" font-size="14" font-weight="600" fill="#e6edf3" text-anchor="middle" dominant-baseline="central">USB-C · P1</text>
+<text x="112" y="481" font-size="11.5" font-weight="400" fill="#9198a1" text-anchor="middle" dominant-baseline="central">USB 2.0 + charging</text>
+<path d="M190 206H230" fill="none" stroke="#656c76" stroke-width="1.5" marker-end="url(#a)"/>
+<path d="M190 302H230" fill="none" stroke="#656c76" stroke-width="1.5" marker-end="url(#a)"/>
+<path d="M190 388H230" fill="none" stroke="#656c76" stroke-width="1.5" marker-end="url(#a)" marker-start="url(#a)"/>
+<path d="M190 470H230" fill="none" stroke="#656c76" stroke-width="1.5" marker-end="url(#a)" marker-start="url(#a)"/>
+<rect x="612" y="168" width="152" height="56" rx="8" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<text x="688" y="187" font-size="14" font-weight="600" fill="#e6edf3" text-anchor="middle" dominant-baseline="central">DSI1 · 2 lanes</text>
+<text x="688" y="207" font-size="11.5" font-weight="400" fill="#9198a1" text-anchor="middle" dominant-baseline="central">LT031MDZ4000 adapter</text>
+<path d="M570 196H610" fill="none" stroke="#656c76" stroke-width="1.5" marker-end="url(#a)"/>
+<path d="M688 226V248" fill="none" stroke="#656c76" stroke-width="1.5" marker-end="url(#a)"/>
+<rect x="612" y="250" width="152" height="74" rx="8" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<text x="688" y="269" font-size="14" font-weight="600" fill="#e6edf3" text-anchor="middle" dominant-baseline="central">JDI 3.1″ IPS</text>
+<text x="688" y="289" font-size="11.5" font-weight="400" fill="#9198a1" text-anchor="middle" dominant-baseline="central">720 × 720</text>
+<text x="688" y="307" font-size="11.5" font-weight="400" fill="#9198a1" text-anchor="middle" dominant-baseline="central">GBC lens · 640 × 576</text>
+<rect x="612" y="336" width="152" height="64" rx="8" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<text x="688" y="350" font-size="14" font-weight="600" fill="#e6edf3" text-anchor="middle" dominant-baseline="central">Backlight</text>
+<text x="688" y="370" font-size="11.5" font-weight="400" fill="#9198a1" text-anchor="middle" dominant-baseline="central">FAN5333B</text>
+<text x="688" y="388" font-size="11.5" font-weight="400" fill="#9198a1" text-anchor="middle" dominant-baseline="central">PWM · GPIO13</text>
+<path d="M570 368H610" fill="none" stroke="#656c76" stroke-width="1.5" marker-end="url(#a)"/>
+<rect x="612" y="412" width="152" height="108" rx="8" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<text x="688" y="430" font-size="14" font-weight="600" fill="#e6edf3" text-anchor="middle" dominant-baseline="central">PCM5102A DAC</text>
+<text x="688" y="450" font-size="11.5" font-weight="400" fill="#9198a1" text-anchor="middle" dominant-baseline="central">I2S · GPIO18/19/21</text>
+<path d="M626 464V490H634M626 472H634" fill="none" stroke="#656c76" stroke-width="1.5"/>
+<text x="640" y="472" font-size="11.5" font-weight="400" fill="#9198a1" text-anchor="start" dominant-baseline="central">Headphone jack · J2</text>
+<text x="640" y="490" font-size="11.5" font-weight="400" fill="#9198a1" text-anchor="start" dominant-baseline="central">PAM8302A amp</text>
+<text x="640" y="506" font-size="11.5" font-weight="400" fill="#9198a1" text-anchor="start" dominant-baseline="central">→ Speaker</text>
+<path d="M570 440H610" fill="none" stroke="#656c76" stroke-width="1.5" marker-end="url(#a)"/>
+<rect x="36" y="548" width="728" height="100" rx="8" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<text x="52" y="568" font-size="14" font-weight="600" fill="#e6edf3" text-anchor="start" dominant-baseline="central">Power</text>
+<path d="M112 506V526H236V582" fill="none" stroke="#656c76" stroke-width="1.5" marker-end="url(#a)"/>
+<path d="M366 582V506" fill="none" stroke="#656c76" stroke-width="1.5" marker-end="url(#a)"/>
+<text x="378" y="526" font-size="11.5" font-weight="600" fill="#e6edf3" text-anchor="start" dominant-baseline="central">5 V</text>
+<path d="M492 506V582" fill="none" stroke="#656c76" stroke-width="1.5" marker-end="url(#a)" marker-start="url(#a)"/>
+<text x="504" y="526" font-size="11.5" font-weight="600" fill="#e6edf3" text-anchor="start" dominant-baseline="central">I2C1</text>
+<rect x="52" y="584" width="104" height="50" rx="6" fill="#151b23" stroke="#3d444d" stroke-width="1"/>
+<text x="104" y="600" font-size="12.5" font-weight="600" fill="#e6edf3" text-anchor="middle" dominant-baseline="central">Li-ion cell</text>
+<text x="104" y="620" font-size="11.5" font-weight="400" fill="#9198a1" text-anchor="middle" dominant-baseline="central">1800 mAh</text>
+<path d="M158 609H180" fill="none" stroke="#656c76" stroke-width="1.5" marker-end="url(#a)" marker-start="url(#a)"/>
+<rect x="182" y="584" width="108" height="50" rx="6" fill="#151b23" stroke="#3d444d" stroke-width="1"/>
+<text x="236" y="600" font-size="12.5" font-weight="600" fill="#e6edf3" text-anchor="middle" dominant-baseline="central">MCP73871</text>
+<text x="236" y="620" font-size="11.5" font-weight="400" fill="#9198a1" text-anchor="middle" dominant-baseline="central">Charger</text>
+<path d="M292 609H314" fill="none" stroke="#656c76" stroke-width="1.5" marker-end="url(#a)"/>
+<rect x="316" y="584" width="100" height="50" rx="6" fill="#151b23" stroke="#3d444d" stroke-width="1"/>
+<text x="366" y="600" font-size="12.5" font-weight="600" fill="#e6edf3" text-anchor="middle" dominant-baseline="central">TPS61022</text>
+<text x="366" y="620" font-size="11.5" font-weight="400" fill="#9198a1" text-anchor="middle" dominant-baseline="central">Boost</text>
+<rect x="424" y="584" width="136" height="50" rx="6" fill="#151b23" stroke="#3d444d" stroke-width="1"/>
+<text x="492" y="600" font-size="12.5" font-weight="600" fill="#e6edf3" text-anchor="middle" dominant-baseline="central">MAX17048G</text>
+<text x="492" y="620" font-size="11.5" font-weight="400" fill="#9198a1" text-anchor="middle" dominant-baseline="central">Fuel gauge</text>
+<text x="480" y="568" font-size="11.5" font-weight="400" fill="#9198a1" text-anchor="end" dominant-baseline="central">Alert · GPIO6</text>
+<path d="M550 506V534H658V582" fill="none" stroke="#656c76" stroke-width="1.5" marker-end="url(#a)" marker-start="url(#a)"/>
+<rect x="568" y="584" width="180" height="50" rx="6" fill="#151b23" stroke="#3d444d" stroke-width="1"/>
+<text x="658" y="600" font-size="12.5" font-weight="600" fill="#e6edf3" text-anchor="middle" dominant-baseline="central">SW1 sense · GPIO5</text>
+<text x="658" y="620" font-size="11.5" font-weight="400" fill="#9198a1" text-anchor="middle" dominant-baseline="central">Q3 power latch · GPIO11</text>
+</svg>
