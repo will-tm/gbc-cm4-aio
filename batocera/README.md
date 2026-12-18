@@ -10,11 +10,12 @@ source of truth.
 ./build.sh      # make gbc-aio-cm4-build in Batocera's Docker image
 ```
 
-The image lands in `build/output/gbc-aio-cm4/images/batocera/images/`.
-Buildroot needs a case-sensitive file system, so on macOS `build.sh` keeps
-its output, downloads and ccache in `build.sparseimage`, a case-sensitive
-APFS disk image it mounts on `build/`. A full build needs about 100 GB and
-several hours.
+The image is copied to `images/`. `build.sh` runs Batocera's build
+container privileged and builds on an ext4 file system that
+`container-build.sh` loop-mounts from `build.ext4`, a sparse file: a macOS
+bind mount cannot hold a Buildroot tree (case, permissions, tar's delayed
+symlinks), and the build never touches the Docker VM's own disk. A full
+build needs about 100 GB of `build.ext4` and several hours.
 
 ## Changing the series
 
