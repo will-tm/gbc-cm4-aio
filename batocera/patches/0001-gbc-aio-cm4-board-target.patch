@@ -1,7 +1,7 @@
-From 950ce6c17d263d1e5aae201e012f34aab531a41e Mon Sep 17 00:00:00 2001
+From f56423543e2c4f50fa73a92eb62e0996fde8cc55 Mon Sep 17 00:00:00 2001
 From: will <will-tm@users.noreply.github.com>
 Date: Thu, 17 Dec 2026 23:25:34 -0500
-Subject: [PATCH 1/7] gbc-aio-cm4: board target
+Subject: [PATCH 1/5] gbc-aio-cm4: board target
 
 A BCM2711 target for the GBC CM4 AIO mainboard (CM4 Lite in a Game Boy
 Color shell). It builds on bcm2711: same kernel, defconfig, patches and
@@ -10,21 +10,32 @@ overlay, plus
 - a kernel patch with the JDI LT031MDZ4000 DSI panel driver and its
   overlay, and the gbc-aio-buttons overlay that makes the D-pad, A, B,
   X, Y, Start and Select one gpio-keys gamepad;
+- the gbc-aio-fuel-gauge overlay, which puts the MAX17048G (U4) on I2C1
+  at 0x36 with its alert on GPIO6, and a max17040 patch that leaves out
+  the temperature property when no thermistor channel is wired, so the
+  battery reports its level and no thermal zone fails;
+- the panel driver and vc4 built into the kernel, so the panel lights up
+  during kernel init rather than when udev loads modules, and the system
+  splash draws on fb0 as soon as it starts. vc4 binds once all its
+  components probe, so HDMI's DDC (i2c-brcmstb) and CEC are built in
+  too, and vc4 requires sound built in; V3D and the sound card drivers
+  stay modules;
 - config.txt for the board: panel, PCM5102A over I2S, the SW1 power
   switch and GPIO11 latch, the navigation switch as volume and Escape
   keys, and no boot delay or display and camera probes;
 - the serial console getty as xterm-256color.
 ---
  .../broadcom/gbc-aio-cm4/boot/cmdline.txt     |   1 +
- .../broadcom/gbc-aio-cm4/boot/config.txt      | 180 +++++
+ .../broadcom/gbc-aio-cm4/boot/config.txt      | 183 +++++
  .../gbc-aio-cm4/create-boot-script.sh         |  35 +
  .../broadcom/gbc-aio-cm4/fsoverlay/.gitkeep   |   0
  .../broadcom/gbc-aio-cm4/genimage.cfg         |  53 ++
  .../batocera/broadcom/gbc-aio-cm4/image.infos |   7 +
- .../linux-defconfig-fragment.config           |   2 +
- .../linux_patches/linux-gbc-aio-cm4.patch     | 619 ++++++++++++++++++
+ .../linux-defconfig-fragment.config           |  12 +
+ .../linux_patches/linux-gbc-aio-cm4.patch     | 663 ++++++++++++++++++
+ .../linux-max17040-temp-channel.patch         |  36 +
  configs/batocera-gbc-aio-cm4.board            |  53 ++
- 9 files changed, 950 insertions(+)
+ 10 files changed, 1043 insertions(+)
  create mode 100644 board/batocera/broadcom/gbc-aio-cm4/boot/cmdline.txt
  create mode 100644 board/batocera/broadcom/gbc-aio-cm4/boot/config.txt
  create mode 100755 board/batocera/broadcom/gbc-aio-cm4/create-boot-script.sh
@@ -33,6 +44,7 @@ overlay, plus
  create mode 100644 board/batocera/broadcom/gbc-aio-cm4/image.infos
  create mode 100644 board/batocera/broadcom/gbc-aio-cm4/linux-defconfig-fragment.config
  create mode 100644 board/batocera/broadcom/gbc-aio-cm4/linux_patches/linux-gbc-aio-cm4.patch
+ create mode 100644 board/batocera/broadcom/gbc-aio-cm4/linux_patches/linux-max17040-temp-channel.patch
  create mode 100644 configs/batocera-gbc-aio-cm4.board
 
 diff --git a/board/batocera/broadcom/gbc-aio-cm4/boot/cmdline.txt b/board/batocera/broadcom/gbc-aio-cm4/boot/cmdline.txt
@@ -44,10 +56,10 @@ index 0000000..d64adb1
 +console=tty3 loglevel=3 vt.global_cursor_default=0 logo.nologo dev=LABEL=BATOCERA rootwait fastboot noswap usbcore.autosuspend=-1 usbhid.mousepoll=8
 diff --git a/board/batocera/broadcom/gbc-aio-cm4/boot/config.txt b/board/batocera/broadcom/gbc-aio-cm4/boot/config.txt
 new file mode 100644
-index 0000000..4547546
+index 0000000..3435dd4
 --- /dev/null
 +++ b/board/batocera/broadcom/gbc-aio-cm4/boot/config.txt
-@@ -0,0 +1,180 @@
+@@ -0,0 +1,183 @@
 +# For more options and information see
 +# http://rpf.io/configtxt
 +# Some settings may impact device functionality. See link above for details
@@ -228,9 +240,12 @@ index 0000000..4547546
 +
 +# Gamepad: D-pad, A, B, X, Y, Start, Select
 +dtoverlay=gbc-aio-buttons
++
++# MAX17048G fuel gauge on I2C1: the battery level in EmulationStation
++dtoverlay=gbc-aio-fuel-gauge
 diff --git a/board/batocera/broadcom/gbc-aio-cm4/create-boot-script.sh b/board/batocera/broadcom/gbc-aio-cm4/create-boot-script.sh
 new file mode 100755
-index 0000000..269201c
+index 0000000..5059569
 --- /dev/null
 +++ b/board/batocera/broadcom/gbc-aio-cm4/create-boot-script.sh
 @@ -0,0 +1,35 @@
@@ -256,7 +271,7 @@ index 0000000..269201c
 +cp -f  "${BINARIES_DIR}/"*.dtb              "${BATOCERA_BINARIES_DIR}/boot/" || exit 1
 +cp     "${BOARD_DIR}/boot/config.txt"       "${BATOCERA_BINARIES_DIR}/boot/" || exit 1
 +cp     "${BOARD_DIR}/boot/cmdline.txt"      "${BATOCERA_BINARIES_DIR}/boot/" || exit 1
-+for dtbo in vc4-kms-dsi-lt031mdz4000 gbc-aio-buttons; do
++for dtbo in vc4-kms-dsi-lt031mdz4000 gbc-aio-buttons gbc-aio-fuel-gauge; do
 +    cp "${BUILD_DIR}/linux-custom/arch/arm64/boot/dts/overlays/${dtbo}.dtbo" "${BATOCERA_BINARIES_DIR}/boot/overlays/" || exit 1
 +done
 +
@@ -346,31 +361,42 @@ index 0000000..0c129bc
 +        type:   handheld
 diff --git a/board/batocera/broadcom/gbc-aio-cm4/linux-defconfig-fragment.config b/board/batocera/broadcom/gbc-aio-cm4/linux-defconfig-fragment.config
 new file mode 100644
-index 0000000..6753789
+index 0000000..26de0a0
 --- /dev/null
 +++ b/board/batocera/broadcom/gbc-aio-cm4/linux-defconfig-fragment.config
-@@ -0,0 +1,2 @@
+@@ -0,0 +1,12 @@
 +# The JDI LT031MDZ4000 panel on the display adapter
-+CONFIG_DRM_PANEL_JDI_LT031MDZ4000=m
++CONFIG_DRM_PANEL_JDI_LT031MDZ4000=y
++# Built in, the panel lights up during kernel init: the firmware cannot
++# drive it, and modules wait for udev. vc4 binds once all its components
++# probe, HDMI's DDC and CEC included, and needs sound built in.
++CONFIG_DRM=y
++CONFIG_DRM_VC4=y
++CONFIG_SND=y
++CONFIG_SND_SOC=y
++CONFIG_I2C_BRCMSTB=y
++CONFIG_CEC_CORE=y
++CONFIG_BACKLIGHT_CLASS_DEVICE=y
 diff --git a/board/batocera/broadcom/gbc-aio-cm4/linux_patches/linux-gbc-aio-cm4.patch b/board/batocera/broadcom/gbc-aio-cm4/linux_patches/linux-gbc-aio-cm4.patch
 new file mode 100644
-index 0000000..8496804
+index 0000000..1c9cbcc
 --- /dev/null
 +++ b/board/batocera/broadcom/gbc-aio-cm4/linux_patches/linux-gbc-aio-cm4.patch
-@@ -0,0 +1,619 @@
+@@ -0,0 +1,663 @@
 +diff --git a/arch/arm/boot/dts/overlays/Makefile b/arch/arm/boot/dts/overlays/Makefile
-+index 688e3f7..cb24f46 100644
++index 688e3f7..5bb8ddb 100644
 +--- a/arch/arm/boot/dts/overlays/Makefile
 ++++ b/arch/arm/boot/dts/overlays/Makefile
-+@@ -74,6 +74,7 @@ dtbo-$(CONFIG_ARCH_BCM2835) += \
++@@ -74,6 +74,8 @@ dtbo-$(CONFIG_ARCH_BCM2835) += \
 + 	fbtft.dtbo \
 + 	fe-pi-audio.dtbo \
 + 	fsm-demo.dtbo \
 ++	gbc-aio-buttons.dtbo \
+++	gbc-aio-fuel-gauge.dtbo \
 + 	gc9a01.dtbo \
 + 	ghost-amp.dtbo \
 + 	goodix.dtbo \
-+@@ -358,6 +359,7 @@ dtbo-$(CONFIG_ARCH_BCM2835) += \
++@@ -358,6 +360,7 @@ dtbo-$(CONFIG_ARCH_BCM2835) += \
 + 	vc4-kms-dsi-ili79600-10-1inch.dtbo \
 + 	vc4-kms-dsi-ili9881-5inch.dtbo \
 + 	vc4-kms-dsi-ili9881-7inch.dtbo \
@@ -462,6 +488,49 @@ index 0000000..8496804
 ++					linux,code = <0x13a>; /* BTN_SELECT */
 ++					gpios = <&gpio 4 1>;
 ++				};
+++			};
+++		};
+++	};
+++};
++diff --git a/arch/arm/boot/dts/overlays/gbc-aio-fuel-gauge-overlay.dts b/arch/arm/boot/dts/overlays/gbc-aio-fuel-gauge-overlay.dts
++new file mode 100644
++index 0000000..100cb82
++--- /dev/null
+++++ b/arch/arm/boot/dts/overlays/gbc-aio-fuel-gauge-overlay.dts
++@@ -0,0 +1,37 @@
+++// GBC CM4 AIO mainboard: the MAX17048G fuel gauge (U4) on I2C1, GPIO2/3,
+++// at 0x36. Its open-drain ALRT line goes to GPIO6.
+++/dts-v1/;
+++/plugin/;
+++
+++/ {
+++	compatible = "brcm,bcm2835";
+++
+++	fragment@0 {
+++		target = <&i2c_arm>;
+++		__overlay__ {
+++			#address-cells = <1>;
+++			#size-cells = <0>;
+++			status = "okay";
+++
+++			fuel_gauge: battery@36 {
+++				compatible = "maxim,max17048";
+++				reg = <0x36>;
+++				maxim,alert-low-soc-level = <10>;
+++				interrupt-parent = <&gpio>;
+++				interrupts = <6 8>; /* IRQ_TYPE_LEVEL_LOW */
+++				wakeup-source;
+++			};
+++		};
+++	};
+++
+++	fragment@1 {
+++		target = <&gpio>;
+++		__overlay__ {
+++			gbc_battery_pins: gbc_battery_pins {
+++				brcm,pins = <6>;
+++				brcm,function = <0>; /* input */
+++				brcm,pull = <2>; /* up */
 ++			};
 ++		};
 ++	};
@@ -977,6 +1046,48 @@ index 0000000..8496804
 ++MODULE_AUTHOR("JamWu <312023299@qq.com>");
 ++MODULE_DESCRIPTION("JDI LT031MDZ4000 XGA");
 ++MODULE_LICENSE("GPL v2");
+diff --git a/board/batocera/broadcom/gbc-aio-cm4/linux_patches/linux-max17040-temp-channel.patch b/board/batocera/broadcom/gbc-aio-cm4/linux_patches/linux-max17040-temp-channel.patch
+new file mode 100644
+index 0000000..6f159b6
+--- /dev/null
++++ b/board/batocera/broadcom/gbc-aio-cm4/linux_patches/linux-max17040-temp-channel.patch
+@@ -0,0 +1,36 @@
++power: supply: max17040: report a temperature only with its channel
++
++The battery thermal zone the power supply core registers for TEMP
++fails without a "temp" IIO channel ("Unable to get temperature,
++disabling!"): leave the property out when there is none.
++
++--- a/drivers/power/supply/max17040_battery.c
+++++ b/drivers/power/supply/max17040_battery.c
++@@ -469,6 +469,17 @@
++ 	.property_is_writeable  = max17040_prop_writeable,
++ 	.properties		= max17040_battery_props,
++ 	.num_properties		= ARRAY_SIZE(max17040_battery_props),
+++};
+++
+++/* Without a "temp" IIO channel: no TEMP, the last property */
+++static const struct power_supply_desc max17040_battery_desc_no_temp = {
+++	.name			= "battery",
+++	.type			= POWER_SUPPLY_TYPE_BATTERY,
+++	.get_property		= max17040_get_property,
+++	.set_property		= max17040_set_property,
+++	.property_is_writeable  = max17040_prop_writeable,
+++	.properties		= max17040_battery_props,
+++	.num_properties		= ARRAY_SIZE(max17040_battery_props) - 1,
++ };
++ 
++ static int max17040_probe(struct i2c_client *client)
++@@ -512,7 +523,8 @@
++ 	}
++ 
++ 	chip->battery = devm_power_supply_register(&client->dev,
++-				&max17040_battery_desc, &psy_cfg);
+++				chip->channel_temp ? &max17040_battery_desc :
+++				&max17040_battery_desc_no_temp, &psy_cfg);
++ 	if (IS_ERR(chip->battery)) {
++ 		dev_err(&client->dev, "failed: power supply register\n");
++ 		return PTR_ERR(chip->battery);
 diff --git a/configs/batocera-gbc-aio-cm4.board b/configs/batocera-gbc-aio-cm4.board
 new file mode 100644
 index 0000000..138de04
