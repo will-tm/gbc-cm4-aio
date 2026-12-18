@@ -2,7 +2,8 @@
 #
 # Power up the GBC CM4 AIO in QEMU.
 #
-# Usage: ./run.sh [--ui] [--review] [--sd IMAGE] [-- extra QEMU arguments]
+# Usage: ./run.sh [--ui] [--review] [--no-host-gpu] [--sd IMAGE]
+#                 [-- extra QEMU arguments]
 #
 # The machine boots like the board: the BCM2711 boot ROM reads the CM4's
 # EEPROM bootloader, which runs on the VPU and loads start4.elf from the
@@ -18,6 +19,9 @@
 #   --review enable firmware logging and ttyS0 on cloned media (mtools),
 #            then boot a snapshot of the initialized card when available
 #            (tools/prime_review.py), otherwise boot the fresh UART card
+#   --no-host-gpu  draw V3D render jobs in software; by default the host's
+#            OpenGL draws them (macOS, or Linux with libepoxy), falling back
+#            to software per job
 #
 # QEMU's log (-d unimp,guest_errors: registers nothing models yet) goes to
 # .state/qemu.log.
@@ -37,11 +41,13 @@ EEPROM_SHA256=6b579ecce533f07526561d88da4838f77ac6e13afca3f9e75443d66403893af5
 ui=
 review=
 image=
+host_gpu=on
 while :; do
     case "$1" in
         --review) ui=1; review=1; shift ;;
         --ui) ui=1; shift ;;
         --sd) image="$2"; shift 2 ;;
+        --no-host-gpu) host_gpu=off; shift ;;
         --) shift; break ;;
         *) break ;;
     esac
@@ -86,6 +92,7 @@ if [ -n "$review" ]; then
 fi
 
 set -- -M gbc-cm4-aio \
+    -global bcm2711-v3d.host-gpu=$host_gpu \
     -drive if=mtd,format=raw,file="$eeprom" \
     -d unimp,guest_errors -D "$state/qemu.log" "$@"
 if [ -f "$sd" ]; then

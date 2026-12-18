@@ -14,6 +14,7 @@ CORE = HUB + 0x4000
 
 
 class V3DProbe(unittest.TestCase):
+    extra = []
     @unittest.skipUnless(os.getenv('GBC_SESSION_SD'), 'needs a review card')
     def test_render_node(self):
         card = Path(os.environ['GBC_SESSION_SD']).resolve(strict=True)
@@ -53,7 +54,8 @@ class V3DProbe(unittest.TestCase):
     def run_qtest(self, check, trace=None):
         args = ['qemu-src/build/qemu-system-aarch64', '-M', 'gbc-cm4-aio',
                 '-display', 'none', '-serial', 'none', '-monitor', 'none',
-                '-accel', 'qtest', '-qtest', 'stdio', '-qtest-log', '/dev/null']
+                '-accel', 'qtest', '-qtest', 'stdio', '-qtest-log', '/dev/null',
+                *self.extra]
         if trace:
             args.extend(['-d', 'trace:bcm2711_v3d_*',
                          '-D', trace])
@@ -1163,6 +1165,32 @@ class V3DProbe(unittest.TestCase):
             self.assertEqual(read(CORE, 0x50), 0)
 
         self.run_qtest(check)
+
+
+class V3DProbeHostGPU(V3DProbe):
+    """The same jobs and expected pixels with render jobs on the host GPU.
+
+    Jobs the host path does not reproduce fall back to software, so every
+    test must pass either way; the summary says which drew on the host.
+    """
+    extra = ['-global', 'bcm2711-v3d.host-gpu=on']
+    summary = []
+
+    def run_qtest(self, check, trace=None):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = trace or os.path.join(tmp, 'trace.log')
+            super().run_qtest(check, log)
+            text = Path(log).read_text(errors='replace') if Path(log).exists() else ''
+        hosted = text.count('bcm2711_v3d_host_frame')
+        fallbacks = sorted({line.split('software render: ', 1)[1].strip()
+                            for line in text.splitlines()
+                            if 'software render: ' in line})
+        self.summary.append((self.id().rsplit('.', 1)[-1], hosted, fallbacks))
+
+    @classmethod
+    def tearDownClass(cls):
+        for name, hosted, fallbacks in cls.summary:
+            print(f'{name}: {hosted} host frames', *fallbacks, sep='; ')
 
 
 if __name__ == '__main__':
