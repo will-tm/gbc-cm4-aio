@@ -1,0 +1,702 @@
+diff --git a/hw/videocore/bcm2711-v3d-host.inc.c b/hw/videocore/bcm2711-v3d-host.inc.c
+index 1b21806..dac1cf1 100644
+--- a/hw/videocore/bcm2711-v3d-host.inc.c
++++ b/hw/videocore/bcm2711-v3d-host.inc.c
+@@ -469,7 +469,7 @@ static bool host_texture(HostFrame *f, HostGL *h, uint32_t p0, uint32_t p1,
+     type = extract64(format, 4, 7);
+     layout = format & BIT_ULL(36) ? 5 : 4;
+     if (!(format & BIT_ULL(38))) {
+-        unsigned utile = type == 2 ? 8 : 4;
++        unsigned utile = tex_16bit(type) ? 8 : 4;
+ 
+         if (w <= utile || h_ <= 4) {
+             layout = 1;
+@@ -479,7 +479,7 @@ static bool host_texture(HostFrame *f, HostGL *h, uint32_t p0, uint32_t p1,
+             layout = 3;
+         }
+     }
+-    if (!w || !h_ || (base & 63) || (type != 4 && type != 2) ||
++    if (!w || !h_ || (base & 63) || !tex_type_ok(type) ||
+         extract64(format, 24, 8) || (flags & 8) || (wrap & ~0x09)) {
+         return false;
+     }
+@@ -494,7 +494,7 @@ static bool host_texture(HostFrame *f, HostGL *h, uint32_t p0, uint32_t p1,
+         }
+         swizzle[k] = gl_swizzle[sw];
+     }
+-    rg = type == 2;
++    rg = tex_16bit(type);
+ 
+     /* A texture hashed earlier in this job is still current. */
+     for (unsigned i = 0; i < HOST_TEXTURES; i++) {
+@@ -578,7 +578,7 @@ static bool host_texture(HostFrame *f, HostGL *h, uint32_t p0, uint32_t p1,
+                 }
+                 value = ldl_le_p(m->sdram + page_pa + (va & 4095));
+                 if (rg) {
+-                    value = 0xff000000 | extract32(value, (x & 1) * 16, 16);
++                    value = tex_rgba8(type, extract32(value, (x & 1) * 16, 16));
+                 }
+                 texels[y * w + x] = value;
+             }
+diff --git a/hw/videocore/bcm2711-v3d.c b/hw/videocore/bcm2711-v3d.c
+index 0a17db6..6578b8d 100644
+--- a/hw/videocore/bcm2711-v3d.c
++++ b/hw/videocore/bcm2711-v3d.c
+@@ -173,8 +173,21 @@ struct BCM2711V3D {
+     void *host_gl;
+     HostFrame *host_frame;
+     uint64_t host_frames, render_frames;
++    const char *why;
++    int why_line;
+ };
+ 
++/* Record where a control list stopped, for the stop trace. */
++static bool cle_fail(BCM2711V3D *s, const char *func, int line)
++{
++    if (!s->why) {
++        s->why = func;
++        s->why_line = line;
++    }
++    return false;
++}
++#define CLE_FAIL(s) cle_fail(s, __func__, __LINE__)
++
+ static void v3d_irq(BCM2711V3D *s)
+ {
+     qemu_set_irq(s->irq, !!((s->pending[0] & ~s->mask[0]) |
+@@ -396,11 +409,13 @@ static bool vertex_inputs(CoordBatch *b, const uint8_t *shader, unsigned attrs,
+ {
+     /* No system value rows, divisors or default attribute values. */
+     if (!attrs || attrs > 31 || (shader[0] & 0x1d)) {
++        qemu_log_mask(LOG_UNIMP, "v3d: shader record flags 0x%02x with %u "
++                      "attributes\n", shader[0], attrs);
+         return false;
+     }
+     for (unsigned n = 0; n < attrs; n++) {
+         const uint8_t *a = shader + SHADER_BYTES + n * ATTR_BYTES;
+-        unsigned size = a[4] & 3;
++        unsigned size = a[4] & 3 ? a[4] & 3 : 4;
+         bool unorm = (a[4] & 0xfc) == 0x50;
+         unsigned rows = render ? a[5] >> 4 : a[5] & 15;
+         uint32_t stride = ldl_le_p(a + 8);
+@@ -408,19 +423,25 @@ static bool vertex_inputs(CoordBatch *b, const uint8_t *shader, unsigned attrs,
+         if (!rows) {
+             continue;
+         }
+-        if ((!unorm && (a[4] >> 2) != 2) || rows > (size ? size : 4) ||
++        if ((!unorm && (a[4] >> 2) != 2) || rows > 4 ||
+             b->inputs + rows > ARRAY_SIZE(b->input) || lduw_le_p(a + 6)) {
++            qemu_log_mask(LOG_UNIMP, "v3d: attribute %u format 0x%02x, %u "
++                          "rows, divisor %u\n", n, a[4], rows,
++                          lduw_le_p(a + 6));
+             return false;
+         }
+         for (unsigned i = 0; i < count; i++) {
+             uint64_t addr = ldl_le_p(a) + (uint64_t)indices[i] * stride;
+ 
+             if (indices[i] > ldl_le_p(a + 12) ||
+-                addr > (1ULL << 32) - (unorm ? 1 : 4) * rows) {
++                addr > (1ULL << 32) - (unorm ? 1 : 4) * MIN(rows, size)) {
+                 return false;
+             }
+             for (unsigned j = 0; j < rows; j++) {
+-                if (unorm) {
++                if (j >= size) {
++                    /* Components the attribute lacks read as (0, 0, 0, 1) */
++                    b->input[b->inputs + j][i] = gpu_bits(j == 3 ? 1.0f : 0.0f);
++                } else if (unorm) {
+                     uint8_t v;
+ 
+                     if (!gpu_byte(b->mem, addr + j, &v, 0)) {
+@@ -458,7 +479,7 @@ static bool coord_batch(BCM2711V3D *s, uint32_t first, unsigned count,
+     b->mem = &s->mem;
+     if (!vertex_indices(&s->mem, first, count, bytes, indices) ||
+         !vertex_inputs(b, s->shader, s->attr_count, indices, count, false)) {
+-        return false;
++        return CLE_FAIL(s);
+     }
+     v3d_qpu_init(&b->qpu, &bus, 0);
+     t = v3d_qpu_thread_start(&b->qpu, 0, code & 1 ? 4 : 2,
+@@ -466,11 +487,11 @@ static bool coord_batch(BCM2711V3D *s, uint32_t first, unsigned count,
+     stop = v3d_qpu_run(t, 256, &executed);
+     trace_bcm2711_v3d_coord_run(t->pc, executed, stop, b->failed);
+     if (b->failed || stop != V3D_QPU_STOP_END) {
+-        return false;
++        return CLE_FAIL(s);
+     }
+     for (unsigned row = 0; row < ARRAY_SIZE(s->coords); row++) {
+         if ((b->written[row] & (BIT(count) - 1)) != BIT(count) - 1) {
+-            return false;
++            return CLE_FAIL(s);
+         }
+     }
+     for (unsigned row = 0; row < ARRAY_SIZE(s->coords); row++) {
+@@ -485,13 +506,13 @@ static bool coord_run(BCM2711V3D *s, uint32_t first, unsigned count,
+     if (!s->tiles_x || s->coord_count || count < 3 || count > DRAW_VERTICES ||
+         (mode == 4 && count % 3) ||
+         (uint64_t)first + count * MAX(bytes, 1u) > (1ULL << 32)) {
+-        return false;
++        return CLE_FAIL(s);
+     }
+     for (unsigned i = 0; i < count; i += V3D_QPU_LANES) {
+         unsigned n = MIN(count - i, V3D_QPU_LANES);
+ 
+         if (!coord_batch(s, first + i * MAX(bytes, 1u), n, bytes, i)) {
+-            return false;
++            return CLE_FAIL(s);
+         }
+     }
+     s->primitive = mode;
+@@ -528,7 +549,7 @@ static bool cle_shader(BCM2711V3D *s, uint32_t packed)
+     uint8_t record[MAX_SHADER_RECORD];
+ 
+     if (!read_shader(&s->mem, packed, record)) {
+-        return false;
++        return CLE_FAIL(s);
+     }
+     memcpy(s->shader, record, len);
+     s->shader_ref = packed;
+@@ -612,7 +633,7 @@ static bool ptb_start(BCM2711V3D *s)
+ 
+     if (!s->bin_configured || !s->tile_state || s->tiles_x ||
+         block == 3 || targets > 4 || bpp == 3 || mode == 3) {
+-        return false;
++        return CLE_FAIL(s);
+     }
+     idx = bpp + (targets > 1) + (targets > 2);
+     idx += mode == 1 ? 2 : mode == 2;
+@@ -623,7 +644,7 @@ static bool ptb_start(BCM2711V3D *s)
+     bytes = QEMU_ALIGN_UP(count * (64u << block), 4096) + 8192;
+     if (bytes > s->bpcs || bytes > UINT32_MAX - s->bpca ||
+         count * 256 + s->tile_state > (1ULL << 32)) {
+-        return false;
++        return CLE_FAIL(s);
+     }
+     s->tile_w = 64u >> (idx / 2);
+     s->tile_h = 64u >> ((idx + 1) / 2);
+@@ -731,7 +752,7 @@ static bool ptb_tile(BCM2711V3D *s, unsigned tile)
+                 continue; /* implicit full sample coverage */
+             }
+             if (len + state_size[op] + 20 > sizeof(list)) {
+-                return false;
++                return CLE_FAIL(s);
+             }
+             if ((op == 83 || op == 84) &&
+                 !(s->state[96 - FIRST_STATE] & BIT(19))) {
+@@ -761,30 +782,30 @@ static bool ptb_tile(BCM2711V3D *s, unsigned tile)
+             return true;
+         }
+         if (s->bpcs < block || s->bpca > UINT32_MAX - block) {
+-            return false;
++            return CLE_FAIL(s);
+         }
+         addr = s->bpca;
+     }
+     list[len] = 18;
+     if (!ptb_store(s, addr, list, len + 1)) {
+-        return false;
++        return CLE_FAIL(s);
+     }
+     if (s->append_tiles) {
+         uint32_t tail;
+ 
+         for (unsigned i = 0; i < 4; i++) {
+             if (!gpu_byte(&s->mem, state + i, &link[i], 1)) {
+-                return false;
++                return CLE_FAIL(s);
+             }
+         }
+         tail = ldl_le_p(link);
+         if (tail < s->tile_base || tail >= addr || (tail & 63) > 59) {
+-            return false;
++            return CLE_FAIL(s);
+         }
+         link[0] = 16;
+         stl_le_p(link + 1, addr);
+         if (!ptb_store(s, tail, link, sizeof(link))) {
+-            return false;
++            return CLE_FAIL(s);
+         }
+         s->bpca += block;
+         s->bpcs -= block;
+@@ -807,47 +828,41 @@ static float gpu_float(uint32_t word)
+  * With positive W, scissoring to a rectangle wholly inside the viewport
+  * also clips X/Y without changing the interpolation planes.
+  */
+-static bool scissor_inside_viewport(BCM2711V3D *s, unsigned axis)
+-{
+-    uint64_t clip = s->state[107 - FIRST_STATE];
+-    uint64_t scale = s->state[110 - FIRST_STATE];
+-    uint64_t vp = s->state[108 - FIRST_STATE];
+-    int32_t origin = viewport_origin(vp >> (axis * 32));
+-    float half = fabsf(gpu_float(scale >> (axis * 32)));
+-    int32_t lo = extract64(clip, axis * 16, 16) * 256;
+-    int32_t hi = lo + extract64(clip, 32 + axis * 16, 16) * 256;
+-
+-    return isfinite(half) && lo >= origin - half && hi <= origin + half;
+-}
+-
+ static bool ptb_flush(BCM2711V3D *s)
+ {
+     if (!s->tiles_x || !s->tiles_y || s->layers != 1 ||
+         s->flush_tile >= (uint64_t)s->tiles_x * s->tiles_y ||
+         s->coord_count > DRAW_VERTICES || s->tile_base % 64 || s->query_addr) {
+-        return false;
++        return CLE_FAIL(s);
+     }
+-    /* A clipped primitive needs new vertices and interpolated attributes. */
++    /*
++     * A primitive behind the eye or across the near or far plane needs
++     * new vertices and interpolated attributes, which this binner does
++     * not make. X and Y beyond the viewport are not clipped: within the
++     * guard band (the fixed-point range bounded below) the clip window,
++     * which Mesa keeps inside the viewport, limits the pixels.
++     */
+     for (unsigned i = 0; !s->flush_tile && i < s->coord_count; i++) {
+         uint32_t w = s->coords[3][i];
++        uint32_t z = s->coords[2][i] & 0x7fffffff;
+ 
+         if (!w || w >= 0x7f800000 || (s->state[96 - FIRST_STATE] & 3) != 3) {
+-            return false;
++            return CLE_FAIL(s);
+         }
+-        for (unsigned row = 0; row < 3; row++) {
+-            uint32_t magnitude = s->coords[row][i] & 0x7fffffff;
+-
+-            if (magnitude >= 0x7f800000 || (magnitude > w &&
+-                (row == 2 || !scissor_inside_viewport(s, row)))) {
+-                return false;
++        for (unsigned row = 0; row < 2; row++) {
++            if ((s->coords[row][i] & 0x7fffffff) >= 0x7f800000) {
++                return CLE_FAIL(s);
+             }
+         }
++        if (z >= 0x7f800000 || z > w) {
++            return CLE_FAIL(s);
++        }
+         /* Bound the fixed-point edge products. */
+         for (unsigned row = 4; row < 6; row++) {
+             int32_t v = s->coords[row][i];
+ 
+             if (v < -0x800000 || v >= 0x800000) {
+-                return false;
++                return CLE_FAIL(s);
+             }
+         }
+     }
+@@ -870,7 +885,7 @@ static bool ptb_flush(BCM2711V3D *s)
+             }
+         }
+         if (!ptb_tile(s, s->flush_tile)) {
+-            return false;
++            return CLE_FAIL(s);
+         }
+     } while (++s->flush_tile < s->tiles_x * s->tiles_y);
+     bin_record(s, !s->chain_draw);
+@@ -1000,11 +1015,66 @@ static void tmu_read(void *opaque, V3DQPUThread *t, uint32_t *out)
+     memcpy(out, tile->texels[tile->result++], sizeof(tile->texels[0]));
+ }
+ 
+-/* RG8 packs two neighbouring texels into each 32-bit UIF word. */
++/* V3D 4.2 texture data types (Mesa v3d_packet_v33.xml) */
++enum {
++    TEX_RG8 = 2,
++    TEX_RGBA8 = 4,
++    TEX_RGB565 = 6,
++    TEX_RGBA4 = 7,
++    TEX_RGB5_A1 = 8,
++};
++
++static bool tex_type_ok(unsigned type)
++{
++    return type == TEX_RGBA8 || type == TEX_RG8 || type == TEX_RGB565 ||
++           type == TEX_RGBA4 || type == TEX_RGB5_A1;
++}
++
++static bool tex_16bit(unsigned type)
++{
++    return type != TEX_RGBA8;
++}
++
++/* A component of n bits, widened to 8 by repeating its top bits */
++static uint32_t widen(uint32_t v, unsigned n)
++{
++    return (v << (8 - n)) | (v >> (2 * n - 8));
++}
++
++/*
++ * A 16-bit texel as RGBA8, R in the low byte. Bit layouts follow Mesa's
++ * v3d format table: RGB565 is B5G6R5_UNORM, RGBA4 A4B4G4R4, RGB5_A1
++ * A1B5G5R5, RG8 R8G8 (R low), each listing from the least significant bit.
++ */
++static uint32_t tex_rgba8(unsigned type, uint32_t v)
++{
++    switch (type) {
++    case TEX_RG8:
++        return 0xff000000 | (v & 0xffff);
++    case TEX_RGB565:
++        return widen(extract32(v, 11, 5), 5) |
++               widen(extract32(v, 5, 6), 6) << 8 |
++               widen(extract32(v, 0, 5), 5) << 16 | 0xff000000;
++    case TEX_RGBA4:
++        return extract32(v, 12, 4) * 0x11 | extract32(v, 8, 4) * 0x11 << 8 |
++               extract32(v, 4, 4) * 0x11 << 16 |
++               extract32(v, 0, 4) * 0x11u << 24;
++    case TEX_RGB5_A1:
++        return widen(extract32(v, 11, 5), 5) |
++               widen(extract32(v, 6, 5), 5) << 8 |
++               widen(extract32(v, 1, 5), 5) << 16 |
++               (v & 1 ? 0xff000000 : 0);
++    default:
++        return v;
++    }
++}
++
++/* 16-bit types pack two neighbouring texels into each 32-bit UIF word. */
+ static uint32_t tmu_texel(CoordBatch *b, uint32_t base, unsigned x, unsigned y,
+-                          unsigned rows, unsigned layout, bool rg)
++                          unsigned rows, unsigned layout, unsigned type)
+ {
+-    uint64_t addr = base + tiled_offset(rg ? x / 2 : x, y, rows, layout);
++    bool half = tex_16bit(type);
++    uint64_t addr = base + tiled_offset(half ? x / 2 : x, y, rows, layout);
+     uint32_t value;
+ 
+     if (addr > UINT32_MAX) {
+@@ -1012,10 +1082,7 @@ static uint32_t tmu_texel(CoordBatch *b, uint32_t base, unsigned x, unsigned y,
+         return 0;
+     }
+     value = shader_word(b, addr);
+-    if (rg) {
+-        value = 0xff000000 | extract32(value, (x & 1) * 16, 16);
+-    }
+-    return value;
++    return half ? tex_rgba8(type, extract32(value, (x & 1) * 16, 16)) : value;
+ }
+ 
+ static float texel_pos(float coord, unsigned size, bool linear, bool repeat)
+@@ -1063,7 +1130,7 @@ static bool tmu_sample(RenderTile *tile, const uint32_t *u)
+     layout = format & BIT_ULL(36) ? 5 : 4;
+     /* Mesa v3d_resource.c selects a small layout unless level 0 is UIF. */
+     if (!(format & BIT_ULL(38))) {
+-        unsigned utile = type == 2 ? 8 : 4;
++        unsigned utile = tex_16bit(type) ? 8 : 4;
+ 
+         if (w <= utile || h <= 4) {
+             layout = 1;
+@@ -1073,9 +1140,12 @@ static bool tmu_sample(RenderTile *tile, const uint32_t *u)
+             layout = 3;
+         }
+     }
+-    if (!w || !h || (base & 63) || (type != 4 && type != 2) ||
++    if (!w || !h || (base & 63) || !tex_type_ok(type) ||
+         extract64(format, 24, 8) ||
+         (flags & 8) || (wrap & ~0x09) || b->failed) {
++        qemu_log_mask(LOG_UNIMP, "v3d: texture %ux%u at 0x%08x type %u "
++                      "format 0x%016" PRIx64 " sampler 0x%08x wrap 0x%02x\n",
++                      w, h, base, type, format, flags, wrap);
+         return TILE_FAIL(tile);
+     }
+     for (unsigned i = 0; i < 16; i++) {
+@@ -1097,14 +1167,14 @@ static bool tmu_sample(RenderTile *tile, const uint32_t *u)
+         uint16_t color[4];
+         uint32_t taps[4];
+ 
+-        taps[0] = tmu_texel(b, base, x, y, rows, layout, type == 2);
++        taps[0] = tmu_texel(b, base, x, y, rows, layout, type);
+         if (linear) {
+             unsigned x1 = x + 1 < w ? x + 1 : (wrap & 1 ? x : 0);
+             unsigned y1 = y + 1 < h ? y + 1 : (wrap & 8 ? y : 0);
+ 
+-            taps[1] = tmu_texel(b, base, x1, y, rows, layout, type == 2);
+-            taps[2] = tmu_texel(b, base, x, y1, rows, layout, type == 2);
+-            taps[3] = tmu_texel(b, base, x1, y1, rows, layout, type == 2);
++            taps[1] = tmu_texel(b, base, x1, y, rows, layout, type);
++            taps[2] = tmu_texel(b, base, x, y1, rows, layout, type);
++            taps[3] = tmu_texel(b, base, x1, y1, rows, layout, type);
+         }
+         for (unsigned k = 0; k < 4; k++) {
+             unsigned sw = extract64(format, 12 + 3 * k, 3);
+@@ -1882,7 +1952,8 @@ static void finish_tiles(BCM2711V3D *s)
+             trace_bcm2711_v3d_tile_fail(tile->x, tile->y,
+                                         tile->why ?: "?", tile->why_line);
+             s->fetching[1] = false;
+-            trace_bcm2711_v3d_stop(1, s->pc[1], s->end[1], s->mem.fault_addr);
++            trace_bcm2711_v3d_stop(1, s->pc[1], s->end[1], s->mem.fault_addr,
++                                   23, tile->why ?: "?", tile->why_line);
+             break;
+         }
+         s->stored_tiles++;
+@@ -1943,7 +2014,7 @@ static bool launch_tiles(BCM2711V3D *s, unsigned col, unsigned row)
+     uint64_t pa;
+ 
+     if (!nx || col >= nx || row >= ny) {
+-        return false;
++        return CLE_FAIL(s);
+     }
+     if (!s->pool) {
+         s->pool = thread_pool_new();
+@@ -1962,7 +2033,7 @@ static bool launch_tiles(BCM2711V3D *s, unsigned col, unsigned row)
+                 tile->defer_loads = true;
+                 if (!prepare_tile(s, ids[i] % nx, ids[i] / nx, tile)) {
+                     g_clear_pointer(&s->tiles, g_free);
+-                    return false;
++                    return CLE_FAIL(s);
+                 }
+                 tile->mem = s->mem;
+                 tile->mem.owner = NULL;
+@@ -1996,7 +2067,7 @@ static bool launch_tiles(BCM2711V3D *s, unsigned col, unsigned row)
+ 
+         if (!prepare_tile(s, (tile_id + i) % nx, (tile_id + i) / nx, tile)) {
+             g_clear_pointer(&s->tiles, g_free);
+-            return false;
++            return CLE_FAIL(s);
+         }
+         tile->mem = s->mem;
+         tile->mem.owner = NULL;
+@@ -2049,10 +2120,10 @@ static bool render_step(BCM2711V3D *s, uint8_t op)
+         len = 12;
+         break;
+     default:
+-        return false;
++        return CLE_FAIL(s);
+     }
+     if (!cle_operand(s, 1, bytes, len)) {
+-        return false;
++        return CLE_FAIL(s);
+     }
+     switch (op) {
+     case 23:
+@@ -2062,7 +2133,7 @@ static bool render_step(BCM2711V3D *s, uint8_t op)
+ 
+         if (sub >= ARRAY_SIZE(s->render_cfg) ||
+             ((sub == 0 || sub >= 3) && (bytes[0] >> 4))) {
+-            return false;
++            return CLE_FAIL(s);
+         }
+         s->render_cfg[sub] = ldq_le_p(bytes);
+         break;
+@@ -2072,25 +2143,25 @@ static bool render_step(BCM2711V3D *s, uint8_t op)
+         break;
+     case 123:
+         if (bytes[0] & 63) {
+-            return false;
++            return CLE_FAIL(s);
+         }
+         s->list_base = ldl_le_p(bytes);
+         break;
+     case 126:
+         if ((bytes[0] & 3) == 3) {
+-            return false;
++            return CLE_FAIL(s);
+         }
+         s->list_block = 64u << (bytes[0] & 3);
+         break;
+     case 124:
+         /* Only the dummy (0,0) initial clear passes are direct. */
+         if (bytes[0] || bytes[1] || bytes[2]) {
+-            return false;
++            return CLE_FAIL(s);
+         }
+         break;
+     case 29:
+         if ((bytes[0] & 15) != 8) { /* NONE, no memory store */
+-            return false;
++            return CLE_FAIL(s);
+         }
+         break;
+     case 25:
+@@ -2124,7 +2195,7 @@ static bool cle_step(BCM2711V3D *s, unsigned q)
+         return ptb_flush(s);
+     }
+     if ((!s->in_sublist[q] && pc == s->end[q]) || !cle_byte(&s->mem, pc, &op)) {
+-        return false;
++        return CLE_FAIL(s);
+     }
+     trace_bcm2711_v3d_fetch(q, pc, op);
+     /* Finish the current batch before a following draw changes its state. */
+@@ -2139,7 +2210,7 @@ static bool cle_step(BCM2711V3D *s, unsigned q)
+         unsigned len = state_size[op];
+ 
+         if (!cle_operand(s, q, bytes, len - 1) || (op == 74 && bytes[0])) {
+-            return false;
++            return CLE_FAIL(s);
+         }
+         s->state[op - FIRST_STATE] = ldq_le_p(bytes);
+         trace_bcm2711_v3d_state(op, s->state[op - FIRST_STATE]);
+@@ -2148,7 +2219,7 @@ static bool cle_step(BCM2711V3D *s, unsigned q)
+     }
+     switch (op) {
+     case 0: /* HALT */
+-        return false;
++        return CLE_FAIL(s);
+     case 1: /* NOP */
+         s->pc[q]++;
+         return true;
+@@ -2156,13 +2227,13 @@ static bool cle_step(BCM2711V3D *s, unsigned q)
+         return !q && !s->in_sublist[q] && pc + 1 == s->end[q] && ptb_flush(s);
+     case 6: /* START TILE BINNING */
+         if (q || !ptb_start(s)) {
+-            return false;
++            return CLE_FAIL(s);
+         }
+         s->pc[q]++;
+         return true;
+     case 13: /* END OF RENDERING */
+         if (!q || !s->stored_tiles || pc + 1 != s->end[q]) {
+-            return false;
++            return CLE_FAIL(s);
+         }
+         trace_bcm2711_v3d_rendered(s->stored_tiles);
+         s->render_frames++;
+@@ -2174,13 +2245,13 @@ static bool cle_step(BCM2711V3D *s, unsigned q)
+     case 19: /* FLUSH VCD CACHE */
+         /* No vertex data can be resident before the first draw. */
+         if (q) {
+-            return false;
++            return CLE_FAIL(s);
+         }
+         s->pc[q]++;
+         return true;
+     case 44: /* INDEX BUFFER SETUP */
+         if (q || !cle_operand(s, q, bytes, 8)) {
+-            return false;
++            return CLE_FAIL(s);
+         }
+         s->index_base = ldl_le_p(bytes);
+         s->index_size = ldl_le_p(bytes + 4);
+@@ -2193,7 +2264,7 @@ static bool cle_step(BCM2711V3D *s, unsigned q)
+ 
+         if (q || !cle_operand(s, q, bytes, 9) ||
+             (bytes[0] & 63) < 4 || (bytes[0] & 63) > 6) {
+-            return false;
++            return CLE_FAIL(s);
+         }
+         first = ldl_le_p(bytes + 5);
+         count = ldl_le_p(bytes + 1);
+@@ -2202,16 +2273,16 @@ static bool cle_step(BCM2711V3D *s, unsigned q)
+             if (width > 4 || first > s->index_size ||
+                 count > (s->index_size - first) / width ||
+                 first > UINT32_MAX - s->index_base) {
+-                return false;
++                return CLE_FAIL(s);
+             }
+             first += s->index_base;
+         } else if (bytes[0] & 0xc0) {
+-            return false;
++            return CLE_FAIL(s);
+         }
+         mode = bytes[0] & 63;
+         if (s->draw_offset >= count || (mode == 4 && count % 3) ||
+             (uint64_t)first + (uint64_t)count * MAX(width, 1u) > (1ULL << 32)) {
+-            return false;
++            return CLE_FAIL(s);
+         }
+         first += s->draw_offset * MAX(width, 1u);
+         count -= s->draw_offset;
+@@ -2221,7 +2292,7 @@ static bool cle_step(BCM2711V3D *s, unsigned q)
+         }
+         if ((mode == 6 && count > batch) ||
+             !coord_run(s, first, batch, width, mode)) {
+-            return false;
++            return CLE_FAIL(s);
+         }
+         if (count > batch) {
+             /* Reissue after binning. Preserve strip parity and shared edge. */
+@@ -2235,13 +2306,13 @@ static bool cle_step(BCM2711V3D *s, unsigned q)
+     case 64: /* GL SHADER STATE */
+         if (q || !cle_operand(s, q, bytes, 4) ||
+             !cle_shader(s, ldl_le_p(bytes))) {
+-            return false;
++            return CLE_FAIL(s);
+         }
+         s->pc[q] += 5;
+         return true;
+     case 92: /* OCCLUSION QUERY COUNTER, zero disables counting */
+         if (q || !cle_operand(s, q, bytes, 4)) {
+-            return false;
++            return CLE_FAIL(s);
+         }
+         s->query_addr = ldl_le_p(bytes);
+         trace_bcm2711_v3d_query(s->query_addr);
+@@ -2249,14 +2320,14 @@ static bool cle_step(BCM2711V3D *s, unsigned q)
+         return true;
+     case 119: /* NUMBER OF LAYERS */
+         if (q || !cle_operand(s, q, bytes, 1)) {
+-            return false;
++            return CLE_FAIL(s);
+         }
+         s->layers = bytes[0] + 1;
+         s->pc[q] += 2;
+         return true;
+     case 120: /* TILE BINNING MODE CFG */
+         if (q || !cle_operand(s, q, bytes, 8)) {
+-            return false;
++            return CLE_FAIL(s);
+         }
+         s->bin_config = ldq_le_p(bytes);
+         s->bin_configured = true;
+@@ -2268,10 +2339,10 @@ static bool cle_step(BCM2711V3D *s, unsigned q)
+     case 16: /* BRANCH */
+     case 17: /* BRANCH TO SUB-LIST */
+         if (op == 17 && s->in_sublist[q]) {
+-            return false;
++            return CLE_FAIL(s);
+         }
+         if (!cle_operand(s, q, bytes, 4)) {
+-            return false;
++            return CLE_FAIL(s);
+         }
+         if (op == 17) {
+             s->ret[q] = pc + 5;
+@@ -2281,7 +2352,7 @@ static bool cle_step(BCM2711V3D *s, unsigned q)
+         return true;
+     case 18: /* RETURN FROM SUB-LIST */
+         if (!s->in_sublist[q]) {
+-            return false;
++            return CLE_FAIL(s);
+         }
+         s->pc[q] = s->ret[q];
+         s->in_sublist[q] = false;
+@@ -2289,7 +2360,7 @@ static bool cle_step(BCM2711V3D *s, unsigned q)
+     default:
+         qemu_log_mask(LOG_UNIMP, "v3d: CT%u packet %02x at %08x\n",
+                       q, op, pc);
+-        return false;
++        return CLE_FAIL(s);
+     }
+ }
+ 
+@@ -2367,11 +2438,18 @@ static void cle_run(void *opaque)
+         for (int i = 0; i < 64 && s->fetching[q] && !(!q && s->outomem);
+              i++) {
+             uint32_t before = s->stored_tiles;
++            uint8_t op = 0;
+ 
++            s->why = NULL;
+             s->fetching[q] = cle_step(s, q);
+             if (!s->fetching[q] && s->pc[q] != s->end[q]) {
++                cle_byte(&s->mem, s->pc[q], &op);
+                 trace_bcm2711_v3d_stop(q, s->pc[q], s->end[q],
+-                                        s->mem.fault_addr);
++                                        s->mem.fault_addr, op,
++                                        s->why ?: "?", s->why_line);
++                qemu_log_mask(LOG_UNIMP, "v3d: CT%d stops at 0x%08x on "
++                              "opcode %u (%s:%d)\n", q, s->pc[q], op,
++                              s->why ?: "?", s->why_line);
+             }
+             if ((q && s->batch_size) || before != s->stored_tiles) {
+                 break; /* yield after a tile */
+diff --git a/hw/videocore/trace-events b/hw/videocore/trace-events
+index eebec7c..30cd746 100644
+--- a/hw/videocore/trace-events
++++ b/hw/videocore/trace-events
+@@ -23,7 +23,7 @@ bcm2711_v3d_coord(unsigned lane, uint32_t x, uint32_t y, uint32_t z, uint32_t w,
+ bcm2711_v3d_binned(unsigned tiles, unsigned primitives) "tiles %u triangles %u"
+ bcm2711_v3d_render(unsigned w, unsigned h, uint32_t base, uint32_t start, uint32_t end) "%ux%u base 0x%08x generic 0x%08x..0x%08x"
+ bcm2711_v3d_rendered(unsigned tiles) "stored %u tiles"
+-bcm2711_v3d_stop(unsigned q, uint32_t pc, uint32_t end, uint32_t fault) "CT%u pc 0x%08x end 0x%08x fault 0x%08x"
++bcm2711_v3d_stop(unsigned q, uint32_t pc, uint32_t end, uint32_t fault, uint8_t op, const char *func, int line) "CT%u pc 0x%08x end 0x%08x fault 0x%08x opcode %u at %s:%d"
+ bcm2711_v3d_unhandled(uint32_t off, uint32_t value) "offset 0x%04x value 0x%08x"
+ bcm2711_v3d_reset(uint32_t ca0, uint32_t ea0, uint32_t ca1, uint32_t ea1) "CT0 0x%08x/0x%08x CT1 0x%08x/0x%08x"
+ bcm2711_v3d_submit(unsigned q, uint32_t start, uint32_t end) "CT%u 0x%08x..0x%08x"

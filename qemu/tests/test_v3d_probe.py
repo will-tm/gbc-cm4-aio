@@ -387,11 +387,12 @@ class V3DProbe(unittest.TestCase):
             self.assertEqual(qt('readl 0x300027'), 4)
             self.assertEqual(qt('readl 0x30002b'), 140)
 
-            # A vertex outside the X clip plane may be raster-clipped by
-            # the scissor only if the scissor lies inside the viewport.
+            # A vertex outside the X clip plane is not clipped: within the
+            # guard band the clip window bounds the pixels, whether or not
+            # it lies inside the viewport.
             write(0x206000, 142 * 8, 0x3fc00000)
             setup = bytes([110]) + struct.pack('<ff', 2560, 5120)
-            for width, frames in [(21, 6), (20, 7)]:
+            for width, frames in [(21, 7), (20, 8)]:
                 bounded = bytearray(data[:-11] + setup + data[-11:])
                 struct.pack_into('<HH', bounded, 15, width, 40)
                 qt(f'write 0x202000 {len(bounded)} 0x{bounded.hex()}')
