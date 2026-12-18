@@ -15,7 +15,8 @@ container privileged and builds on an ext4 file system that
 `container-build.sh` loop-mounts from `build.ext4`, a sparse file: a macOS
 bind mount cannot hold a Buildroot tree (case, permissions, tar's delayed
 symlinks), and the build never touches the Docker VM's own disk. A full
-build needs about 100 GB of `build.ext4` and several hours.
+build needs about 180 GB of `build.ext4` and several hours; the source
+downloads alone (`dl/`) are about 35 GB.
 
 ## Changing the series
 
