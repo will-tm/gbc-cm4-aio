@@ -79,6 +79,24 @@ class VBlank(unittest.TestCase):
                     pixel = struct.unpack_from('=I', mirror, base + (y * 720 + x) * 4)[0]
                     self.assertEqual(pixel, rgb, (x, y))
                 qt('writel 0xfe207028 128')
+                # A 360x360 source scaled to the whole 720x720 panel:
+                # CTL0 without unity, POS0, CTL2, POS1 (on screen), POS2
+                # (source), context, pointer, its context, pitch.
+                for k, word in enumerate([0x4c004007, 0, 0, 0x02d002d0,
+                                          0x01680168, 0, 0x100000, 0, 1440,
+                                          0, 0, 0, 0x80000000]):
+                    qt(f'writel {0xfe404000 + 4 * k:#x} {word:#x}')
+                for addr, rgb in [(0x100000, 0x808080), (0x100004, 0),
+                                  (0x1005a0, 0), (0x1005a4, 0)]:
+                    qt(f'writel {addr:#x} {rgb:#x}')
+                edge = epoch + (122 * 1_000_000_000 + 59) // 60
+                qt(f'clock_set {edge}')
+                seq = struct.unpack_from('=I', mirror)[0]
+                base = 4 + (seq & 1) * 720 * 720 * 4
+                for x, y, rgb in [(0, 0, 0x808080), (1, 1, 0x484848)]:
+                    pixel = struct.unpack_from('=I', mirror, base + (y * 720 + x) * 4)[0]
+                    self.assertEqual(pixel, rgb, (x, y))
+                qt('writel 0xfe207028 128')
                 qt('writel 0xfe207004 0')
                 self.assertEqual(mirror[:4], bytes(4))
                 qt('clock_step 1000000000')
