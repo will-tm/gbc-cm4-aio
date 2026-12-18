@@ -978,6 +978,26 @@ class V3DProbe(unittest.TestCase):
 
         self.run_qtest(check)
 
+    def test_tfu_mipmaps(self):
+        # An 8x8 RGBA8 raster to one UB-linear column with two generated
+        # levels: 4x4 and 2x2 linear tiles 64 and 128 bytes below level 0.
+        def check(qt, read, write, asserted):
+            write(HUB, 0x40c, 0x200000)
+            write(HUB, 0x414, 8)
+            write(HUB, 0x41c, 0x500020)
+            write(HUB, 0x420, 8 << 16 | 8)
+            for x, y, value in [(0, 0, 0x10), (1, 0, 0x20), (0, 1, 0x30),
+                                (1, 1, 0x40)]:
+                write(0x200000, (y * 8 + x) * 4, value * 0x01010101)
+            write(HUB, 0x408, 2 << 5 | 4 << 9 | 1)
+            qt('clock_step 10000000')
+            self.assertEqual(read(0x500000, 4), 0x20202020)
+            self.assertEqual(read(0x4fffc0, 0), 0x28282828)
+            self.assertEqual(read(0x4fff80, 0), 0x0a0a0a0a)
+            self.assertEqual(read(HUB, 0x50) & 2, 2)
+
+        self.run_qtest(check)
+
     def test_tile_reload(self):
         def check(qt, read, write, asserted):
             # A load spanning two pages must preserve every untouched pixel.
