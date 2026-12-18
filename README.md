@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="https://github.com/will-tm/gbc-cm4-aio/assets/1313292/d78b77a7-ad92-41a5-a3d7-4e3578ecf0ef" alt="The GBC CM4 AIO mainboard" width="480">
+<img src="assets/hero.png" alt="A clear Game Boy Color with the GBC CM4 AIO mainboard inside, running EmulationStation" width="360">
 
 # GBC CM4 AIO
 
@@ -29,6 +29,8 @@ image for it, and a QEMU machine that emulates the whole board.**
 - **Software:** Batocera, with the board's display, buttons, audio and power switch configured.
 
 ## Hardware
+
+<p align="center"><img src="https://github.com/will-tm/gbc-cm4-aio/assets/1313292/d78b77a7-ad92-41a5-a3d7-4e3578ecf0ef" alt="The GBC CM4 AIO mainboard" width="80%"></p>
 
 | Part    | Detail                                                                                   |
 | ------- | ---------------------------------------------------------------------------------------- |
@@ -84,27 +86,6 @@ mouse or keyboard. [`qemu/AGENTS.md`](qemu/AGENTS.md) covers the layout and conv
 | Power switch              | Power on; off shuts Linux down |
 
 The D-pad and face buttons form one gamepad, so Batocera's usual hotkeys apply, with SELECT as the hotkey.
-
-## Status
-
-- [x] Hardware familiarization - CM4 board schematics
-- [x] Design v1.0 DSI test display board for LT031MDZ4000
-- [x] Order v1.0 DSI test display board for LT031MDZ4000
-- [x] Design v1.0 mainboard
-- [x] Order v1.0 mainboard
-- [x] Bring up v1.0 mainboard
-- [x] Design v1.0 DSI test display board for LS029B3SX02 (evaluation)
-- [x] Order v1.0 DSI test display board for LS029B3SX02
-- [x] Design v1.1 mainboard
-- [x] Order v1.1 mainboard
-- [ ] Bring up v1.1 mainboard
-- [ ] Design flex PCB including ribbon cable to accommodate the final display
-- [ ] Find a way to crop DSI panel as glass lens covers some of it
-- [ ] Put together a fully functional Linux image (ongoing)
-- [ ] Implement an on-screen indicator for volume, brightness control via GPIOs
-- [ ] Other optimizations/improvements/bug fixes
-- [ ] Create prototype showcase video
-- [ ] Final GitHub open source release & announcement!
 
 ## Disclaimers
 
