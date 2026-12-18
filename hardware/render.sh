@@ -1,10 +1,10 @@
 #!/bin/sh
-# Render the mainboard's component side in 3D to PCBs/mainboard/pcb-3d.png,
+# Render the mainboard's component side in 3D to hardware/mainboard/pcb-3d.png,
 # the picture the README shows. Run after changing the board; CI renders it
 # again on main and commits the result.
 #
-#   PCBs/render.sh            # kicad-cli from PATH, or KiCad.app on macOS
-#   KICAD_CLI=/path/kicad-cli PCBs/render.sh
+#   hardware/render.sh            # kicad-cli from PATH, or KiCad.app on macOS
+#   KICAD_CLI=/path/kicad-cli hardware/render.sh
 set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)

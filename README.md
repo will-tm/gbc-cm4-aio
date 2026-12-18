@@ -7,7 +7,7 @@
 **A Raspberry Pi Compute Module 4 inside a Game Boy Color: a drop-in mainboard for the original shell, a Batocera
 image for it, and a QEMU machine that emulates the whole board.**
 
-[![KiCad](https://img.shields.io/badge/KiCad-8-314cb0?logo=kicad&logoColor=white)](PCBs/mainboard/gbc-cm4-aio.kicad_pro)
+[![KiCad](https://img.shields.io/badge/KiCad-8-314cb0?logo=kicad&logoColor=white)](hardware/mainboard/gbc-cm4-aio.kicad_pro)
 [![QEMU](https://img.shields.io/badge/QEMU-v11.0.0-ff6600)](qemu/)
 [![Batocera](https://img.shields.io/badge/Batocera-40-3f8ad8)](qemu/image-patches/)
 
@@ -39,7 +39,7 @@ image for it, and a QEMU machine that emulates the whole board.**
 
 ## Hardware
 
-<p align="center"><img src="PCBs/mainboard/pcb-3d.png" alt="3D render of the GBC CM4 AIO mainboard's back, with the CM4, display connector, USB-C and audio parts" width="80%"></p>
+<p align="center"><img src="hardware/mainboard/pcb-3d.png" alt="3D render of the GBC CM4 AIO mainboard's back, with the CM4, display connector, USB-C and audio parts" width="80%"></p>
 
 | Part    | Detail                                                                                   |
 | ------- | ---------------------------------------------------------------------------------------- |
@@ -52,12 +52,12 @@ image for it, and a QEMU machine that emulates the whole board.**
 | USB     | USB-C (P1): charging and the CM4's USB 2.0                                               |
 | Radio   | The CM4's Wi-Fi and Bluetooth                                                            |
 
-The KiCad 8 projects are in [`PCBs/`](PCBs/):
+The KiCad 8 projects are in [`hardware/`](hardware/):
 
-- [`mainboard`](PCBs/mainboard/gbc-cm4-aio.kicad_pro): the GBC mainboard, v1.2.
-- [`lt031mdz4000-adapter`](PCBs/lt031mdz4000-adapter/gbc-cm4-aio-flex.kicad_pro): the DSI adapter for the
+- [`mainboard`](hardware/mainboard/gbc-cm4-aio.kicad_pro): the GBC mainboard, v1.2.
+- [`lt031mdz4000-adapter`](hardware/lt031mdz4000-adapter/gbc-cm4-aio-flex.kicad_pro): the DSI adapter for the
   LT031MDZ4000 panel.
-- [`ls029b3sx02-adapter`](PCBs/ls029b3sx02-adapter/gbc-cm4-aio-flex.kicad_pro): an evaluation adapter for the Sharp
+- [`ls029b3sx02-adapter`](hardware/ls029b3sx02-adapter/gbc-cm4-aio-flex.kicad_pro): an evaluation adapter for the Sharp
   LS029B3SX02.
 
 Which GPIO drives what is in the [board map](qemu/TODO.md#board-map-mainboard-v12-schematic).

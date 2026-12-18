@@ -24,8 +24,8 @@ executors:
     resource_class: medium
 
 jobs:
-  # A 3D render of the mainboard with PCBs/render.sh. On main, the refreshed
-  # PCBs/mainboard/pcb-3d.png that the README shows is committed back; the
+  # A 3D render of the mainboard with hardware/render.sh. On main, the refreshed
+  # hardware/mainboard/pcb-3d.png that the README shows is committed back; the
   # commit skips CI.
   pcb-render:
     executor: kicad
@@ -33,14 +33,14 @@ jobs:
       - checkout
       - run:
           name: Render
-          command: KICAD_CLI=kicad-cli PCBs/render.sh
+          command: KICAD_CLI=kicad-cli hardware/render.sh
       - store_artifacts:
-          path: PCBs/mainboard/pcb-3d.png
+          path: hardware/mainboard/pcb-3d.png
       - run:
           name: Commit the refreshed render
           command: |
             [ "$CIRCLE_BRANCH" = main ] || { echo "not main: artifact only"; exit 0; }
-            git add PCBs/mainboard/pcb-3d.png
+            git add hardware/mainboard/pcb-3d.png
             if git diff --staged --quiet; then echo "render unchanged"; exit 0; fi
             git -c user.name="circleci[bot]" -c user.email="circleci@users.noreply.github.com" \
               commit -m "ci: refresh mainboard PCB 3D render [skip ci]"

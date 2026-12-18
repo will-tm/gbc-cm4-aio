@@ -5,7 +5,7 @@ has its own guide in `qemu/AGENTS.md`.
 
 ## Layout
 
-- `PCBs/`: KiCad 8 projects: `mainboard/` (v1.2) and the two display
+- `hardware/`: KiCad 8 projects: `mainboard/` (v1.2) and the two display
   adapters.
 - `qemu/`: the emulator, a patch series on QEMU v11.0.0 (`qemu/AGENTS.md`).
 - `batocera/`: the `gbc-aio-cm4` image, a patch series on Batocera 44
@@ -20,7 +20,7 @@ has its own guide in `qemu/AGENTS.md`.
 Render the mainboard again and commit the picture with the change:
 
 ```sh
-PCBs/render.sh        # writes PCBs/mainboard/pcb-3d.png
+hardware/render.sh    # writes hardware/mainboard/pcb-3d.png
 ```
 
 CI renders it again on `main` and commits the result if it differs. A `v*`

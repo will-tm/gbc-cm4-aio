@@ -42,8 +42,8 @@ jobs:
             fi
             for f in $changed; do
               case "$f" in
-                PCBs/mainboard/pcb-3d.png) ;;
-                PCBs/*|.circleci/*) pcb=true ;;
+                hardware/mainboard/pcb-3d.png) ;;
+                hardware/*|.circleci/*) pcb=true ;;
               esac
             done
             printf '{"pcb":%s,"release":%s}\n' "$pcb" "$release" | tee /tmp/parameters.json

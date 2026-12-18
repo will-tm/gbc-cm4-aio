@@ -77,5 +77,5 @@ Every patch must pass `perl scripts/checkpatch.pl --no-signoff -q`.
 - `ui/server.py` — web UI server; `ui/index.html` draws the board in a clear
   Game Boy Color shell from `ui/assets/pcb-front.svg` and
   `ui/assets/board.json`, which `ui/tools/make_board_assets.py` generates
-  from `PCBs/mainboard/gbc-cm4-aio.kicad_pcb`. Shell geometry is in shell
+  from `hardware/mainboard/gbc-cm4-aio.kicad_pcb`. Shell geometry is in shell
   millimetres; the lens window (`WINDOW`) is measured off a built unit.

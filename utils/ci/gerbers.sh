@@ -11,7 +11,7 @@ tag=${CIRCLE_TAG:-$(git describe --tags --always)}
 mkdir -p "$out"
 out=$(cd "$out" && pwd)
 
-for pcb in PCBs/*/*.kicad_pcb; do
+for pcb in hardware/*/*.kicad_pcb; do
     board=$(basename "$(dirname "$pcb")")
     dir=$(mktemp -d)
     "$cli" pcb export gerbers --board-plot-params --output "$dir/" "$pcb"
