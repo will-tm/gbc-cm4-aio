@@ -470,6 +470,8 @@ const KEYMAP = {
 
 const state = { power: false, usb: false, jack: false, battery: 80, leds: {} };
 let board = null;
+/* The terminal size last sent to the guest's shell; a new boot starts over */
+let synced = "", syncTimer = null;
 
 function el(name, attrs, parent) {
   const e = document.createElementNS(NS, name);
@@ -737,6 +739,7 @@ function render() {
   const slider = document.getElementById("battery");
   if (document.activeElement !== slider) slider.value = state.battery;
   if (!state.power) {
+    synced = "";
     document.getElementById("screen").removeAttribute("href");
   }
 }
@@ -862,7 +865,7 @@ function watchState() {
     if (JSON.parse(ev.data)) document.getElementById("logState").textContent = "serial output";
     term.reset();
     replaying = true;
-    term.write(JSON.parse(ev.data), () => { replaying = false; });
+    term.write(JSON.parse(ev.data), () => { replaying = false; autoSync(); });
   });
   es.addEventListener("console", (ev) => {
     if (!got) {
@@ -870,7 +873,7 @@ function watchState() {
       term.reset();
     }
     document.getElementById("logState").textContent = "serial output";
-    term.write(JSON.parse(ev.data));
+    term.write(JSON.parse(ev.data), autoSync);
   });
   es.addEventListener("error", () => {
     document.getElementById("logState").textContent = "waiting for the machine\u2026";
@@ -942,12 +945,33 @@ async function flushKeys() {
   sending = false;
   flushKeys();
 }
-// UART has no out-of-band window size. Only send shell input on request.
-syncTerm.onclick = () => {
+// UART has no out-of-band window size: the shell learns it from a command.
+function sendSync() {
+  synced = `${term.cols}x${term.rows}`;
   keys += `export TERM=xterm-256color; stty rows ${term.rows} cols ${term.cols}\r`;
   flushKeys();
+}
+syncTerm.onclick = () => {
+  sendSync();
   term.focus();
 };
+/* Send it unasked only while the shell waits at an empty prompt */
+function atEmptyPrompt() {
+  const b = term.buffer.active;
+  const line = b.getLine(b.baseY + b.cursorY)?.translateToString() ?? "";
+  return b.type === "normal" && /^\[[^\]]*\][#$] $/.test(line.slice(0, b.cursorX)) &&
+         !line.slice(b.cursorX).trim();
+}
+function autoSync() {
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(() => {
+    if (synced !== `${term.cols}x${term.rows}` && !replaying && !keys && !sending &&
+        atEmptyPrompt()) {
+      sendSync();
+    }
+  }, 600);
+}
+term.onResize(autoSync);
 term.onData((d) => {
   /* Terminal reports answering a replayed backlog are not typing */
   if (/^\x1b\[(?:\??\d+(?:;\d+)*[Rnt]|[?>=][\d;]*c)$/.test(d) && replaying) {
