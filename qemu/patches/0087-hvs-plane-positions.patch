@@ -1,0 +1,136 @@
+diff --git a/hw/display/bcm2711_dsi.c b/hw/display/bcm2711_dsi.c
+index afcfc31..d8a6cac 100644
+--- a/hw/display/bcm2711_dsi.c
++++ b/hw/display/bcm2711_dsi.c
+@@ -255,50 +255,39 @@ static void pv_write(void *opaque, hwaddr off, uint64_t v, unsigned size)
+     update_irqs(s);
+ }
+ 
+-/* HVS5 output 3 feeds PV1. Decode the linear, unity RGB primary plane. */
+-static bool scanout(CM4DSI *s, uint8_t *dst, unsigned stride)
++/*
++ * One unity-scaled, linear RGB plane of an HVS5 display list (Linux
++ * vc4_plane.c): CTL0 valid (30) and unity (15), format 4:0, pixel order
++ * 14:13; POS0 start X 13:0 and Y 27:16, flips 31 and 15; POS2 width 12:0
++ * and height 28:16; word 5 the address, word 7 the pitch. Later planes
++ * draw over earlier ones.
++ */
++static bool scanout_plane(CM4DSI *s, const uint32_t *list, uint8_t *dst,
++                          unsigned stride)
+ {
+-    uint32_t *h = s->hvs->regs;
+-    unsigned channel = extract32(h[0], 18, 2);
+-    const uint32_t *list = h + BCM2711_HVS_DLIST_START / 4;
+-    unsigned index, format, order, pitch, bpp;
+-    uint64_t addr;
++    unsigned format = list[0] & 31, order = extract32(list[0], 13, 2);
++    unsigned px = extract32(list[1], 0, 14), py = extract32(list[1], 16, 12);
++    unsigned w = extract32(list[3], 0, 13), h = extract32(list[3], 16, 13);
++    unsigned pitch = list[7] & 0xffff, bpp = format == 7 ? 4 : 2;
++    uint64_t addr = list[5] & 0x3fffffff;
+     const uint8_t *src;
+ 
+-    if (s->reset || s->asleep || !s->on || !s->backlight || !s->brightness ||
+-        !(s->dsi[CTRL / 4] & s->dsi[DISP / 4] & 1) ||
+-        (s->dsi[PHY / 4] & 0x11) != 0x11 || !timer_pending(&s->frame) ||
+-        (s->pv[PV_CTL / 4] & 12) || (s->pv[PV_HB / 4] & 0xffff) != LCD ||
+-        (s->pv[PV_VB / 4] & 0xffff) != LCD || channel >= 3 ||
+-        !s->hvs->running[channel]) {
+-        return false;
+-    }
+-    index = h[0x20 / 4 + channel];
+-    if (index > WORDS - 8) {
+-        return false;
+-    }
+-    list += index;
+-    format = list[0] & 31;
+-    order = extract32(list[0], 13, 2);
+-    if ((list[0] & (BIT(31) | BIT(30) | BIT(15))) != (BIT(30) | BIT(15)) ||
+-        extract32(list[0], 24, 6) < 8 || extract32(list[0], 20, 2) ||
+-        (list[1] & 0x8fffbfff) || (list[3] & 0x1fff1fff) != (LCD << 16 | LCD) ||
+-        (format != 7 && format != 4) || order < 2) {
+-        return false;
+-    }
+-    bpp = format == 7 ? 4 : 2;
+-    pitch = list[7] & 0xffff;
+-    addr = list[5] & 0x3fffffff;
+-    if (pitch < LCD * bpp || addr + (LCD - 1) * pitch + LCD * bpp >
++    if (!(list[0] & BIT(15)) || extract32(list[0], 20, 2) ||
++        (list[1] & (BIT(31) | BIT(15))) || (list[1] & 0x7000c000) ||
++        (format != 7 && format != 4) || order < 2 || !w || !h ||
++        pitch < w * bpp ||
++        addr + (uint64_t)(h - 1) * pitch + w * bpp >
+         memory_region_size(s->ram)) {
++        qemu_log_mask(LOG_UNIMP, "bcm2711-dsi1: HVS plane 0x%08x 0x%08x "
++                      "0x%08x not drawn\n", list[0], list[1], list[3]);
+         return false;
+     }
+     src = (uint8_t *)memory_region_get_ram_ptr(s->ram) + addr;
+-    for (int y = 0; y < LCD; y++) {
+-        uint32_t *row = (uint32_t *)(dst + y * stride);
++    for (unsigned y = 0; y < h && py + y < LCD; y++) {
++        uint32_t *row = (uint32_t *)(dst + (py + y) * stride);
+         const uint8_t *line = src + y * pitch;
+ 
+-        for (int x = 0; x < LCD; x++) {
++        for (unsigned x = 0; x < w && px + x < LCD; x++) {
+             uint32_t rgb;
+ 
+             if (bpp == 4) {
+@@ -313,12 +302,55 @@ static bool scanout(CM4DSI *s, uint8_t *dst, unsigned stride)
+             if (order == 3) {
+                 rgb = (rgb & 255) << 16 | (rgb & 0xff00) | (rgb >> 16);
+             }
+-            row[x] = rgb;
++            row[px + x] = rgb;
+         }
+     }
+     return true;
+ }
+ 
++/*
++ * HVS5 output 3 feeds PV1: its background (SCALER_DISPBKGNDX fill colour
++ * when bit 24 is set, else black), then the display list's planes up to
++ * the entry with CTL0 bit 31 (end).
++ */
++static bool scanout(CM4DSI *s, uint8_t *dst, unsigned stride)
++{
++    uint32_t *h = s->hvs->regs;
++    unsigned channel = extract32(h[0], 18, 2);
++    const uint32_t *list = h + BCM2711_HVS_DLIST_START / 4;
++    uint32_t bkgnd, fill;
++    unsigned index;
++
++    if (s->reset || s->asleep || !s->on || !s->backlight || !s->brightness ||
++        !(s->dsi[CTRL / 4] & s->dsi[DISP / 4] & 1) ||
++        (s->dsi[PHY / 4] & 0x11) != 0x11 || !timer_pending(&s->frame) ||
++        (s->pv[PV_CTL / 4] & 12) || (s->pv[PV_HB / 4] & 0xffff) != LCD ||
++        (s->pv[PV_VB / 4] & 0xffff) != LCD || channel >= 3 ||
++        !s->hvs->running[channel]) {
++        return false;
++    }
++    bkgnd = h[(0x44 + 0x10 * channel) / 4];
++    fill = bkgnd & BIT(24) ? bkgnd & 0xffffff : 0;
++    for (unsigned y = 0; y < LCD; y++) {
++        uint32_t *row = (uint32_t *)(dst + y * stride);
++
++        for (unsigned x = 0; x < LCD; x++) {
++            row[x] = fill;
++        }
++    }
++    index = h[0x20 / 4 + channel];
++    while (index <= WORDS - 8 && !(list[index] & BIT(31))) {
++        unsigned size = extract32(list[index], 24, 6);
++
++        if (!(list[index] & BIT(30)) || size < 8 || index + size > WORDS) {
++            return false;
++        }
++        scanout_plane(s, list + index, dst, stride);
++        index += size;
++    }
++    return index <= WORDS;
++}
++
+ static void lcd_update(void *opaque)
+ {
+     CM4DSI *s = opaque;

@@ -47,6 +47,7 @@ class VBlank(unittest.TestCase):
                 qt('writel 0xfe40400c 0x02d002d0')
                 qt('writel 0xfe404014 0x100000')
                 qt('writel 0xfe40401c 2880')
+                qt('writel 0xfe404020 0x80000000')  # end of the list
                 qt('writel 0xfe207010 720')
                 qt('writel 0xfe207018 720')
                 epoch = qt('clock_step 1000')
@@ -64,6 +65,20 @@ class VBlank(unittest.TestCase):
                     self.assertEqual(seq, frame)
                     pixel = struct.unpack_from('=I', mirror, 4 + (seq & 1) * 720 * 720 * 4)[0]
                     self.assertEqual(pixel, 0xab0000 + frame)
+                # A 640x576 plane at (37, 54) over the background fill
+                qt('writel 0xfe400044 0x01123456')
+                qt('writel 0xfe404004 0x00360025')
+                qt('writel 0xfe40400c 0x02400280')
+                edge = epoch + (121 * 1_000_000_000 + 59) // 60
+                qt(f'clock_set {edge}')
+                seq = struct.unpack_from('=I', mirror)[0]
+                base = 4 + (seq & 1) * 720 * 720 * 4
+                for x, y, rgb in [(0, 0, 0x123456), (36, 54, 0x123456),
+                                  (37, 54, 0xab0078), (677, 54, 0x123456),
+                                  (37, 630, 0x123456)]:
+                    pixel = struct.unpack_from('=I', mirror, base + (y * 720 + x) * 4)[0]
+                    self.assertEqual(pixel, rgb, (x, y))
+                qt('writel 0xfe207028 128')
                 qt('writel 0xfe207004 0')
                 self.assertEqual(mirror[:4], bytes(4))
                 qt('clock_step 1000000000')
