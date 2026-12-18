@@ -1,4 +1,4 @@
-From 3966892d661cc20a7f2dbaf30140a1e2bb61cbf9 Mon Sep 17 00:00:00 2001
+From d0a361a73e596ae0ecdfae41c66a48666477b2c6 Mon Sep 17 00:00:00 2001
 From: will <will-tm@users.noreply.github.com>
 Date: Fri, 18 Dec 2026 12:36:53 -0500
 Subject: [PATCH 5/6] gbc-aio-cm4: draw inside the shell's lens
@@ -10,24 +10,25 @@ aspect ratio, centered; EmulationStation draws a window of that size.
 emulationstation-standalone reads es.customsargs with sysconfig
 defaults, as batocera-settings-get-master does.
 ---
- .../fsoverlay/usr/share/batocera/sysconfigs/batocera.conf  | 7 +++++++
- .../batocera-emulationstation/emulationstation-standalone  | 2 +-
- 2 files changed, 8 insertions(+), 1 deletion(-)
+ .../fsoverlay/usr/share/batocera/sysconfigs/batocera.conf | 8 ++++++++
+ .../batocera-emulationstation/emulationstation-standalone | 2 +-
+ 2 files changed, 9 insertions(+), 1 deletion(-)
  create mode 100644 board/batocera/broadcom/gbc-aio-cm4/fsoverlay/usr/share/batocera/sysconfigs/batocera.conf
 
 diff --git a/board/batocera/broadcom/gbc-aio-cm4/fsoverlay/usr/share/batocera/sysconfigs/batocera.conf b/board/batocera/broadcom/gbc-aio-cm4/fsoverlay/usr/share/batocera/sysconfigs/batocera.conf
 new file mode 100644
-index 0000000..77c0028
+index 0000000..64ba6ee
 --- /dev/null
 +++ b/board/batocera/broadcom/gbc-aio-cm4/fsoverlay/usr/share/batocera/sysconfigs/batocera.conf
-@@ -0,0 +1,7 @@
+@@ -0,0 +1,8 @@
 +# GBC CM4 AIO defaults; /userdata/system/batocera.conf overrides them.
 +# The shell's lens shows 640x576 of the 720x720 panel, 37 pixels from its
 +# left and 54 from its top. labwc keeps every window, fullscreen ones
-+# included, inside that part, and EmulationStation draws a window of it;
++# included, inside that part, and EmulationStation draws a window of it
++# (windowed: a borderless one renders the output's 720x720 and is scaled);
 +# emulators keep their aspect ratio and center in it.
 +display.margin.DSI-1=37 54 43 90
-+es.customsargs=--resolution 640 576
++es.customsargs=--windowed --resolution 640 576
 diff --git a/package/batocera/emulationstation/batocera-emulationstation/emulationstation-standalone b/package/batocera/emulationstation/batocera-emulationstation/emulationstation-standalone
 index c1dd7b8..27c8677 100755
 --- a/package/batocera/emulationstation/batocera-emulationstation/emulationstation-standalone
