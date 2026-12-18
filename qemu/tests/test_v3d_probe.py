@@ -581,6 +581,17 @@ class V3DProbe(unittest.TestCase):
                               for x, y in [(0, 0), (1, 1), (2, 0), (0, 2)]],
                              [0xffff0000, 0xffff0000, 0, 0])
             write(CORE, 0x58, 1)
+            # A line of width 2 from vertex 0 to vertex 1 along the top
+            # edge covers the pixel centres within 1 of it: row 0 only.
+            width = bytes([105]) + struct.pack('<f', 2.0)
+            put(0x565000, state + width + bytes.fromhex('24010200000000000000 12'))
+            write(CORE, 0x16c, 0x640000 + len(rcl))
+            qt('clock_step 10000')
+            self.assertEqual(read(CORE, 0x138), 14)
+            self.assertEqual([read(0x240000, (y * 720 + x) * 4)
+                              for x, y in [(0, 0), (40, 0), (3, 1)]],
+                             [0xffff0000, 0xffff0000, 0])
+            write(CORE, 0x58, 1)
             put(0x565000, state + tri + bytes([18]))
             # Unsupported fragment instructions cannot retire the job.
             put(0x20660, bytes(8))
