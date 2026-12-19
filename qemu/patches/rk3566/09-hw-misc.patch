@@ -1205,10 +1205,10 @@ index 0000000..10e9d2a
 +DEFINE_TYPES(rk3566_syscon_types)
 diff --git a/hw/misc/rk809.c b/hw/misc/rk809.c
 new file mode 100644
-index 0000000..74b77f7
+index 0000000..739c84d
 --- /dev/null
 +++ b/hw/misc/rk809.c
-@@ -0,0 +1,256 @@
+@@ -0,0 +1,404 @@
 +/*
 + * The Orange Pi CM4's regulators: RK809 PMIC and SYR827 CPU supply
 + *
@@ -1219,13 +1219,16 @@ index 0000000..74b77f7
 +
 +#include "qemu/osdep.h"
 +#include "qemu/bcd.h"
++#include "qemu/cutils.h"
 +#include "qemu/timer.h"
++#include "hw/core/irq.h"
 +#include "hw/i2c/i2c.h"
 +#include "hw/misc/rk809.h"
 +#include "migration/vmstate.h"
 +#include "qom/object.h"
 +#include "system/rtc.h"
 +#include "system/runstate.h"
++#include "system/system.h"
 +
 +/* An I2C slave with 8-bit registers behind an auto-incrementing pointer */
 +#define TYPE_RK_REGULATOR "rk-regulator"
@@ -1238,6 +1241,8 @@ index 0000000..74b77f7
 +    uint8_t ptr;
 +    bool ptr_set;
 +    int64_t rtc_offset;         /* seconds, guest minus QEMU's RTC */
++    QEMUTimer *alarm;           /* the RK809's; on rtc_clock */
++    qemu_irq irq;
 +};
 +
 +struct RKRegulatorClass {
@@ -1245,6 +1250,7 @@ index 0000000..74b77f7
 +
 +    void (*reset)(RKRegulatorState *s);
 +    void (*write)(RKRegulatorState *s, uint8_t reg, uint8_t value);
++    void (*post_load)(RKRegulatorState *s);
 +};
 +
 +static int regulator_event(I2CSlave *i2c, enum i2c_event event)
@@ -1285,10 +1291,22 @@ index 0000000..74b77f7
 +    RK_REGULATOR_GET_CLASS(s)->reset(s);
 +}
 +
++static int regulator_post_load(void *opaque, int version_id)
++{
++    RKRegulatorState *s = opaque;
++    RKRegulatorClass *c = RK_REGULATOR_GET_CLASS(s);
++
++    if (c->post_load) {
++        c->post_load(s);
++    }
++    return 0;
++}
++
 +static const VMStateDescription vmstate_regulator = {
 +    .name = TYPE_RK_REGULATOR,
 +    .version_id = 1,
 +    .minimum_version_id = 1,
++    .post_load = regulator_post_load,
 +    .fields = (const VMStateField[]) {
 +        VMSTATE_I2C_SLAVE(parent_obj, RKRegulatorState),
 +        VMSTATE_UINT8_ARRAY(regs, RKRegulatorState, 256),
@@ -1314,21 +1332,80 @@ index 0000000..74b77f7
 +enum {
 +    RK809_SECONDS = 0x00,
 +    RK809_WEEKS = 0x06,
++    RK809_ALARM_SECONDS = 0x07,
++    RK809_ALARM_YEARS = 0x0c,
 +    RK809_RTC_CTRL = 0x0d,
++    RK809_RTC_STATUS = 0x0e,
++    RK809_RTC_INT = 0x0f,
 +    RK809_POWER_EN0 = 0xb1,
 +    RK809_POWER_EN3 = 0xb4,
 +    RK809_ID_MSB = 0xed,
 +    RK809_ID_LSB = 0xee,
 +    RK809_SYS_CFG3 = 0xf4,
-+    RK809_INT_STS0 = 0xf8,
++    RK809_INT_STS0 = 0xf8,      /* each followed by its mask */
++    RK809_INT_MSK0 = 0xf9,
 +    RK809_INT_STS1 = 0xfa,
++    RK809_INT_MSK1 = 0xfb,
 +    RK809_INT_STS2 = 0xfc,
++    RK809_INT_MSK2 = 0xfd,
++    RK809_GPIO_INT_CFG = 0xfe,
 +};
 +
 +#define RTC_CTRL_STOP       BIT(0)
 +#define RTC_CTRL_GET_TIME   BIT(6)
++#define RTC_STATUS_ALARM    BIT(6)
++#define RTC_INT_ALARM       BIT(3)
++#define INT_STS0_RTC_ALARM  BIT(5)
++#define INT_CFG_ACTIVE_HIGH BIT(1)
 +#define SYS_CFG3_DEV_OFF    BIT(0)
 +#define SYS_CFG3_DEV_RST    BIT(2)
++
++static void rk809_update_irq(RKRegulatorState *s)
++{
++    bool pending = false;
++
++    for (unsigned i = RK809_INT_STS0; i <= RK809_INT_STS2; i += 2) {
++        pending |= s->regs[i] & ~s->regs[i + 1];
++    }
++    qemu_set_irq(s->irq, pending ==
++                 !!(s->regs[RK809_GPIO_INT_CFG] & INT_CFG_ACTIVE_HIGH));
++}
++
++/*
++ * The RTC counts November with 31 days. Linux (drivers/rtc/rtc-rk808.c) and
++ * U-Boot take both calendars to agree on 1 January 2016: each November since
++ * puts the RTC's date one more day behind.
++ */
++static int rk809_days_behind(const struct tm *tm)
++{
++    return tm->tm_year + 1900 - 2016 + (tm->tm_mon == 11);
++}
++
++static void rk809_from_gregorian(struct tm *tm)
++{
++    time_t time = mktimegm(tm);
++    int days = rk809_days_behind(tm);
++
++    time -= days * 86400LL;
++    gmtime_r(&time, tm);
++    if (rk809_days_behind(tm) < days) {
++        /* Back over a 31 November */
++        if (tm->tm_mon == 10) {
++            tm->tm_mday++;
++        } else {
++            time += 86400;
++            gmtime_r(&time, tm);
++        }
++    }
++}
++
++static void rk809_to_gregorian(struct tm *tm)
++{
++    /* mktimegm() takes 31 November as 1 December */
++    time_t time = mktimegm(tm) + rk809_days_behind(tm) * 86400LL;
++
++    gmtime_r(&time, tm);
++}
 +
 +/* The seven time registers, BCD, from the clock */
 +static void rk809_latch_time(RKRegulatorState *s)
@@ -1336,6 +1413,7 @@ index 0000000..74b77f7
 +    struct tm tm;
 +
 +    qemu_get_timedate(&tm, s->rtc_offset);
++    rk809_from_gregorian(&tm);
 +    s->regs[0] = to_bcd(tm.tm_sec);
 +    s->regs[1] = to_bcd(tm.tm_min);
 +    s->regs[2] = to_bcd(tm.tm_hour);
@@ -1345,18 +1423,53 @@ index 0000000..74b77f7
 +    s->regs[6] = to_bcd(tm.tm_wday);
 +}
 +
-+static void rk809_set_time(RKRegulatorState *s)
++/* Six registers, seconds to years: how far that is from now, in seconds */
++static int64_t rk809_from_now(RKRegulatorState *s, unsigned reg)
 +{
++    struct tm now;
 +    struct tm tm = {
-+        .tm_sec = from_bcd(s->regs[0] & 0x7f),
-+        .tm_min = from_bcd(s->regs[1] & 0x7f),
-+        .tm_hour = from_bcd(s->regs[2] & 0x3f),
-+        .tm_mday = from_bcd(s->regs[3] & 0x3f),
-+        .tm_mon = from_bcd(s->regs[4] & 0x1f) - 1,
-+        .tm_year = from_bcd(s->regs[5]) + 100,
++        .tm_sec = from_bcd(s->regs[reg] & 0x7f),
++        .tm_min = from_bcd(s->regs[reg + 1] & 0x7f),
++        .tm_hour = from_bcd(s->regs[reg + 2] & 0x3f),
++        .tm_mday = from_bcd(s->regs[reg + 3] & 0x3f),
++        .tm_mon = from_bcd(s->regs[reg + 4] & 0x1f) - 1,
++        .tm_year = from_bcd(s->regs[reg + 5]) + 100,
 +    };
 +
-+    s->rtc_offset = qemu_timedate_diff(&tm);
++    rk809_to_gregorian(&tm);
++    qemu_get_timedate(&now, s->rtc_offset);
++    return mktimegm(&tm) - mktimegm(&now);
++}
++
++static void rk809_update_alarm(RKRegulatorState *s)
++{
++    int64_t seconds;
++
++    timer_del(s->alarm);
++    if (!(s->regs[RK809_RTC_INT] & RTC_INT_ALARM) ||
++        (s->regs[RK809_RTC_CTRL] & RTC_CTRL_STOP)) {
++        return;
++    }
++    seconds = rk809_from_now(s, RK809_ALARM_SECONDS);
++    if (seconds > 0) {
++        /* The clock's seconds are rtc_clock's */
++        timer_mod(s->alarm,
++                  (qemu_clock_get_ms(rtc_clock) / 1000 + seconds) * 1000);
++    }
++}
++
++static void rk809_alarm(void *opaque)
++{
++    RKRegulatorState *s = opaque;
++
++    s->regs[RK809_RTC_STATUS] |= RTC_STATUS_ALARM;
++    s->regs[RK809_INT_STS0] |= INT_STS0_RTC_ALARM;
++    rk809_update_irq(s);
++}
++
++static void rk809_set_time(RKRegulatorState *s)
++{
++    s->rtc_offset += rk809_from_now(s, RK809_SECONDS);
 +}
 +
 +static void rk809_write(RKRegulatorState *s, uint8_t reg, uint8_t value)
@@ -1372,6 +1485,15 @@ index 0000000..74b77f7
 +            rk809_set_time(s);
 +        }
 +        s->regs[reg] = value;
++        rk809_update_alarm(s);
++        break;
++    case RK809_RTC_STATUS:
++        s->regs[reg] = old & ~value;
++        break;
++    case RK809_ALARM_SECONDS ... RK809_ALARM_YEARS:
++    case RK809_RTC_INT:
++        s->regs[reg] = value;
++        rk809_update_alarm(s);
 +        break;
 +    case RK809_POWER_EN0 ... RK809_POWER_EN3:
 +        mask = value >> 4;      /* write enables for the lower bits */
@@ -1392,6 +1514,14 @@ index 0000000..74b77f7
 +    case RK809_INT_STS1:
 +    case RK809_INT_STS2:
 +        s->regs[reg] = old & ~value;
++        rk809_update_irq(s);
++        break;
++    case RK809_INT_MSK0:
++    case RK809_INT_MSK1:
++    case RK809_INT_MSK2:
++    case RK809_GPIO_INT_CFG:
++        s->regs[reg] = value;
++        rk809_update_irq(s);
 +        break;
 +    default:
 +        s->regs[reg] = value;
@@ -1407,6 +1537,21 @@ index 0000000..74b77f7
 +        s->regs[i] = 0x0f;
 +    }
 +    rk809_latch_time(s);
++    rk809_update_alarm(s);
++    rk809_update_irq(s);
++}
++
++static void rk809_init(Object *obj)
++{
++    RKRegulatorState *s = RK_REGULATOR(obj);
++
++    s->alarm = timer_new_ms(rtc_clock, rk809_alarm, s);
++    qdev_init_gpio_out_named(DEVICE(obj), &s->irq, "int", 1);
++}
++
++static void rk809_finalize(Object *obj)
++{
++    timer_free(RK_REGULATOR(obj)->alarm);
 +}
 +
 +static void rk809_class_init(ObjectClass *klass, const void *data)
@@ -1415,6 +1560,7 @@ index 0000000..74b77f7
 +
 +    c->reset = rk809_reset;
 +    c->write = rk809_write;
++    c->post_load = rk809_update_alarm;
 +    DEVICE_CLASS(klass)->desc = "Rockchip RK809 PMIC";
 +}
 +
@@ -1455,6 +1601,8 @@ index 0000000..74b77f7
 +    {
 +        .name = TYPE_RK809,
 +        .parent = TYPE_RK_REGULATOR,
++        .instance_init = rk809_init,
++        .instance_finalize = rk809_finalize,
 +        .class_init = rk809_class_init,
 +    },
 +    {
@@ -1953,10 +2101,10 @@ index 0000000..019cf20
 +#endif
 diff --git a/include/hw/misc/rk809.h b/include/hw/misc/rk809.h
 new file mode 100644
-index 0000000..932f318
+index 0000000..0354dd3
 --- /dev/null
 +++ b/include/hw/misc/rk809.h
-@@ -0,0 +1,18 @@
+@@ -0,0 +1,21 @@
 +/*
 + * The Orange Pi CM4's regulators: RK809 PMIC and SYR827 CPU supply
 + *
@@ -1968,7 +2116,10 @@ index 0000000..932f318
 +#ifndef HW_MISC_RK809_H
 +#define HW_MISC_RK809_H
 +
-+/* I2C devices: the PMIC with its RTC, and the CPU's buck converter */
++/*
++ * I2C devices: the PMIC with its RTC and its interrupt, GPIO output "int", and
++ * the CPU's buck converter
++ */
 +#define TYPE_RK809      "rk809"
 +#define RK809_I2C_ADDR  0x20
 +#define TYPE_SYR827     "syr827"

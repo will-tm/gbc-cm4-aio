@@ -35,6 +35,8 @@ GROUPS = {
          ["target/arm/"]),
         ("util", "util: microsecond main loop waits on hosts without ppoll",
          ["util/"]),
+        ("hw-block", "hw/block: W25Q128 flash, W25X40 fast read dummy byte",
+         ["hw/block/m25p80.c"]),
         ("hw-sd", "hw/sd: SDIO cards, image read-ahead, SDHCI auto CMD23",
          ["hw/sd/core.c", "hw/sd/sd.", "hw/sd/sdhci"]),
         ("hw-net", "hw/net: the CYW43455 Wi-Fi and Bluetooth, a Bluetooth gamepad",
@@ -52,8 +54,6 @@ GROUPS = {
     "bcm2711": [
         ("hw-intc", "hw/intc: GIC accesses without a current CPU",
          ["hw/intc/arm_gic.c"]),
-        ("hw-block", "hw/block: W25X40 fast read dummy byte",
-         ["hw/block/m25p80.c"]),
         ("hw-char", "hw/char: BCM2835 mini UART",
          ["hw/char/bcm2835_"]),
         ("hw-timer", "hw/timer: BCM2835 system timer compares",

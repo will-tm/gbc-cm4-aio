@@ -2,10 +2,10 @@ hw/arm: the RK3566 SoC and the gbc-aio-opi-cm4 board
 
 diff --git a/hw/arm/gbc-aio-opi-cm4.c b/hw/arm/gbc-aio-opi-cm4.c
 new file mode 100644
-index 0000000..3cec5f0
+index 0000000..1b1b331
 --- /dev/null
 +++ b/hw/arm/gbc-aio-opi-cm4.c
-@@ -0,0 +1,567 @@
+@@ -0,0 +1,575 @@
 +/*
 + * GBC CM4 AIO: a Game Boy Color replacement mainboard carrying an Orange Pi
 + * Compute Module 4 (RK3566)
@@ -438,8 +438,11 @@ index 0000000..3cec5f0
 +    DriveInfo *dinfo = drive_get(IF_MTD, 0, 0);
 +    DeviceState *dev;
 +
-+    /* inferred: the module's SPI flash is a 128 Mbit part */
-+    dev = new_with_drive("mx25l12805d", dinfo);
++    /*
++     * inferred: the module's SPI flash is a 128 Mbit part; Linux takes this
++     * one without SFDP tables
++     */
++    dev = new_with_drive("w25q128", dinfo);
 +    qdev_realize_and_unref(dev, BUS(s->soc.sfc.spi), &error_fatal);
 +    qdev_connect_gpio_out_named(DEVICE(&s->soc.sfc), "cs", 0,
 +                                qdev_get_gpio_in_named(dev, SSI_GPIO_CS, 0));
@@ -471,6 +474,7 @@ index 0000000..3cec5f0
 +static void gbc_aio_opi_cm4_init(MachineState *machine)
 +{
 +    GBCAIOOPiCM4State *s = GBC_AIO_OPI_CM4_MACHINE(machine);
++    I2CSlave *pmic;
 +
 +    object_initialize_child(OBJECT(machine), "soc", &s->soc, TYPE_RK3566);
 +    object_property_set_link(OBJECT(&s->soc), "sdram", OBJECT(machine->ram),
@@ -486,9 +490,13 @@ index 0000000..3cec5f0
 +    init_bt(s);
 +    qdev_realize(DEVICE(&s->soc), NULL, &error_fatal);
 +
-+    i2c_slave_create_simple(s->soc.i2c[0].bus, TYPE_RK809, RK809_I2C_ADDR);
++    pmic = i2c_slave_create_simple(s->soc.i2c[0].bus, TYPE_RK809,
++                                   RK809_I2C_ADDR);
 +    i2c_slave_create_simple(s->soc.i2c[0].bus, TYPE_SYR827, SYR827_I2C_ADDR);
 +    drive_pin(s, PIN_PMIC_INT, 1);
++    qdev_connect_gpio_out_named(DEVICE(pmic), "int", 0,
++        qdev_get_gpio_in_named(DEVICE(pin_bank(s, PIN_PMIC_INT)), "pin-in",
++                               PIN_PMIC_INT % 32));
 +    /* R34 and R35 hold the latch with the module's pin floating */
 +    init_power(s);
 +    init_lcd(s);

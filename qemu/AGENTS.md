@@ -81,7 +81,6 @@ Every patch must pass `perl scripts/checkpatch.pl --no-signoff -q`.
   protected mode, and the instructions only Arm's own driver emits. Where no
   public source says what the GPU does, the code says `inferred`.
 - The VPU, JPEG, RGA and NPU; in the VOP2, YUV and AFBC planes.
-- SFDP on the SPI flash: U-Boot reads it, Linux's `spi-nor` does not probe.
 - A host on the USB device port: the controller registers, nothing connects.
 
 ## Writing a BCM2711 device model

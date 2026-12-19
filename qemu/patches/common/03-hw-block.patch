@@ -1,0 +1,25 @@
+hw/block: W25Q128 flash, W25X40 fast read dummy byte
+
+diff --git a/hw/block/m25p80.c b/hw/block/m25p80.c
+index b8a2543..9522c78 100644
+--- a/hw/block/m25p80.c
++++ b/hw/block/m25p80.c
+@@ -355,6 +355,7 @@ static const FlashPartInfo known_devices[] = {
+     { INFO("w25q32dw",    0xef6016,      0,  64 << 10,  64, ER_4K) },
+     { INFO("w25x64",      0xef3017,      0,  64 << 10, 128, ER_4K) },
+     { INFO("w25q64",      0xef4017,      0,  64 << 10, 128, ER_4K) },
++    { INFO("w25q128",     0xef4018,      0,  64 << 10, 256, ER_4K) },
+     { INFO("w25q80",      0xef5014,      0,  64 << 10,  16, ER_4K) },
+     { INFO("w25q80bl",    0xef4014,      0,  64 << 10,  16, ER_4K),
+       .sfdp_read = m25p80_sfdp_w25q80bl },
+@@ -1003,7 +1004,9 @@ static void decode_fast_read_cmd(Flash *s)
+         s->needed_bytes += 1;
+         break;
+     case MAN_WINBOND:
+-        s->needed_bytes += 8;
++        /* W25X40 Fast Read (0x0b): eight dummy clocks, one SSI byte. */
++        s->needed_bytes += !strcmp(s->pi->part_name, "w25x40") &&
++                           s->cmd_in_progress == FAST_READ ? 1 : 8;
+         break;
+     case MAN_NUMONYX:
+         s->needed_bytes += numonyx_extract_cfg_num_dummies(s);
