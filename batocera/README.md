@@ -79,6 +79,8 @@ The target builds on `rk3568`: the same kernel, defconfig and patches, plus
   VOP2.
 - `fsoverlay/etc/init.d/S07usbgadget`: USB-C as a serial console, a network
   port and a read-only drive with the boot partition.
+- `post-build.sh`: no update check, as updates.batocera.org has no builds for
+  this board.
 - `boot/extlinux.conf` and `genimage.cfg`: an SD card image with U-Boot's
   generic RK3568 build.
 
