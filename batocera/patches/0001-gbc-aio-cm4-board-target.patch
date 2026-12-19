@@ -1,7 +1,7 @@
-From 58eb61e152e502c78d961ec7cfe08c3f115ac56e Mon Sep 17 00:00:00 2001
+From a88f3e8135a6cb465b4a71e5c10c59457fe97406 Mon Sep 17 00:00:00 2001
 From: will <will-tm@users.noreply.github.com>
 Date: Thu, 17 Dec 2026 23:25:34 -0500
-Subject: [PATCH 1/5] gbc-aio-cm4: board target
+Subject: [PATCH 1/6] gbc-aio-cm4: board target
 
 A BCM2711 target for the GBC CM4 AIO mainboard (CM4 Lite in a Game Boy
 Color shell). It builds on bcm2711: same kernel, defconfig, patches and
@@ -12,8 +12,9 @@ overlay, plus
   X, Y, Start and Select one gpio-keys gamepad;
 - the gbc-aio-fuel-gauge overlay, which puts the MAX17048G (U4) on I2C1
   at 0x36 with its alert on GPIO6, and a max17040 patch that leaves out
-  the temperature property when no thermistor channel is wired, so the
-  battery reports its level and no thermal zone fails;
+  the temperature property when no thermistor channel is wired and
+  reports charging, discharging or full from the gauge's CRATE, so the
+  battery reports its level and charge state and no thermal zone fails;
 - the panel driver and vc4 built into the kernel, so the panel lights up
   during kernel init rather than when udev loads modules, and the system
   splash draws on fb0 as soon as it starts. vc4 binds once all its
@@ -33,9 +34,9 @@ overlay, plus
  .../batocera/broadcom/gbc-aio-cm4/image.infos |   7 +
  .../linux-defconfig-fragment.config           |  12 +
  .../linux_patches/linux-gbc-aio-cm4.patch     | 663 ++++++++++++++++++
- .../linux-max17040-temp-channel.patch         |  36 +
+ .../linux_patches/linux-max17040.patch        | 114 +++
  configs/batocera-gbc-aio-cm4.board            |  53 ++
- 10 files changed, 1043 insertions(+)
+ 10 files changed, 1121 insertions(+)
  create mode 100644 board/batocera/broadcom/gbc-aio-cm4/boot/cmdline.txt
  create mode 100644 board/batocera/broadcom/gbc-aio-cm4/boot/config.txt
  create mode 100755 board/batocera/broadcom/gbc-aio-cm4/create-boot-script.sh
@@ -44,7 +45,7 @@ overlay, plus
  create mode 100644 board/batocera/broadcom/gbc-aio-cm4/image.infos
  create mode 100644 board/batocera/broadcom/gbc-aio-cm4/linux-defconfig-fragment.config
  create mode 100644 board/batocera/broadcom/gbc-aio-cm4/linux_patches/linux-gbc-aio-cm4.patch
- create mode 100644 board/batocera/broadcom/gbc-aio-cm4/linux_patches/linux-max17040-temp-channel.patch
+ create mode 100644 board/batocera/broadcom/gbc-aio-cm4/linux_patches/linux-max17040.patch
  create mode 100644 configs/batocera-gbc-aio-cm4.board
 
 diff --git a/board/batocera/broadcom/gbc-aio-cm4/boot/cmdline.txt b/board/batocera/broadcom/gbc-aio-cm4/boot/cmdline.txt
@@ -1046,21 +1047,99 @@ index 0000000..6f9eb22
 ++MODULE_AUTHOR("JamWu <312023299@qq.com>");
 ++MODULE_DESCRIPTION("JDI LT031MDZ4000 XGA");
 ++MODULE_LICENSE("GPL v2");
-diff --git a/board/batocera/broadcom/gbc-aio-cm4/linux_patches/linux-max17040-temp-channel.patch b/board/batocera/broadcom/gbc-aio-cm4/linux_patches/linux-max17040-temp-channel.patch
+diff --git a/board/batocera/broadcom/gbc-aio-cm4/linux_patches/linux-max17040.patch b/board/batocera/broadcom/gbc-aio-cm4/linux_patches/linux-max17040.patch
 new file mode 100644
-index 0000000..6f159b6
+index 0000000..677b567
 --- /dev/null
-+++ b/board/batocera/broadcom/gbc-aio-cm4/linux_patches/linux-max17040-temp-channel.patch
-@@ -0,0 +1,36 @@
-+power: supply: max17040: report a temperature only with its channel
++++ b/board/batocera/broadcom/gbc-aio-cm4/linux_patches/linux-max17040.patch
+@@ -0,0 +1,114 @@
++power: supply: max17040: report a temperature only with its channel, and
++the MAX17048/9's charge status from CRATE
 +
-+The battery thermal zone the power supply core registers for TEMP
-+fails without a "temp" IIO channel ("Unable to get temperature,
-+disabling!"): leave the property out when there is none.
++The battery thermal zone the power supply core registers for TEMP fails
++without a "temp" IIO channel ("Unable to get temperature, disabling!"):
++leave the property out when there is none.
++
++With no charger supplier, STATUS read Unknown. The MAX17048/9's CRATE
++register, the signed rate of change of the state of charge, tells
++charging from discharging, and full from not charging when it is idle.
 +
 +--- a/drivers/power/supply/max17040_battery.c
 ++++ b/drivers/power/supply/max17040_battery.c
-+@@ -469,6 +469,17 @@
++@@ -26,6 +26,7 @@
++ #define MAX17040_VER	0x08
++ #define MAX17040_CONFIG	0x0C
++ #define MAX17040_STATUS	0x1A
+++#define MAX17048_CRATE	0x16
++ #define MAX17040_CMD	0xFE
++ 
++ 
++@@ -60,6 +61,7 @@
++ 	u8  has_low_soc_alert;
++ 	u8  rcomp_bytes;
++ 	u8  has_soc_alert;
+++	u8  has_crate;
++ };
++ 
++ static struct chip_data max17040_family[] = {
++@@ -107,6 +109,7 @@
++ 		.has_low_soc_alert = 1,
++ 		.rcomp_bytes = 1,
++ 		.has_soc_alert = 1,
+++		.has_crate = 1,
++ 	},
++ 	[ID_MAX17049] = {
++ 		.reset_val = 0x5400,
++@@ -116,6 +119,7 @@
++ 		.has_low_soc_alert = 1,
++ 		.rcomp_bytes = 1,
++ 		.has_soc_alert = 1,
+++		.has_crate = 1,
++ 	},
++ 	[ID_MAX17058] = {
++ 		.reset_val = 0x5400,
++@@ -213,6 +217,29 @@
++ 	return soc >> (chip->quirk_double_soc ? 9 : 8);
++ }
++ 
+++/* CRATE steps of 0.208 %/h within which the cell is neither charging nor not */
+++#define MAX17048_CRATE_IDLE	5
+++
+++/*
+++ * With no charger to ask, the MAX17048/9's CRATE, the signed rate at which
+++ * the state of charge changes, says which way the current flows.
+++ */
+++static int max17040_get_status(struct max17040_chip *chip)
+++{
+++	u32 crate;
+++	int soc;
+++
+++	if (regmap_read(chip->regmap, MAX17048_CRATE, &crate))
+++		return POWER_SUPPLY_STATUS_UNKNOWN;
+++	if ((s16)crate > MAX17048_CRATE_IDLE)
+++		return POWER_SUPPLY_STATUS_CHARGING;
+++	if ((s16)crate < -MAX17048_CRATE_IDLE)
+++		return POWER_SUPPLY_STATUS_DISCHARGING;
+++	soc = max17040_get_soc(chip);
+++	return soc >= 100 ? POWER_SUPPLY_STATUS_FULL :
+++			    POWER_SUPPLY_STATUS_NOT_CHARGING;
+++}
+++
++ static int max17040_get_version(struct max17040_chip *chip)
++ {
++ 	int ret;
++@@ -423,7 +450,9 @@
++ 	case POWER_SUPPLY_PROP_STATUS:
++ 		ret = power_supply_get_property_from_supplier(psy, psp, val);
++ 		if (ret == -ENODEV)
++-			val->intval = POWER_SUPPLY_STATUS_UNKNOWN;
+++			val->intval = chip->data.has_crate ?
+++				      max17040_get_status(chip) :
+++				      POWER_SUPPLY_STATUS_UNKNOWN;
++ 		else if (ret)
++ 			return ret;
++ 		break;
++@@ -469,6 +498,17 @@
 + 	.property_is_writeable  = max17040_prop_writeable,
 + 	.properties		= max17040_battery_props,
 + 	.num_properties		= ARRAY_SIZE(max17040_battery_props),
@@ -1078,7 +1157,7 @@ index 0000000..6f159b6
 + };
 + 
 + static int max17040_probe(struct i2c_client *client)
-+@@ -512,7 +523,8 @@
++@@ -512,7 +552,8 @@
 + 	}
 + 
 + 	chip->battery = devm_power_supply_register(&client->dev,

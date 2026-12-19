@@ -1,0 +1,43 @@
+From 6882e41efcd96dd1ed048d49c369801f3915b357 Mon Sep 17 00:00:00 2001
+From: will <will-tm@users.noreply.github.com>
+Date: Fri, 18 Dec 2026 19:21:40 -0500
+Subject: [PATCH 6/6] batocera-battery-checker: a battery's status says whether
+ it charges
+
+A battery power supply's "online" only says the cell is fitted, so a
+device whose only supply is its fuel gauge counted as plugged in and
+never flashed a low battery warning. A battery that reports Charging,
+Full or Not charging now counts as plugged in, and Discharging as not;
+other statuses, and supplies of other types, keep using "online".
+---
+ .../batocera-battery-checker                       | 14 +++++++++++++-
+ 1 file changed, 13 insertions(+), 1 deletion(-)
+
+diff --git a/package/batocera/utils/batocera-battery-checker/batocera-battery-checker b/package/batocera/utils/batocera-battery-checker/batocera-battery-checker
+index 2f41402..1d9b6e2 100755
+--- a/package/batocera/utils/batocera-battery-checker/batocera-battery-checker
++++ b/package/batocera/utils/batocera-battery-checker/batocera-battery-checker
+@@ -19,7 +19,19 @@ getBattery() {
+ # Function to check if the ayn power supply is connected
+ is_power_connected() {
+     if compgen -G "/sys/class/power_supply/*/online" > /dev/null; then
+-        PLUGGED=$(cat /sys/class/power_supply/*/online 2>/dev/null | grep -E "^1")
++        PLUGGED=""
++        for SUPPLY in /sys/class/power_supply/*; do
++            ONLINE=$(cat "${SUPPLY}/online" 2>/dev/null)
++            if [ "$(cat "${SUPPLY}/type" 2>/dev/null)" = "Battery" ]; then
++                # A battery's "online" only says it is fitted: its status
++                # says whether a charger feeds it, when it knows.
++                case "$(cat "${SUPPLY}/status" 2>/dev/null)" in
++                    "Charging"|"Full"|"Not charging") ONLINE=1 ;;
++                    "Discharging") ONLINE=0 ;;
++                esac
++            fi
++            [ "${ONLINE}" = "1" ] && PLUGGED="1"
++        done
+     else
+         # No power_supply devices at all (e.g. desktop SBCs) - treat as
+         # AC-connected instead of falsely reporting "on battery".
+-- 
+2.54.0 (Apple Git-157)
+
