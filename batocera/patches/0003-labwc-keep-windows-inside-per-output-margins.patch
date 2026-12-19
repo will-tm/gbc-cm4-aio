@@ -1,4 +1,4 @@
-From 0c2c4d350b3547f251f81e830f59f3fbf395f6a0 Mon Sep 17 00:00:00 2001
+From f8a4e7cbbb6247c559e4f73801660c5f7671e655 Mon Sep 17 00:00:00 2001
 From: will <will-tm@users.noreply.github.com>
 Date: Fri, 18 Dec 2026 13:39:34 -0500
 Subject: [PATCH 3/6] labwc: keep windows inside per-output margins
@@ -8,14 +8,60 @@ output. display.margin.<output>=LEFT TOP RIGHT BOTTOM (with board
 sysconfig defaults) becomes labwc <margin> elements, and labwc keeps
 fullscreen windows, not only new, maximized and tiled ones, inside them,
 centering smaller fullscreen surfaces there.
+
+batocera-resolution reports the area inside the margins as the current
+resolution, which games size their picture to. mupen64plus takes a
+window that size when it is smaller than the output's mode: fullscreen,
+SDL renders a mode-sized buffer that labwc would scale into the margins
+out of proportion.
 ---
+ .../batocera-resolution.wayland-labwc         |  23 +++-
  .../labwc/006-fullscreen-inside-margins.patch | 103 ++++++++++++++++++
  .../batocera-labwc/batocera_labwc/cli.py      |  22 ++++
  .../batocera-labwc/batocera_labwc/config.py   |  15 +++
  python-src/batocera-labwc/tests/test_cli.py   |  20 +++-
- 4 files changed, 159 insertions(+), 1 deletion(-)
+ .../batocera_launch_mupen64plus/emulator.py   |  15 ++-
+ 6 files changed, 189 insertions(+), 9 deletions(-)
  create mode 100644 package/batocera/utils/labwc/006-fullscreen-inside-margins.patch
 
+diff --git a/package/batocera/core/batocera-resolution/scripts/resolution/batocera-resolution.wayland-labwc b/package/batocera/core/batocera-resolution/scripts/resolution/batocera-resolution.wayland-labwc
+index 9c0e8a7..797d660 100644
+--- a/package/batocera/core/batocera-resolution/scripts/resolution/batocera-resolution.wayland-labwc
++++ b/package/batocera/core/batocera-resolution/scripts/resolution/batocera-resolution.wayland-labwc
+@@ -577,15 +577,28 @@ case "${ACTION}" in
+         fi
+ 
+         RAW_ROTATION=$(_get_current_transform "${PSCREEN}")
++        WIDTH=$(echo "${RAW_RESOLUTION}" | cut -dx -f1)
++        HEIGHT=$(echo "${RAW_RESOLUTION}" | cut -dx -f2)
+ 
+         # Swap width/height for 90/270 degree rotations
+         if [ "${RAW_ROTATION}" = "1" ] || [ "${RAW_ROTATION}" = "3" ]; then
+-            WIDTH=$(echo "${RAW_RESOLUTION}" | cut -dx -f1)
+-            HEIGHT=$(echo "${RAW_RESOLUTION}" | cut -dx -f2)
+-            echo "${HEIGHT}x${WIDTH}"
+-        else
+-            echo "${RAW_RESOLUTION}"
++            SWAP="${WIDTH}"
++            WIDTH="${HEIGHT}"
++            HEIGHT="${SWAP}"
++        fi
++
++        # labwc keeps windows, fullscreen ones included, inside the output's
++        # margins (display.margin.<output> = LEFT TOP RIGHT BOTTOM): report
++        # the area games get, which they size their picture to.
++        MARGIN=$(batocera-settings-get-master "display.margin.${PSCREEN}")
++        if [ -n "${MARGIN}" ]; then
++            read -r ML MT MR MB <<MARGINS
++${MARGIN}
++MARGINS
++            WIDTH=$((WIDTH - ${ML:-0} - ${MR:-0}))
++            HEIGHT=$((HEIGHT - ${MT:-0} - ${MB:-0}))
+         fi
++        echo "${WIDTH}x${HEIGHT}"
+         ;;
+ 
+     "listOutputs")
 diff --git a/package/batocera/utils/labwc/006-fullscreen-inside-margins.patch b/package/batocera/utils/labwc/006-fullscreen-inside-margins.patch
 new file mode 100644
 index 0000000..9669591
@@ -236,6 +282,60 @@ index 635fa0f..84a28e4 100644
      def test_reconfigure_after_save(
          self,
          rc_path: Path,
+diff --git a/python-src/batocera-launch-mupen64plus/batocera_launch_mupen64plus/emulator.py b/python-src/batocera-launch-mupen64plus/batocera_launch_mupen64plus/emulator.py
+index c1ab6d7..f0e1af6 100644
+--- a/python-src/batocera-launch-mupen64plus/batocera_launch_mupen64plus/emulator.py
++++ b/python-src/batocera-launch-mupen64plus/batocera_launch_mupen64plus/emulator.py
+@@ -20,6 +20,7 @@
+ 
+ from __future__ import annotations
+ 
++import re
+ from os import environ
+ from typing import TYPE_CHECKING
+ 
+@@ -27,6 +28,7 @@ from batocera_common.configparser import CaseSensitiveConfigParser
+ from batocera_common.dataclasses import cached_dataclass, cached_property
+ from batocera_common.paths import BIOS, CONFIGS, SAVES, SCREENSHOTS
+ from batocera_launch import Command, Emulator, HotkeysContext
++from batocera_launch.devices.video import get_current_mode
+ 
+ from .controllers import Mupen64PlusControllersMixin
+ 
+@@ -94,7 +96,14 @@ class Mupen64Plus(Mupen64PlusControllersMixin, Emulator):
+         if self.custom_cfg.exists():
+             ini_config.read(self.custom_cfg)
+ 
+-        self._set_mupen_config(ini_config)
++        # A game resolution smaller than the output's mode is the area inside
++        # the output's margins: fullscreen would scale a mode-sized buffer
++        # into it out of proportion, a window that size fits it exactly.
++        mode = re.match(r'(\d+)x(\d+)', await get_current_mode())
++        windowed = mode is not None and \
++            {int(mode[1]), int(mode[2])} != {self.resolution.width, self.resolution.height}
++
++        self._set_mupen_config(ini_config, windowed)
+         self.set_controllers_config(ini_config)
+ 
+         # Save the ini file
+@@ -126,7 +135,7 @@ class Mupen64Plus(Mupen64PlusControllersMixin, Emulator):
+ 
+         return Command(args)
+ 
+-    def _set_mupen_config(self, ini_config: CaseSensitiveConfigParser, /) -> None:
++    def _set_mupen_config(self, ini_config: CaseSensitiveConfigParser, windowed: bool, /) -> None:
+         # Hotkeys
+         _clean_hotkey_config(ini_config)
+ 
+@@ -200,7 +209,7 @@ class Mupen64Plus(Mupen64PlusControllersMixin, Emulator):
+         ini_config.set('Video-General', 'ScreenHeight', str(height))
+ 
+         # Set fullscreen to True on Wayland, False otherwise (due to issues on Xorg/DRM)
+-        fullscreen_val = 'True' if 'WAYLAND_DISPLAY' in environ else 'False'
++        fullscreen_val = 'True' if 'WAYLAND_DISPLAY' in environ and not windowed else 'False'
+         ini_config.set('Video-General', 'Fullscreen', fullscreen_val)
+         ini_config.set('Video-General', 'VerticalSync', 'True')
+ 
 -- 
 2.54.0 (Apple Git-157)
 
