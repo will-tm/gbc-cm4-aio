@@ -1,0 +1,21 @@
+hw/dma: PL330 peripheral acknowledge
+
+diff --git a/hw/dma/pl330.c b/hw/dma/pl330.c
+index 5a8df39..dbbb698 100644
+--- a/hw/dma/pl330.c
++++ b/hw/dma/pl330.c
+@@ -1040,7 +1040,13 @@ static void pl330_dmawfp(PL330Chan *ch, uint8_t opcode,
+         return;
+     }
+ 
+-    if (ch->parent->periph_busy[periph_id]) {
++    /*
++     * A peripheral asks again only once the last burst it asked for has been
++     * acknowledged, which the DMAC does when the data has moved.
++     */
++    if (ch->parent->periph_busy[periph_id] ||
++        pl330_queue_find_insn(&ch->parent->read_queue, ch->tag, false) ||
++        pl330_queue_find_insn(&ch->parent->write_queue, ch->tag, false)) {
+         ch->state = pl330_chan_waiting_periph;
+         ch->stall = 1;
+     } else if (ch->state == pl330_chan_waiting_periph) {

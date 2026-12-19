@@ -1,0 +1,384 @@
+hw/gpio: Rockchip GPIO
+
+diff --git a/hw/gpio/rockchip_gpio.c b/hw/gpio/rockchip_gpio.c
+new file mode 100644
+index 0000000..4b7dd83
+--- /dev/null
++++ b/hw/gpio/rockchip_gpio.c
+@@ -0,0 +1,311 @@
++/*
++ * Rockchip GPIO bank (version 2, RK3566/RK3568) with its pads
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#include "qemu/osdep.h"
++#include "qemu/log.h"
++#include "qapi/error.h"
++#include "hw/core/irq.h"
++#include "hw/core/qdev-properties.h"
++#include "hw/gpio/rockchip_gpio.h"
++#include "migration/vmstate.h"
++
++/*
++ * Linux drivers/gpio/gpio-rockchip.c, gpio_regs_v2. Up to DBCLK_DIV_EN a
++ * register is a pair, pins 15:0 then 31:16, each with a write mask in its
++ * upper half.
++ */
++enum {
++    PORT_DR = 0x00,
++    PORT_DDR = 0x08,
++    INT_EN = 0x10,
++    INT_MASK = 0x18,
++    INT_TYPE = 0x20,            /* 1: edge */
++    INT_POLARITY = 0x28,        /* 1: high or rising */
++    INT_BOTHEDGE = 0x30,
++    DEBOUNCE = 0x38,
++    DBCLK_DIV_EN = 0x40,
++    DBCLK_DIV_CON = 0x48,
++    INT_STATUS = 0x50,
++    INT_RAWSTATUS = 0x58,
++    PORT_EOI = 0x60,
++    EXT_PORT = 0x70,
++    VER_ID = 0x78,
++};
++
++#define GPIO_VERSION_2      0x01000c2b
++
++/* GRF pull settings (Linux pinctrl-rockchip.c, PULL_TYPE_IO_DEFAULT) */
++enum { PULL_NONE, PULL_UP, PULL_DOWN, PULL_KEEPER };
++
++unsigned rockchip_gpio_function(RockchipGPIOState *s, unsigned pin)
++{
++    return extract32(s->grf->regs[(s->mux_offset + pin / 4 * 4) / 4],
++                     pin % 4 * 4, 3);
++}
++
++static unsigned pad_pull(RockchipGPIOState *s, unsigned pin)
++{
++    return extract32(s->grf->regs[(s->pull_offset + pin / 8 * 4) / 4],
++                     pin % 8 * 2, 2);
++}
++
++bool rockchip_gpio_level(RockchipGPIOState *s, unsigned pin)
++{
++    if (rockchip_gpio_function(s, pin) == 0 && (s->ddr & BIT(pin))) {
++        return s->dr & BIT(pin);
++    }
++    if (s->ext_driven & BIT(pin)) {
++        return s->ext_level & BIT(pin);
++    }
++    switch (pad_pull(s, pin)) {
++    case PULL_UP:
++        return true;
++    case PULL_KEEPER:
++        return s->level & BIT(pin);
++    default:
++        return false;
++    }
++}
++
++static uint32_t raw_status(RockchipGPIOState *s)
++{
++    uint32_t active = ~(s->level ^ s->int_polarity);
++
++    return s->int_en & ((s->int_type & s->int_edges) |
++                        (~s->int_type & ~s->int_bothedge & active) |
++                        (s->int_bothedge & s->int_edges));
++}
++
++static void update_irq(RockchipGPIOState *s)
++{
++    qemu_set_irq(s->irq, !!(raw_status(s) & ~s->int_mask));
++}
++
++/* Recompute the pads, latch edges and announce levels that changed */
++static void update_pads(RockchipGPIOState *s)
++{
++    uint32_t level = 0, changed;
++
++    for (unsigned i = 0; i < ROCKCHIP_GPIO_NPINS; i++) {
++        level |= (uint32_t)rockchip_gpio_level(s, i) << i;
++    }
++    changed = level ^ s->level;
++    s->level = level;
++    s->int_edges |= changed & s->int_en &
++                    (s->int_bothedge |
++                     (s->int_type & ~(level ^ s->int_polarity)));
++    update_irq(s);
++    for (unsigned i = 0; i < ROCKCHIP_GPIO_NPINS; i++) {
++        if (changed & BIT(i)) {
++            qemu_set_irq(s->out[i], !!(level & BIT(i)));
++        }
++    }
++}
++
++static void pin_in(void *opaque, int pin, int level)
++{
++    RockchipGPIOState *s = opaque;
++
++    s->ext_driven = deposit32(s->ext_driven, pin, 1, level >= 0);
++    s->ext_level = deposit32(s->ext_level, pin, 1, level > 0);
++    update_pads(s);
++}
++
++static void grf_written(Notifier *n, void *data)
++{
++    RockchipGPIOState *s = container_of(n, RockchipGPIOState, grf_written);
++    uint32_t offset = GPOINTER_TO_UINT(data);
++
++    if (offset == UINT32_MAX || offset - s->mux_offset < 0x20 ||
++        offset - s->pull_offset < 0x10) {
++        update_pads(s);
++    }
++}
++
++/* The register a paired offset belongs to, or NULL */
++static uint32_t *paired_reg(RockchipGPIOState *s, hwaddr offset)
++{
++    switch (offset & ~7ull) {
++    case PORT_DR:
++        return &s->dr;
++    case PORT_DDR:
++        return &s->ddr;
++    case INT_EN:
++        return &s->int_en;
++    case INT_MASK:
++        return &s->int_mask;
++    case INT_TYPE:
++        return &s->int_type;
++    case INT_POLARITY:
++        return &s->int_polarity;
++    case INT_BOTHEDGE:
++        return &s->int_bothedge;
++    case DEBOUNCE:
++        return &s->debounce;
++    case DBCLK_DIV_EN:
++        return &s->dbclk_div_en;
++    }
++    return NULL;
++}
++
++static uint64_t gpio_read(void *opaque, hwaddr offset, unsigned size)
++{
++    RockchipGPIOState *s = opaque;
++    uint32_t *reg = paired_reg(s, offset);
++
++    if (reg) {
++        return extract32(*reg, offset & 4 ? 16 : 0, 16);
++    }
++    switch (offset) {
++    case DBCLK_DIV_CON:
++        return s->dbclk_div_con;
++    case INT_STATUS:
++        return raw_status(s) & ~s->int_mask;
++    case INT_RAWSTATUS:
++        return raw_status(s);
++    case EXT_PORT:
++        return s->level;
++    case VER_ID:
++        return GPIO_VERSION_2;
++    }
++    qemu_log_mask(LOG_UNIMP, "rockchip-gpio: read 0x%" HWADDR_PRIx "\n",
++                  offset);
++    return 0;
++}
++
++static void gpio_write(void *opaque, hwaddr offset, uint64_t value,
++                       unsigned size)
++{
++    RockchipGPIOState *s = opaque;
++    uint32_t *reg = paired_reg(s, offset);
++    unsigned shift = offset & 4 ? 16 : 0;
++    uint32_t mask = (uint32_t)(value >> 16) << shift;
++    uint32_t bits = (uint32_t)(value & 0xffff) << shift & mask;
++
++    if (reg) {
++        *reg = (*reg & ~mask) | bits;
++        update_pads(s);
++        return;
++    }
++    switch (offset) {
++    case DBCLK_DIV_CON:
++        s->dbclk_div_con = value;
++        break;
++    case PORT_EOI:
++    case PORT_EOI + 4:
++        s->int_edges &= ~bits;
++        update_irq(s);
++        break;
++    default:
++        qemu_log_mask(LOG_UNIMP, "rockchip-gpio: write 0x%" HWADDR_PRIx
++                      " = 0x%" PRIx64 "\n", offset, value);
++    }
++}
++
++static const MemoryRegionOps gpio_ops = {
++    .read = gpio_read,
++    .write = gpio_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++    .impl = { .min_access_size = 4, .max_access_size = 4 },
++    .valid = { .min_access_size = 4, .max_access_size = 4 },
++};
++
++static void gpio_reset_hold(Object *obj, ResetType type)
++{
++    RockchipGPIOState *s = ROCKCHIP_GPIO(obj);
++
++    s->dr = s->ddr = 0;
++    s->int_en = s->int_mask = s->int_type = 0;
++    s->int_polarity = s->int_bothedge = s->int_edges = 0;
++    s->debounce = s->dbclk_div_en = s->dbclk_div_con = 0;
++}
++
++static void gpio_reset_exit(Object *obj, ResetType type)
++{
++    update_pads(ROCKCHIP_GPIO(obj));
++}
++
++static void gpio_realize(DeviceState *dev, Error **errp)
++{
++    RockchipGPIOState *s = ROCKCHIP_GPIO(dev);
++
++    if (!s->grf) {
++        error_setg(errp, "rockchip-gpio: link 'grf' not set");
++        return;
++    }
++    s->grf_written.notify = grf_written;
++    rk3566_syscon_add_notifier(s->grf, &s->grf_written);
++}
++
++static void gpio_init(Object *obj)
++{
++    RockchipGPIOState *s = ROCKCHIP_GPIO(obj);
++
++    memory_region_init_io(&s->iomem, obj, &gpio_ops, s, TYPE_ROCKCHIP_GPIO,
++                          0x1000);
++    sysbus_init_mmio(SYS_BUS_DEVICE(obj), &s->iomem);
++    sysbus_init_irq(SYS_BUS_DEVICE(obj), &s->irq);
++    qdev_init_gpio_in_named(DEVICE(obj), pin_in, "pin-in",
++                            ROCKCHIP_GPIO_NPINS);
++    qdev_init_gpio_out_named(DEVICE(obj), s->out, "pin-out",
++                             ROCKCHIP_GPIO_NPINS);
++}
++
++static const VMStateDescription vmstate_gpio = {
++    .name = TYPE_ROCKCHIP_GPIO,
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .fields = (const VMStateField[]) {
++        VMSTATE_UINT32(dr, RockchipGPIOState),
++        VMSTATE_UINT32(ddr, RockchipGPIOState),
++        VMSTATE_UINT32(int_en, RockchipGPIOState),
++        VMSTATE_UINT32(int_mask, RockchipGPIOState),
++        VMSTATE_UINT32(int_type, RockchipGPIOState),
++        VMSTATE_UINT32(int_polarity, RockchipGPIOState),
++        VMSTATE_UINT32(int_bothedge, RockchipGPIOState),
++        VMSTATE_UINT32(int_edges, RockchipGPIOState),
++        VMSTATE_UINT32(debounce, RockchipGPIOState),
++        VMSTATE_UINT32(dbclk_div_en, RockchipGPIOState),
++        VMSTATE_UINT32(dbclk_div_con, RockchipGPIOState),
++        VMSTATE_UINT32(ext_driven, RockchipGPIOState),
++        VMSTATE_UINT32(ext_level, RockchipGPIOState),
++        VMSTATE_UINT32(level, RockchipGPIOState),
++        VMSTATE_END_OF_LIST()
++    },
++};
++
++static const Property gpio_properties[] = {
++    DEFINE_PROP_LINK("grf", RockchipGPIOState, grf, TYPE_RK3566_SYSCON,
++                     RK3566SysconState *),
++    DEFINE_PROP_UINT32("mux-offset", RockchipGPIOState, mux_offset, 0),
++    DEFINE_PROP_UINT32("pull-offset", RockchipGPIOState, pull_offset, 0),
++};
++
++static void gpio_class_init(ObjectClass *klass, const void *data)
++{
++    DeviceClass *dc = DEVICE_CLASS(klass);
++    ResettableClass *rc = RESETTABLE_CLASS(klass);
++
++    dc->realize = gpio_realize;
++    dc->vmsd = &vmstate_gpio;
++    rc->phases.hold = gpio_reset_hold;
++    rc->phases.exit = gpio_reset_exit;
++    device_class_set_props(dc, gpio_properties);
++}
++
++static const TypeInfo rockchip_gpio_types[] = {
++    {
++        .name = TYPE_ROCKCHIP_GPIO,
++        .parent = TYPE_SYS_BUS_DEVICE,
++        .instance_size = sizeof(RockchipGPIOState),
++        .instance_init = gpio_init,
++        .class_init = gpio_class_init,
++    },
++};
++
++DEFINE_TYPES(rockchip_gpio_types)
+diff --git a/include/hw/gpio/rockchip_gpio.h b/include/hw/gpio/rockchip_gpio.h
+new file mode 100644
+index 0000000..639f142
+--- /dev/null
++++ b/include/hw/gpio/rockchip_gpio.h
+@@ -0,0 +1,59 @@
++/*
++ * Rockchip GPIO bank (version 2, RK3566/RK3568) with its pads
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#ifndef HW_GPIO_ROCKCHIP_GPIO_H
++#define HW_GPIO_ROCKCHIP_GPIO_H
++
++#include "hw/core/sysbus.h"
++#include "hw/misc/rk3566_syscon.h"
++#include "qom/object.h"
++
++#define TYPE_ROCKCHIP_GPIO "rockchip-gpio"
++OBJECT_DECLARE_SIMPLE_TYPE(RockchipGPIOState, ROCKCHIP_GPIO)
++
++#define ROCKCHIP_GPIO_NPINS     32
++
++/*
++ * Named GPIO inputs "pin-in" 0..31 carry what an external part drives onto
++ * the pad: 0 low, any positive level high, ROCKCHIP_GPIO_FLOAT nothing, which
++ * leaves the pad to its pull. Named outputs "pin-out" carry the pad's level.
++ */
++#define ROCKCHIP_GPIO_FLOAT     (-1)
++
++struct RockchipGPIOState {
++    SysBusDevice parent_obj;
++
++    MemoryRegion iomem;
++    qemu_irq irq;
++    qemu_irq out[ROCKCHIP_GPIO_NPINS];
++
++    /*
++     * The GRF with this bank's pad settings, 4 bits of function per pin
++     * from "mux-offset" and 2 bits of pull per pin from "pull-offset"
++     */
++    RK3566SysconState *grf;
++    uint32_t mux_offset;
++    uint32_t pull_offset;
++    Notifier grf_written;
++
++    uint32_t dr, ddr;
++    uint32_t int_en, int_mask, int_type, int_polarity, int_bothedge;
++    uint32_t int_edges;         /* latched edges */
++    uint32_t debounce, dbclk_div_en, dbclk_div_con;
++
++    /* External drivers; board parts, so a SoC reset leaves them */
++    uint32_t ext_driven, ext_level;
++
++    uint32_t level;             /* the pads, as last announced */
++};
++
++/* A pin's function (0: GPIO) and its pad's level */
++unsigned rockchip_gpio_function(RockchipGPIOState *s, unsigned pin);
++bool rockchip_gpio_level(RockchipGPIOState *s, unsigned pin);
++
++#endif

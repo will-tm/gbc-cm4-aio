@@ -1,0 +1,384 @@
+hw/audio: Rockchip I2S/TDM
+
+diff --git a/hw/audio/rockchip_i2s_tdm.c b/hw/audio/rockchip_i2s_tdm.c
+new file mode 100644
+index 0000000..8452040
+--- /dev/null
++++ b/hw/audio/rockchip_i2s_tdm.c
+@@ -0,0 +1,320 @@
++/*
++ * Rockchip I2S/TDM controller, its transmitter
++ *
++ * Registers as Linux sound/soc/rockchip/rockchip_i2s_tdm.[ch] uses them. The
++ * receiver gets no data. Of more than two channels the first two are heard.
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#include "qemu/osdep.h"
++#include "qemu/host-utils.h"
++#include "qemu/log.h"
++#include "hw/audio/rockchip_i2s_tdm.h"
++#include "hw/core/irq.h"
++#include "hw/core/qdev-clock.h"
++#include "hw/core/qdev-properties-system.h"
++#include "migration/vmstate.h"
++
++#define I2S_TXCR            0x00        /* channel pairs - 1 16:15, width 4:0 */
++#define I2S_RXCR            0x04
++#define I2S_CKR             0x08        /* bit clocks per frame - 1 7:0 */
++#define I2S_TXFIFOLR        0x0c
++#define I2S_DMACR           0x10
++#define DMACR_TDE           BIT(8)
++#define I2S_INTCR           0x14
++#define INTCR_TXUIC         BIT(2)
++#define I2S_INTSR           0x18
++#define INT_TXE             BIT(0)
++#define INT_TXU             BIT(1)
++#define I2S_XFER            0x1c
++#define XFER_TXS            BIT(0)
++#define I2S_CLR             0x20
++#define CLR_TXC             BIT(0)
++#define I2S_TXDR            0x24
++#define I2S_RXDR            0x28
++#define I2S_RXFIFOLR        0x2c
++#define I2S_TDM_TXCR        0x30
++#define I2S_TDM_RXCR        0x34
++#define I2S_CLKDIV          0x38        /* MCLKs per TX bit clock - 1 7:0 */
++
++/* How late data may be: the main loop runs the DMA when it gets to it */
++#define GRACE_NS            (4 * SCALE_MS)
++
++static void i2s_update(RockchipI2SState *s)
++{
++    uint32_t *r = s->regs;
++    bool wants = (r[I2S_DMACR / 4] & DMACR_TDE) &&
++                 s->count <= extract32(r[I2S_DMACR / 4], 0, 5);
++
++    if (s->count <= extract32(r[I2S_INTCR / 4], 4, 5)) {
++        r[I2S_INTSR / 4] |= INT_TXE;
++    } else {
++        r[I2S_INTSR / 4] &= ~INT_TXE;
++    }
++    qemu_set_irq(s->busy, !wants);
++    qemu_set_irq(s->irq, r[I2S_INTSR / 4] & r[I2S_INTCR / 4] &
++                         (INT_TXE | INT_TXU));
++}
++
++static unsigned i2s_rate(RockchipI2SState *s)
++{
++    uint64_t bits = extract32(s->regs[I2S_CKR / 4], 0, 8) + 1;
++    uint64_t div = extract32(s->regs[I2S_CLKDIV / 4], 0, 8) + 1;
++
++    if (!(s->regs[I2S_XFER / 4] & XFER_TXS)) {
++        return 0;
++    }
++    return (clock_get_hz(s->mclk) + bits * div / 2) / (bits * div);
++}
++
++static bool packed(RockchipI2SState *s)
++{
++    return extract32(s->regs[I2S_TXCR / 4], 0, 5) < 16;
++}
++
++static unsigned words_per_frame(RockchipI2SState *s)
++{
++    unsigned pairs = extract32(s->regs[I2S_TXCR / 4], 15, 2) + 1;
++
++    return packed(s) ? pairs : pairs * 2;
++}
++
++/* Frames whose time has come by when */
++static uint64_t frames_due(RockchipI2SState *s, int64_t when)
++{
++    return when > s->epoch ?
++           muldiv64(when - s->epoch, s->rate, NANOSECONDS_PER_SECOND) : 0;
++}
++
++static int64_t frame_time(RockchipI2SState *s, uint64_t frame)
++{
++    return s->epoch + muldiv64_round_up(frame, NANOSECONDS_PER_SECOND,
++                                        s->rate);
++}
++
++static void send_frame(RockchipI2SState *s)
++{
++    unsigned width = extract32(s->regs[I2S_TXCR / 4], 0, 5) + 1;
++    uint8_t *out = s->packet + 8 + s->frames * 4;
++    uint32_t word[2];
++
++    word[0] = s->fifo[s->head];
++    word[1] = s->fifo[(s->head + 1) % ROCKCHIP_I2S_FIFO];
++    s->head = (s->head + words_per_frame(s)) % ROCKCHIP_I2S_FIFO;
++    s->count -= words_per_frame(s);
++
++    if (packed(s)) {
++        stl_le_p(out, word[0]);
++    } else {
++        stw_le_p(out, word[0] >> (width - 16));
++        stw_le_p(out + 2, word[1] >> (width - 16));
++    }
++    if (++s->frames == ROCKCHIP_I2S_FRAMES) {
++        memcpy(s->packet, "PCM1", 4);
++        stl_le_p(s->packet + 4, s->rate);
++        if (qemu_chr_fe_backend_connected(&s->output)) {
++            qemu_chr_fe_write(&s->output, s->packet, sizeof(s->packet));
++        }
++        s->frames = 0;
++    }
++}
++
++/*
++ * Send the frames whose time has come. One the FIFO cannot fill within
++ * GRACE_NS is an underrun and is lost.
++ */
++static void i2s_run(RockchipI2SState *s)
++{
++    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
++    unsigned rate = i2s_rate(s);
++    uint64_t due, lost;
++    int64_t when;
++
++    if (rate != s->rate) {
++        s->rate = rate;
++        s->epoch = now;
++        s->sent = 0;
++        s->frames = 0;
++    }
++    if (!rate) {
++        timer_del(&s->timer);
++        i2s_update(s);
++        return;
++    }
++    due = frames_due(s, now);
++    while (s->sent < due && s->count >= words_per_frame(s)) {
++        send_frame(s);
++        s->sent++;
++    }
++    lost = frames_due(s, now - GRACE_NS);
++    if (s->sent < lost) {
++        s->sent = lost;
++        s->regs[I2S_INTSR / 4] |= INT_TXU;
++    }
++    i2s_update(s);
++
++    /* Starved: wait for data, or for the oldest frame to be lost */
++    when = s->sent < due ? frame_time(s, s->sent + 1) + GRACE_NS :
++                           frame_time(s, s->sent + 8);
++    timer_mod_ns(&s->timer, MAX(when, now + 1));
++}
++
++static void i2s_tick(void *opaque)
++{
++    i2s_run(opaque);
++}
++
++static void i2s_clock(void *opaque, ClockEvent event)
++{
++    i2s_run(opaque);
++}
++
++static uint64_t i2s_read(void *opaque, hwaddr offset, unsigned size)
++{
++    RockchipI2SState *s = opaque;
++
++    i2s_run(s);
++    switch (offset) {
++    case I2S_TXFIFOLR:
++        return s->count;
++    case I2S_CLR:               /* clears at once */
++    case I2S_TXDR:
++    case I2S_RXDR:
++    case I2S_RXFIFOLR:
++        return 0;
++    case I2S_TXCR ... I2S_CKR:
++    case I2S_DMACR ... I2S_XFER:
++    case I2S_TDM_TXCR ... I2S_CLKDIV:
++        return s->regs[offset / 4];
++    }
++    qemu_log_mask(LOG_UNIMP, "%s: read of 0x%" HWADDR_PRIx "\n",
++                  TYPE_ROCKCHIP_I2S_TDM, offset);
++    return 0;
++}
++
++static void i2s_write(void *opaque, hwaddr offset, uint64_t value,
++                      unsigned size)
++{
++    RockchipI2SState *s = opaque;
++
++    switch (offset) {
++    case I2S_TXDR:
++        if (s->count < ROCKCHIP_I2S_FIFO) {
++            s->fifo[(s->head + s->count++) % ROCKCHIP_I2S_FIFO] = value;
++        } else {
++            qemu_log_mask(LOG_GUEST_ERROR, "%s: FIFO overflow\n",
++                          TYPE_ROCKCHIP_I2S_TDM);
++        }
++        break;
++    case I2S_CLR:
++        if (value & CLR_TXC) {
++            s->head = s->count = s->frames = 0;
++        }
++        break;
++    case I2S_INTCR:
++        if (value & INTCR_TXUIC) {
++            s->regs[I2S_INTSR / 4] &= ~INT_TXU;
++        }
++        s->regs[I2S_INTCR / 4] = value & ~INTCR_TXUIC;
++        break;
++    case I2S_TXCR ... I2S_CKR:
++    case I2S_DMACR:
++    case I2S_XFER:
++    case I2S_TDM_TXCR ... I2S_CLKDIV:
++        s->regs[offset / 4] = value;
++        break;
++    default:
++        qemu_log_mask(LOG_UNIMP, "%s: write of 0x%" PRIx64 " to 0x%"
++                      HWADDR_PRIx "\n", TYPE_ROCKCHIP_I2S_TDM, value, offset);
++        return;
++    }
++    i2s_run(s);
++}
++
++static const MemoryRegionOps i2s_ops = {
++    .read = i2s_read,
++    .write = i2s_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++    .impl = { .min_access_size = 4, .max_access_size = 4 },
++};
++
++static void i2s_reset_hold(Object *obj, ResetType type)
++{
++    RockchipI2SState *s = ROCKCHIP_I2S_TDM(obj);
++
++    /* rockchip_i2s_tdm_reg_defaults[] */
++    memset(s->regs, 0, sizeof(s->regs));
++    s->regs[I2S_TXCR / 4] = 0x7200000f;
++    s->regs[I2S_RXCR / 4] = 0x01c8000f;
++    s->regs[I2S_CKR / 4] = 0x00001f1f;
++    s->regs[I2S_DMACR / 4] = 0x001f0000;
++    s->regs[I2S_INTCR / 4] = 0x01f00000;
++    s->regs[I2S_TDM_TXCR / 4] = 0x00003eff;
++    s->regs[I2S_TDM_RXCR / 4] = 0x00003eff;
++    s->regs[I2S_CLKDIV / 4] = 0x00000707;
++    s->head = s->count = s->frames = 0;
++    i2s_run(s);
++}
++
++static void i2s_init(Object *obj)
++{
++    RockchipI2SState *s = ROCKCHIP_I2S_TDM(obj);
++
++    memory_region_init_io(&s->iomem, obj, &i2s_ops, s, TYPE_ROCKCHIP_I2S_TDM,
++                          0x1000);
++    sysbus_init_mmio(SYS_BUS_DEVICE(obj), &s->iomem);
++    sysbus_init_irq(SYS_BUS_DEVICE(obj), &s->irq);
++    qdev_init_gpio_out_named(DEVICE(obj), &s->busy, "tx-busy", 1);
++    timer_init_ns(&s->timer, QEMU_CLOCK_VIRTUAL, i2s_tick, s);
++    s->mclk = qdev_init_clock_in(DEVICE(obj), "mclk", i2s_clock, s,
++                                 ClockUpdate);
++}
++
++static const VMStateDescription vmstate_i2s = {
++    .name = TYPE_ROCKCHIP_I2S_TDM,
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .fields = (const VMStateField[]) {
++        VMSTATE_CLOCK(mclk, RockchipI2SState),
++        VMSTATE_TIMER(timer, RockchipI2SState),
++        VMSTATE_UINT32_ARRAY(regs, RockchipI2SState, ROCKCHIP_I2S_REGS),
++        VMSTATE_UINT32_ARRAY(fifo, RockchipI2SState, ROCKCHIP_I2S_FIFO),
++        VMSTATE_UINT32(head, RockchipI2SState),
++        VMSTATE_UINT32(count, RockchipI2SState),
++        VMSTATE_UINT32(rate, RockchipI2SState),
++        VMSTATE_INT64(epoch, RockchipI2SState),
++        VMSTATE_UINT64(sent, RockchipI2SState),
++        VMSTATE_UINT32(frames, RockchipI2SState),
++        VMSTATE_UINT8_ARRAY(packet, RockchipI2SState,
++                            8 + ROCKCHIP_I2S_FRAMES * 4),
++        VMSTATE_END_OF_LIST()
++    },
++};
++
++static const Property i2s_properties[] = {
++    DEFINE_PROP_CHR("chardev", RockchipI2SState, output),
++};
++
++static void i2s_class_init(ObjectClass *klass, const void *data)
++{
++    DeviceClass *dc = DEVICE_CLASS(klass);
++
++    dc->vmsd = &vmstate_i2s;
++    RESETTABLE_CLASS(klass)->phases.hold = i2s_reset_hold;
++    device_class_set_props(dc, i2s_properties);
++}
++
++static const TypeInfo i2s_types[] = {
++    {
++        .name = TYPE_ROCKCHIP_I2S_TDM,
++        .parent = TYPE_SYS_BUS_DEVICE,
++        .instance_size = sizeof(RockchipI2SState),
++        .instance_init = i2s_init,
++        .class_init = i2s_class_init,
++    },
++};
++
++DEFINE_TYPES(i2s_types)
+diff --git a/include/hw/audio/rockchip_i2s_tdm.h b/include/hw/audio/rockchip_i2s_tdm.h
+new file mode 100644
+index 0000000..6b8c35c
+--- /dev/null
++++ b/include/hw/audio/rockchip_i2s_tdm.h
+@@ -0,0 +1,50 @@
++/*
++ * Rockchip I2S/TDM controller, its transmitter
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#ifndef HW_AUDIO_ROCKCHIP_I2S_TDM_H
++#define HW_AUDIO_ROCKCHIP_I2S_TDM_H
++
++#include "chardev/char-fe.h"
++#include "hw/core/clock.h"
++#include "hw/core/sysbus.h"
++#include "qemu/timer.h"
++#include "qom/object.h"
++
++/*
++ * Clock input "mclk". Named GPIO output "tx-busy" is low while the FIFO asks
++ * for DMA, the way QEMU's PL330 takes it. Property "chardev" gets what the
++ * DAC hears in packets: "PCM1", the sample rate, 256 stereo frames of signed
++ * 16-bit samples, all little endian.
++ */
++#define TYPE_ROCKCHIP_I2S_TDM "rockchip-i2s-tdm"
++OBJECT_DECLARE_SIMPLE_TYPE(RockchipI2SState, ROCKCHIP_I2S_TDM)
++
++#define ROCKCHIP_I2S_REGS       (0x40 / 4)
++#define ROCKCHIP_I2S_FIFO       32      /* words */
++#define ROCKCHIP_I2S_FRAMES     256
++
++struct RockchipI2SState {
++    SysBusDevice parent_obj;
++
++    MemoryRegion iomem;
++    qemu_irq irq, busy;
++    Clock *mclk;
++    QEMUTimer timer;
++    CharFrontend output;
++
++    uint32_t regs[ROCKCHIP_I2S_REGS];
++    uint32_t fifo[ROCKCHIP_I2S_FIFO];
++    uint32_t head, count;
++    uint32_t rate;              /* frames per second, 0: stopped */
++    int64_t epoch;              /* start of frame 0 */
++    uint64_t sent;              /* frames sent or lost since */
++    uint32_t frames;            /* in the packet */
++    uint8_t packet[8 + ROCKCHIP_I2S_FRAMES * 4];
++};
++
++#endif

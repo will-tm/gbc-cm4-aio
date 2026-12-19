@@ -25,7 +25,7 @@ fi
 #   rm -rf qemu-src && ./setup.sh
 if [ ! -f "$src/hw/arm/gbc-cm4-aio.c" ]; then
     echo "--- Applying patches ---"
-    for p in "$here"/patches/*.patch; do
+    for p in "$here"/patches/*/*.patch; do
         [ -e "$p" ] || continue
         git -C "$src" apply "$p"
     done

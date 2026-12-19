@@ -236,15 +236,6 @@ index 01763c4..8050f84 100644
  }
  
  type_init(bcm2835_spi_register_types)
-diff --git a/hw/ssi/meson.build b/hw/ssi/meson.build
-index 6afb1ea..43e402c 100644
---- a/hw/ssi/meson.build
-+++ b/hw/ssi/meson.build
-@@ -13,3 +13,4 @@ system_ss.add(when: 'CONFIG_IMX', if_true: files('imx_spi.c'))
- system_ss.add(when: 'CONFIG_IBEX', if_true: files('ibex_spi_host.c'))
- system_ss.add(when: 'CONFIG_BCM2835_SPI', if_true: files('bcm2835_spi.c'))
- system_ss.add(when: 'CONFIG_PNV_SPI', if_true: files('pnv_spi.c'))
-+system_ss.add(when: 'CONFIG_RK3566', if_true: files('rockchip_sfc.c'))
 diff --git a/include/hw/ssi/bcm2835_spi.h b/include/hw/ssi/bcm2835_spi.h
 index d5891fd..d0e9abe 100644
 --- a/include/hw/ssi/bcm2835_spi.h

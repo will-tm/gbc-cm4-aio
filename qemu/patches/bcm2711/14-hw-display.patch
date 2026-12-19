@@ -1,16 +1,5 @@
 hw/display: BCM2711 HVS, DSI and HDMI
 
-diff --git a/hw/display/Kconfig b/hw/display/Kconfig
-index 1e95ab2..13566f1 100644
---- a/hw/display/Kconfig
-+++ b/hw/display/Kconfig
-@@ -149,3 +149,6 @@ config MAC_PVG_PCI
-     bool
-     depends on MAC_PVG && PCI
-     default y if PCI_DEVICES
-+
-+config MALI_G52
-+    bool
 diff --git a/hw/display/bcm2711_dsi.c b/hw/display/bcm2711_dsi.c
 new file mode 100644
 index 0000000..686d866
@@ -1896,32 +1885,6 @@ index 0000000..04a07fa
 +};
 +
 +DEFINE_TYPES(hvs_types)
-diff --git a/hw/display/meson.build b/hw/display/meson.build
-index e730c28..48444ea 100644
---- a/hw/display/meson.build
-+++ b/hw/display/meson.build
-@@ -142,3 +142,21 @@ endif
- system_ss.add(when: 'CONFIG_OMAP', if_true: files('omap_lcdc.c'))
- 
- modules += { 'hw-display': hw_display_modules }
-+system_ss.add(when: 'CONFIG_BCM2711', if_true: files('bcm2711_hvs.c', 'bcm2711_hdmi.c', 'bcm2711_dsi.c'))
-+system_ss.add(when: 'CONFIG_RK3566', if_true: files('rk3566_vop2.c', 'dw_mipi_dsi.c', 'lt031mdz4000.c'))
-+system_ss.add(when: 'CONFIG_MALI_G52', if_true: files(
-+  'mali-g52.c',
-+  'mali/mali-format.c',
-+  'mali/mali-fragment.c',
-+  'mali/mali-isa.c',
-+  'mali/mali-job.c',
-+  'mali/mali-mem.c',
-+  'mali/mali-message.c',
-+  'mali/mali-raster.c',
-+  'mali/mali-shader.c',
-+  'mali/mali-state.c',
-+  'mali/mali-texcomp.c',
-+  'mali/mali-texture.c',
-+  'mali/mali-tile.c',
-+  'mali/mali-tiler.c',
-+))
 diff --git a/include/hw/display/bcm2711_hdmi.h b/include/hw/display/bcm2711_hdmi.h
 new file mode 100644
 index 0000000..8241e19

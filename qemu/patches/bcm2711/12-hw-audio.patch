@@ -287,16 +287,6 @@ index 0000000..8a0c75c
 +    },
 +};
 +DEFINE_TYPES(pcm_types)
-diff --git a/hw/audio/meson.build b/hw/audio/meson.build
-index 2154cbd..903bd72 100644
---- a/hw/audio/meson.build
-+++ b/hw/audio/meson.build
-@@ -15,3 +15,5 @@ system_ss.add(when: 'CONFIG_VT82C686', if_true: files('via-ac97.c'))
- system_ss.add(when: 'CONFIG_WM8750', if_true: files('wm8750.c'))
- system_ss.add(when: ['CONFIG_VIRTIO_SND', 'CONFIG_VIRTIO'], if_true: files('virtio-snd.c'))
- system_ss.add(when: ['CONFIG_VIRTIO_SND', 'CONFIG_VIRTIO', 'CONFIG_VIRTIO_PCI'], if_true: files('virtio-snd-pci.c'))
-+system_ss.add(when: 'CONFIG_BCM2711', if_true: files('bcm2711_pcm.c'))
-+system_ss.add(when: 'CONFIG_RK3566', if_true: files('rockchip_i2s_tdm.c'))
 diff --git a/hw/audio/trace-events b/hw/audio/trace-events
 index 30f5921..f672b49 100644
 --- a/hw/audio/trace-events

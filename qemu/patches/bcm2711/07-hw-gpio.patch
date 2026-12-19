@@ -872,16 +872,6 @@ index 0000000..aefd839
 +};
 +
 +DEFINE_TYPES(fxl_types)
-diff --git a/hw/gpio/meson.build b/hw/gpio/meson.build
-index 6a67ee9..1f336e5 100644
---- a/hw/gpio/meson.build
-+++ b/hw/gpio/meson.build
-@@ -19,3 +19,5 @@ system_ss.add(when: 'CONFIG_ASPEED_SOC', if_true: files('aspeed_gpio.c'))
- system_ss.add(when: 'CONFIG_ASPEED_SOC', if_true: files('aspeed_sgpio.c'))
- system_ss.add(when: 'CONFIG_SIFIVE_GPIO', if_true: files('sifive_gpio.c'))
- system_ss.add(when: 'CONFIG_PCF8574', if_true: files('pcf8574.c'))
-+system_ss.add(when: 'CONFIG_BCM2711', if_true: files('bcm2711_gpio.c', 'fxl6408.c'))
-+system_ss.add(when: 'CONFIG_RK3566', if_true: files('rockchip_gpio.c'))
 diff --git a/include/hw/gpio/bcm2711_gpio.h b/include/hw/gpio/bcm2711_gpio.h
 new file mode 100644
 index 0000000..887758e

@@ -32,12 +32,19 @@ python3 ui/tools/make_board_assets.py   # regenerate ui/assets from the KiCad bo
 
 ## The machine is a patch series
 
-`patches/*.patch` on QEMU v11.0.0 (`98b060d`) are the source of truth;
-`qemu-src/` is a gitignored clone. Edit `qemu-src/` and regenerate with
-`python3 -I tools/make_patches.py`: one patch per file group (a QEMU
-directory and its headers, such as `hw/videocore/`), so no two patches touch
-the same file. A new file outside every group stops the script: add it to
-a group in `GROUPS`, whose subjects use QEMU's prefixes (`hw/arm: ...`).
+`patches/*/*.patch` on QEMU v11.0.0 (`98b060d`) are the source of truth;
+`qemu-src/` is a gitignored clone. There is one directory per CPU, and one
+patch per subsystem in each:
+
+- `patches/bcm2711/`: what only the Raspberry Pi CM4 machine uses.
+- `patches/rk3566/`: what only the Orange Pi CM4 machine uses.
+- `patches/common/`: what both use, and the build files both add lines to.
+
+`setup.sh` applies all three; one binary has both machines. Edit `qemu-src/`
+and regenerate with `python3 -I tools/make_patches.py`. No two patches touch
+the same file: a change to a file goes into the patch that has it. A new file
+outside every group stops the script: add it to a group in `GROUPS`, whose
+subjects use QEMU's prefixes (`hw/arm: ...`).
 Every patch must pass `perl scripts/checkpatch.pl --no-signoff -q`.
 
 ## Layout in qemu-src

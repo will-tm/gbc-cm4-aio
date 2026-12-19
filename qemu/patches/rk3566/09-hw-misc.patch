@@ -1,0 +1,2020 @@
+hw/misc: RK3566 system blocks, IOMMU and the RK809 PMIC
+
+diff --git a/hw/misc/rk3566_ddr.c b/hw/misc/rk3566_ddr.c
+new file mode 100644
+index 0000000..307c325
+--- /dev/null
++++ b/hw/misc/rk3566_ddr.c
+@@ -0,0 +1,260 @@
++/*
++ * Rockchip RK3566 DRAM controller (Synopsys uMCTL2) and its PHY
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++/*
++ * What Rockchip's DRAM initialisation (rkbin rk3568_ddr_*.bin) waits for is
++ * answered as if every step succeeds at once. The PHY has no public
++ * documentation: its status bits follow the DDR model of the rk3568 machine
++ * in https://github.com/petabyt/clanker-rkqemu (GPL-2.0-or-later).
++ */
++
++#include "qemu/osdep.h"
++#include "qemu/host-utils.h"
++#include "qemu/units.h"
++#include "qapi/error.h"
++#include "hw/core/irq.h"
++#include "hw/core/qdev-properties.h"
++#include "hw/misc/rk3566_ddr.h"
++#include "migration/vmstate.h"
++
++/* uMCTL2 (Linux drivers/edac/synopsys_edac.c, U-Boot's drivers) */
++#define CTL_MSTR            0x000
++#define CTL_STAT            0x004
++#define CTL_MRCTRL0         0x010
++#define CTL_MRCTRL1         0x014
++#define CTL_PWRCTL          0x030
++#define CTL_DFISTAT         0x1bc
++#define CTL_SWCTL           0x320
++#define CTL_SWSTAT          0x324
++#define CTL_SBRSTAT         0xf28
++
++#define MSTR_LPDDR4         BIT(5)
++#define STAT_NORMAL         0x01
++#define STAT_SELFREF_SW     0x23
++#define MRCTRL0_MR_READ     BIT(0)
++#define MRCTRL0_MR_WR       BIT(31)
++#define PWRCTL_SELFREF_SW   BIT(5)
++#define SBRSTAT_DONE        BIT(1)
++
++/* inferred: DDRGRF register 0 bit 2 holds the PHY's initialisation */
++#define DDRGRF_DFI_INIT     BIT(2)
++/* inferred: a mode register read of LPDDR4 lands in these, per byte lane */
++#define DDRGRF_MR_LANES0_2  0x104   /* 15:8, 23:16, 31:24 */
++#define DDRGRF_MR_LANE3     0x108   /* 7:0 */
++
++/* inferred */
++#define PHY_LANES           0x000   /* 12:8 enabled byte lanes */
++#define PHY_TRAIN_CTL       0x004   /* 5:2 ranks left out of gate training */
++#define PHY_PLL             0x1f0   /* 0, 7: locked, calibrated */
++#define PHY_TRAINED         0x20c   /* 4:0 lanes' gates, 12:8 levelled */
++
++/* LPDDR4 mode registers (JESD209-4) */
++#define MR0_RZQI_OK         (3 << 3)
++#define MR5_SAMSUNG         1
++#define MR8_DENSITY(gbit)   ((ctz32(gbit) - 2) * 2 << 2)
++
++static unsigned ranks(RK3566DDRState *s)
++{
++    return s->capacity > 2 * GiB ? 2 : 1;
++}
++
++static bool answers(RK3566DDRState *s)
++{
++    return s->ctl[CTL_MSTR / 4] & MSTR_LPDDR4;
++}
++
++static uint8_t mode_register(RK3566DDRState *s, unsigned mr)
++{
++    switch (mr) {
++    case 0:
++        return MR0_RZQI_OK;
++    case 5:
++        return MR5_SAMSUNG;     /* inferred */
++    case 8:
++        return MR8_DENSITY(s->capacity / ranks(s) / GiB * 8);
++    }
++    return 0;
++}
++
++static void read_mode_register(RK3566DDRState *s)
++{
++    uint8_t value = 0;
++
++    if (answers(s)) {
++        value = mode_register(s, extract32(s->ctl[CTL_MRCTRL1 / 4], 8, 8));
++    }
++    s->grf->regs[DDRGRF_MR_LANES0_2 / 4] = value * 0x01010100u;
++    s->grf->regs[DDRGRF_MR_LANE3 / 4] = value;
++}
++
++static uint64_t ctl_read(void *opaque, hwaddr offset, unsigned size)
++{
++    RK3566DDRState *s = opaque;
++
++    switch (offset) {
++    case CTL_STAT:
++        return s->ctl[CTL_PWRCTL / 4] & PWRCTL_SELFREF_SW ? STAT_SELFREF_SW :
++                                                            STAT_NORMAL;
++    case CTL_DFISTAT:
++        return !(s->grf->regs[0] & DDRGRF_DFI_INIT);
++    case CTL_SWSTAT:
++        return s->ctl[CTL_SWCTL / 4] & 1;
++    case CTL_SBRSTAT:
++        return SBRSTAT_DONE;
++    }
++    return s->ctl[offset / 4];
++}
++
++static void ctl_write(void *opaque, hwaddr offset, uint64_t value,
++                      unsigned size)
++{
++    RK3566DDRState *s = opaque;
++
++    switch (offset) {
++    case CTL_MSTR:
++        s->ctl[offset / 4] = value;
++        qemu_set_irq(s->dram_on, answers(s));
++        return;
++    case CTL_MRCTRL0:
++        if ((value & MRCTRL0_MR_WR) && (value & MRCTRL0_MR_READ)) {
++            read_mode_register(s);
++        }
++        value &= ~(uint64_t)MRCTRL0_MR_WR;      /* done */
++        break;
++    }
++    s->ctl[offset / 4] = value;
++}
++
++/* Gate training needs data strobes back from the rank it selects */
++static bool gate_trained(RK3566DDRState *s)
++{
++    uint32_t selected = ~extract32(s->phy[PHY_TRAIN_CTL / 4], 2, 4) & 0xf;
++
++    return answers(s) && !(selected & ~MAKE_64BIT_MASK(0, ranks(s)));
++}
++
++static uint64_t phy_read(void *opaque, hwaddr offset, unsigned size)
++{
++    RK3566DDRState *s = opaque;
++    /* The module has no chip on byte lane 4, the ECC's */
++    uint32_t lanes = extract32(s->phy[PHY_LANES], 8, 4);
++
++    switch (offset) {
++    case PHY_PLL:
++        return 0x81;
++    case PHY_TRAINED:
++        return lanes << 8 | (gate_trained(s) ? lanes : 0);
++    }
++    return s->phy[offset / 4];
++}
++
++static void phy_write(void *opaque, hwaddr offset, uint64_t value,
++                      unsigned size)
++{
++    RK3566DDRState *s = opaque;
++
++    s->phy[offset / 4] = value;
++}
++
++static const MemoryRegionOps ctl_ops = {
++    .read = ctl_read,
++    .write = ctl_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++    .impl = { .min_access_size = 4, .max_access_size = 4 },
++};
++
++static const MemoryRegionOps phy_ops = {
++    .read = phy_read,
++    .write = phy_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++    .impl = { .min_access_size = 4, .max_access_size = 4 },
++};
++
++static void ddr_reset_hold(Object *obj, ResetType type)
++{
++    RK3566DDRState *s = RK3566_DDR(obj);
++
++    memset(s->ctl, 0, sizeof(s->ctl));
++    memset(s->phy, 0, sizeof(s->phy));
++    s->ctl[CTL_MSTR / 4] = s->trained ? MSTR_LPDDR4 : 0;
++    qemu_set_irq(s->dram_on, answers(s));
++}
++
++static void ddr_realize(DeviceState *dev, Error **errp)
++{
++    RK3566DDRState *s = RK3566_DDR(dev);
++
++    if (!s->grf) {
++        error_setg(errp, "rk3566-ddr: link 'grf' not set");
++    } else if (!is_power_of_2(s->capacity) || s->capacity < 1 * GiB ||
++               s->capacity > 8 * GiB) {
++        error_setg(errp, "the module comes with 1, 2, 4 or 8 GiB of RAM");
++    }
++}
++
++static void ddr_init(Object *obj)
++{
++    RK3566DDRState *s = RK3566_DDR(obj);
++
++    memory_region_init_io(&s->ctl_iomem, obj, &ctl_ops, s, "rk3566-ddr-ctl",
++                          RK3566_DDR_CTL_SIZE);
++    memory_region_init_io(&s->phy_iomem, obj, &phy_ops, s, "rk3566-ddr-phy",
++                          RK3566_DDR_PHY_SIZE);
++    sysbus_init_mmio(SYS_BUS_DEVICE(obj), &s->ctl_iomem);
++    sysbus_init_mmio(SYS_BUS_DEVICE(obj), &s->phy_iomem);
++    qdev_init_gpio_out_named(DEVICE(obj), &s->dram_on, "dram-on", 1);
++}
++
++static int ddr_post_load(void *opaque, int version_id)
++{
++    RK3566DDRState *s = opaque;
++
++    /* The line maps the RAM */
++    qemu_set_irq(s->dram_on, answers(s));
++    return 0;
++}
++
++static const VMStateDescription vmstate_ddr = {
++    .name = TYPE_RK3566_DDR,
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .post_load = ddr_post_load,
++    .fields = (const VMStateField[]) {
++        VMSTATE_UINT32_ARRAY(ctl, RK3566DDRState, RK3566_DDR_CTL_SIZE / 4),
++        VMSTATE_UINT32_ARRAY(phy, RK3566DDRState, RK3566_DDR_PHY_SIZE / 4),
++        VMSTATE_END_OF_LIST()
++    },
++};
++
++static const Property ddr_properties[] = {
++    DEFINE_PROP_LINK("grf", RK3566DDRState, grf, TYPE_RK3566_SYSCON,
++                     RK3566SysconState *),
++    DEFINE_PROP_UINT64("capacity", RK3566DDRState, capacity, 0),
++    DEFINE_PROP_BOOL("trained", RK3566DDRState, trained, false),
++};
++
++static void ddr_class_init(ObjectClass *klass, const void *data)
++{
++    DeviceClass *dc = DEVICE_CLASS(klass);
++
++    dc->realize = ddr_realize;
++    dc->vmsd = &vmstate_ddr;
++    RESETTABLE_CLASS(klass)->phases.hold = ddr_reset_hold;
++    device_class_set_props(dc, ddr_properties);
++}
++
++static const TypeInfo rk3566_ddr_types[] = {
++    {
++        .name = TYPE_RK3566_DDR,
++        .parent = TYPE_SYS_BUS_DEVICE,
++        .instance_size = sizeof(RK3566DDRState),
++        .instance_init = ddr_init,
++        .class_init = ddr_class_init,
++    },
++};
++
++DEFINE_TYPES(rk3566_ddr_types)
+diff --git a/hw/misc/rk3566_misc.c b/hw/misc/rk3566_misc.c
+new file mode 100644
+index 0000000..c3fd8f1
+--- /dev/null
++++ b/hw/misc/rk3566_misc.c
+@@ -0,0 +1,423 @@
++/*
++ * Small Rockchip RK3566 blocks: OTP, SARADC, TSADC and random numbers
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#include "qemu/osdep.h"
++#include "qemu/guest-random.h"
++#include "hw/core/irq.h"
++#include "hw/core/qdev-properties.h"
++#include "hw/misc/rk3566_misc.h"
++#include "migration/vmstate.h"
++
++/* OTP controller (Linux drivers/nvmem/rockchip-otp.c) */
++#define OTPC_SBPI_CTRL      0x0020
++#define OTPC_USER_CTRL      0x0100
++#define OTPC_USER_ADDR      0x0104
++#define OTPC_USER_ENABLE    0x0108
++#define OTPC_USER_QP        0x0120
++#define OTPC_USER_Q         0x0124
++#define OTPC_INT_STATUS     0x0304
++#define OTPC_SBPI_DONE      BIT(1)
++#define OTPC_USER_DONE      BIT(2)
++
++static uint64_t otp_read(void *opaque, hwaddr offset, unsigned size)
++{
++    RK3566OTPState *s = opaque;
++
++    switch (offset) {
++    case OTPC_USER_CTRL:
++        return s->user_ctrl;
++    case OTPC_USER_ADDR:
++        return s->user_addr;
++    case OTPC_USER_ENABLE:
++    case OTPC_USER_QP:          /* no ECC error */
++        return 0;
++    case OTPC_USER_Q:
++        return s->fuses[s->user_addr % RK3566_OTP_WORDS];
++    case OTPC_INT_STATUS:
++        return s->int_status;
++    }
++    return 0;
++}
++
++static void otp_write(void *opaque, hwaddr offset, uint64_t value,
++                      unsigned size)
++{
++    RK3566OTPState *s = opaque;
++    uint32_t mask = value >> 16;
++
++    switch (offset) {
++    case OTPC_SBPI_CTRL:
++        if (value & mask & 1) {
++            s->int_status |= OTPC_SBPI_DONE;
++        }
++        break;
++    case OTPC_USER_CTRL:
++        s->user_ctrl = (s->user_ctrl & ~mask) | (value & mask);
++        break;
++    case OTPC_USER_ADDR:
++        s->user_addr = (s->user_addr & ~mask) | (value & mask);
++        break;
++    case OTPC_USER_ENABLE:
++        if (value & mask & 1) {
++            s->int_status |= OTPC_USER_DONE;
++        }
++        break;
++    case OTPC_INT_STATUS:
++        s->int_status &= ~value;
++        break;
++    }
++}
++
++static const MemoryRegionOps otp_ops = {
++    .read = otp_read,
++    .write = otp_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++    .impl = { .min_access_size = 4, .max_access_size = 4 },
++};
++
++static void otp_reset_hold(Object *obj, ResetType type)
++{
++    RK3566OTPState *s = RK3566_OTP(obj);
++
++    s->user_ctrl = s->user_addr = s->user_enable = s->int_status = 0;
++}
++
++static void otp_init(Object *obj)
++{
++    RK3566OTPState *s = RK3566_OTP(obj);
++
++    memory_region_init_io(&s->iomem, obj, &otp_ops, s, TYPE_RK3566_OTP,
++                          0x4000);
++    sysbus_init_mmio(SYS_BUS_DEVICE(obj), &s->iomem);
++    /*
++     * "cpu-code" at byte 2 (Linux rk356x-base.dtsi), big endian 0x3566;
++     * inferred: the rest reads as unprogrammed.
++     */
++    s->fuses[1] = 0x6635;
++}
++
++static const VMStateDescription vmstate_otp = {
++    .name = TYPE_RK3566_OTP,
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .fields = (const VMStateField[]) {
++        VMSTATE_UINT32(user_ctrl, RK3566OTPState),
++        VMSTATE_UINT32(user_addr, RK3566OTPState),
++        VMSTATE_UINT32(user_enable, RK3566OTPState),
++        VMSTATE_UINT32(int_status, RK3566OTPState),
++        VMSTATE_END_OF_LIST()
++    },
++};
++
++static void otp_class_init(ObjectClass *klass, const void *data)
++{
++    DEVICE_CLASS(klass)->vmsd = &vmstate_otp;
++    RESETTABLE_CLASS(klass)->phases.hold = otp_reset_hold;
++}
++
++/* SARADC (Linux drivers/iio/adc/rockchip_saradc.c, version 1) */
++#define SARADC_DATA         0x00
++#define SARADC_STAS         0x04
++#define SARADC_CTRL         0x08
++#define SARADC_DLY_PU_SOC   0x0c
++#define SARADC_CTRL_POWER   BIT(3)
++#define SARADC_CTRL_IRQ_EN  BIT(5)
++#define SARADC_CTRL_IRQ     BIT(6)
++
++static void saradc_update_irq(RK3566SARADCState *s)
++{
++    qemu_set_irq(s->irq, (s->ctrl & SARADC_CTRL_IRQ) &&
++                         (s->ctrl & SARADC_CTRL_IRQ_EN));
++}
++
++static uint64_t saradc_read(void *opaque, hwaddr offset, unsigned size)
++{
++    RK3566SARADCState *s = opaque;
++
++    switch (offset) {
++    case SARADC_DATA:
++        return s->input[s->ctrl % RK3566_SARADC_CHANNELS] & 0x3ff;
++    case SARADC_STAS:
++        return 0;               /* idle */
++    case SARADC_CTRL:
++        return s->ctrl;
++    case SARADC_DLY_PU_SOC:
++        return s->dly;
++    }
++    return 0;
++}
++
++static void saradc_write(void *opaque, hwaddr offset, uint64_t value,
++                         unsigned size)
++{
++    RK3566SARADCState *s = opaque;
++
++    switch (offset) {
++    case SARADC_CTRL:
++        s->ctrl = value & ~SARADC_CTRL_IRQ;
++        if (value & SARADC_CTRL_POWER) {
++            s->ctrl |= SARADC_CTRL_IRQ;     /* converted */
++        }
++        break;
++    case SARADC_DLY_PU_SOC:
++        s->dly = value;
++        break;
++    }
++    saradc_update_irq(s);
++}
++
++static const MemoryRegionOps saradc_ops = {
++    .read = saradc_read,
++    .write = saradc_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++    .impl = { .min_access_size = 4, .max_access_size = 4 },
++};
++
++static void saradc_reset_hold(Object *obj, ResetType type)
++{
++    RK3566SARADCState *s = RK3566_SARADC(obj);
++
++    s->ctrl = 0;
++    s->dly = 8;
++}
++
++static void saradc_init(Object *obj)
++{
++    RK3566SARADCState *s = RK3566_SARADC(obj);
++
++    memory_region_init_io(&s->iomem, obj, &saradc_ops, s, TYPE_RK3566_SARADC,
++                          0x100);
++    sysbus_init_mmio(SYS_BUS_DEVICE(obj), &s->iomem);
++    sysbus_init_irq(SYS_BUS_DEVICE(obj), &s->irq);
++    for (unsigned i = 0; i < RK3566_SARADC_CHANNELS; i++) {
++        s->input[i] = 0x3ff;    /* pulled up: no recovery key is pressed */
++    }
++}
++
++static const VMStateDescription vmstate_saradc = {
++    .name = TYPE_RK3566_SARADC,
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .fields = (const VMStateField[]) {
++        VMSTATE_UINT32(ctrl, RK3566SARADCState),
++        VMSTATE_UINT32(dly, RK3566SARADCState),
++        VMSTATE_UINT32_ARRAY(input, RK3566SARADCState,
++                             RK3566_SARADC_CHANNELS),
++        VMSTATE_END_OF_LIST()
++    },
++};
++
++static void saradc_class_init(ObjectClass *klass, const void *data)
++{
++    DEVICE_CLASS(klass)->vmsd = &vmstate_saradc;
++    RESETTABLE_CLASS(klass)->phases.hold = saradc_reset_hold;
++}
++
++/* TSADC (Linux drivers/thermal/rockchip_thermal.c, rk3568) */
++#define TSADC_INT_PD        0x0c
++#define TSADC_DATA0         0x20
++#define TSADC_DATA1         0x24
++
++/* rk3568_code_table from 0 C: the codes every 5 degrees */
++static const uint16_t tsadc_codes[] = {
++    1856, 1892, 1924, 1956, 1992, 2024, 2060, 2092, 2128, 2160, 2196, 2228,
++    2264, 2300, 2332, 2368, 2400, 2436, 2468, 2500, 2536, 2572, 2604, 2636,
++    2672, 2704,
++};
++
++static uint32_t tsadc_code(int32_t millicelsius)
++{
++    int32_t t = MIN(MAX(millicelsius, 0), 124999);
++    const uint16_t *c = &tsadc_codes[t / 5000];
++
++    return c[0] + (c[1] - c[0]) * (t % 5000) / 5000;
++}
++
++static uint64_t tsadc_read(void *opaque, hwaddr offset, unsigned size)
++{
++    RK3566TSADCState *s = opaque;
++
++    if (offset == TSADC_DATA0 || offset == TSADC_DATA1) {
++        return tsadc_code(s->temperature);
++    }
++    return s->regs[offset / 4];
++}
++
++static void tsadc_write(void *opaque, hwaddr offset, uint64_t value,
++                        unsigned size)
++{
++    RK3566TSADCState *s = opaque;
++
++    if (offset == TSADC_INT_PD) {
++        s->regs[offset / 4] &= ~value;
++    } else {
++        s->regs[offset / 4] = value;
++    }
++}
++
++static const MemoryRegionOps tsadc_ops = {
++    .read = tsadc_read,
++    .write = tsadc_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++    .impl = { .min_access_size = 4, .max_access_size = 4 },
++};
++
++static void tsadc_reset_hold(Object *obj, ResetType type)
++{
++    RK3566TSADCState *s = RK3566_TSADC(obj);
++
++    memset(s->regs, 0, sizeof(s->regs));
++}
++
++static void tsadc_init(Object *obj)
++{
++    RK3566TSADCState *s = RK3566_TSADC(obj);
++
++    memory_region_init_io(&s->iomem, obj, &tsadc_ops, s, TYPE_RK3566_TSADC,
++                          0x100);
++    sysbus_init_mmio(SYS_BUS_DEVICE(obj), &s->iomem);
++    sysbus_init_irq(SYS_BUS_DEVICE(obj), &s->irq);
++}
++
++static const VMStateDescription vmstate_tsadc = {
++    .name = TYPE_RK3566_TSADC,
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .fields = (const VMStateField[]) {
++        VMSTATE_UINT32_ARRAY(regs, RK3566TSADCState, 0x100 / 4),
++        VMSTATE_INT32(temperature, RK3566TSADCState),
++        VMSTATE_END_OF_LIST()
++    },
++};
++
++static const Property tsadc_properties[] = {
++    DEFINE_PROP_INT32("temperature", RK3566TSADCState, temperature, 45000),
++};
++
++static void tsadc_class_init(ObjectClass *klass, const void *data)
++{
++    DEVICE_CLASS(klass)->vmsd = &vmstate_tsadc;
++    RESETTABLE_CLASS(klass)->phases.hold = tsadc_reset_hold;
++    device_class_set_props(DEVICE_CLASS(klass), tsadc_properties);
++}
++
++/* TRNG (Linux drivers/char/hw_random/rockchip-rng.c, rk3568) */
++#define TRNG_RNG_CTL        0x0400
++#define TRNG_RNG_SAMPLE_CNT 0x0404
++#define TRNG_RNG_DOUT       0x0410
++#define TRNG_RNG_CTL_START  BIT(0)
++
++static uint64_t rng_read(void *opaque, hwaddr offset, unsigned size)
++{
++    RK3566RNGState *s = opaque;
++
++    switch (offset) {
++    case TRNG_RNG_CTL:
++        return s->ctl;
++    case TRNG_RNG_SAMPLE_CNT:
++        return s->sample_cnt;
++    case TRNG_RNG_DOUT ... TRNG_RNG_DOUT + 0x1f:
++        return s->dout[(offset - TRNG_RNG_DOUT) / 4];
++    }
++    return 0;
++}
++
++static void rng_write(void *opaque, hwaddr offset, uint64_t value,
++                      unsigned size)
++{
++    RK3566RNGState *s = opaque;
++    uint32_t mask = value >> 16;
++
++    switch (offset) {
++    case TRNG_RNG_CTL:
++        s->ctl = (s->ctl & ~mask) | (value & mask);
++        if (s->ctl & TRNG_RNG_CTL_START) {
++            qemu_guest_getrandom_nofail(s->dout, sizeof(s->dout));
++            s->ctl &= ~TRNG_RNG_CTL_START;
++        }
++        break;
++    case TRNG_RNG_SAMPLE_CNT:
++        s->sample_cnt = value;
++        break;
++    }
++}
++
++static const MemoryRegionOps rng_ops = {
++    .read = rng_read,
++    .write = rng_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++    .impl = { .min_access_size = 4, .max_access_size = 4 },
++};
++
++static void rng_reset_hold(Object *obj, ResetType type)
++{
++    RK3566RNGState *s = RK3566_RNG(obj);
++
++    s->ctl = s->sample_cnt = 0;
++    memset(s->dout, 0, sizeof(s->dout));
++}
++
++static void rng_init(Object *obj)
++{
++    RK3566RNGState *s = RK3566_RNG(obj);
++
++    memory_region_init_io(&s->iomem, obj, &rng_ops, s, TYPE_RK3566_RNG,
++                          0x4000);
++    sysbus_init_mmio(SYS_BUS_DEVICE(obj), &s->iomem);
++}
++
++static const VMStateDescription vmstate_rng = {
++    .name = TYPE_RK3566_RNG,
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .fields = (const VMStateField[]) {
++        VMSTATE_UINT32(ctl, RK3566RNGState),
++        VMSTATE_UINT32(sample_cnt, RK3566RNGState),
++        VMSTATE_UINT32_ARRAY(dout, RK3566RNGState, 8),
++        VMSTATE_END_OF_LIST()
++    },
++};
++
++static void rng_class_init(ObjectClass *klass, const void *data)
++{
++    DEVICE_CLASS(klass)->vmsd = &vmstate_rng;
++    RESETTABLE_CLASS(klass)->phases.hold = rng_reset_hold;
++}
++
++static const TypeInfo rk3566_misc_types[] = {
++    {
++        .name = TYPE_RK3566_OTP,
++        .parent = TYPE_SYS_BUS_DEVICE,
++        .instance_size = sizeof(RK3566OTPState),
++        .instance_init = otp_init,
++        .class_init = otp_class_init,
++    },
++    {
++        .name = TYPE_RK3566_SARADC,
++        .parent = TYPE_SYS_BUS_DEVICE,
++        .instance_size = sizeof(RK3566SARADCState),
++        .instance_init = saradc_init,
++        .class_init = saradc_class_init,
++    },
++    {
++        .name = TYPE_RK3566_TSADC,
++        .parent = TYPE_SYS_BUS_DEVICE,
++        .instance_size = sizeof(RK3566TSADCState),
++        .instance_init = tsadc_init,
++        .class_init = tsadc_class_init,
++    },
++    {
++        .name = TYPE_RK3566_RNG,
++        .parent = TYPE_SYS_BUS_DEVICE,
++        .instance_size = sizeof(RK3566RNGState),
++        .instance_init = rng_init,
++        .class_init = rng_class_init,
++    },
++};
++
++DEFINE_TYPES(rk3566_misc_types)
+diff --git a/hw/misc/rk3566_syscon.c b/hw/misc/rk3566_syscon.c
+new file mode 100644
+index 0000000..10e9d2a
+--- /dev/null
++++ b/hw/misc/rk3566_syscon.c
+@@ -0,0 +1,502 @@
++/*
++ * Rockchip RK3566 system control: GRFs, clocks and resets, power management
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#include "qemu/osdep.h"
++#include "qemu/log.h"
++#include "qapi/error.h"
++#include "hw/core/cpu.h"
++#include "hw/core/irq.h"
++#include "hw/core/qdev-properties.h"
++#include "hw/misc/rk3566_syscon.h"
++#include "migration/vmstate.h"
++#include "system/runstate.h"
++#include "target/arm/arm-powerctl.h"
++#include "target/arm/cpu-qom.h"
++#include "target/arm/multiprocessing.h"
++
++static bool syscon_is_plain(RK3566SysconState *s, hwaddr offset)
++{
++    RK3566SysconClass *c = RK3566_SYSCON_GET_CLASS(s);
++
++    return (offset >= s->plain_start && offset < s->plain_end) ||
++           (c->is_plain && c->is_plain(offset));
++}
++
++static uint64_t syscon_read(void *opaque, hwaddr offset, unsigned size)
++{
++    RK3566SysconState *s = opaque;
++    RK3566SysconClass *c = RK3566_SYSCON_GET_CLASS(s);
++    uint32_t value = s->regs[offset / 4];
++
++    return c->read ? c->read(s, offset, value) : value;
++}
++
++static void syscon_write(void *opaque, hwaddr offset, uint64_t value,
++                         unsigned size)
++{
++    RK3566SysconState *s = opaque;
++    RK3566SysconClass *c = RK3566_SYSCON_GET_CLASS(s);
++    uint32_t old = s->regs[offset / 4];
++    uint32_t mask = syscon_is_plain(s, offset) ? UINT32_MAX : value >> 16;
++
++    s->regs[offset / 4] = (old & ~mask) | (value & mask);
++    if (c->written) {
++        c->written(s, offset, old, value);
++    }
++    notifier_list_notify(&s->written, GUINT_TO_POINTER((uint32_t)offset));
++}
++
++static const MemoryRegionOps syscon_ops = {
++    .read = syscon_read,
++    .write = syscon_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++    .impl = { .min_access_size = 4, .max_access_size = 4 },
++    .valid = { .min_access_size = 4, .max_access_size = 8 },
++};
++
++void rk3566_syscon_add_notifier(RK3566SysconState *s, Notifier *n)
++{
++    notifier_list_add(&s->written, n);
++}
++
++static void syscon_reset_hold(Object *obj, ResetType type)
++{
++    RK3566SysconState *s = RK3566_SYSCON(obj);
++    RK3566SysconClass *c = RK3566_SYSCON_GET_CLASS(s);
++
++    for (uint32_t i = 0; i < s->size; i += 4) {
++        if (!syscon_is_plain(s, i)) {
++            s->regs[i / 4] = 0;
++        }
++    }
++    if (c->reset) {
++        c->reset(s);
++    }
++    notifier_list_notify(&s->written, GUINT_TO_POINTER(UINT32_MAX));
++}
++
++static void syscon_realize(DeviceState *dev, Error **errp)
++{
++    RK3566SysconState *s = RK3566_SYSCON(dev);
++
++    if (!s->size || s->size % 4) {
++        error_setg(errp, "rk3566-syscon: 'size' must be a multiple of 4");
++        return;
++    }
++    s->regs = g_new0(uint32_t, s->size / 4);
++    memory_region_init_io(&s->iomem, OBJECT(dev), &syscon_ops, s,
++                          s->name ?: object_get_typename(OBJECT(dev)),
++                          s->size);
++    sysbus_init_mmio(SYS_BUS_DEVICE(dev), &s->iomem);
++}
++
++static void syscon_init(Object *obj)
++{
++    notifier_list_init(&RK3566_SYSCON(obj)->written);
++}
++
++static void syscon_finalize(Object *obj)
++{
++    g_free(RK3566_SYSCON(obj)->regs);
++}
++
++/* TF-A plat/rockchip/rk3568/drivers/pmu/pmu.c; the remap is bits 12:11 */
++#define PMUSGRF_SOC_CON1            0x04
++
++static void pmusgrf_remap(RK3566SysconState *s)
++{
++    qemu_set_irq(s->remap, extract32(s->regs[PMUSGRF_SOC_CON1 / 4], 11, 2));
++}
++
++static int syscon_post_load(void *opaque, int version_id)
++{
++    RK3566SysconState *s = opaque;
++
++    if (s->remap) {
++        pmusgrf_remap(s);
++    }
++    return 0;
++}
++
++static const VMStateDescription vmstate_syscon = {
++    .name = TYPE_RK3566_SYSCON,
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .post_load = syscon_post_load,
++    .fields = (const VMStateField[]) {
++        VMSTATE_UINT32_EQUAL(size, RK3566SysconState, NULL),
++        VMSTATE_VBUFFER_UINT32(regs, RK3566SysconState, 1, NULL, size),
++        VMSTATE_END_OF_LIST()
++    },
++};
++
++static const Property syscon_properties[] = {
++    DEFINE_PROP_STRING("name", RK3566SysconState, name),
++    DEFINE_PROP_UINT32("size", RK3566SysconState, size, 0x1000),
++    DEFINE_PROP_UINT32("plain-start", RK3566SysconState, plain_start, 0),
++    DEFINE_PROP_UINT32("plain-end", RK3566SysconState, plain_end, 0),
++};
++
++static void syscon_class_init(ObjectClass *klass, const void *data)
++{
++    DeviceClass *dc = DEVICE_CLASS(klass);
++    ResettableClass *rc = RESETTABLE_CLASS(klass);
++
++    dc->realize = syscon_realize;
++    dc->vmsd = &vmstate_syscon;
++    rc->phases.hold = syscon_reset_hold;
++    device_class_set_props(dc, syscon_properties);
++}
++
++/*
++ * CRU. PLLs are 0x20 apart from 0: CON0 fbdiv 11:0 and postdiv1 14:12; CON1
++ * refdiv 5:0, postdiv2 8:6, lock 10, dsmpd 12 (Linux clk-pll.c, RK3328
++ * type). GLB_SRST_FST and _SND reset the SoC on their magic values.
++ */
++#define CRU_PLLS_END        0xc0
++#define CRU_GLB_SRST_FST    0xd4
++#define CRU_GLB_SRST_SND    0xd8
++#define CRU_SRST_FST_MAGIC  0xfdb9
++#define CRU_SRST_SND_MAGIC  0xeca8
++#define PLL_CON1_LOCK       BIT(10)
++#define PLL_CON1_DSMPD      BIT(12)
++#define CRU_GPLL            0x40
++#define CRU_CPLL            0x60
++#define CRU_NPLL            0x80
++#define CRU_CLKSEL_CON0     0x100
++#define CRU_CLKSEL_CON15    0x13c
++#define XIN24M_HZ           24000000ULL
++
++/*
++ * inferred: CLKSEL_CON75 to 82, two dividers less one each, are set for the
++ * rates clk-rk3568.c names their clocks after. No software programs them.
++ */
++#define CRU_CLKSEL_CON75    0x22c
++
++static const uint16_t cru_fixed_dividers[] = {
++    3 << 8 | 2,     /* 1.2 GHz GPLL: 300, 400 MHz */
++    7 << 8 | 5,     /* 150, 200 MHz */
++    15 << 8 | 11,   /* 75, 100 MHz */
++    1 << 8 | 59,    /* 1 GHz CPLL: 500 MHz; GPLL: 20 MHz */
++    3 << 8 | 2,     /* CPLL: 250, 333 MHz */
++    15 << 8 | 7,    /* 62.5, 125 MHz */
++    39 << 8 | 19,   /* 25, 50 MHz */
++    31 << 8 | 9,    /* 24 MHz: 750 kHz; CPLL: 100 MHz */
++};
++
++/* As rockchip_rk3036_pll_recalc_rate() */
++static uint64_t cru_pll_hz(RK3566SysconState *s, hwaddr pll)
++{
++    const uint32_t *con = &s->regs[pll / 4];
++    uint32_t refdiv = MAX(extract32(con[1], 0, 6), 1);
++    uint64_t hz = XIN24M_HZ * extract32(con[0], 0, 12) / refdiv;
++
++    if (!(con[1] & PLL_CON1_DSMPD)) {
++        hz += (XIN24M_HZ * extract32(con[2], 0, 24) / refdiv) >> 24;
++    }
++    return hz / MAX(extract32(con[0], 12, 3), 1) /
++           MAX(extract32(con[1], 6, 3), 1);
++}
++
++/* The clock tree of clk-rk3568.c; the fraction is numerator 31:16 */
++uint64_t rk3566_cru_i2s1_tx_hz(RK3566SysconState *s)
++{
++    static const uint8_t plls[4] = { CRU_GPLL, CRU_CPLL, CRU_NPLL, CRU_NPLL };
++    uint32_t con = s->regs[CRU_CLKSEL_CON15 / 4];
++    uint32_t frac = s->regs[CRU_CLKSEL_CON15 / 4 + 1];
++    uint64_t src = cru_pll_hz(s, plls[extract32(con, 8, 2)]) /
++                   (extract32(con, 0, 7) + 1);
++
++    switch (extract32(con, 10, 2)) {
++    case 0:
++        return src;
++    case 1:
++        return frac & 0xffff ? src * (frac >> 16) / (frac & 0xffff) : 0;
++    case 2:                     /* the pin: nothing drives it */
++        return 0;
++    default:
++        return XIN24M_HZ / 2;
++    }
++}
++
++/*
++ * The PLLs' fractions (CON2) and the fractional dividers take 32 bits. The
++ * dividers are the CLKSEL_CON of clk-rk3568.c's COMPOSITE_FRACMUX clocks.
++ */
++static bool pll_is_plain(hwaddr offset)
++{
++    return offset < CRU_PLLS_END && offset % 0x20 == 8;
++}
++
++static bool cru_is_plain(hwaddr offset)
++{
++    unsigned con = (offset - CRU_CLKSEL_CON0) / 4;
++
++    return pll_is_plain(offset) ||
++           (offset >= CRU_CLKSEL_CON0 &&
++            ((con >= 12 && con <= 26 && con % 2 == 0) ||
++             (con >= 53 && con <= 69 && con % 2 == 1) || con == 84));
++}
++
++static bool pmucru_is_plain(hwaddr offset)
++{
++    return pll_is_plain(offset) || offset == CRU_CLKSEL_CON0 + 1 * 4 ||
++           offset == CRU_CLKSEL_CON0 + 5 * 4;
++}
++
++static uint32_t cru_read(RK3566SysconState *s, hwaddr offset, uint32_t value)
++{
++    if (offset < CRU_PLLS_END && offset % 0x20 == 4) {
++        value |= PLL_CON1_LOCK;
++    }
++    return value;
++}
++
++static void cru_written(RK3566SysconState *s, hwaddr offset, uint32_t old,
++                        uint32_t raw)
++{
++    if ((offset == CRU_GLB_SRST_FST && raw == CRU_SRST_FST_MAGIC) ||
++        (offset == CRU_GLB_SRST_SND && raw == CRU_SRST_SND_MAGIC)) {
++        qemu_system_reset_request(SHUTDOWN_CAUSE_GUEST_RESET);
++    }
++}
++
++static void cru_reset(RK3566SysconState *s)
++{
++    /* inferred: every PLL comes up at 24 MHz * 100 / 2 = 1.2 GHz */
++    for (uint32_t pll = 0; pll < CRU_PLLS_END; pll += 0x20) {
++        s->regs[pll / 4] = 2 << 12 | 100;
++        s->regs[pll / 4 + 1] = BIT(12) | 1 << 6 | 1;
++    }
++    for (unsigned i = 0; i < ARRAY_SIZE(cru_fixed_dividers); i++) {
++        s->regs[CRU_CLKSEL_CON75 / 4 + i] = cru_fixed_dividers[i];
++    }
++}
++
++static void cru_class_init(ObjectClass *klass, const void *data)
++{
++    RK3566SysconClass *c = RK3566_SYSCON_CLASS(klass);
++
++    c->is_plain = cru_is_plain;
++    c->read = cru_read;
++    c->written = cru_written;
++    c->reset = cru_reset;
++}
++
++static void pmucru_class_init(ObjectClass *klass, const void *data)
++{
++    RK3566_SYSCON_CLASS(klass)->is_plain = pmucru_is_plain;
++}
++
++#define PMUSGRF_CRYPTO_DISABLED     BIT(9)
++
++static void pmusgrf_written(RK3566SysconState *s, hwaddr offset, uint32_t old,
++                            uint32_t raw)
++{
++    if (offset == PMUSGRF_SOC_CON1) {
++        pmusgrf_remap(s);
++    }
++}
++
++static void pmusgrf_init(Object *obj)
++{
++    qdev_init_gpio_out_named(DEVICE(obj), &RK3566_SYSCON(obj)->remap, "remap",
++                             1);
++}
++
++static void pmusgrf_reset(RK3566SysconState *s)
++{
++    /* BL31 clears the bit and resets its CPU to have the instructions */
++    s->regs[PMUSGRF_SOC_CON1 / 4] = PMUSGRF_CRYPTO_DISABLED;
++    pmusgrf_remap(s);
++}
++
++static void pmusgrf_class_init(ObjectClass *klass, const void *data)
++{
++    RK3566SysconClass *c = RK3566_SYSCON_CLASS(klass);
++
++    c->written = pmusgrf_written;
++    c->reset = pmusgrf_reset;
++}
++
++/*
++ * PMU (TF-A plat/rockchip/rk3568/drivers/pmu/pmu.h, Linux pm-domains.c).
++ * A power domain's status follows its software gate, a bus's idle
++ * acknowledge and state its request.
++ */
++#define PMU_BUS_IDLE_SFTCON0    0x50
++#define PMU_BUS_IDLE_SFTCON1    0x54
++#define PMU_BUS_IDLE_ACK        0x60
++#define PMU_BUS_IDLE_ACK1       0x64
++#define PMU_BUS_IDLE_ST         0x68
++#define PMU_BUS_IDLE_ST1        0x6c
++#define PMU_PWR_DWN_ST          0x98
++#define PMU_PWR_GATE_SFTCON     0xa0
++/* inferred: four bits per CPU, BL31 waits for 2 before it wakes one up */
++#define PMU_DSU_PWR_STATE       0x30c
++#define CPU_PWR_ST_DOWN         2
++#define PMU_CPUAPM_CON0         0x310
++#define PMU_CPUAPM_CON1         0x314
++#define PMU_CLUSTER_PWR_ST      0x31c
++
++/* CPUAPM_CON, a byte per CPU */
++#define CORE_PM_EN              BIT(0)
++#define CORE_PM_INT_WAKEUP_EN   BIT(1)
++#define CORE_PM_SFT_WAKEUP_EN   BIT(3)
++
++static unsigned pmu_cpu_pm(RK3566SysconState *s, unsigned cpu)
++{
++    return s->regs[(PMU_CPUAPM_CON0 + cpu / 2 * 4) / 4] >> (cpu % 2 * 8);
++}
++
++static bool cpu_in_wfi(unsigned cpu)
++{
++    CPUState *cs = qemu_get_cpu(cpu);
++
++    return cs && qatomic_read(&cs->halted);
++}
++
++/*
++ * A CPU whose automatic power-down is on loses power in its next WFI. It stays
++ * there until the reset that comes with power: firmware puts it in a loop.
++ */
++static void pmu_sample_cpus(RK3566PMUState *s)
++{
++    for (unsigned i = 0; i < RK3566_PMU_NCPUS; i++) {
++        if ((pmu_cpu_pm(RK3566_SYSCON(s), i) & CORE_PM_EN) && cpu_in_wfi(i)) {
++            s->cpu_off |= BIT(i);
++        }
++    }
++}
++
++/*
++ * A CPU may also ask for its own power-down, in CPUPWRCTLR_EL1. Nothing
++ * tells that apart from any other WFI here, but only firmware that waits
++ * for such a CPU looks.
++ */
++static bool cpu_is_down(RK3566PMUState *s, unsigned cpu)
++{
++    return (s->cpu_off & BIT(cpu)) || cpu_in_wfi(cpu);
++}
++
++static uint32_t pmu_read(RK3566SysconState *s, hwaddr offset, uint32_t value)
++{
++    switch (offset) {
++    case PMU_DSU_PWR_STATE:
++        value = 0;
++        for (unsigned i = 0; i < RK3566_PMU_NCPUS; i++) {
++            if (cpu_is_down(RK3566_PMU(s), i)) {
++                value |= CPU_PWR_ST_DOWN << (i * 4);
++            }
++        }
++        return value;
++    case PMU_BUS_IDLE_ACK:
++    case PMU_BUS_IDLE_ST:
++        return s->regs[PMU_BUS_IDLE_SFTCON0 / 4];
++    case PMU_BUS_IDLE_ACK1:
++    case PMU_BUS_IDLE_ST1:
++        return s->regs[PMU_BUS_IDLE_SFTCON1 / 4];
++    case PMU_PWR_DWN_ST:
++        return s->regs[PMU_PWR_GATE_SFTCON / 4];
++    case PMU_CLUSTER_PWR_ST:
++        pmu_sample_cpus(RK3566_PMU(s));
++        return RK3566_PMU(s)->cpu_off;
++    }
++    return value;
++}
++
++static void pmu_written(RK3566SysconState *s, hwaddr offset, uint32_t old,
++                        uint32_t raw)
++{
++    RK3566PMUState *pmu = RK3566_PMU(s);
++    uint32_t now;
++
++    if (offset != PMU_CPUAPM_CON0 && offset != PMU_CPUAPM_CON1) {
++        return;
++    }
++    /* A CPU may have gone into WFI under the settings just replaced */
++    now = s->regs[offset / 4];
++    s->regs[offset / 4] = old;
++    pmu_sample_cpus(pmu);
++    s->regs[offset / 4] = now;
++
++    for (unsigned i = 0; i < 2; i++) {
++        unsigned cpu = (offset - PMU_CPUAPM_CON0) / 4 * 2 + i;
++
++        if ((raw & (CORE_PM_SFT_WAKEUP_EN << (i * 8))) &&
++            cpu_is_down(pmu, cpu) && qemu_get_cpu(cpu)) {
++            ARMCPU *target = ARM_CPU(qemu_get_cpu(cpu));
++
++            pmu->cpu_off &= ~BIT(cpu);
++            arm_reset_cpu(arm_cpu_mp_affinity(target));
++        }
++    }
++}
++
++static void pmu_reset(RK3566SysconState *s)
++{
++    RK3566_PMU(s)->cpu_off = 0;
++}
++
++static const VMStateDescription vmstate_pmu = {
++    .name = TYPE_RK3566_PMU,
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .fields = (const VMStateField[]) {
++        VMSTATE_STRUCT(parent_obj, RK3566PMUState, 1, vmstate_syscon,
++                       RK3566SysconState),
++        VMSTATE_UINT32(cpu_off, RK3566PMUState),
++        VMSTATE_END_OF_LIST()
++    },
++};
++
++static void pmu_class_init(ObjectClass *klass, const void *data)
++{
++    RK3566SysconClass *c = RK3566_SYSCON_CLASS(klass);
++
++    c->read = pmu_read;
++    c->written = pmu_written;
++    c->reset = pmu_reset;
++    DEVICE_CLASS(klass)->vmsd = &vmstate_pmu;
++}
++
++static const TypeInfo rk3566_syscon_types[] = {
++    {
++        .name = TYPE_RK3566_SYSCON,
++        .parent = TYPE_SYS_BUS_DEVICE,
++        .instance_size = sizeof(RK3566SysconState),
++        .instance_init = syscon_init,
++        .instance_finalize = syscon_finalize,
++        .class_size = sizeof(RK3566SysconClass),
++        .class_init = syscon_class_init,
++    },
++    {
++        .name = TYPE_RK3566_CRU,
++        .parent = TYPE_RK3566_SYSCON,
++        .class_init = cru_class_init,
++    },
++    {
++        .name = TYPE_RK3566_PMUCRU,
++        .parent = TYPE_RK3566_CRU,
++        .class_init = pmucru_class_init,
++    },
++    {
++        .name = TYPE_RK3566_PMUSGRF,
++        .parent = TYPE_RK3566_SYSCON,
++        .instance_init = pmusgrf_init,
++        .class_init = pmusgrf_class_init,
++    },
++    {
++        .name = TYPE_RK3566_PMU,
++        .parent = TYPE_RK3566_SYSCON,
++        .instance_size = sizeof(RK3566PMUState),
++        .class_init = pmu_class_init,
++    },
++};
++
++DEFINE_TYPES(rk3566_syscon_types)
+diff --git a/hw/misc/rk809.c b/hw/misc/rk809.c
+new file mode 100644
+index 0000000..74b77f7
+--- /dev/null
++++ b/hw/misc/rk809.c
+@@ -0,0 +1,256 @@
++/*
++ * The Orange Pi CM4's regulators: RK809 PMIC and SYR827 CPU supply
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#include "qemu/osdep.h"
++#include "qemu/bcd.h"
++#include "qemu/timer.h"
++#include "hw/i2c/i2c.h"
++#include "hw/misc/rk809.h"
++#include "migration/vmstate.h"
++#include "qom/object.h"
++#include "system/rtc.h"
++#include "system/runstate.h"
++
++/* An I2C slave with 8-bit registers behind an auto-incrementing pointer */
++#define TYPE_RK_REGULATOR "rk-regulator"
++OBJECT_DECLARE_TYPE(RKRegulatorState, RKRegulatorClass, RK_REGULATOR)
++
++struct RKRegulatorState {
++    I2CSlave parent_obj;
++
++    uint8_t regs[256];
++    uint8_t ptr;
++    bool ptr_set;
++    int64_t rtc_offset;         /* seconds, guest minus QEMU's RTC */
++};
++
++struct RKRegulatorClass {
++    I2CSlaveClass parent_class;
++
++    void (*reset)(RKRegulatorState *s);
++    void (*write)(RKRegulatorState *s, uint8_t reg, uint8_t value);
++};
++
++static int regulator_event(I2CSlave *i2c, enum i2c_event event)
++{
++    if (event == I2C_START_SEND) {
++        RK_REGULATOR(i2c)->ptr_set = false;
++    }
++    return 0;
++}
++
++static int regulator_send(I2CSlave *i2c, uint8_t data)
++{
++    RKRegulatorState *s = RK_REGULATOR(i2c);
++
++    if (!s->ptr_set) {
++        s->ptr = data;
++        s->ptr_set = true;
++    } else {
++        RK_REGULATOR_GET_CLASS(s)->write(s, s->ptr++, data);
++    }
++    return 0;
++}
++
++static uint8_t regulator_recv(I2CSlave *i2c)
++{
++    RKRegulatorState *s = RK_REGULATOR(i2c);
++
++    return s->regs[s->ptr++];
++}
++
++static void regulator_reset_hold(Object *obj, ResetType type)
++{
++    RKRegulatorState *s = RK_REGULATOR(obj);
++
++    memset(s->regs, 0, sizeof(s->regs));
++    s->ptr = 0;
++    s->ptr_set = false;
++    RK_REGULATOR_GET_CLASS(s)->reset(s);
++}
++
++static const VMStateDescription vmstate_regulator = {
++    .name = TYPE_RK_REGULATOR,
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .fields = (const VMStateField[]) {
++        VMSTATE_I2C_SLAVE(parent_obj, RKRegulatorState),
++        VMSTATE_UINT8_ARRAY(regs, RKRegulatorState, 256),
++        VMSTATE_UINT8(ptr, RKRegulatorState),
++        VMSTATE_BOOL(ptr_set, RKRegulatorState),
++        VMSTATE_INT64(rtc_offset, RKRegulatorState),
++        VMSTATE_END_OF_LIST()
++    },
++};
++
++static void regulator_class_init(ObjectClass *klass, const void *data)
++{
++    I2CSlaveClass *sc = I2C_SLAVE_CLASS(klass);
++
++    sc->event = regulator_event;
++    sc->send = regulator_send;
++    sc->recv = regulator_recv;
++    DEVICE_CLASS(klass)->vmsd = &vmstate_regulator;
++    RESETTABLE_CLASS(klass)->phases.hold = regulator_reset_hold;
++}
++
++/* RK809, the RK817's register map (Linux include/linux/mfd/rk808.h) */
++enum {
++    RK809_SECONDS = 0x00,
++    RK809_WEEKS = 0x06,
++    RK809_RTC_CTRL = 0x0d,
++    RK809_POWER_EN0 = 0xb1,
++    RK809_POWER_EN3 = 0xb4,
++    RK809_ID_MSB = 0xed,
++    RK809_ID_LSB = 0xee,
++    RK809_SYS_CFG3 = 0xf4,
++    RK809_INT_STS0 = 0xf8,
++    RK809_INT_STS1 = 0xfa,
++    RK809_INT_STS2 = 0xfc,
++};
++
++#define RTC_CTRL_STOP       BIT(0)
++#define RTC_CTRL_GET_TIME   BIT(6)
++#define SYS_CFG3_DEV_OFF    BIT(0)
++#define SYS_CFG3_DEV_RST    BIT(2)
++
++/* The seven time registers, BCD, from the clock */
++static void rk809_latch_time(RKRegulatorState *s)
++{
++    struct tm tm;
++
++    qemu_get_timedate(&tm, s->rtc_offset);
++    s->regs[0] = to_bcd(tm.tm_sec);
++    s->regs[1] = to_bcd(tm.tm_min);
++    s->regs[2] = to_bcd(tm.tm_hour);
++    s->regs[3] = to_bcd(tm.tm_mday);
++    s->regs[4] = to_bcd(tm.tm_mon + 1);
++    s->regs[5] = to_bcd(tm.tm_year % 100);
++    s->regs[6] = to_bcd(tm.tm_wday);
++}
++
++static void rk809_set_time(RKRegulatorState *s)
++{
++    struct tm tm = {
++        .tm_sec = from_bcd(s->regs[0] & 0x7f),
++        .tm_min = from_bcd(s->regs[1] & 0x7f),
++        .tm_hour = from_bcd(s->regs[2] & 0x3f),
++        .tm_mday = from_bcd(s->regs[3] & 0x3f),
++        .tm_mon = from_bcd(s->regs[4] & 0x1f) - 1,
++        .tm_year = from_bcd(s->regs[5]) + 100,
++    };
++
++    s->rtc_offset = qemu_timedate_diff(&tm);
++}
++
++static void rk809_write(RKRegulatorState *s, uint8_t reg, uint8_t value)
++{
++    uint8_t old = s->regs[reg], mask;
++
++    switch (reg) {
++    case RK809_RTC_CTRL:
++        if (value & ~old & RTC_CTRL_GET_TIME) {
++            rk809_latch_time(s);
++        }
++        if ((old & RTC_CTRL_STOP) && !(value & RTC_CTRL_STOP)) {
++            rk809_set_time(s);
++        }
++        s->regs[reg] = value;
++        break;
++    case RK809_POWER_EN0 ... RK809_POWER_EN3:
++        mask = value >> 4;      /* write enables for the lower bits */
++        s->regs[reg] = (old & ~mask) | (value & mask);
++        break;
++    case RK809_ID_MSB:
++    case RK809_ID_LSB:
++        break;
++    case RK809_SYS_CFG3:
++        s->regs[reg] = value & ~(SYS_CFG3_DEV_OFF | SYS_CFG3_DEV_RST);
++        if (value & SYS_CFG3_DEV_OFF) {
++            qemu_system_shutdown_request(SHUTDOWN_CAUSE_GUEST_SHUTDOWN);
++        } else if (value & SYS_CFG3_DEV_RST) {
++            qemu_system_reset_request(SHUTDOWN_CAUSE_GUEST_RESET);
++        }
++        break;
++    case RK809_INT_STS0:
++    case RK809_INT_STS1:
++    case RK809_INT_STS2:
++        s->regs[reg] = old & ~value;
++        break;
++    default:
++        s->regs[reg] = value;
++    }
++}
++
++static void rk809_reset(RKRegulatorState *s)
++{
++    s->regs[RK809_ID_MSB] = 0x80;
++    s->regs[RK809_ID_LSB] = 0x90;
++    /* inferred: the module's start-up sequence turns every output on */
++    for (unsigned i = RK809_POWER_EN0; i <= RK809_POWER_EN3; i++) {
++        s->regs[i] = 0x0f;
++    }
++    rk809_latch_time(s);
++}
++
++static void rk809_class_init(ObjectClass *klass, const void *data)
++{
++    RKRegulatorClass *c = RK_REGULATOR_CLASS(klass);
++
++    c->reset = rk809_reset;
++    c->write = rk809_write;
++    DEVICE_CLASS(klass)->desc = "Rockchip RK809 PMIC";
++}
++
++/* SYR827 (Linux drivers/regulator/fan53555.c): VSEL0/1, control, IDs */
++static void syr827_write(RKRegulatorState *s, uint8_t reg, uint8_t value)
++{
++    if (reg < 3) {
++        s->regs[reg] = value;
++    }
++}
++
++static void syr827_reset(RKRegulatorState *s)
++{
++    /* Enabled; inferred: 0.9 V from 712.5 mV in steps of 12.5 mV */
++    s->regs[0] = s->regs[1] = 0x80 | 15;
++    s->regs[3] = 0x88;          /* Silergy, SYR82x */
++    s->regs[4] = 0x01;
++}
++
++static void syr827_class_init(ObjectClass *klass, const void *data)
++{
++    RKRegulatorClass *c = RK_REGULATOR_CLASS(klass);
++
++    c->reset = syr827_reset;
++    c->write = syr827_write;
++    DEVICE_CLASS(klass)->desc = "Silergy SYR827 buck converter";
++}
++
++static const TypeInfo rk809_types[] = {
++    {
++        .name = TYPE_RK_REGULATOR,
++        .parent = TYPE_I2C_SLAVE,
++        .instance_size = sizeof(RKRegulatorState),
++        .class_size = sizeof(RKRegulatorClass),
++        .class_init = regulator_class_init,
++        .abstract = true,
++    },
++    {
++        .name = TYPE_RK809,
++        .parent = TYPE_RK_REGULATOR,
++        .class_init = rk809_class_init,
++    },
++    {
++        .name = TYPE_SYR827,
++        .parent = TYPE_RK_REGULATOR,
++        .class_init = syr827_class_init,
++    },
++};
++
++DEFINE_TYPES(rk809_types)
+diff --git a/hw/misc/rockchip_iommu.c b/hw/misc/rockchip_iommu.c
+new file mode 100644
+index 0000000..1a68587
+--- /dev/null
++++ b/hw/misc/rockchip_iommu.c
+@@ -0,0 +1,278 @@
++/*
++ * Rockchip IOMMU, the version with 40-bit page table entries
++ *
++ * Registers and tables as Linux drivers/iommu/rockchip-iommu.c uses them.
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#include "qemu/osdep.h"
++#include "qapi/error.h"
++#include "qemu/log.h"
++#include "hw/core/irq.h"
++#include "hw/core/qdev-properties.h"
++#include "hw/misc/rockchip_iommu.h"
++#include "migration/vmstate.h"
++#include "system/address-spaces.h"
++#include "system/dma.h"
++
++#define MMU_DTE_ADDR        0x00
++#define MMU_STATUS          0x04
++#define MMU_COMMAND         0x08
++#define MMU_PAGE_FAULT_ADDR 0x0c
++#define MMU_ZAP_ONE_LINE    0x10
++#define MMU_INT_RAWSTAT     0x14
++#define MMU_INT_CLEAR       0x18
++#define MMU_INT_MASK        0x1c
++#define MMU_INT_STATUS      0x20
++#define MMU_AUTO_GATING     0x24
++
++#define STATUS_PAGING       BIT(0)
++#define STATUS_FAULT        BIT(1)
++#define STATUS_STALL        BIT(2)
++#define STATUS_IDLE         BIT(3)
++#define STATUS_REPLAY_EMPTY BIT(4)
++#define STATUS_FAULT_WRITE  BIT(5)
++#define STATUS_NOT_STALLED  BIT(31)
++
++#define INT_PAGE_FAULT      BIT(0)
++
++#define PTE_VALID           BIT(0)
++#define PTE_READABLE        BIT(1)
++
++enum {
++    CMD_ENABLE_PAGING, CMD_DISABLE_PAGING, CMD_ENABLE_STALL,
++    CMD_DISABLE_STALL, CMD_ZAP_CACHE, CMD_PAGE_FAULT_DONE, CMD_FORCE_RESET,
++};
++
++static void iommu_update_irq(RockchipIOMMUState *s)
++{
++    bool level = false;
++
++    for (int i = 0; i < s->num_banks; i++) {
++        level |= s->bank[i].int_raw & s->bank[i].int_mask;
++    }
++    qemu_set_irq(s->irq, level);
++}
++
++static void bank_reset(RockchipIOMMUBank *b)
++{
++    memset(b, 0, sizeof(*b));
++}
++
++/* Bits 11:8 of an entry are address bits 35:32, bits 7:4 are 39:36 */
++static hwaddr entry_address(uint32_t entry)
++{
++    return (entry & 0xfffff000) | (hwaddr)extract32(entry, 8, 4) << 32 |
++           (hwaddr)extract32(entry, 4, 4) << 36;
++}
++
++static bool read_entry(hwaddr table, unsigned index, uint32_t *entry)
++{
++    return ldl_le_dma(&address_space_memory, table + index * 4, entry,
++                      MEMTXATTRS_UNSPECIFIED) == MEMTX_OK &&
++           (*entry & PTE_VALID);
++}
++
++bool rockchip_iommu_read(RockchipIOMMUState *s, unsigned bank, uint32_t iova,
++                         void *buf, size_t len)
++{
++    RockchipIOMMUBank *b = &s->bank[bank];
++
++    while (len) {
++        size_t chunk = MIN(len, 0x1000 - (iova & 0xfff));
++        hwaddr addr = iova;
++
++        if (b->status & STATUS_PAGING) {
++            uint32_t entry;
++
++            if (b->status & STATUS_FAULT) {
++                return false;
++            }
++            if (!read_entry(entry_address(b->dte_addr), iova >> 22, &entry) ||
++                !read_entry(entry_address(entry), extract32(iova, 12, 10),
++                            &entry) ||
++                !(entry & PTE_READABLE)) {
++                b->status = (b->status & ~STATUS_FAULT_WRITE) | STATUS_FAULT;
++                b->fault_addr = iova;
++                b->int_raw |= INT_PAGE_FAULT;
++                iommu_update_irq(s);
++                return false;
++            }
++            addr = entry_address(entry) | (iova & 0xfff);
++        }
++        if (dma_memory_read(&address_space_memory, addr, buf, chunk,
++                            MEMTXATTRS_UNSPECIFIED) != MEMTX_OK) {
++            return false;
++        }
++        buf = (uint8_t *)buf + chunk;
++        iova += chunk;
++        len -= chunk;
++    }
++    return true;
++}
++
++static uint64_t iommu_read(void *opaque, hwaddr offset, unsigned size)
++{
++    RockchipIOMMUState *s = opaque;
++    RockchipIOMMUBank *b = &s->bank[offset / s->bank_size];
++
++    switch (offset % s->bank_size) {
++    case MMU_DTE_ADDR:
++        return b->dte_addr;
++    case MMU_STATUS:
++        return b->status | STATUS_IDLE | STATUS_REPLAY_EMPTY |
++               (b->status & STATUS_STALL ? 0 : STATUS_NOT_STALLED);
++    case MMU_PAGE_FAULT_ADDR:
++        return b->fault_addr;
++    case MMU_INT_RAWSTAT:
++        return b->int_raw;
++    case MMU_INT_MASK:
++        return b->int_mask;
++    case MMU_INT_STATUS:
++        return b->int_raw & b->int_mask;
++    case MMU_AUTO_GATING:
++        return b->auto_gating;
++    }
++    qemu_log_mask(LOG_UNIMP, "%s: read of 0x%" HWADDR_PRIx "\n",
++                  TYPE_ROCKCHIP_IOMMU, offset);
++    return 0;
++}
++
++static void iommu_write(void *opaque, hwaddr offset, uint64_t value,
++                        unsigned size)
++{
++    RockchipIOMMUState *s = opaque;
++    RockchipIOMMUBank *b = &s->bank[offset / s->bank_size];
++
++    switch (offset % s->bank_size) {
++    case MMU_DTE_ADDR:
++        b->dte_addr = value;
++        break;
++    case MMU_COMMAND:
++        switch (value) {
++        case CMD_ENABLE_PAGING:
++            b->status |= STATUS_PAGING;
++            break;
++        case CMD_DISABLE_PAGING:
++            b->status &= ~STATUS_PAGING;
++            break;
++        case CMD_ENABLE_STALL:
++            b->status |= STATUS_STALL;
++            break;
++        case CMD_DISABLE_STALL:
++            b->status &= ~STATUS_STALL;
++            break;
++        case CMD_PAGE_FAULT_DONE:
++            b->status &= ~STATUS_FAULT;
++            break;
++        case CMD_FORCE_RESET:
++            bank_reset(b);
++            break;
++        case CMD_ZAP_CACHE:     /* every access walks the tables */
++            break;
++        }
++        break;
++    case MMU_ZAP_ONE_LINE:
++        break;
++    case MMU_INT_CLEAR:
++        b->int_raw &= ~value;
++        break;
++    case MMU_INT_MASK:
++        b->int_mask = value;
++        break;
++    case MMU_AUTO_GATING:
++        b->auto_gating = value;
++        break;
++    default:
++        qemu_log_mask(LOG_UNIMP, "%s: write of 0x%" PRIx64 " to 0x%"
++                      HWADDR_PRIx "\n", TYPE_ROCKCHIP_IOMMU, value, offset);
++    }
++    iommu_update_irq(s);
++}
++
++static const MemoryRegionOps iommu_ops = {
++    .read = iommu_read,
++    .write = iommu_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++    .impl = { .min_access_size = 4, .max_access_size = 4 },
++};
++
++static void iommu_reset_hold(Object *obj, ResetType type)
++{
++    RockchipIOMMUState *s = ROCKCHIP_IOMMU(obj);
++
++    for (int i = 0; i < ROCKCHIP_IOMMU_BANKS; i++) {
++        bank_reset(&s->bank[i]);
++    }
++    iommu_update_irq(s);
++}
++
++static void iommu_realize(DeviceState *dev, Error **errp)
++{
++    RockchipIOMMUState *s = ROCKCHIP_IOMMU(dev);
++
++    if (!s->num_banks || s->num_banks > ROCKCHIP_IOMMU_BANKS ||
++        s->bank_size < 0x40) {
++        error_setg(errp, "%s: bad geometry", TYPE_ROCKCHIP_IOMMU);
++        return;
++    }
++    memory_region_init_io(&s->iomem, OBJECT(dev), &iommu_ops, s,
++                          TYPE_ROCKCHIP_IOMMU, s->num_banks * s->bank_size);
++    sysbus_init_mmio(SYS_BUS_DEVICE(dev), &s->iomem);
++    sysbus_init_irq(SYS_BUS_DEVICE(dev), &s->irq);
++}
++
++static const VMStateDescription vmstate_bank = {
++    .name = "rockchip-iommu-bank",
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .fields = (const VMStateField[]) {
++        VMSTATE_UINT32(dte_addr, RockchipIOMMUBank),
++        VMSTATE_UINT32(status, RockchipIOMMUBank),
++        VMSTATE_UINT32(fault_addr, RockchipIOMMUBank),
++        VMSTATE_UINT32(int_raw, RockchipIOMMUBank),
++        VMSTATE_UINT32(int_mask, RockchipIOMMUBank),
++        VMSTATE_UINT32(auto_gating, RockchipIOMMUBank),
++        VMSTATE_END_OF_LIST()
++    },
++};
++
++static const VMStateDescription vmstate_iommu = {
++    .name = TYPE_ROCKCHIP_IOMMU,
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .fields = (const VMStateField[]) {
++        VMSTATE_STRUCT_ARRAY(bank, RockchipIOMMUState, ROCKCHIP_IOMMU_BANKS,
++                             1, vmstate_bank, RockchipIOMMUBank),
++        VMSTATE_END_OF_LIST()
++    },
++};
++
++static const Property iommu_properties[] = {
++    DEFINE_PROP_UINT32("num-banks", RockchipIOMMUState, num_banks, 1),
++    DEFINE_PROP_UINT32("bank-size", RockchipIOMMUState, bank_size, 0x40),
++};
++
++static void iommu_class_init(ObjectClass *klass, const void *data)
++{
++    DeviceClass *dc = DEVICE_CLASS(klass);
++
++    dc->realize = iommu_realize;
++    dc->vmsd = &vmstate_iommu;
++    RESETTABLE_CLASS(klass)->phases.hold = iommu_reset_hold;
++    device_class_set_props(dc, iommu_properties);
++}
++
++static const TypeInfo iommu_types[] = {
++    {
++        .name = TYPE_ROCKCHIP_IOMMU,
++        .parent = TYPE_SYS_BUS_DEVICE,
++        .instance_size = sizeof(RockchipIOMMUState),
++        .class_init = iommu_class_init,
++    },
++};
++
++DEFINE_TYPES(iommu_types)
+diff --git a/include/hw/misc/rk3566_ddr.h b/include/hw/misc/rk3566_ddr.h
+new file mode 100644
+index 0000000..40d54ff
+--- /dev/null
++++ b/include/hw/misc/rk3566_ddr.h
+@@ -0,0 +1,38 @@
++/*
++ * Rockchip RK3566 DRAM controller (Synopsys uMCTL2) and its PHY
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#ifndef HW_MISC_RK3566_DDR_H
++#define HW_MISC_RK3566_DDR_H
++
++#include "hw/core/sysbus.h"
++#include "hw/misc/rk3566_syscon.h"
++#include "qom/object.h"
++
++#define TYPE_RK3566_DDR "rk3566-ddr"
++OBJECT_DECLARE_SIMPLE_TYPE(RK3566DDRState, RK3566_DDR)
++
++#define RK3566_DDR_CTL_SIZE 0x10000
++#define RK3566_DDR_PHY_SIZE 0x10000
++
++/*
++ * Named GPIO output "dram-on": the LPDDR4 answers, which it does once the
++ * controller is set up for that type.
++ */
++struct RK3566DDRState {
++    SysBusDevice parent_obj;
++
++    MemoryRegion ctl_iomem, phy_iomem;
++    qemu_irq dram_on;
++    uint64_t capacity;          /* 1, 2, 4 or 8 GiB */
++    bool trained;               /* set up from reset, for direct boot */
++    RK3566SysconState *grf;     /* DDRGRF */
++    uint32_t ctl[RK3566_DDR_CTL_SIZE / 4];
++    uint32_t phy[RK3566_DDR_PHY_SIZE / 4];
++};
++
++#endif
+diff --git a/include/hw/misc/rk3566_misc.h b/include/hw/misc/rk3566_misc.h
+new file mode 100644
+index 0000000..41f0366
+--- /dev/null
++++ b/include/hw/misc/rk3566_misc.h
+@@ -0,0 +1,66 @@
++/*
++ * Small Rockchip RK3566 blocks: OTP, SARADC, TSADC and random numbers
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#ifndef HW_MISC_RK3566_MISC_H
++#define HW_MISC_RK3566_MISC_H
++
++#include "hw/core/sysbus.h"
++#include "qom/object.h"
++
++#define TYPE_RK3566_OTP "rk3566-otp"
++OBJECT_DECLARE_SIMPLE_TYPE(RK3566OTPState, RK3566_OTP)
++
++#define RK3566_OTP_WORDS    0x200       /* 16-bit fuse words */
++
++struct RK3566OTPState {
++    SysBusDevice parent_obj;
++
++    MemoryRegion iomem;
++    uint16_t fuses[RK3566_OTP_WORDS];
++    uint32_t user_ctrl, user_addr, user_enable, int_status;
++};
++
++#define TYPE_RK3566_SARADC "rk3566-saradc"
++OBJECT_DECLARE_SIMPLE_TYPE(RK3566SARADCState, RK3566_SARADC)
++
++#define RK3566_SARADC_CHANNELS  8
++
++struct RK3566SARADCState {
++    SysBusDevice parent_obj;
++
++    MemoryRegion iomem;
++    qemu_irq irq;
++    uint32_t ctrl, dly;
++    /* Conversion results, 10 bits of the 1.8 V reference */
++    uint32_t input[RK3566_SARADC_CHANNELS];
++};
++
++#define TYPE_RK3566_TSADC "rk3566-tsadc"
++OBJECT_DECLARE_SIMPLE_TYPE(RK3566TSADCState, RK3566_TSADC)
++
++struct RK3566TSADCState {
++    SysBusDevice parent_obj;
++
++    MemoryRegion iomem;
++    qemu_irq irq;
++    uint32_t regs[0x100 / 4];
++    int32_t temperature;        /* millidegrees Celsius, both sensors */
++};
++
++#define TYPE_RK3566_RNG "rk3566-rng"
++OBJECT_DECLARE_SIMPLE_TYPE(RK3566RNGState, RK3566_RNG)
++
++struct RK3566RNGState {
++    SysBusDevice parent_obj;
++
++    MemoryRegion iomem;
++    uint32_t ctl, sample_cnt;
++    uint32_t dout[8];
++};
++
++#endif
+diff --git a/include/hw/misc/rk3566_syscon.h b/include/hw/misc/rk3566_syscon.h
+new file mode 100644
+index 0000000..019cf20
+--- /dev/null
++++ b/include/hw/misc/rk3566_syscon.h
+@@ -0,0 +1,80 @@
++/*
++ * Rockchip RK3566 system control: GRFs, clocks and resets, power management
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#ifndef HW_MISC_RK3566_SYSCON_H
++#define HW_MISC_RK3566_SYSCON_H
++
++#include "hw/core/sysbus.h"
++#include "qemu/notify.h"
++#include "qom/object.h"
++
++/*
++ * A bank of 32-bit registers whose upper half is a write mask for the lower
++ * half, as Rockchip's GRFs, CRUs and PMU have. Registers from "plain-start"
++ * up to "plain-end" take all 32 bits and keep them over a warm reset.
++ */
++#define TYPE_RK3566_SYSCON "rk3566-syscon"
++OBJECT_DECLARE_TYPE(RK3566SysconState, RK3566SysconClass, RK3566_SYSCON)
++
++struct RK3566SysconState {
++    SysBusDevice parent_obj;
++
++    MemoryRegion iomem;
++    char *name;
++    uint32_t size;
++    uint32_t plain_start;
++    uint32_t plain_end;
++    uint32_t *regs;
++    NotifierList written;       /* called with the register's offset */
++    qemu_irq remap;             /* TYPE_RK3566_PMUSGRF */
++};
++
++struct RK3566SysconClass {
++    SysBusDeviceClass parent_class;
++
++    /*
++     * All optional: whether a register has no write mask, adjust a value
++     * read, act on a register written
++     */
++    bool (*is_plain)(hwaddr offset);
++    uint32_t (*read)(RK3566SysconState *s, hwaddr offset, uint32_t value);
++    void (*written)(RK3566SysconState *s, hwaddr offset, uint32_t old,
++                    uint32_t raw);
++    void (*reset)(RK3566SysconState *s);
++};
++
++/* Call n->notify(n, GUINT_TO_POINTER(offset)) after every register write */
++void rk3566_syscon_add_notifier(RK3566SysconState *s, Notifier *n);
++
++/* The clock and reset units: PLLs lock, the global resets reset the SoC */
++#define TYPE_RK3566_CRU "rk3566-cru"
++#define TYPE_RK3566_PMUCRU "rk3566-pmucru"
++
++/* The rate of MCLK_I2S1_8CH_TX in the main CRU */
++uint64_t rk3566_cru_i2s1_tx_hz(RK3566SysconState *s);
++
++/*
++ * PMU SGRF: named GPIO output "remap" carries what 0xffff0000 decodes to,
++ * 0 boot ROM, 1 PMU SRAM, 2 system SRAM.
++ */
++#define TYPE_RK3566_PMUSGRF "rk3566-pmusgrf"
++
++/* The power management unit: power domains and CPU power */
++#define TYPE_RK3566_PMU "rk3566-pmu"
++OBJECT_DECLARE_SIMPLE_TYPE(RK3566PMUState, RK3566_PMU)
++
++#define RK3566_PMU_NCPUS 4
++
++struct RK3566PMUState {
++    RK3566SysconState parent_obj;
++
++    /* CPUs whose power is off, bit by bit */
++    uint32_t cpu_off;
++};
++
++#endif
+diff --git a/include/hw/misc/rk809.h b/include/hw/misc/rk809.h
+new file mode 100644
+index 0000000..932f318
+--- /dev/null
++++ b/include/hw/misc/rk809.h
+@@ -0,0 +1,18 @@
++/*
++ * The Orange Pi CM4's regulators: RK809 PMIC and SYR827 CPU supply
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#ifndef HW_MISC_RK809_H
++#define HW_MISC_RK809_H
++
++/* I2C devices: the PMIC with its RTC, and the CPU's buck converter */
++#define TYPE_RK809      "rk809"
++#define RK809_I2C_ADDR  0x20
++#define TYPE_SYR827     "syr827"
++#define SYR827_I2C_ADDR 0x40
++
++#endif
+diff --git a/include/hw/misc/rockchip_iommu.h b/include/hw/misc/rockchip_iommu.h
+new file mode 100644
+index 0000000..e66343e
+--- /dev/null
++++ b/include/hw/misc/rockchip_iommu.h
+@@ -0,0 +1,37 @@
++/*
++ * Rockchip IOMMU, the version with 40-bit page table entries
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#ifndef HW_MISC_ROCKCHIP_IOMMU_H
++#define HW_MISC_ROCKCHIP_IOMMU_H
++
++#include "hw/core/sysbus.h"
++#include "qom/object.h"
++
++#define TYPE_ROCKCHIP_IOMMU "rockchip-iommu"
++OBJECT_DECLARE_SIMPLE_TYPE(RockchipIOMMUState, ROCKCHIP_IOMMU)
++
++#define ROCKCHIP_IOMMU_BANKS    2
++
++typedef struct RockchipIOMMUBank {
++    uint32_t dte_addr, status, fault_addr, int_raw, int_mask, auto_gating;
++} RockchipIOMMUBank;
++
++struct RockchipIOMMUState {
++    SysBusDevice parent_obj;
++
++    MemoryRegion iomem;
++    qemu_irq irq;
++    uint32_t num_banks, bank_size;
++    RockchipIOMMUBank bank[ROCKCHIP_IOMMU_BANKS];
++};
++
++/* Read memory as the master behind a bank sees it; false on a fault */
++bool rockchip_iommu_read(RockchipIOMMUState *s, unsigned bank, uint32_t iova,
++                         void *buf, size_t len);
++
++#endif

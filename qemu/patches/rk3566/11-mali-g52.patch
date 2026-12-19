@@ -1,5 +1,16 @@
 hw/display: the Mali-G52 GPU
 
+diff --git a/hw/display/Kconfig b/hw/display/Kconfig
+index 1e95ab2..13566f1 100644
+--- a/hw/display/Kconfig
++++ b/hw/display/Kconfig
+@@ -149,3 +149,6 @@ config MAC_PVG_PCI
+     bool
+     depends on MAC_PVG && PCI
+     default y if PCI_DEVICES
++
++config MALI_G52
++    bool
 diff --git a/hw/display/mali-g52.c b/hw/display/mali-g52.c
 new file mode 100644
 index 0000000..8404f61

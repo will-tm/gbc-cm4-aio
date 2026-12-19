@@ -1,0 +1,342 @@
+hw/i2c: Rockchip I2C controllers
+
+diff --git a/hw/i2c/meson.build b/hw/i2c/meson.build
+index c459adc..f731da5 100644
+--- a/hw/i2c/meson.build
++++ b/hw/i2c/meson.build
+@@ -18,4 +18,5 @@ i2c_ss.add(when: 'CONFIG_PPC4XX', if_true: files('ppc4xx_i2c.c'))
+ i2c_ss.add(when: 'CONFIG_PCA954X', if_true: files('i2c_mux_pca954x.c'))
+ i2c_ss.add(when: 'CONFIG_PMBUS', if_true: files('pmbus_device.c'))
+ i2c_ss.add(when: 'CONFIG_BCM2835_I2C', if_true: files('bcm2835_i2c.c'))
++i2c_ss.add(when: 'CONFIG_RK3566', if_true: files('rockchip_i2c.c'))
+ system_ss.add_all(when: 'CONFIG_I2C', if_true: i2c_ss)
+diff --git a/hw/i2c/rockchip_i2c.c b/hw/i2c/rockchip_i2c.c
+new file mode 100644
+index 0000000..c5803a0
+--- /dev/null
++++ b/hw/i2c/rockchip_i2c.c
+@@ -0,0 +1,287 @@
++/*
++ * Rockchip I2C controller (RK3399 and later)
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#include "qemu/osdep.h"
++#include "qemu/log.h"
++#include "hw/core/irq.h"
++#include "hw/i2c/rockchip_i2c.h"
++#include "migration/vmstate.h"
++
++/* Linux drivers/i2c/busses/i2c-rk3x.c */
++enum {
++    REG_CON = 0x00, REG_CLKDIV = 0x04, REG_MRXADDR = 0x08,
++    REG_MRXRADDR = 0x0c, REG_MTXCNT = 0x10, REG_MRXCNT = 0x14,
++    REG_IEN = 0x18, REG_IPD = 0x1c, REG_FCNT = 0x20,
++    TXBUFFER = 0x100, RXBUFFER = 0x200,
++};
++
++#define CON_EN          BIT(0)
++#define CON_MOD(con)    extract32(con, 1, 2)
++#define CON_START       BIT(3)
++#define CON_STOP        BIT(4)
++#define CON_LASTACK     BIT(5)      /* NACK the last byte received */
++
++enum { MOD_TX, MOD_REGISTER_TX, MOD_RX, MOD_REGISTER_RX };
++
++#define INT_BTF         BIT(0)
++#define INT_BRF         BIT(1)
++#define INT_MBTF        BIT(2)
++#define INT_MBRF        BIT(3)
++#define INT_START       BIT(4)
++#define INT_STOP        BIT(5)
++#define INT_NAKRCV      BIT(6)
++
++#define BUFFER_SIZE     32
++
++static void update_irq(RockchipI2CState *s)
++{
++    qemu_set_irq(s->irq, !!(s->ipd & s->ien));
++}
++
++static uint8_t tx_byte(RockchipI2CState *s, unsigned i)
++{
++    return s->txdata[i / 4] >> (i % 4 * 8);
++}
++
++/* MTXCNT bytes of the buffer, the address byte first after a START */
++static void transmit(RockchipI2CState *s)
++{
++    unsigned n = MIN(s->mtxcnt & 0x3f, BUFFER_SIZE), i = 0;
++
++    if (s->started && n) {
++        uint8_t addr = tx_byte(s, i++);
++
++        s->started = false;
++        if (i2c_start_transfer(s->bus, addr >> 1, addr & 1)) {
++            s->ipd |= INT_NAKRCV;
++            n = 0;
++        }
++    }
++    for (; i < n; i++) {
++        if (i2c_send(s->bus, tx_byte(s, i))) {
++            s->ipd |= INT_NAKRCV;
++            break;
++        }
++    }
++    s->fcnt = i;
++    s->ipd |= INT_MBTF | INT_BTF;
++}
++
++/* The bytes of MRXADDR/MRXRADDR with their valid bits (24 up) set */
++static bool send_valid(RockchipI2CState *s, uint32_t reg, unsigned first)
++{
++    for (unsigned i = first; i < 3; i++) {
++        if ((reg & BIT(24 + i)) && i2c_send(s->bus, reg >> (i * 8))) {
++            return false;
++        }
++    }
++    return true;
++}
++
++static bool receive_address(RockchipI2CState *s)
++{
++    uint8_t addr = s->mrxaddr >> 1 & 0x7f;
++
++    s->started = false;
++    if (CON_MOD(s->con) == MOD_REGISTER_TX) {
++        if (i2c_start_transfer(s->bus, addr, 0) ||
++            !send_valid(s, s->mrxaddr, 1) || !send_valid(s, s->mrxraddr, 0)) {
++            return false;
++        }
++    }
++    return !i2c_start_transfer(s->bus, addr, 1);
++}
++
++static void receive(RockchipI2CState *s)
++{
++    unsigned n = MIN(s->mrxcnt & 0x3f, BUFFER_SIZE);
++
++    if (s->started && !receive_address(s)) {
++        s->ipd |= INT_NAKRCV;
++        return;
++    }
++    memset(s->rxdata, 0, sizeof(s->rxdata));
++    for (unsigned i = 0; i < n; i++) {
++        s->rxdata[i / 4] |= (uint32_t)i2c_recv(s->bus) << (i % 4 * 8);
++    }
++    if (s->con & CON_LASTACK) {
++        i2c_nack(s->bus);
++    }
++    s->fcnt = n;
++    s->ipd |= INT_MBRF | INT_BRF;
++}
++
++static void write_con(RockchipI2CState *s, uint32_t value)
++{
++    uint32_t set = value & ~s->con;
++
++    s->con = value & 0xffff;
++    if (!(value & CON_EN)) {
++        i2c_end_transfer(s->bus);
++        s->started = false;
++        return;
++    }
++    if ((set & CON_START) || ((value & CON_START) && (set & CON_EN))) {
++        s->started = true;
++        s->ipd |= INT_START;
++    }
++    if (set & CON_STOP) {
++        i2c_end_transfer(s->bus);
++        s->started = false;
++        s->ipd |= INT_STOP;
++    }
++}
++
++static uint64_t i2c_read(void *opaque, hwaddr offset, unsigned size)
++{
++    RockchipI2CState *s = opaque;
++
++    switch (offset) {
++    case REG_CON:
++        return s->con;
++    case REG_CLKDIV:
++        return s->clkdiv;
++    case REG_MRXADDR:
++        return s->mrxaddr;
++    case REG_MRXRADDR:
++        return s->mrxraddr;
++    case REG_MTXCNT:
++        return s->mtxcnt;
++    case REG_MRXCNT:
++        return s->mrxcnt;
++    case REG_IEN:
++        return s->ien;
++    case REG_IPD:
++        return s->ipd;
++    case REG_FCNT:
++        return s->fcnt;
++    case TXBUFFER ... TXBUFFER + BUFFER_SIZE - 1:
++        return s->txdata[(offset - TXBUFFER) / 4];
++    case RXBUFFER ... RXBUFFER + BUFFER_SIZE - 1:
++        return s->rxdata[(offset - RXBUFFER) / 4];
++    }
++    qemu_log_mask(LOG_UNIMP, "rockchip-i2c: read 0x%" HWADDR_PRIx "\n",
++                  offset);
++    return 0;
++}
++
++static void i2c_write(void *opaque, hwaddr offset, uint64_t value,
++                      unsigned size)
++{
++    RockchipI2CState *s = opaque;
++
++    switch (offset) {
++    case REG_CON:
++        write_con(s, value);
++        break;
++    case REG_CLKDIV:
++        s->clkdiv = value;
++        break;
++    case REG_MRXADDR:
++        s->mrxaddr = value;
++        break;
++    case REG_MRXRADDR:
++        s->mrxraddr = value;
++        break;
++    case REG_MTXCNT:
++        s->mtxcnt = value;
++        if ((s->con & CON_EN) && CON_MOD(s->con) == MOD_TX) {
++            transmit(s);
++        }
++        break;
++    case REG_MRXCNT:
++        s->mrxcnt = value;
++        if ((s->con & CON_EN) && CON_MOD(s->con) != MOD_TX) {
++            receive(s);
++        }
++        break;
++    case REG_IEN:
++        s->ien = value;
++        break;
++    case REG_IPD:
++        s->ipd &= ~value;
++        break;
++    case TXBUFFER ... TXBUFFER + BUFFER_SIZE - 1:
++        s->txdata[(offset - TXBUFFER) / 4] = value;
++        break;
++    default:
++        qemu_log_mask(LOG_UNIMP, "rockchip-i2c: write 0x%" HWADDR_PRIx
++                      " = 0x%" PRIx64 "\n", offset, value);
++    }
++    update_irq(s);
++}
++
++static const MemoryRegionOps i2c_ops = {
++    .read = i2c_read,
++    .write = i2c_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++    .impl = { .min_access_size = 4, .max_access_size = 4 },
++    .valid = { .min_access_size = 4, .max_access_size = 4 },
++};
++
++static void i2c_reset_hold(Object *obj, ResetType type)
++{
++    RockchipI2CState *s = ROCKCHIP_I2C(obj);
++
++    s->con = s->mrxaddr = s->mrxraddr = s->mtxcnt = s->mrxcnt = 0;
++    s->ien = s->ipd = s->fcnt = 0;
++    s->clkdiv = 0x00060006;
++    s->started = false;
++    memset(s->txdata, 0, sizeof(s->txdata));
++    memset(s->rxdata, 0, sizeof(s->rxdata));
++}
++
++static void i2c_init(Object *obj)
++{
++    RockchipI2CState *s = ROCKCHIP_I2C(obj);
++
++    memory_region_init_io(&s->iomem, obj, &i2c_ops, s, TYPE_ROCKCHIP_I2C,
++                          0x1000);
++    sysbus_init_mmio(SYS_BUS_DEVICE(obj), &s->iomem);
++    sysbus_init_irq(SYS_BUS_DEVICE(obj), &s->irq);
++    s->bus = i2c_init_bus(DEVICE(obj), "i2c");
++}
++
++static const VMStateDescription vmstate_i2c = {
++    .name = TYPE_ROCKCHIP_I2C,
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .fields = (const VMStateField[]) {
++        VMSTATE_UINT32(con, RockchipI2CState),
++        VMSTATE_UINT32(clkdiv, RockchipI2CState),
++        VMSTATE_UINT32(mrxaddr, RockchipI2CState),
++        VMSTATE_UINT32(mrxraddr, RockchipI2CState),
++        VMSTATE_UINT32(mtxcnt, RockchipI2CState),
++        VMSTATE_UINT32(mrxcnt, RockchipI2CState),
++        VMSTATE_UINT32(ien, RockchipI2CState),
++        VMSTATE_UINT32(ipd, RockchipI2CState),
++        VMSTATE_UINT32(fcnt, RockchipI2CState),
++        VMSTATE_UINT32_ARRAY(txdata, RockchipI2CState, 8),
++        VMSTATE_UINT32_ARRAY(rxdata, RockchipI2CState, 8),
++        VMSTATE_BOOL(started, RockchipI2CState),
++        VMSTATE_END_OF_LIST()
++    },
++};
++
++static void i2c_class_init(ObjectClass *klass, const void *data)
++{
++    DEVICE_CLASS(klass)->vmsd = &vmstate_i2c;
++    RESETTABLE_CLASS(klass)->phases.hold = i2c_reset_hold;
++}
++
++static const TypeInfo rockchip_i2c_types[] = {
++    {
++        .name = TYPE_ROCKCHIP_I2C,
++        .parent = TYPE_SYS_BUS_DEVICE,
++        .instance_size = sizeof(RockchipI2CState),
++        .instance_init = i2c_init,
++        .class_init = i2c_class_init,
++    },
++};
++
++DEFINE_TYPES(rockchip_i2c_types)
+diff --git a/include/hw/i2c/rockchip_i2c.h b/include/hw/i2c/rockchip_i2c.h
+new file mode 100644
+index 0000000..23c1c49
+--- /dev/null
++++ b/include/hw/i2c/rockchip_i2c.h
+@@ -0,0 +1,31 @@
++/*
++ * Rockchip I2C controller (RK3399 and later)
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#ifndef HW_I2C_ROCKCHIP_I2C_H
++#define HW_I2C_ROCKCHIP_I2C_H
++
++#include "hw/core/sysbus.h"
++#include "hw/i2c/i2c.h"
++#include "qom/object.h"
++
++#define TYPE_ROCKCHIP_I2C "rockchip-i2c"
++OBJECT_DECLARE_SIMPLE_TYPE(RockchipI2CState, ROCKCHIP_I2C)
++
++struct RockchipI2CState {
++    SysBusDevice parent_obj;
++
++    MemoryRegion iomem;
++    qemu_irq irq;
++    I2CBus *bus;
++
++    uint32_t con, clkdiv, mrxaddr, mrxraddr, mtxcnt, mrxcnt, ien, ipd, fcnt;
++    uint32_t txdata[8], rxdata[8];
++    bool started;               /* START sent, address phase still due */
++};
++
++#endif

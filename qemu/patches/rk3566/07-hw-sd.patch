@@ -1,0 +1,783 @@
+hw/sd: the RK3566's DesignWare and eMMC controllers
+
+diff --git a/hw/sd/dw_mshc.c b/hw/sd/dw_mshc.c
+new file mode 100644
+index 0000000..865dba2
+--- /dev/null
++++ b/hw/sd/dw_mshc.c
+@@ -0,0 +1,504 @@
++/*
++ * Synopsys DesignWare mobile storage host (dw_mshc) with its internal DMA
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#include "qemu/osdep.h"
++#include "qemu/log.h"
++#include "hw/core/irq.h"
++#include "hw/sd/dw_mshc.h"
++#include "migration/vmstate.h"
++#include "system/dma.h"
++
++/* Linux drivers/mmc/host/dw_mmc.h */
++enum {
++    R_CTRL = 0x000, R_PWREN = 0x004, R_CLKDIV = 0x008, R_CLKSRC = 0x00c,
++    R_CLKENA = 0x010, R_TMOUT = 0x014, R_CTYPE = 0x018, R_BLKSIZ = 0x01c,
++    R_BYTCNT = 0x020, R_INTMASK = 0x024, R_CMDARG = 0x028, R_CMD = 0x02c,
++    R_RESP0 = 0x030, R_RESP3 = 0x03c, R_MINTSTS = 0x040, R_RINTSTS = 0x044,
++    R_STATUS = 0x048, R_FIFOTH = 0x04c, R_CDETECT = 0x050, R_WRTPRT = 0x054,
++    R_TCBCNT = 0x05c, R_TBBCNT = 0x060, R_USRID = 0x068, R_VERID = 0x06c,
++    R_HCON = 0x070, R_BMOD = 0x080, R_PLDMND = 0x084, R_DBADDR = 0x088,
++    R_IDSTS = 0x08c, R_IDINTEN = 0x090, R_DSCADDR = 0x094, R_BUFADDR = 0x098,
++    R_DATA = 0x200,
++};
++
++#define REG(s, offset)      ((s)->regs[(offset) / 4])
++
++#define CTRL_RESET          BIT(0)
++#define CTRL_FIFO_RESET     BIT(1)
++#define CTRL_DMA_RESET      BIT(2)
++#define CTRL_INT_ENABLE     BIT(4)
++#define CTRL_ABRT_READ_DATA BIT(8)
++#define CTRL_USE_IDMAC      BIT(25)
++
++#define CMD_RESP_EXP        BIT(6)
++#define CMD_RESP_LONG       BIT(7)
++#define CMD_DAT_EXP         BIT(9)
++#define CMD_DAT_WR          BIT(10)
++#define CMD_SEND_STOP       BIT(12)
++#define CMD_UPD_CLK         BIT(21)
++#define CMD_START           BIT(31)
++
++#define INT_CD              BIT(0)
++#define INT_CMD_DONE        BIT(2)
++#define INT_DATA_OVER       BIT(3)
++#define INT_TXDR            BIT(4)
++#define INT_RXDR            BIT(5)
++#define INT_RTO             BIT(8)
++#define INT_ACD             BIT(14)
++/* inferred: slot 0's SDIO line is bit 24 (dw_mmc-rockchip.c sdio_id0 = 8) */
++#define INT_SDIO            BIT(24)
++
++#define STATUS_RX_WMARK     BIT(0)
++#define STATUS_TX_WMARK     BIT(1)
++#define STATUS_FIFO_EMPTY   BIT(2)
++#define STATUS_FIFO_FULL    BIT(3)
++#define STATUS_DATA_3       BIT(8)
++
++#define BMOD_SWRESET        BIT(0)
++#define BMOD_ENABLE         BIT(7)
++
++#define IDMAC_INT_TI        BIT(0)
++#define IDMAC_INT_RI        BIT(1)
++#define IDMAC_INT_DU        BIT(4)
++#define IDMAC_INT_NI        BIT(8)
++#define IDMAC_INT_AI        BIT(9)
++
++#define DES0_DIC            BIT(1)
++#define DES0_LD             BIT(2)
++#define DES0_CH             BIT(4)
++#define DES0_ER             BIT(5)
++#define DES0_OWN            BIT(31)
++
++static void update_irq(DWMshcState *s)
++{
++    uint32_t pending;
++
++    if (s->card_int) {
++        REG(s, R_RINTSTS) |= INT_SDIO;
++    }
++    pending = REG(s, R_RINTSTS) & REG(s, R_INTMASK);
++    qemu_set_irq(s->irq, (REG(s, R_CTRL) & CTRL_INT_ENABLE) &&
++                 (pending || (REG(s, R_IDSTS) & REG(s, R_IDINTEN) & 0x337)));
++}
++
++static uint32_t rx_wmark(DWMshcState *s)
++{
++    return extract32(REG(s, R_FIFOTH), 16, 12);
++}
++
++static uint32_t tx_wmark(DWMshcState *s)
++{
++    return extract32(REG(s, R_FIFOTH), 0, 12);
++}
++
++static void fifo_push(DWMshcState *s, uint32_t word)
++{
++    s->fifo[(s->fifo_head + s->fifo_count++) % DW_MSHC_FIFO_WORDS] = word;
++}
++
++static uint32_t fifo_pop(DWMshcState *s)
++{
++    uint32_t word = s->fifo[s->fifo_head];
++
++    s->fifo_head = (s->fifo_head + 1) % DW_MSHC_FIFO_WORDS;
++    s->fifo_count--;
++    return word;
++}
++
++static void stop_transmission(DWMshcState *s)
++{
++    SDRequest req = { .cmd = 12 };
++    uint8_t resp[16];
++
++    if (sdbus_do_command(&s->sdbus, &req, resp, sizeof(resp)) == 4) {
++        REG(s, R_RESP0 + 4) = ldl_be_p(resp);   /* auto-stop: RESP1 */
++    }
++    REG(s, R_RINTSTS) |= INT_ACD;
++}
++
++static void data_done(DWMshcState *s)
++{
++    s->data_active = false;
++    REG(s, R_RINTSTS) |= INT_DATA_OVER;
++    if (s->send_stop) {
++        stop_transmission(s);
++    }
++}
++
++/* Move what fits between the FIFO and the card, without the DMA */
++static void run_fifo(DWMshcState *s)
++{
++    while (s->data_active && s->remaining) {
++        uint32_t n = MIN(s->remaining, 4), word = 0;
++
++        if (s->data_write) {
++            if (!s->fifo_count) {
++                break;
++            }
++            word = cpu_to_le32(fifo_pop(s));
++            sdbus_write_data(&s->sdbus, &word, n);
++        } else {
++            if (s->fifo_count == DW_MSHC_FIFO_WORDS) {
++                break;
++            }
++            sdbus_read_data(&s->sdbus, &word, n);
++            fifo_push(s, le32_to_cpu(word));
++        }
++        s->remaining -= n;
++    }
++    if (s->data_active && !s->remaining) {
++        data_done(s);
++    }
++    if (s->data_active && s->data_write && s->fifo_count <= tx_wmark(s)) {
++        REG(s, R_RINTSTS) |= INT_TXDR;
++    }
++    if (!s->data_write && s->fifo_count > rx_wmark(s)) {
++        REG(s, R_RINTSTS) |= INT_RXDR;
++    }
++}
++
++/* One descriptor buffer; false once the data phase is over */
++static bool idmac_buffer(DWMshcState *s, uint32_t addr, uint32_t size)
++{
++    uint8_t buf[4096];
++
++    REG(s, R_BUFADDR) = addr;
++    while (size && s->remaining) {
++        uint32_t n = MIN(MIN(size, s->remaining), sizeof(buf));
++
++        if (s->data_write) {
++            dma_memory_read(&address_space_memory, addr, buf, n,
++                            MEMTXATTRS_UNSPECIFIED);
++            sdbus_write_data(&s->sdbus, buf, n);
++        } else {
++            sdbus_read_data(&s->sdbus, buf, n);
++            dma_memory_write(&address_space_memory, addr, buf, n,
++                             MEMTXATTRS_UNSPECIFIED);
++        }
++        addr += n;
++        size -= n;
++        s->remaining -= n;
++    }
++    return s->remaining;
++}
++
++/* Walk the descriptors (32-bit layout: control, sizes, buffer 1, buffer 2) */
++static void run_idmac(DWMshcState *s)
++{
++    uint32_t done = s->data_write ? IDMAC_INT_TI : IDMAC_INT_RI;
++
++    s->idmac_stalled = false;
++    while (s->data_active && s->remaining) {
++        uint32_t addr = REG(s, R_DSCADDR), desc[4];
++
++        dma_memory_read(&address_space_memory, addr, desc, sizeof(desc),
++                        MEMTXATTRS_UNSPECIFIED);
++        for (unsigned i = 0; i < 4; i++) {
++            desc[i] = le32_to_cpu(desc[i]);
++        }
++        if (!(desc[0] & DES0_OWN)) {
++            REG(s, R_IDSTS) |= IDMAC_INT_DU | IDMAC_INT_AI;
++            s->idmac_stalled = true;
++            break;
++        }
++        if (idmac_buffer(s, desc[2], extract32(desc[1], 0, 13)) &&
++            !(desc[0] & DES0_CH)) {
++            idmac_buffer(s, desc[3], extract32(desc[1], 13, 13));
++        }
++        desc[0] = cpu_to_le32(desc[0] & ~DES0_OWN);
++        dma_memory_write(&address_space_memory, addr, desc, 4,
++                         MEMTXATTRS_UNSPECIFIED);
++        if (!(le32_to_cpu(desc[0]) & DES0_DIC)) {
++            REG(s, R_IDSTS) |= done | IDMAC_INT_NI;
++        }
++        if (le32_to_cpu(desc[0]) & DES0_ER) {
++            REG(s, R_DSCADDR) = REG(s, R_DBADDR);
++        } else if (le32_to_cpu(desc[0]) & DES0_CH) {
++            REG(s, R_DSCADDR) = desc[3];
++        } else {
++            REG(s, R_DSCADDR) = addr + 16 +
++                                extract32(REG(s, R_BMOD), 2, 5) * 4;
++        }
++        if (le32_to_cpu(desc[0]) & DES0_LD) {
++            break;
++        }
++    }
++    if (s->data_active && !s->remaining) {
++        data_done(s);
++    }
++}
++
++static void run_data(DWMshcState *s)
++{
++    if (!s->data_active) {
++        return;
++    }
++    if ((REG(s, R_CTRL) & CTRL_USE_IDMAC) && (REG(s, R_BMOD) & BMOD_ENABLE)) {
++        run_idmac(s);
++    } else {
++        run_fifo(s);
++    }
++}
++
++static void run_command(DWMshcState *s, uint32_t cmd)
++{
++    SDRequest req = { .cmd = cmd & 0x3f, .arg = REG(s, R_CMDARG) };
++    uint8_t resp[16];
++    size_t len;
++
++    if (cmd & CMD_UPD_CLK) {
++        return;                 /* clock registers only, nothing is sent */
++    }
++    len = sdbus_do_command(&s->sdbus, &req, resp, sizeof(resp));
++    REG(s, R_RINTSTS) |= INT_CMD_DONE;
++    if (cmd & CMD_RESP_EXP) {
++        if (len == 0) {
++            REG(s, R_RINTSTS) |= INT_RTO;
++            return;
++        }
++        if (len == 16) {
++            for (unsigned i = 0; i < 4; i++) {
++                REG(s, R_RESP3 - i * 4) = ldl_be_p(resp + i * 4);
++            }
++        } else {
++            REG(s, R_RESP0) = ldl_be_p(resp);
++        }
++    }
++    if (cmd & CMD_DAT_EXP) {
++        s->data_active = true;
++        s->data_write = cmd & CMD_DAT_WR;
++        s->send_stop = cmd & CMD_SEND_STOP;
++        s->remaining = REG(s, R_BYTCNT);
++        run_data(s);
++    }
++}
++
++static uint32_t read_status(DWMshcState *s)
++{
++    uint32_t status = STATUS_DATA_3 | s->fifo_count << 17;
++
++    status |= s->fifo_count > rx_wmark(s) ? STATUS_RX_WMARK : 0;
++    status |= s->fifo_count <= tx_wmark(s) ? STATUS_TX_WMARK : 0;
++    status |= s->fifo_count == 0 ? STATUS_FIFO_EMPTY : 0;
++    status |= s->fifo_count == DW_MSHC_FIFO_WORDS ? STATUS_FIFO_FULL : 0;
++    return status;
++}
++
++static uint64_t mshc_read(void *opaque, hwaddr offset, unsigned size)
++{
++    DWMshcState *s = opaque;
++    uint32_t value;
++
++    if (offset >= R_DATA) {
++        if (!s->fifo_count || s->data_write) {
++            return 0;
++        }
++        value = fifo_pop(s);
++        run_data(s);
++        update_irq(s);
++        return value;
++    }
++    switch (offset) {
++    case R_MINTSTS:
++        return REG(s, R_RINTSTS) & REG(s, R_INTMASK);
++    case R_STATUS:
++        return read_status(s);
++    case R_CDETECT:
++        return !sdbus_get_inserted(&s->sdbus);
++    case R_WRTPRT:
++        return sdbus_get_inserted(&s->sdbus) && sdbus_get_readonly(&s->sdbus);
++    case R_TCBCNT:
++    case R_TBBCNT:
++        return REG(s, R_BYTCNT) - s->remaining;
++    }
++    return REG(s, offset);
++}
++
++static void write_ctrl(DWMshcState *s, uint32_t value)
++{
++    if (value & (CTRL_RESET | CTRL_FIFO_RESET)) {
++        s->fifo_head = s->fifo_count = 0;
++    }
++    if (value & (CTRL_RESET | CTRL_ABRT_READ_DATA)) {
++        s->data_active = false;
++    }
++    REG(s, R_CTRL) = value & ~(CTRL_RESET | CTRL_FIFO_RESET | CTRL_DMA_RESET |
++                               CTRL_ABRT_READ_DATA);
++}
++
++static void mshc_write(void *opaque, hwaddr offset, uint64_t value,
++                       unsigned size)
++{
++    DWMshcState *s = opaque;
++
++    if (offset >= R_DATA) {
++        if (s->fifo_count < DW_MSHC_FIFO_WORDS) {
++            fifo_push(s, value);
++        }
++        run_data(s);
++        update_irq(s);
++        return;
++    }
++    switch (offset) {
++    case R_CTRL:
++        write_ctrl(s, value);
++        break;
++    case R_CMD:
++        REG(s, R_CMD) = value & ~CMD_START;
++        if (value & CMD_START) {
++            run_command(s, value);
++        }
++        break;
++    case R_RINTSTS:
++        REG(s, R_RINTSTS) &= ~value;
++        /* Level conditions come back while the FIFO still meets them */
++        if (s->data_active) {
++            run_data(s);
++        }
++        break;
++    case R_IDSTS:
++        REG(s, R_IDSTS) &= ~value;
++        break;
++    case R_BMOD:
++        REG(s, R_BMOD) = value & ~BMOD_SWRESET;
++        if (value & BMOD_SWRESET) {
++            REG(s, R_DSCADDR) = REG(s, R_DBADDR);
++            REG(s, R_BMOD) &= ~BMOD_ENABLE;
++        }
++        break;
++    case R_DBADDR:
++        REG(s, R_DBADDR) = REG(s, R_DSCADDR) = value & ~3;
++        break;
++    case R_PLDMND:
++        if (s->idmac_stalled) {
++            run_data(s);
++        }
++        break;
++    case R_RESP0 ... R_RESP3:
++    case R_MINTSTS:
++    case R_STATUS:
++    case R_CDETECT:
++    case R_WRTPRT:
++    case R_TCBCNT:
++    case R_TBBCNT:
++    case R_VERID:
++    case R_HCON:
++    case R_DSCADDR:
++    case R_BUFADDR:
++        break;
++    default:
++        REG(s, offset) = value;
++    }
++    update_irq(s);
++}
++
++static const MemoryRegionOps mshc_ops = {
++    .read = mshc_read,
++    .write = mshc_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++    .impl = { .min_access_size = 4, .max_access_size = 4 },
++    .valid = { .min_access_size = 4, .max_access_size = 8 },
++};
++
++static void card_inserted(DeviceState *dev, bool inserted)
++{
++    DWMshcState *s = DW_MSHC(dev);
++
++    REG(s, R_RINTSTS) |= INT_CD;
++    update_irq(s);
++}
++
++static void card_int(DeviceState *dev, bool level)
++{
++    DWMshcState *s = DW_MSHC(dev);
++
++    s->card_int = level;
++    update_irq(s);
++}
++
++static void mshc_reset_hold(Object *obj, ResetType type)
++{
++    DWMshcState *s = DW_MSHC(obj);
++
++    memset(s->regs, 0, sizeof(s->regs));
++    REG(s, R_TMOUT) = 0xffffff40;
++    REG(s, R_BLKSIZ) = REG(s, R_BYTCNT) = 0x200;
++    REG(s, R_FIFOTH) = (DW_MSHC_FIFO_WORDS - 1) << 16;
++    /*
++     * inferred: version 2.70a, whose data port is at 0x200; HCON: SD/MMC,
++     * one slot, 32-bit bus, internal DMA, 32-bit addresses.
++     */
++    REG(s, R_VERID) = 0x5342270a;
++    REG(s, R_HCON) = 1 | 1 << 7;
++    s->fifo_head = s->fifo_count = 0;
++    s->remaining = 0;
++    s->data_active = s->data_write = s->send_stop = false;
++    s->idmac_stalled = false;
++}
++
++static void mshc_init(Object *obj)
++{
++    DWMshcState *s = DW_MSHC(obj);
++
++    memory_region_init_io(&s->iomem, obj, &mshc_ops, s, TYPE_DW_MSHC, 0x4000);
++    sysbus_init_mmio(SYS_BUS_DEVICE(obj), &s->iomem);
++    sysbus_init_irq(SYS_BUS_DEVICE(obj), &s->irq);
++    qbus_init(&s->sdbus, sizeof(s->sdbus), TYPE_DW_MSHC "-bus", DEVICE(obj),
++              "sd-bus");
++}
++
++static const VMStateDescription vmstate_mshc = {
++    .name = TYPE_DW_MSHC,
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .fields = (const VMStateField[]) {
++        VMSTATE_UINT32_ARRAY(regs, DWMshcState, DW_MSHC_NREGS),
++        VMSTATE_UINT32_ARRAY(fifo, DWMshcState, DW_MSHC_FIFO_WORDS),
++        VMSTATE_UINT32(fifo_head, DWMshcState),
++        VMSTATE_UINT32(fifo_count, DWMshcState),
++        VMSTATE_UINT32(remaining, DWMshcState),
++        VMSTATE_BOOL(data_active, DWMshcState),
++        VMSTATE_BOOL(data_write, DWMshcState),
++        VMSTATE_BOOL(send_stop, DWMshcState),
++        VMSTATE_BOOL(idmac_stalled, DWMshcState),
++        VMSTATE_BOOL(card_int, DWMshcState),
++        VMSTATE_END_OF_LIST()
++    },
++};
++
++static void mshc_class_init(ObjectClass *klass, const void *data)
++{
++    DEVICE_CLASS(klass)->vmsd = &vmstate_mshc;
++    RESETTABLE_CLASS(klass)->phases.hold = mshc_reset_hold;
++}
++
++static void mshc_bus_class_init(ObjectClass *klass, const void *data)
++{
++    SDBusClass *sbc = SD_BUS_CLASS(klass);
++
++    sbc->set_inserted = card_inserted;
++    sbc->set_card_int = card_int;
++}
++
++static const TypeInfo dw_mshc_types[] = {
++    {
++        .name = TYPE_DW_MSHC,
++        .parent = TYPE_SYS_BUS_DEVICE,
++        .instance_size = sizeof(DWMshcState),
++        .instance_init = mshc_init,
++        .class_init = mshc_class_init,
++    },
++    {
++        .name = TYPE_DW_MSHC "-bus",
++        .parent = TYPE_SD_BUS,
++        .instance_size = sizeof(SDBus),
++        .class_init = mshc_bus_class_init,
++    },
++};
++
++DEFINE_TYPES(dw_mshc_types)
+diff --git a/hw/sd/rockchip_sdhci.c b/hw/sd/rockchip_sdhci.c
+new file mode 100644
+index 0000000..715415d
+--- /dev/null
++++ b/hw/sd/rockchip_sdhci.c
+@@ -0,0 +1,183 @@
++/*
++ * Rockchip RK3566 eMMC controller: SDHCI with the DesignWare vendor area
++ *
++ * The registers U-Boot needs were found in
++ * https://github.com/petabyt/clanker-rkqemu (GPL-2.0-or-later).
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#include "qemu/osdep.h"
++#include "qapi/error.h"
++#include "hw/core/qdev-properties.h"
++#include "hw/sd/rockchip_sdhci.h"
++#include "migration/vmstate.h"
++
++/* Linux drivers/mmc/host/sdhci-of-dwcmshc.c */
++#define P_VENDOR_AREA1      0x0e8       /* where the vendor registers are */
++#define VENDOR_AREA1        0x500
++#define DLL_STATUS0         0x840
++#define DLL_STATUS0_LOCKED  BIT(8)
++
++#define SDHC_CLOCK          0x2c
++#define SDHC_CLOCK_CARD_EN  BIT(2)
++
++/*
++ * inferred: 200 MHz base clock, 1024-byte blocks, 8-bit, ADMA2, high speed,
++ * SDMA, 3.3 V and 1.8 V, SDR104 (HS200)
++ */
++#define CAPABILITIES \
++    (50ull | BIT_ULL(7) | 200ull << 8 | 1ull << 16 | BIT_ULL(18) | \
++     BIT_ULL(19) | BIT_ULL(21) | BIT_ULL(22) | BIT_ULL(24) | BIT_ULL(26) | \
++     3ull << 32)
++
++static uint64_t pointers_read(void *opaque, hwaddr offset, unsigned size)
++{
++    return VENDOR_AREA1;
++}
++
++static uint64_t vendor_read(void *opaque, hwaddr offset, unsigned size)
++{
++    RockchipSDHCIState *s = opaque;
++
++    if (offset + ROCKCHIP_SDHCI_VENDOR_START == DLL_STATUS0) {
++        return DLL_STATUS0_LOCKED;
++    }
++    return s->regs[offset / 4];
++}
++
++static void vendor_write(void *opaque, hwaddr offset, uint64_t value,
++                         unsigned size)
++{
++    RockchipSDHCIState *s = opaque;
++
++    s->regs[offset / 4] = value;
++}
++
++static void pointers_write(void *opaque, hwaddr offset, uint64_t value,
++                           unsigned size)
++{
++}
++
++static const MemoryRegionOps pointers_ops = {
++    .read = pointers_read,
++    .write = pointers_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++    .impl = { .min_access_size = 4, .max_access_size = 4 },
++};
++
++static const MemoryRegionOps vendor_ops = {
++    .read = vendor_read,
++    .write = vendor_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++    .impl = { .min_access_size = 4, .max_access_size = 4 },
++};
++
++static void sdhci_vendor_reset_hold(Object *obj, ResetType type)
++{
++    RockchipSDHCIState *s = ROCKCHIP_SDHCI(obj);
++
++    memset(s->regs, 0, sizeof(s->regs));
++}
++
++static void rockchip_sdhci_realize(DeviceState *dev, Error **errp)
++{
++    RockchipSDHCIState *s = ROCKCHIP_SDHCI(dev);
++    SysBusDevice *sdhci = SYS_BUS_DEVICE(&s->sdhci);
++
++    qdev_prop_set_uint8(DEVICE(sdhci), "sd-spec-version", 3);
++    qdev_prop_set_uint8(DEVICE(sdhci), "uhs", UHS_I);
++    qdev_prop_set_uint64(DEVICE(sdhci), "capareg", CAPABILITIES);
++    if (!sysbus_realize(sdhci, errp)) {
++        return;
++    }
++    memory_region_add_subregion(&s->container, 0,
++                                sysbus_mmio_get_region(sdhci, 0));
++    memory_region_add_subregion_overlap(&s->container, P_VENDOR_AREA1,
++                                        &s->pointers, 1);
++    memory_region_add_subregion(&s->container, ROCKCHIP_SDHCI_VENDOR_START,
++                                &s->vendor);
++    sysbus_pass_irq(SYS_BUS_DEVICE(dev), sdhci);
++    object_property_add_alias(OBJECT(dev), "sd-bus", OBJECT(sdhci), "sd-bus");
++}
++
++static void rockchip_sdhci_init(Object *obj)
++{
++    RockchipSDHCIState *s = ROCKCHIP_SDHCI(obj);
++
++    memory_region_init(&s->container, obj, TYPE_ROCKCHIP_SDHCI, 0x10000);
++    memory_region_init_io(&s->pointers, obj, &pointers_ops, s,
++                          "rockchip-sdhci-pointers", 4);
++    memory_region_init_io(&s->vendor, obj, &vendor_ops, s,
++                          "rockchip-sdhci-vendor", sizeof(s->regs));
++    sysbus_init_mmio(SYS_BUS_DEVICE(obj), &s->container);
++    object_initialize_child(obj, "sdhci", &s->sdhci, TYPE_ROCKCHIP_SDHCI
++                            "-core");
++}
++
++static const VMStateDescription vmstate_rockchip_sdhci = {
++    .name = TYPE_ROCKCHIP_SDHCI,
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .fields = (const VMStateField[]) {
++        VMSTATE_UINT32_ARRAY(regs, RockchipSDHCIState,
++                             (ROCKCHIP_SDHCI_VENDOR_END -
++                              ROCKCHIP_SDHCI_VENDOR_START) / 4),
++        VMSTATE_END_OF_LIST()
++    },
++};
++
++static void rockchip_sdhci_class_init(ObjectClass *klass, const void *data)
++{
++    DeviceClass *dc = DEVICE_CLASS(klass);
++
++    dc->realize = rockchip_sdhci_realize;
++    dc->vmsd = &vmstate_rockchip_sdhci;
++    RESETTABLE_CLASS(klass)->phases.hold = sdhci_vendor_reset_hold;
++}
++
++/*
++ * The card clock does not go through the standard clock register's enable,
++ * which Linux leaves clear: to the standard part it is always on.
++ */
++static MemoryRegionOps core_ops;
++static const MemoryRegionOps *generic_ops;
++
++static void core_write(void *opaque, hwaddr offset, uint64_t value,
++                       unsigned size)
++{
++    generic_ops->write(opaque, offset,
++                       offset == SDHC_CLOCK ? value | SDHC_CLOCK_CARD_EN :
++                                              value, size);
++}
++
++static void core_init(Object *obj)
++{
++    SDHCIState *s = SYSBUS_SDHCI(obj);
++
++    if (!generic_ops) {
++        generic_ops = s->io_ops;
++        core_ops = *generic_ops;
++        core_ops.write = core_write;
++    }
++    s->io_ops = &core_ops;
++}
++
++static const TypeInfo rockchip_sdhci_types[] = {
++    {
++        .name = TYPE_ROCKCHIP_SDHCI,
++        .parent = TYPE_SYS_BUS_DEVICE,
++        .instance_size = sizeof(RockchipSDHCIState),
++        .instance_init = rockchip_sdhci_init,
++        .class_init = rockchip_sdhci_class_init,
++    },
++    {
++        .name = TYPE_ROCKCHIP_SDHCI "-core",
++        .parent = TYPE_SYSBUS_SDHCI,
++        .instance_init = core_init,
++    },
++};
++
++DEFINE_TYPES(rockchip_sdhci_types)
+diff --git a/include/hw/sd/dw_mshc.h b/include/hw/sd/dw_mshc.h
+new file mode 100644
+index 0000000..9c71454
+--- /dev/null
++++ b/include/hw/sd/dw_mshc.h
+@@ -0,0 +1,39 @@
++/*
++ * Synopsys DesignWare mobile storage host (dw_mshc) with its internal DMA
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#ifndef HW_SD_DW_MSHC_H
++#define HW_SD_DW_MSHC_H
++
++#include "hw/core/sysbus.h"
++#include "hw/sd/sd.h"
++#include "qom/object.h"
++
++#define TYPE_DW_MSHC "dw-mshc"
++OBJECT_DECLARE_SIMPLE_TYPE(DWMshcState, DW_MSHC)
++
++#define DW_MSHC_FIFO_WORDS  256
++#define DW_MSHC_NREGS       (0x200 / 4)
++
++struct DWMshcState {
++    SysBusDevice parent_obj;
++
++    MemoryRegion iomem;
++    qemu_irq irq;
++    SDBus sdbus;
++
++    uint32_t regs[DW_MSHC_NREGS];
++    uint32_t fifo[DW_MSHC_FIFO_WORDS];
++    uint32_t fifo_head, fifo_count;
++    /* The data phase under way: bytes left between FIFO and card */
++    uint32_t remaining;
++    bool data_active, data_write, send_stop;
++    bool idmac_stalled;         /* no descriptor was ready: wait for a poll */
++    bool card_int;
++};
++
++#endif
+diff --git a/include/hw/sd/rockchip_sdhci.h b/include/hw/sd/rockchip_sdhci.h
+new file mode 100644
+index 0000000..30cee43
+--- /dev/null
++++ b/include/hw/sd/rockchip_sdhci.h
+@@ -0,0 +1,31 @@
++/*
++ * Rockchip RK3566 eMMC controller: SDHCI with the DesignWare vendor area
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#ifndef HW_SD_ROCKCHIP_SDHCI_H
++#define HW_SD_ROCKCHIP_SDHCI_H
++
++#include "hw/core/sysbus.h"
++#include "hw/sd/sdhci.h"
++#include "qom/object.h"
++
++#define TYPE_ROCKCHIP_SDHCI "rockchip-sdhci"
++OBJECT_DECLARE_SIMPLE_TYPE(RockchipSDHCIState, ROCKCHIP_SDHCI)
++
++#define ROCKCHIP_SDHCI_VENDOR_START 0x100
++#define ROCKCHIP_SDHCI_VENDOR_END   0x1000
++
++struct RockchipSDHCIState {
++    SysBusDevice parent_obj;
++
++    MemoryRegion container, pointers, vendor;
++    SDHCIState sdhci;
++    uint32_t regs[(ROCKCHIP_SDHCI_VENDOR_END -
++                   ROCKCHIP_SDHCI_VENDOR_START) / 4];
++};
++
++#endif

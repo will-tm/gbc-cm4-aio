@@ -1,0 +1,1338 @@
+hw/display: RK3566 VOP2, DSI and the LT031MDZ4000 panel
+
+diff --git a/hw/display/dw_mipi_dsi.c b/hw/display/dw_mipi_dsi.c
+new file mode 100644
+index 0000000..7273a94
+--- /dev/null
++++ b/hw/display/dw_mipi_dsi.c
+@@ -0,0 +1,254 @@
++/*
++ * Synopsys DesignWare MIPI DSI host, as Rockchip's RK3566 has it
++ *
++ * Registers as Linux drivers/gpu/drm/bridge/synopsys/dw-mipi-dsi.c uses
++ * them. Packets take no time on the link.
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#include "qemu/osdep.h"
++#include "qapi/error.h"
++#include "qemu/log.h"
++#include "hw/core/qdev-properties.h"
++#include "hw/display/dw_mipi_dsi.h"
++#include "migration/vmstate.h"
++
++#define DSI_VERSION         0x00
++#define DSI_PWR_UP          0x04
++#define DSI_MODE_CFG        0x34
++#define MODE_CFG_CMD        BIT(0)
++#define DSI_GEN_HDR         0x6c
++#define DSI_GEN_PLD_DATA    0x70
++#define DSI_CMD_PKT_STATUS  0x74
++#define GEN_PLD_R_EMPTY     BIT(4)
++#define GEN_PLD_W_FULL      BIT(3)
++#define GEN_PLD_W_EMPTY     BIT(2)
++#define GEN_CMD_EMPTY       BIT(0)
++#define DSI_PHY_RSTZ        0xa0
++#define PHY_ENABLECLK       BIT(2)
++#define PHY_UNRSTZ          BIT(1)
++#define PHY_UNSHUTDOWNZ     BIT(0)
++#define PHY_ON              (PHY_ENABLECLK | PHY_UNRSTZ | PHY_UNSHUTDOWNZ)
++#define DSI_PHY_STATUS      0xb0
++#define PHY_LOCK            BIT(0)
++/* Clock lane 2, data lanes 4, 7, 9 and 11 (Linux has the first only) */
++#define PHY_STOP_STATE      (BIT(2) | BIT(4) | BIT(7) | BIT(9) | BIT(11))
++#define DSI_INT_ST0         0xbc
++#define DSI_INT_ST1         0xc0
++
++/* Packet data types (MIPI DSI, Linux include/video/mipi_display.h) */
++#define DT_DCS_SHORT_WRITE          0x05
++#define DT_DCS_READ                 0x06
++#define DT_DCS_SHORT_WRITE_PARAM    0x15
++#define DT_SET_MAX_RETURN           0x37
++#define DT_DCS_LONG_WRITE           0x39
++
++static bool link_up(DWMipiDSIState *s)
++{
++    return (s->regs[DSI_PWR_UP / 4] & 1) &&
++           (s->regs[DSI_PHY_RSTZ / 4] & PHY_ON) == PHY_ON;
++}
++
++static void send_packet(DWMipiDSIState *s, uint32_t header)
++{
++    uint8_t type = extract32(header, 0, 6);
++    uint8_t param[2] = { header >> 8, header >> 16 };
++    uint16_t count = header >> 8;
++    MIPIDSIPanelClass *k;
++
++    if (!link_up(s) || !s->panel) {
++        s->tx_len = 0;
++        return;
++    }
++    k = MIPI_DSI_PANEL_GET_CLASS(s->panel);
++
++    switch (type) {
++    case DT_DCS_SHORT_WRITE:
++        k->dcs_write(s->panel, param, 1);
++        break;
++    case DT_DCS_SHORT_WRITE_PARAM:
++        k->dcs_write(s->panel, param, 2);
++        break;
++    case DT_DCS_LONG_WRITE:
++        if (count && count <= s->tx_len) {
++            k->dcs_write(s->panel, s->tx, count);
++        }
++        break;
++    case DT_SET_MAX_RETURN:
++        s->max_return = count;
++        break;
++    case DT_DCS_READ:
++        s->rx_pos = 0;
++        s->rx_len = k->dcs_read(s->panel, param[0], s->rx,
++                                MIN(s->max_return, sizeof(s->rx)));
++        break;
++    default:
++        qemu_log_mask(LOG_UNIMP, "%s: packet 0x%02x\n", TYPE_DW_MIPI_DSI,
++                      type);
++    }
++    s->tx_len = 0;
++}
++
++static uint64_t dsi_read(void *opaque, hwaddr offset, unsigned size)
++{
++    DWMipiDSIState *s = opaque;
++    uint32_t value = 0;
++
++    switch (offset) {
++    case DSI_VERSION:
++        return 0x3133302a;      /* inferred: 1.30 */
++    case DSI_GEN_PLD_DATA:
++        for (int i = 0; i < 4 && s->rx_pos < s->rx_len; i++) {
++            value |= s->rx[s->rx_pos++] << (i * 8);
++        }
++        return value;
++    case DSI_CMD_PKT_STATUS:
++        return GEN_CMD_EMPTY | (s->tx_len ? 0 : GEN_PLD_W_EMPTY) |
++               (s->tx_len > sizeof(s->tx) - 4 ? GEN_PLD_W_FULL : 0) |
++               (s->rx_pos < s->rx_len ? 0 : GEN_PLD_R_EMPTY);
++    case DSI_PHY_STATUS:
++        return (s->regs[DSI_PHY_RSTZ / 4] & PHY_ON) == PHY_ON ?
++               PHY_LOCK | PHY_STOP_STATE : 0;
++    case DSI_INT_ST0:           /* no errors */
++    case DSI_INT_ST1:
++        return 0;
++    }
++    return s->regs[offset / 4];
++}
++
++static void dsi_write(void *opaque, hwaddr offset, uint64_t value,
++                      unsigned size)
++{
++    DWMipiDSIState *s = opaque;
++
++    switch (offset) {
++    case DSI_GEN_HDR:
++        send_packet(s, value);
++        break;
++    case DSI_GEN_PLD_DATA:
++        if (s->tx_len <= sizeof(s->tx) - 4) {
++            stl_le_p(s->tx + s->tx_len, value);
++            s->tx_len += 4;
++        }
++        break;
++    case DSI_PWR_UP:
++        if (!(value & 1)) {
++            s->tx_len = s->rx_len = s->rx_pos = 0;
++        }
++        /* fall through */
++    default:
++        s->regs[offset / 4] = value;
++    }
++}
++
++static const MemoryRegionOps dsi_ops = {
++    .read = dsi_read,
++    .write = dsi_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++    .impl = { .min_access_size = 4, .max_access_size = 4 },
++};
++
++void dw_mipi_dsi_attach(DWMipiDSIState *s, MIPIDSIPanel *panel)
++{
++    s->panel = panel;
++}
++
++bool dw_mipi_dsi_scanout(DWMipiDSIState *s, uint8_t *dst, unsigned stride,
++                         unsigned width, unsigned height)
++{
++    return link_up(s) && !(s->regs[DSI_MODE_CFG / 4] & MODE_CFG_CMD) &&
++           rk3566_vop2_scanout(s->vop, s->output, dst, stride, width, height);
++}
++
++static void dsi_frame(Notifier *n, void *data)
++{
++    DWMipiDSIState *s = container_of(n, DWMipiDSIState, frame);
++
++    if (s->panel) {
++        MIPI_DSI_PANEL_GET_CLASS(s->panel)->frame(s->panel);
++    }
++}
++
++static void dsi_reset_hold(Object *obj, ResetType type)
++{
++    DWMipiDSIState *s = DW_MIPI_DSI(obj);
++
++    memset(s->regs, 0, sizeof(s->regs));
++    s->regs[DSI_MODE_CFG / 4] = MODE_CFG_CMD;
++    s->tx_len = s->rx_len = s->rx_pos = 0;
++    s->max_return = 1;
++}
++
++static void dsi_init(Object *obj)
++{
++    DWMipiDSIState *s = DW_MIPI_DSI(obj);
++
++    memory_region_init_io(&s->iomem, obj, &dsi_ops, s, TYPE_DW_MIPI_DSI,
++                          sizeof(s->regs));
++    sysbus_init_mmio(SYS_BUS_DEVICE(obj), &s->iomem);
++    sysbus_init_irq(SYS_BUS_DEVICE(obj), &s->irq);
++}
++
++static void dsi_realize(DeviceState *dev, Error **errp)
++{
++    DWMipiDSIState *s = DW_MIPI_DSI(dev);
++
++    if (!s->vop) {
++        error_setg(errp, "%s: link 'vop' not set", TYPE_DW_MIPI_DSI);
++        return;
++    }
++    s->frame.notify = dsi_frame;
++    rk3566_vop2_add_frame_notifier(s->vop, &s->frame);
++}
++
++static const VMStateDescription vmstate_dsi = {
++    .name = TYPE_DW_MIPI_DSI,
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .fields = (const VMStateField[]) {
++        VMSTATE_UINT32_ARRAY(regs, DWMipiDSIState, DW_MIPI_DSI_REGS),
++        VMSTATE_UINT8_ARRAY(tx, DWMipiDSIState, DW_MIPI_DSI_FIFO),
++        VMSTATE_UINT8_ARRAY(rx, DWMipiDSIState, DW_MIPI_DSI_FIFO),
++        VMSTATE_UINT32(tx_len, DWMipiDSIState),
++        VMSTATE_UINT32(rx_len, DWMipiDSIState),
++        VMSTATE_UINT32(rx_pos, DWMipiDSIState),
++        VMSTATE_UINT32(max_return, DWMipiDSIState),
++        VMSTATE_END_OF_LIST()
++    },
++};
++
++static const Property dsi_properties[] = {
++    DEFINE_PROP_LINK("vop", DWMipiDSIState, vop, TYPE_RK3566_VOP2,
++                     RK3566VOP2State *),
++    DEFINE_PROP_UINT32("output", DWMipiDSIState, output, RK3566_VOP2_DSI0),
++};
++
++static void dsi_class_init(ObjectClass *klass, const void *data)
++{
++    DeviceClass *dc = DEVICE_CLASS(klass);
++
++    dc->realize = dsi_realize;
++    dc->vmsd = &vmstate_dsi;
++    RESETTABLE_CLASS(klass)->phases.hold = dsi_reset_hold;
++    device_class_set_props(dc, dsi_properties);
++}
++
++static const TypeInfo dsi_types[] = {
++    {
++        .name = TYPE_DW_MIPI_DSI,
++        .parent = TYPE_SYS_BUS_DEVICE,
++        .instance_size = sizeof(DWMipiDSIState),
++        .instance_init = dsi_init,
++        .class_init = dsi_class_init,
++    },
++    {
++        .name = TYPE_MIPI_DSI_PANEL,
++        .parent = TYPE_INTERFACE,
++        .class_size = sizeof(MIPIDSIPanelClass),
++    },
++};
++
++DEFINE_TYPES(dsi_types)
+diff --git a/hw/display/lt031mdz4000.c b/hw/display/lt031mdz4000.c
+new file mode 100644
+index 0000000..176edb2
+--- /dev/null
++++ b/hw/display/lt031mdz4000.c
+@@ -0,0 +1,259 @@
++/*
++ * JDI LT031MDZ4000 720x720 MIPI DSI panel
++ *
++ * The commands are those of the panel driver, drivers/gpu/drm/panel/
++ * panel-jdi-lt031mdz4000.c, with the meaning MIPI DCS gives them.
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#include "qemu/osdep.h"
++#include "qapi/error.h"
++#include "qemu/log.h"
++#include "hw/core/qdev-properties.h"
++#include "hw/core/sysbus.h"
++#include "hw/display/dw_mipi_dsi.h"
++#include "hw/display/lt031mdz4000.h"
++#include "migration/vmstate.h"
++#include "system/hostmem.h"
++#include "ui/console.h"
++#include "ui/surface.h"
++
++OBJECT_DECLARE_SIMPLE_TYPE(LT031State, LT031MDZ4000)
++
++#define LCD                 720
++
++#define DCS_SOFT_RESET      0x01
++#define DCS_SLEEP_IN        0x10
++#define DCS_SLEEP_OUT       0x11
++#define DCS_DISPLAY_OFF     0x28
++#define DCS_DISPLAY_ON      0x29
++#define DCS_SET_BRIGHTNESS  0x51
++#define DCS_GET_BRIGHTNESS  0x52
++
++struct LT031State {
++    SysBusDevice parent_obj;
++
++    DWMipiDSIState *host;
++    QemuConsole *con;
++    HostMemoryBackend *mirror;
++    uint32_t *published;
++    uint32_t generation;
++
++    uint16_t brightness;
++    bool reset, asleep, on, backlight, scanning;
++};
++
++static void panel_reset(LT031State *s)
++{
++    s->asleep = true;
++    s->on = false;
++    s->brightness = 255;
++}
++
++static void panel_pin(void *opaque, int pin, int level)
++{
++    LT031State *s = opaque;
++
++    if (pin == 1) {
++        s->backlight = level;
++        return;
++    }
++    s->reset = level;
++    if (level) {
++        panel_reset(s);
++    }
++}
++
++static void panel_dcs_write(MIPIDSIPanel *p, const uint8_t *data, size_t len)
++{
++    LT031State *s = LT031MDZ4000(p);
++
++    if (s->reset) {
++        return;
++    }
++    switch (data[0]) {
++    case DCS_SOFT_RESET:
++        panel_reset(s);
++        break;
++    case DCS_SLEEP_IN:
++    case DCS_SLEEP_OUT:
++        s->asleep = data[0] == DCS_SLEEP_IN;
++        break;
++    case DCS_DISPLAY_OFF:
++    case DCS_DISPLAY_ON:
++        s->on = data[0] == DCS_DISPLAY_ON;
++        break;
++    case DCS_SET_BRIGHTNESS:
++        if (len > 1) {
++            s->brightness = len > 2 ? lduw_le_p(data + 1) : data[1];
++        }
++        break;
++    default:
++        qemu_log_mask(LOG_UNIMP, "%s: DCS 0x%02x\n", TYPE_LT031MDZ4000,
++                      data[0]);
++    }
++}
++
++static size_t panel_dcs_read(MIPIDSIPanel *p, uint8_t cmd, uint8_t *data,
++                             size_t max)
++{
++    LT031State *s = LT031MDZ4000(p);
++    uint8_t answer[2];
++    size_t len = MIN(max, sizeof(answer));
++
++    if (s->reset || cmd != DCS_GET_BRIGHTNESS) {
++        return 0;
++    }
++    stw_le_p(answer, s->brightness);
++    memcpy(data, answer, len);
++    return len;
++}
++
++static bool panel_scanout(LT031State *s, uint8_t *dst, unsigned stride)
++{
++    return !s->reset && !s->asleep && s->on && s->backlight &&
++           s->brightness &&
++           dw_mipi_dsi_scanout(s->host, dst, stride, LCD, LCD);
++}
++
++static void panel_frame(MIPIDSIPanel *p)
++{
++    LT031State *s = LT031MDZ4000(p);
++    uint32_t generation = s->generation + 1;
++    uint32_t *slot;
++
++    if (!s->published) {
++        return;
++    }
++    if (!generation) {
++        generation = 2;
++    }
++    slot = s->published + 1 + (generation & 1) * LCD * LCD;
++    s->scanning = panel_scanout(s, (uint8_t *)slot, LCD * 4);
++    s->generation = generation;
++    qatomic_store_release(s->published, s->scanning ? generation : 0);
++}
++
++static void panel_update(void *opaque)
++{
++    LT031State *s = opaque;
++    DisplaySurface *surface = qemu_console_surface(s->con);
++
++    if (surface_width(surface) != LCD || surface_height(surface) != LCD ||
++        surface_bits_per_pixel(surface) != 32) {
++        return;
++    }
++    s->scanning = panel_scanout(s, surface_data(surface),
++                                surface_stride(surface));
++    if (!s->scanning) {
++        memset(surface_data(surface), 0, surface_stride(surface) * LCD);
++    }
++    dpy_gfx_update(s->con, 0, 0, LCD, LCD);
++}
++
++static const GraphicHwOps panel_console_ops = {
++    .gfx_update = panel_update,
++};
++
++static bool get_scanning(Object *obj, Error **errp)
++{
++    return LT031MDZ4000(obj)->scanning;
++}
++
++static void panel_reset_hold(Object *obj, ResetType type)
++{
++    LT031State *s = LT031MDZ4000(obj);
++
++    panel_reset(s);
++    s->scanning = false;
++    if (s->published) {
++        qatomic_store_release(s->published, 0);
++    }
++}
++
++static void panel_init(Object *obj)
++{
++    qdev_init_gpio_in(DEVICE(obj), panel_pin, 2);
++    object_property_add_bool(obj, "scanning", get_scanning, NULL);
++}
++
++static void panel_realize(DeviceState *dev, Error **errp)
++{
++    LT031State *s = LT031MDZ4000(dev);
++
++    if (!s->host) {
++        error_setg(errp, "%s: link 'host' not set", TYPE_LT031MDZ4000);
++        return;
++    }
++    if (s->mirror) {
++        MemoryRegion *mr = host_memory_backend_get_memory(s->mirror);
++
++        if (!mr || host_memory_backend_is_mapped(s->mirror) ||
++            !memory_region_is_ram(mr) || memory_region_is_rom(mr) ||
++            memory_region_size(mr) < (1 + 2 * LCD * LCD) * sizeof(uint32_t)) {
++            error_setg(errp, "Panel mirror needs an unused 4 MiB RAM backend");
++            return;
++        }
++        host_memory_backend_set_mapped(s->mirror, true);
++        s->published = memory_region_get_ram_ptr(mr);
++        qatomic_store_release(s->published, 0);
++    }
++    dw_mipi_dsi_attach(s->host, MIPI_DSI_PANEL(dev));
++    s->con = graphic_console_init(dev, 0, &panel_console_ops, s);
++    qemu_console_resize(s->con, LCD, LCD);
++}
++
++static const VMStateDescription vmstate_panel = {
++    .name = TYPE_LT031MDZ4000,
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .fields = (const VMStateField[]) {
++        VMSTATE_UINT16(brightness, LT031State),
++        VMSTATE_BOOL(reset, LT031State),
++        VMSTATE_BOOL(asleep, LT031State),
++        VMSTATE_BOOL(on, LT031State),
++        VMSTATE_BOOL(backlight, LT031State),
++        VMSTATE_END_OF_LIST()
++    },
++};
++
++static const Property panel_properties[] = {
++    DEFINE_PROP_LINK("host", LT031State, host, TYPE_DW_MIPI_DSI,
++                     DWMipiDSIState *),
++    DEFINE_PROP_LINK("mirror", LT031State, mirror, TYPE_MEMORY_BACKEND,
++                     HostMemoryBackend *),
++};
++
++static void panel_class_init(ObjectClass *klass, const void *data)
++{
++    DeviceClass *dc = DEVICE_CLASS(klass);
++    MIPIDSIPanelClass *pc = MIPI_DSI_PANEL_CLASS(klass);
++
++    dc->realize = panel_realize;
++    dc->vmsd = &vmstate_panel;
++    dc->user_creatable = false;
++    RESETTABLE_CLASS(klass)->phases.hold = panel_reset_hold;
++    device_class_set_props(dc, panel_properties);
++    pc->dcs_write = panel_dcs_write;
++    pc->dcs_read = panel_dcs_read;
++    pc->frame = panel_frame;
++}
++
++static const TypeInfo panel_types[] = {
++    {
++        .name = TYPE_LT031MDZ4000,
++        .parent = TYPE_SYS_BUS_DEVICE,
++        .instance_size = sizeof(LT031State),
++        .instance_init = panel_init,
++        .class_init = panel_class_init,
++        .interfaces = (const InterfaceInfo[]) {
++            { TYPE_MIPI_DSI_PANEL },
++            { }
++        },
++    },
++};
++
++DEFINE_TYPES(panel_types)
+diff --git a/hw/display/rk3566_vop2.c b/hw/display/rk3566_vop2.c
+new file mode 100644
+index 0000000..5e39431
+--- /dev/null
++++ b/hw/display/rk3566_vop2.c
+@@ -0,0 +1,636 @@
++/*
++ * Rockchip RK3566 display controller (VOP2)
++ *
++ * Registers as Linux drivers/gpu/drm/rockchip/rockchip_drm_vop2.[ch] and
++ * rockchip_vop2_reg.c use them. Six windows, each on one of three video
++ * ports, are stacked by the overlay unit and sent to the outputs.
++ *
++ * Not modelled: YUV and compressed (AFBC) framebuffers, the writeback unit,
++ * HDR and 3D tables, interlaced modes, the post scaler.
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#include "qemu/osdep.h"
++#include "qapi/error.h"
++#include "qemu/log.h"
++#include "hw/core/irq.h"
++#include "hw/core/qdev-properties.h"
++#include "hw/display/rk3566_vop2.h"
++#include "migration/vmstate.h"
++
++#define REG_CFG_DONE        0x000
++#define CFG_DONE_GLOBAL     BIT(15)
++#define VERSION_INFO        0x004
++#define DSP_IF_EN           0x028
++#define SYS_INT_EN(n)       (0x080 + (n) * 0x10)
++#define SYS_INT_CLR(n)      (0x084 + (n) * 0x10)
++#define SYS_INT_STATUS(n)   (0x088 + (n) * 0x10)
++#define VP_INT_EN(vp)       (0x0a0 + (vp) * 0x10)
++#define VP_INT_CLR(vp)      (0x0a4 + (vp) * 0x10)
++#define VP_INT_STATUS(vp)   (0x0a8 + (vp) * 0x10)
++#define VP_INT_RAW(vp)      (0x0ac + (vp) * 0x10)
++#define INT_FS              BIT(0)
++#define INT_FS_FIELD        BIT(5)
++#define INT_DSP_HOLD_VALID  BIT(6)
++
++#define OVL_LAYER_SEL       0x604
++#define OVL_PORT_SEL        0x608
++#define MIX_SRC_COLOR_CTRL  0x650
++
++#define VP_BASE(vp)         (0xc00 + (vp) * 0x100)
++#define VP_DSP_CTRL         0x00
++#define DSP_CTRL_STANDBY    BIT(31)
++#define DSP_CTRL_LUT_EN     BIT(28)
++#define VP_DSP_BG           0x2c
++#define VP_HTOTAL_HS_END    0x48
++#define VP_HACT_ST_END      0x4c
++#define VP_VTOTAL_VS_END    0x50
++#define VP_VACT_ST_END      0x54
++
++#define CLUSTER_CTRL        0x100
++#define CLUSTER_AFBC_EN     BIT(1)
++#define SMART_CTRL1         0x04
++#define SMART_COLOR_KEY     0xd0
++
++#define NUM_LAYERS          6
++#define FRAME_RATE          60
++
++enum { FMT_ARGB8888, FMT_RGB888, FMT_RGB565, FMT_XRGB101010 };
++enum { BLEND_GLOBAL, BLEND_PIXEL, BLEND_PIXEL_GLOBAL };
++
++/* The windows by their number in OVL_LAYER_SEL; 4 and 5 are unused */
++static const struct {
++    uint16_t base;
++    uint8_t port_shift;         /* in OVL_PORT_SEL */
++    bool cluster;
++} windows[8] = {
++    [0] = { 0x1000, 16, true },     /* Cluster0 */
++    [1] = { 0x1200, 18, true },     /* Cluster1 */
++    [2] = { 0x1800, 24, false },    /* Esmart0 */
++    [3] = { 0x1c00, 28, false },    /* Smart0 */
++    [6] = { 0x1a00, 26, false },    /* Esmart1 */
++    [7] = { 0x1e00, 30, false },    /* Smart1 */
++};
++
++static const struct {
++    uint8_t enable, mux;            /* bits in DSP_IF_EN */
++} outputs[] = {
++    [RK3566_VOP2_HDMI] = { 1, 10 },
++    [RK3566_VOP2_DSI0] = { 4, 16 },
++    [RK3566_VOP2_DSI1] = { 20, 21 },
++};
++
++typedef struct Window {
++    uint32_t base;
++    uint32_t stride;
++    uint16_t src_w, src_h, dst_w, dst_h, x, y;
++    uint8_t format, bpp;
++    bool rb_swap, y_mirror;
++} Window;
++
++static uint32_t vp_reg(const uint32_t *regs, unsigned vp, unsigned offset)
++{
++    return regs[(VP_BASE(vp) + offset) / 4];
++}
++
++static void vop2_update_irq(RK3566VOP2State *s)
++{
++    bool level = false;
++
++    for (int i = 0; i < RK3566_VOP2_NUM_VPS; i++) {
++        level |= s->port[i].int_raw & s->port[i].int_en;
++    }
++    qemu_set_irq(s->irq, level);
++}
++
++static bool port_wanted(RK3566VOP2State *s, unsigned vp)
++{
++    return !(vp_reg(s->regs, vp, VP_DSP_CTRL) & DSP_CTRL_STANDBY) &&
++           vp_reg(s->regs, vp, VP_HTOTAL_HS_END) >> 16 &&
++           vp_reg(s->regs, vp, VP_VTOTAL_VS_END) >> 16;
++}
++
++/*
++ * inferred: every mode runs at 60 Hz, the pixel clocks the CRU would give
++ * are not modelled. Frames count from the port's start, so that a late
++ * callback does not shift the next.
++ */
++static void schedule_frame(RK3566VOP2Port *p, int64_t now)
++{
++    int64_t ns = (now - p->epoch) % NANOSECONDS_PER_SECOND;
++    int64_t next = ns * FRAME_RATE / NANOSECONDS_PER_SECOND + 1;
++
++    timer_mod_ns(&p->timer, now - ns +
++                 DIV_ROUND_UP(next * NANOSECONDS_PER_SECOND, FRAME_RATE));
++}
++
++/* inferred: a port's latch takes every register, not only its own */
++static void latch(RK3566VOP2State *s, unsigned vp)
++{
++    if (s->regs[REG_CFG_DONE / 4] & BIT(vp)) {
++        s->regs[REG_CFG_DONE / 4] &= ~BIT(vp);
++        memcpy(s->active, s->regs, sizeof(s->active));
++    }
++}
++
++static void vop2_frame(void *opaque)
++{
++    RK3566VOP2Port *p = opaque;
++    RK3566VOP2State *s = p->vop;
++
++    if (p->stopping) {
++        p->stopping = false;
++        p->int_raw |= INT_DSP_HOLD_VALID;
++    } else {
++        latch(s, p - s->port);
++        p->int_raw |= INT_FS | INT_FS_FIELD;
++        schedule_frame(p, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL));
++    }
++    vop2_update_irq(s);
++    notifier_list_notify(&s->frame, s);
++}
++
++static void port_update(RK3566VOP2State *s, unsigned vp)
++{
++    RK3566VOP2Port *p = &s->port[vp];
++    bool running = timer_pending(&p->timer);
++
++    if (port_wanted(s, vp)) {
++        p->stopping = false;
++        if (!running) {
++            p->epoch = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
++            schedule_frame(p, p->epoch);
++        }
++    } else if (running) {
++        p->stopping = true;
++    }
++    if (!timer_pending(&p->timer)) {
++        latch(s, vp);           /* no frame to wait for */
++    }
++}
++
++/* The upper half of these registers is a write mask for the lower half */
++static uint32_t masked(uint32_t old, uint32_t value)
++{
++    uint32_t mask = value >> 16;
++
++    return (old & ~mask) | (value & mask);
++}
++
++static uint64_t vop2_read(void *opaque, hwaddr offset, unsigned size)
++{
++    RK3566VOP2State *s = opaque;
++
++    switch (offset) {
++    case VERSION_INFO:
++        return 0x40158023;      /* VOP_VERSION_RK3568 */
++    case SYS_INT_EN(0):
++    case SYS_INT_EN(1):
++        return s->sys_int_en[(offset - SYS_INT_EN(0)) / 0x10];
++    case SYS_INT_STATUS(0):     /* no bus error */
++    case SYS_INT_STATUS(1):
++        return 0;
++    case VP_INT_EN(0) ... VP_INT_RAW(RK3566_VOP2_NUM_VPS - 1): {
++        RK3566VOP2Port *p = &s->port[(offset - VP_INT_EN(0)) / 0x10];
++
++        switch (offset & 0xf) {
++        case 0x0:
++            return p->int_en;
++        case 0x8:
++            return p->int_raw & p->int_en;
++        case 0xc:
++            return p->int_raw;
++        }
++        return 0;
++    }
++    }
++    return s->regs[offset / 4];
++}
++
++static void vop2_write(void *opaque, hwaddr offset, uint64_t value,
++                       unsigned size)
++{
++    RK3566VOP2State *s = opaque;
++
++    switch (offset) {
++    case REG_CFG_DONE:
++        if (value & CFG_DONE_GLOBAL) {
++            s->regs[REG_CFG_DONE / 4] |=
++                value & MAKE_64BIT_MASK(0, RK3566_VOP2_NUM_VPS);
++        }
++        break;
++    case VERSION_INFO:
++    case SYS_INT_CLR(0):
++    case SYS_INT_CLR(1):
++        return;
++    case SYS_INT_EN(0):
++    case SYS_INT_EN(1): {
++        uint32_t *en = &s->sys_int_en[(offset - SYS_INT_EN(0)) / 0x10];
++
++        *en = masked(*en, value);
++        return;
++    }
++    case VP_INT_EN(0) ... VP_INT_RAW(RK3566_VOP2_NUM_VPS - 1): {
++        RK3566VOP2Port *p = &s->port[(offset - VP_INT_EN(0)) / 0x10];
++
++        if ((offset & 0xf) == 0x0) {
++            p->int_en = masked(p->int_en, value);
++        } else if ((offset & 0xf) == 0x4) {
++            p->int_raw &= ~(value & (value >> 16));
++        }
++        vop2_update_irq(s);
++        return;
++    }
++    default:
++        s->regs[offset / 4] = value;
++    }
++    for (int i = 0; i < RK3566_VOP2_NUM_VPS; i++) {
++        port_update(s, i);
++    }
++}
++
++static const MemoryRegionOps vop2_ops = {
++    .read = vop2_read,
++    .write = vop2_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++    .impl = { .min_access_size = 4, .max_access_size = 4 },
++};
++
++static uint64_t lut_read(void *opaque, hwaddr offset, unsigned size)
++{
++    RK3566VOP2State *s = opaque;
++
++    return s->lut[offset / 4];
++}
++
++static void lut_write(void *opaque, hwaddr offset, uint64_t value,
++                      unsigned size)
++{
++    RK3566VOP2State *s = opaque;
++
++    s->lut[offset / 4] = value;
++}
++
++static const MemoryRegionOps lut_ops = {
++    .read = lut_read,
++    .write = lut_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++    .impl = { .min_access_size = 4, .max_access_size = 4 },
++};
++
++void rk3566_vop2_add_frame_notifier(RK3566VOP2State *s, Notifier *n)
++{
++    notifier_list_add(&s->frame, n);
++}
++
++/* A window's registers; false if it is off or beyond the model */
++static bool get_window(RK3566VOP2State *s, unsigned id, Window *w)
++{
++    const uint32_t *r = &s->active[windows[id].base / 4];
++    const uint32_t *ctrl = windows[id].cluster ? r : r + 0x10 / 4;
++    const uint32_t *mst = windows[id].cluster ? r + 0x10 / 4 : r + 0x14 / 4;
++    const uint32_t *vir = windows[id].cluster ? r + 0x18 / 4 : r + 0x1c / 4;
++    uint32_t act = r[0x20 / 4], dsp = r[0x24 / 4], st = r[0x28 / 4];
++
++    if (!(*ctrl & 1)) {
++        return false;
++    }
++    if (windows[id].cluster && !(r[CLUSTER_CTRL / 4] & 1)) {
++        return false;
++    }
++    w->format = extract32(*ctrl, 1, 5);
++    w->rb_swap = *ctrl & BIT(14);
++    w->base = *mst;
++    w->stride = extract32(*vir, 0, 16) * 4;
++    w->src_w = extract32(act, 0, 13) + 1;
++    w->src_h = extract32(act, 16, 13) + 1;
++    w->dst_w = extract32(dsp, 0, 13) + 1;
++    w->dst_h = extract32(dsp, 16, 13) + 1;
++    w->x = extract32(st, 0, 13);
++    w->y = extract32(st, 16, 13);
++    w->y_mirror = !windows[id].cluster && (r[SMART_CTRL1 / 4] & BIT(31));
++
++    if (w->format > FMT_XRGB101010 ||
++        (windows[id].cluster && (r[CLUSTER_CTRL / 4] & CLUSTER_AFBC_EN)) ||
++        (!windows[id].cluster && (r[SMART_COLOR_KEY / 4] & BIT(31)))) {
++        qemu_log_mask(LOG_UNIMP, "%s: window %u, format %u, not drawn\n",
++                      TYPE_RK3566_VOP2, id, w->format);
++        return false;
++    }
++    w->bpp = w->format == FMT_RGB888 ? 3 : w->format == FMT_RGB565 ? 2 : 4;
++    return true;
++}
++
++/* A row of the framebuffer as ARGB8888 */
++static bool fetch_row(RK3566VOP2State *s, const Window *w, unsigned row,
++                      uint32_t *out)
++{
++    uint32_t offset = row * w->stride;
++    uint8_t *in = (uint8_t *)out + w->src_w * (4 - w->bpp);
++
++    /* inferred: the first bank of the IOMMU translates for all windows */
++    if (!rockchip_iommu_read(s->iommu, 0,
++                             w->y_mirror ? w->base - offset : w->base + offset,
++                             in, w->src_w * w->bpp)) {
++        return false;
++    }
++    /* The input ends where the output does: no pixel overwrites a later one */
++    for (unsigned x = 0; x < w->src_w; x++, in += w->bpp) {
++        uint32_t v, p;
++
++        switch (w->format) {
++        case FMT_ARGB8888:
++            p = ldl_le_p(in);
++            break;
++        case FMT_RGB888:
++            p = 0xff000000 | in[2] << 16 | in[1] << 8 | in[0];
++            break;
++        case FMT_RGB565:
++            v = lduw_le_p(in);
++            p = 0xff000000 | extract32(v, 11, 5) * 255 / 31 << 16 |
++                extract32(v, 5, 6) * 255 / 63 << 8 |
++                extract32(v, 0, 5) * 255 / 31;
++            break;
++        default:
++            v = ldl_le_p(in);
++            p = extract32(v, 30, 2) * 85 << 24 | extract32(v, 22, 8) << 16 |
++                extract32(v, 12, 8) << 8 | extract32(v, 2, 8);
++        }
++        if (w->rb_swap) {
++            p = (p & 0xff00ff00) | extract32(p, 0, 8) << 16 |
++                extract32(p, 16, 8);
++        }
++        out[x] = p;
++    }
++    return true;
++}
++
++static uint32_t lerp(uint32_t a, uint32_t b, unsigned f)
++{
++    uint32_t out = 0;
++
++    for (int i = 0; i < 32; i += 8) {
++        out |= (extract32(a, i, 8) * (256 - f) +
++                extract32(b, i, 8) * f + 128) >> 8 << i;
++    }
++    return out;
++}
++
++/* Source position of the centre of pixel i in 1/256, when scaling */
++static unsigned source_pos(unsigned i, unsigned src, unsigned dst)
++{
++    int64_t pos = (int64_t)(2 * i + 1) * src * 128 / dst - 128;
++
++    return CLAMP(pos, 0, (int64_t)(src - 1) * 256);
++}
++
++/*
++ * One pixel on top of another. The mixer's source colour control: bit 0 the
++ * colours still need their alpha, 3:2 which alphas count, 23:16 the global
++ * one (Linux vop2_parse_alpha()).
++ */
++static uint32_t blend(uint32_t dst, uint32_t src, uint32_t ctrl)
++{
++    unsigned mode = extract32(ctrl, 2, 2);
++    unsigned global = mode == BLEND_PIXEL ? 255 : extract32(ctrl, 16, 8);
++    unsigned pixel = mode == BLEND_GLOBAL ? 255 : src >> 24;
++    unsigned factor = ctrl & 1 ? pixel * global / 255 : global;
++    unsigned rest = 255 - pixel * global / 255;
++    uint32_t out = 0;
++
++    if (!rest) {
++        return src;
++    }
++    for (int i = 0; i < 24; i += 8) {
++        unsigned c = (extract32(src, i, 8) * factor +
++                      extract32(dst, i, 8) * rest + 127) / 255;
++
++        out |= MIN(c, 255) << i;
++    }
++    return out;
++}
++
++/* inferred: the scalers are bilinear in both directions */
++static void draw_window(RK3566VOP2State *s, const Window *w, uint8_t *dst,
++                        unsigned stride, unsigned width, unsigned height,
++                        bool bottom, uint32_t mix)
++{
++    g_autofree uint32_t *buf = g_new(uint32_t, w->src_w * 2);
++    uint32_t *rows[2] = { buf, buf + w->src_w };
++    int have[2] = { -1, -1 };
++    bool unity = w->src_w == w->dst_w && w->src_h == w->dst_h;
++
++    if (!(mix & BIT(8))) {
++        bottom = true;          /* mixer off */
++    }
++    for (unsigned y = 0; y < w->dst_h && w->y + y < height; y++) {
++        uint32_t *out = (uint32_t *)(dst + (w->y + y) * stride);
++        unsigned v = unity ? y * 256 : source_pos(y, w->src_h, w->dst_h);
++        int need[2] = { v >> 8, MIN((v >> 8) + 1, w->src_h - 1) };
++
++        if (have[1] == need[0]) {
++            uint32_t *t = rows[0];
++
++            rows[0] = rows[1];
++            rows[1] = t;
++            have[0] = have[1];
++            have[1] = -1;
++        }
++        for (int i = 0; i < (unity ? 1 : 2); i++) {
++            if (have[i] != need[i]) {
++                if (!fetch_row(s, w, need[i], rows[i])) {
++                    return;
++                }
++                have[i] = need[i];
++            }
++        }
++        for (unsigned x = 0; x < w->dst_w && w->x + x < width; x++) {
++            uint32_t p;
++
++            if (unity) {
++                p = rows[0][x];
++            } else {
++                unsigned u = source_pos(x, w->src_w, w->dst_w);
++                unsigned l = u >> 8, r = MIN(l + 1, w->src_w - 1);
++
++                p = lerp(lerp(rows[0][l], rows[0][r], u & 255),
++                         lerp(rows[1][l], rows[1][r], u & 255), v & 255);
++            }
++            out[w->x + x] = bottom ? p : blend(out[w->x + x], p, mix);
++        }
++    }
++}
++
++bool rk3566_vop2_scanout(RK3566VOP2State *s, RK3566VOP2Output output,
++                         uint8_t *dst, unsigned stride, unsigned width,
++                         unsigned height)
++{
++    uint32_t if_en = s->regs[DSP_IF_EN / 4];
++    unsigned vp = extract32(if_en, outputs[output].mux, 2);
++    uint32_t hact, vact, bg;
++    bool bottom = true;
++
++    if (!(if_en & BIT(outputs[output].enable)) || vp >= RK3566_VOP2_NUM_VPS ||
++        !timer_pending(&s->port[vp].timer)) {
++        return false;
++    }
++    hact = vp_reg(s->regs, vp, VP_HACT_ST_END);
++    vact = vp_reg(s->regs, vp, VP_VACT_ST_END);
++    if ((hact & 0xffff) - (hact >> 16) != width ||
++        (vact & 0xffff) - (vact >> 16) != height) {
++        return false;
++    }
++
++    bg = vp_reg(s->active, vp, VP_DSP_BG);
++    bg = extract32(bg, 22, 8) << 16 | extract32(bg, 12, 8) << 8 |
++         extract32(bg, 2, 8);
++    for (unsigned y = 0; y < height; y++) {
++        uint32_t *row = (uint32_t *)(dst + y * stride);
++
++        for (unsigned x = 0; x < width; x++) {
++            row[x] = bg;
++        }
++    }
++
++    for (unsigned layer = 0; layer < NUM_LAYERS; layer++) {
++        unsigned id = extract32(s->active[OVL_LAYER_SEL / 4], layer * 4, 3);
++        uint32_t mix = layer ? s->active[(MIX_SRC_COLOR_CTRL +
++                                          (layer - 1) * 0x10) / 4] : 0;
++        Window w;
++
++        if (!windows[id].base ||
++            extract32(s->active[OVL_PORT_SEL / 4],
++                      windows[id].port_shift, 2) != vp ||
++            !get_window(s, id, &w)) {
++            continue;
++        }
++        draw_window(s, &w, dst, stride, width, height, bottom, mix);
++        bottom = false;
++    }
++
++    if (vp_reg(s->regs, vp, VP_DSP_CTRL) & DSP_CTRL_LUT_EN) {
++        for (unsigned y = 0; y < height; y++) {
++            uint32_t *row = (uint32_t *)(dst + y * stride);
++
++            for (unsigned x = 0; x < width; x++) {
++                unsigned r = extract32(row[x], 16, 8) * 1023 / 255;
++                unsigned g = extract32(row[x], 8, 8) * 1023 / 255;
++                unsigned b = extract32(row[x], 0, 8) * 1023 / 255;
++
++                /* 10 bits each, blue first (vop2_crtc_write_gamma_lut()) */
++                row[x] = extract32(s->lut[r], 2, 8) << 16 |
++                         extract32(s->lut[g], 12, 8) << 8 |
++                         extract32(s->lut[b], 22, 8);
++            }
++        }
++    }
++    return true;
++}
++
++static void vop2_reset_hold(Object *obj, ResetType type)
++{
++    RK3566VOP2State *s = RK3566_VOP2(obj);
++
++    memset(s->regs, 0, sizeof(s->regs));
++    memset(s->lut, 0, sizeof(s->lut));
++    memset(s->sys_int_en, 0, sizeof(s->sys_int_en));
++    /* inferred: the layers start out with the windows in order */
++    s->regs[OVL_LAYER_SEL / 4] = 0x00763210;
++    for (int i = 0; i < RK3566_VOP2_NUM_VPS; i++) {
++        RK3566VOP2Port *p = &s->port[i];
++
++        s->regs[(VP_BASE(i) + VP_DSP_CTRL) / 4] = DSP_CTRL_STANDBY;
++        timer_del(&p->timer);
++        p->epoch = 0;
++        p->int_raw = p->int_en = 0;
++        p->stopping = false;
++    }
++    memcpy(s->active, s->regs, sizeof(s->active));
++    vop2_update_irq(s);
++}
++
++static void vop2_init(Object *obj)
++{
++    RK3566VOP2State *s = RK3566_VOP2(obj);
++    SysBusDevice *sbd = SYS_BUS_DEVICE(obj);
++
++    memory_region_init_io(&s->iomem, obj, &vop2_ops, s, TYPE_RK3566_VOP2,
++                          sizeof(s->regs));
++    sysbus_init_mmio(sbd, &s->iomem);
++    memory_region_init_io(&s->lut_iomem, obj, &lut_ops, s,
++                          TYPE_RK3566_VOP2 ".lut", sizeof(s->lut));
++    sysbus_init_mmio(sbd, &s->lut_iomem);
++    sysbus_init_irq(sbd, &s->irq);
++    notifier_list_init(&s->frame);
++    for (int i = 0; i < RK3566_VOP2_NUM_VPS; i++) {
++        s->port[i].vop = s;
++        timer_init_ns(&s->port[i].timer, QEMU_CLOCK_VIRTUAL, vop2_frame,
++                      &s->port[i]);
++    }
++}
++
++static void vop2_realize(DeviceState *dev, Error **errp)
++{
++    if (!RK3566_VOP2(dev)->iommu) {
++        error_setg(errp, "%s: link 'iommu' not set", TYPE_RK3566_VOP2);
++    }
++}
++
++static const VMStateDescription vmstate_port = {
++    .name = "rk3566-vop2-port",
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .fields = (const VMStateField[]) {
++        VMSTATE_TIMER(timer, RK3566VOP2Port),
++        VMSTATE_INT64(epoch, RK3566VOP2Port),
++        VMSTATE_UINT32(int_raw, RK3566VOP2Port),
++        VMSTATE_UINT32(int_en, RK3566VOP2Port),
++        VMSTATE_BOOL(stopping, RK3566VOP2Port),
++        VMSTATE_END_OF_LIST()
++    },
++};
++
++static const VMStateDescription vmstate_vop2 = {
++    .name = TYPE_RK3566_VOP2,
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .fields = (const VMStateField[]) {
++        VMSTATE_UINT32_ARRAY(regs, RK3566VOP2State, RK3566_VOP2_REGS),
++        VMSTATE_UINT32_ARRAY(active, RK3566VOP2State, RK3566_VOP2_REGS),
++        VMSTATE_UINT32_ARRAY(lut, RK3566VOP2State, RK3566_VOP2_LUT),
++        VMSTATE_UINT32_ARRAY(sys_int_en, RK3566VOP2State, 2),
++        VMSTATE_STRUCT_ARRAY(port, RK3566VOP2State, RK3566_VOP2_NUM_VPS, 1,
++                             vmstate_port, RK3566VOP2Port),
++        VMSTATE_END_OF_LIST()
++    },
++};
++
++static const Property vop2_properties[] = {
++    DEFINE_PROP_LINK("iommu", RK3566VOP2State, iommu, TYPE_ROCKCHIP_IOMMU,
++                     RockchipIOMMUState *),
++};
++
++static void vop2_class_init(ObjectClass *klass, const void *data)
++{
++    DeviceClass *dc = DEVICE_CLASS(klass);
++
++    dc->realize = vop2_realize;
++    dc->vmsd = &vmstate_vop2;
++    RESETTABLE_CLASS(klass)->phases.hold = vop2_reset_hold;
++    device_class_set_props(dc, vop2_properties);
++}
++
++static const TypeInfo vop2_types[] = {
++    {
++        .name = TYPE_RK3566_VOP2,
++        .parent = TYPE_SYS_BUS_DEVICE,
++        .instance_size = sizeof(RK3566VOP2State),
++        .instance_init = vop2_init,
++        .class_init = vop2_class_init,
++    },
++};
++
++DEFINE_TYPES(vop2_types)
+diff --git a/include/hw/display/dw_mipi_dsi.h b/include/hw/display/dw_mipi_dsi.h
+new file mode 100644
+index 0000000..512a0c7
+--- /dev/null
++++ b/include/hw/display/dw_mipi_dsi.h
+@@ -0,0 +1,64 @@
++/*
++ * Synopsys DesignWare MIPI DSI host, as Rockchip's RK3566 has it
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#ifndef HW_DISPLAY_DW_MIPI_DSI_H
++#define HW_DISPLAY_DW_MIPI_DSI_H
++
++#include "hw/core/sysbus.h"
++#include "hw/display/rk3566_vop2.h"
++#include "qom/object.h"
++
++/* What hangs on the link */
++#define TYPE_MIPI_DSI_PANEL "mipi-dsi-panel"
++typedef struct MIPIDSIPanelClass MIPIDSIPanelClass;
++DECLARE_CLASS_CHECKERS(MIPIDSIPanelClass, MIPI_DSI_PANEL, TYPE_MIPI_DSI_PANEL)
++#define MIPI_DSI_PANEL(obj) \
++    INTERFACE_CHECK(MIPIDSIPanel, (obj), TYPE_MIPI_DSI_PANEL)
++typedef struct MIPIDSIPanel MIPIDSIPanel;
++
++struct MIPIDSIPanelClass {
++    InterfaceClass parent_class;
++
++    /* A DCS write: the command and its parameters */
++    void (*dcs_write)(MIPIDSIPanel *p, const uint8_t *data, size_t len);
++    /* A DCS read of up to max bytes: how many the panel answers with */
++    size_t (*dcs_read)(MIPIDSIPanel *p, uint8_t cmd, uint8_t *data,
++                       size_t max);
++    /* A frame of video starts */
++    void (*frame)(MIPIDSIPanel *p);
++};
++
++#define TYPE_DW_MIPI_DSI "dw-mipi-dsi"
++OBJECT_DECLARE_SIMPLE_TYPE(DWMipiDSIState, DW_MIPI_DSI)
++
++#define DW_MIPI_DSI_REGS    (0x100 / 4)
++#define DW_MIPI_DSI_FIFO    1024        /* bytes, each way */
++
++struct DWMipiDSIState {
++    SysBusDevice parent_obj;
++
++    MemoryRegion iomem;
++    qemu_irq irq;
++    RK3566VOP2State *vop;
++    uint32_t output;            /* RK3566VOP2Output */
++    MIPIDSIPanel *panel;
++    Notifier frame;
++
++    uint32_t regs[DW_MIPI_DSI_REGS];
++    uint8_t tx[DW_MIPI_DSI_FIFO], rx[DW_MIPI_DSI_FIFO];
++    uint32_t tx_len, rx_len, rx_pos;
++    uint32_t max_return;        /* Set Maximum Return Packet Size */
++};
++
++void dw_mipi_dsi_attach(DWMipiDSIState *s, MIPIDSIPanel *panel);
++
++/* Draw the video the link carries as XRGB8888; false if it carries none */
++bool dw_mipi_dsi_scanout(DWMipiDSIState *s, uint8_t *dst, unsigned stride,
++                         unsigned width, unsigned height);
++
++#endif
+diff --git a/include/hw/display/lt031mdz4000.h b/include/hw/display/lt031mdz4000.h
+new file mode 100644
+index 0000000..00aabd2
+--- /dev/null
++++ b/include/hw/display/lt031mdz4000.h
+@@ -0,0 +1,20 @@
++/*
++ * JDI LT031MDZ4000 720x720 MIPI DSI panel
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#ifndef HW_DISPLAY_LT031MDZ4000_H
++#define HW_DISPLAY_LT031MDZ4000_H
++
++/*
++ * Link "host" is the dw-mipi-dsi it hangs on. GPIO inputs: 0 reset, active
++ * high as the adapter inverts it, 1 backlight enable. Link "mirror", a memory
++ * backend, gets every frame: a 32-bit generation, 0 while the panel is dark,
++ * and two XRGB8888 frames, the generation's low bit saying which is whole.
++ */
++#define TYPE_LT031MDZ4000 "lt031mdz4000"
++
++#endif
+diff --git a/include/hw/display/rk3566_vop2.h b/include/hw/display/rk3566_vop2.h
+new file mode 100644
+index 0000000..e645598
+--- /dev/null
++++ b/include/hw/display/rk3566_vop2.h
+@@ -0,0 +1,67 @@
++/*
++ * Rockchip RK3566 display controller (VOP2)
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#ifndef HW_DISPLAY_RK3566_VOP2_H
++#define HW_DISPLAY_RK3566_VOP2_H
++
++#include "hw/core/sysbus.h"
++#include "hw/misc/rockchip_iommu.h"
++#include "qemu/notify.h"
++#include "qemu/timer.h"
++#include "qom/object.h"
++
++#define TYPE_RK3566_VOP2 "rk3566-vop2"
++OBJECT_DECLARE_SIMPLE_TYPE(RK3566VOP2State, RK3566_VOP2)
++
++#define RK3566_VOP2_NUM_VPS     3
++#define RK3566_VOP2_REGS        (0x3000 / 4)
++#define RK3566_VOP2_LUT         1024
++
++/* What a video port can feed */
++typedef enum RK3566VOP2Output {
++    RK3566_VOP2_HDMI,
++    RK3566_VOP2_DSI0,
++    RK3566_VOP2_DSI1,
++} RK3566VOP2Output;
++
++typedef struct RK3566VOP2Port {
++    RK3566VOP2State *vop;
++    QEMUTimer timer;
++    int64_t epoch;
++    uint32_t int_raw, int_en;
++    bool stopping;              /* standby asked for, frame still running */
++} RK3566VOP2Port;
++
++struct RK3566VOP2State {
++    SysBusDevice parent_obj;
++
++    MemoryRegion iomem, lut_iomem;
++    qemu_irq irq;
++    RockchipIOMMUState *iommu;
++
++    uint32_t regs[RK3566_VOP2_REGS];    /* as written */
++    uint32_t active[RK3566_VOP2_REGS];  /* as latched at a frame start */
++    uint32_t lut[RK3566_VOP2_LUT];
++    uint32_t sys_int_en[2];
++    RK3566VOP2Port port[RK3566_VOP2_NUM_VPS];
++
++    NotifierList frame;
++};
++
++/* Call n->notify() at every frame start of any port */
++void rk3566_vop2_add_frame_notifier(RK3566VOP2State *s, Notifier *n);
++
++/*
++ * Draw what an output shows as width x height XRGB8888 pixels. False if no
++ * running port feeds it or the port's mode has another size.
++ */
++bool rk3566_vop2_scanout(RK3566VOP2State *s, RK3566VOP2Output output,
++                         uint8_t *dst, unsigned stride, unsigned width,
++                         unsigned height);
++
++#endif

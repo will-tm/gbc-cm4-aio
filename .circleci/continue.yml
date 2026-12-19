@@ -90,7 +90,7 @@ jobs:
           name: checkpatch
           command: |
             cd qemu
-            for p in patches/*.patch; do
+            for p in patches/*/*.patch; do
               perl qemu-src/scripts/checkpatch.pl --no-signoff -q "$p"
             done
       - run:

@@ -1,0 +1,215 @@
+hw: build the devices of both machines
+
+diff --git a/hw/arm/Kconfig b/hw/arm/Kconfig
+index 4e50fb1..2fc79ad 100644
+--- a/hw/arm/Kconfig
++++ b/hw/arm/Kconfig
+@@ -197,6 +197,7 @@ config SABRELITE
+     depends on TCG && ARM
+     select FSL_IMX6
+     select SSI_M25P80
++    select MAX17048
+ 
+ config STELLARIS
+     bool
+@@ -284,6 +285,7 @@ config ZYNQ
+     select PL330
+     select SDHCI
+     select SSI_M25P80
++    select MAX17048
+     select USB_CHIPIDEA
+     select XILINX # UART
+     select XILINX_AXI
+@@ -426,6 +428,7 @@ config XLNX_ZYNQMP_ARM
+     select SDHCI
+     select SSI
+     select SSI_M25P80
++    select MAX17048
+     select XILINX_AXI
+     select XILINX_SPIPS
+     select XLNX_CSU_DMA
+@@ -545,6 +548,7 @@ config ASPEED_SOC
+     select PCA954X
+     select SSI
+     select SSI_M25P80
++    select MAX17048
+     select TMP105
+     select TMP421
+     select EMC141X
+@@ -660,6 +664,7 @@ config EMCRAFT_SF2
+     depends on TCG && ARM
+     select MSF2
+     select SSI_M25P80
++    select MAX17048
+ 
+ config MSF2
+     bool
+@@ -691,3 +696,48 @@ config ARMSSE
+     select UNIMP
+     select SSE_COUNTER
+     select SSE_TIMER
++
++config BCM2711
++    bool
++    select ARM_GIC
++    select SPLIT_IRQ
++    select OR_IRQ
++    select PL011 # UART
++    select SDHCI
++    select USB_DWC2
++    select BCM2835_SPI
++    select BCM2835_I2C
++    select BCM2711_VPU
++    select RASPI # bcm2835-sys-timer
++
++config RK3566
++    bool
++    select ARM_GICV3
++    select MALI_G52
++    select OR_IRQ
++    select PL330
++    select SDHCI
++    select SERIAL_MM
++    select SSI
++    select USB_EHCI_SYSBUS
++    select USB_OHCI_SYSBUS
++    select USB_DWC3
++
++config GBC_AIO_OPI_CM4
++    bool
++    default y
++    depends on TCG && AARCH64
++    select SPLIT_IRQ
++    select RK3566
++    select SSI_M25P80
++    select MAX17048
++    select BCM2711 # the battery and charger model links to its blocks
++
++config GBC_CM4_AIO
++    bool
++    default y
++    depends on TCG && AARCH64
++    select BCM2711
++    select SSI_M25P80
++    select MAX17048
++    select SSI
+diff --git a/hw/arm/meson.build b/hw/arm/meson.build
+index b187b94..1874dde 100644
+--- a/hw/arm/meson.build
++++ b/hw/arm/meson.build
+@@ -29,6 +29,10 @@ arm_common_ss.add(when: 'CONFIG_ALLWINNER_R40', if_true: files('allwinner-r40.c'
+ arm_common_ss.add(when: 'CONFIG_MAX78000_SOC', if_true: files('max78000_soc.c'))
+ arm_ss.add(when: 'CONFIG_RASPI', if_true: files('bcm2836.c', 'raspi.c'))
+ arm_common_ss.add(when: ['CONFIG_RASPI', 'TARGET_AARCH64'], if_true: files('bcm2838.c', 'raspi4b.c'))
++arm_common_ss.add(when: ['CONFIG_BCM2711', 'TARGET_AARCH64'], if_true: files('bcm2711.c'))
++arm_common_ss.add(when: ['CONFIG_GBC_CM4_AIO', 'TARGET_AARCH64'], if_true: files('gbc-cm4-aio.c'))
++arm_common_ss.add(when: ['CONFIG_RK3566', 'TARGET_AARCH64'], if_true: files('rk3566.c'))
++arm_common_ss.add(when: ['CONFIG_GBC_AIO_OPI_CM4', 'TARGET_AARCH64'], if_true: files('gbc-aio-opi-cm4.c'))
+ arm_common_ss.add(when: 'CONFIG_STM32F100_SOC', if_true: files('stm32f100_soc.c'))
+ arm_common_ss.add(when: 'CONFIG_STM32F205_SOC', if_true: files('stm32f205_soc.c'))
+ arm_common_ss.add(when: 'CONFIG_STM32F405_SOC', if_true: files('stm32f405_soc.c'))
+diff --git a/hw/audio/meson.build b/hw/audio/meson.build
+index 2154cbd..903bd72 100644
+--- a/hw/audio/meson.build
++++ b/hw/audio/meson.build
+@@ -15,3 +15,5 @@ system_ss.add(when: 'CONFIG_VT82C686', if_true: files('via-ac97.c'))
+ system_ss.add(when: 'CONFIG_WM8750', if_true: files('wm8750.c'))
+ system_ss.add(when: ['CONFIG_VIRTIO_SND', 'CONFIG_VIRTIO'], if_true: files('virtio-snd.c'))
+ system_ss.add(when: ['CONFIG_VIRTIO_SND', 'CONFIG_VIRTIO', 'CONFIG_VIRTIO_PCI'], if_true: files('virtio-snd-pci.c'))
++system_ss.add(when: 'CONFIG_BCM2711', if_true: files('bcm2711_pcm.c'))
++system_ss.add(when: 'CONFIG_RK3566', if_true: files('rockchip_i2s_tdm.c'))
+diff --git a/hw/display/meson.build b/hw/display/meson.build
+index e730c28..48444ea 100644
+--- a/hw/display/meson.build
++++ b/hw/display/meson.build
+@@ -142,3 +142,21 @@ endif
+ system_ss.add(when: 'CONFIG_OMAP', if_true: files('omap_lcdc.c'))
+ 
+ modules += { 'hw-display': hw_display_modules }
++system_ss.add(when: 'CONFIG_BCM2711', if_true: files('bcm2711_hvs.c', 'bcm2711_hdmi.c', 'bcm2711_dsi.c'))
++system_ss.add(when: 'CONFIG_RK3566', if_true: files('rk3566_vop2.c', 'dw_mipi_dsi.c', 'lt031mdz4000.c'))
++system_ss.add(when: 'CONFIG_MALI_G52', if_true: files(
++  'mali-g52.c',
++  'mali/mali-format.c',
++  'mali/mali-fragment.c',
++  'mali/mali-isa.c',
++  'mali/mali-job.c',
++  'mali/mali-mem.c',
++  'mali/mali-message.c',
++  'mali/mali-raster.c',
++  'mali/mali-shader.c',
++  'mali/mali-state.c',
++  'mali/mali-texcomp.c',
++  'mali/mali-texture.c',
++  'mali/mali-tile.c',
++  'mali/mali-tiler.c',
++))
+diff --git a/hw/gpio/meson.build b/hw/gpio/meson.build
+index 6a67ee9..1f336e5 100644
+--- a/hw/gpio/meson.build
++++ b/hw/gpio/meson.build
+@@ -19,3 +19,5 @@ system_ss.add(when: 'CONFIG_ASPEED_SOC', if_true: files('aspeed_gpio.c'))
+ system_ss.add(when: 'CONFIG_ASPEED_SOC', if_true: files('aspeed_sgpio.c'))
+ system_ss.add(when: 'CONFIG_SIFIVE_GPIO', if_true: files('sifive_gpio.c'))
+ system_ss.add(when: 'CONFIG_PCF8574', if_true: files('pcf8574.c'))
++system_ss.add(when: 'CONFIG_BCM2711', if_true: files('bcm2711_gpio.c', 'fxl6408.c'))
++system_ss.add(when: 'CONFIG_RK3566', if_true: files('rockchip_gpio.c'))
+diff --git a/hw/misc/meson.build b/hw/misc/meson.build
+index 092f70b..6c1ebcb 100644
+--- a/hw/misc/meson.build
++++ b/hw/misc/meson.build
+@@ -85,6 +85,23 @@ system_ss.add(when: 'CONFIG_NPCM7XX', if_true: files(
+ system_ss.add(when: 'CONFIG_OMAP', if_true: files(
+   'omap_clk.c',
+ ))
++system_ss.add(when: 'CONFIG_BCM2711', if_true: files(
++  'bcm2711_stub.c',
++  'bcm2711_cprman.c',
++  'bcm2711_pm.c',
++  'bcm2711_avs.c',
++  'bcm2711_asb.c',
++  'bcm2711_mcsync.c',
++  'bcm2711_bootbox.c',
++  'bcm2711_sdram.c',
++  'bcm2711_otp.c',
++  'bcm2711_armctrl.c',
++  'bcm2711_mbox.c',
++  'bcm2711_rng200.c',
++  'mxl7704.c',
++  'bcm2711_vce.c',
++  'bcm2711_pwm.c',
++))
+ system_ss.add(when: 'CONFIG_RASPI', if_true: files(
+   'bcm2835_mbox.c',
+   'bcm2835_mphi.c',
+@@ -166,3 +183,11 @@ system_ss.add(when: 'CONFIG_SBSA_REF', if_true: files('sbsa_ec.c'))
+ 
+ # HPPA devices
+ system_ss.add(when: 'CONFIG_LASI', if_true: files('lasi.c'))
++system_ss.add(when: 'CONFIG_GBC_CM4_AIO', if_true: files('gbc_power.c'))
++system_ss.add(when: 'CONFIG_RK3566', if_true: files(
++  'rk3566_ddr.c',
++  'rk3566_misc.c',
++  'rk3566_syscon.c',
++  'rockchip_iommu.c',
++  'rk809.c',
++))
+diff --git a/hw/net/meson.build b/hw/net/meson.build
+index 3102587..a1cf5a1 100644
+--- a/hw/net/meson.build
++++ b/hw/net/meson.build
+@@ -71,3 +71,4 @@ stub_ss.add(files('rocker/rocker-stubs.c'))
+ system_ss.add(files('rocker/rocker-hmp-cmds.c'))
+ 
+ subdir('can')
++system_ss.add(when: 'CONFIG_BCM2711', if_true: files('bcm2711_genet.c', 'bcm54210pe.c', 'cyw43455.c', 'cyw43455_bt.c', 'bt_gamepad.c'))
+diff --git a/hw/sd/meson.build b/hw/sd/meson.build
+index b43d45b..a9f0b68 100644
+--- a/hw/sd/meson.build
++++ b/hw/sd/meson.build
+@@ -10,3 +10,5 @@ system_ss.add(when: 'CONFIG_ASPEED_SOC', if_true: files('aspeed_sdhci.c'))
+ system_ss.add(when: 'CONFIG_ALLWINNER_H3', if_true: files('allwinner-sdhost.c'))
+ system_ss.add(when: 'CONFIG_NPCM7XX', if_true: files('npcm7xx_sdhci.c'))
+ system_ss.add(when: 'CONFIG_CADENCE_SDHCI', if_true: files('cadence_sdhci.c'))
++system_ss.add(when: 'CONFIG_BCM2711', if_true: files('bcm2711_emmc.c'))
++system_ss.add(when: 'CONFIG_RK3566', if_true: files('dw_mshc.c', 'rockchip_sdhci.c'))

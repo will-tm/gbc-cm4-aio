@@ -1,0 +1,282 @@
+hw/timer: Rockchip timers
+
+diff --git a/hw/timer/meson.build b/hw/timer/meson.build
+index 178321c..8058fa5 100644
+--- a/hw/timer/meson.build
++++ b/hw/timer/meson.build
+@@ -32,5 +32,6 @@ system_ss.add(when: 'CONFIG_STM32F2XX_TIMER', if_true: files('stm32f2xx_timer.c'
+ system_ss.add(when: 'CONFIG_XILINX', if_true: files('xilinx_timer.c'))
+ specific_ss.add(when: 'CONFIG_IBEX', if_true: files('ibex_timer.c'))
+ system_ss.add(when: 'CONFIG_SIFIVE_PWM', if_true: files('sifive_pwm.c'))
++system_ss.add(when: 'CONFIG_RK3566', if_true: files('rockchip_timer.c'))
+ 
+ specific_ss.add(when: 'CONFIG_AVR_TIMER16', if_true: files('avr_timer16.c'))
+diff --git a/hw/timer/rockchip_timer.c b/hw/timer/rockchip_timer.c
+new file mode 100644
+index 0000000..83a7f8b
+--- /dev/null
++++ b/hw/timer/rockchip_timer.c
+@@ -0,0 +1,217 @@
++/*
++ * Rockchip timer block: 64-bit counters down to zero, 0x20 apart
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#include "qemu/osdep.h"
++#include "qapi/error.h"
++#include "hw/core/irq.h"
++#include "hw/core/qdev-properties.h"
++#include "hw/timer/rockchip_timer.h"
++#include "migration/vmstate.h"
++
++/* Linux drivers/clocksource/timer-rockchip.c */
++enum { LOAD_COUNT0 = 0x00, LOAD_COUNT1 = 0x04, CURRENT_VALUE0 = 0x08,
++       CURRENT_VALUE1 = 0x0c, CONTROL = 0x10, INT_STATUS = 0x18 };
++
++#define CONTROL_ENABLE      BIT(0)
++#define CONTROL_ONESHOT     BIT(1)
++#define CONTROL_INT_UNMASK  BIT(2)
++
++#define TIMER_HZ            24000000
++
++static uint64_t ns_to_ticks(int64_t ns)
++{
++    return muldiv64(ns, TIMER_HZ, NANOSECONDS_PER_SECOND);
++}
++
++static uint64_t current(RockchipTimerChannel *c)
++{
++    uint64_t passed;
++
++    if (!(c->control & CONTROL_ENABLE)) {
++        return c->count;
++    }
++    passed = ns_to_ticks(qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) - c->start_ns);
++    return c->count > passed ? c->count - passed : 0;
++}
++
++static void update_irq(RockchipTimerChannel *c)
++{
++    qemu_set_irq(c->irq, c->pending && (c->control & CONTROL_INT_UNMASK));
++}
++
++static void start(RockchipTimerChannel *c)
++{
++    c->count = c->load;
++    c->start_ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
++    /* Longer than the virtual clock can express never expires */
++    if (c->count / TIMER_HZ < INT64_MAX / NANOSECONDS_PER_SECOND / 2) {
++        timer_mod(&c->expiry, c->start_ns +
++                  MAX(1, muldiv64(c->count, NANOSECONDS_PER_SECOND,
++                                  TIMER_HZ)));
++    } else {
++        timer_del(&c->expiry);
++    }
++}
++
++static void expired(void *opaque)
++{
++    RockchipTimerChannel *c = opaque;
++
++    c->pending = true;
++    if (!(c->control & CONTROL_ONESHOT)) {
++        start(c);
++    }
++    update_irq(c);
++}
++
++static uint64_t timer_read(void *opaque, hwaddr offset, unsigned size)
++{
++    RockchipTimerState *s = opaque;
++    RockchipTimerChannel *c = &s->ch[offset / 0x20];
++
++    switch (offset % 0x20) {
++    case LOAD_COUNT0:
++        return extract64(c->load, 0, 32);
++    case LOAD_COUNT1:
++        return extract64(c->load, 32, 32);
++    case CURRENT_VALUE0:
++        return extract64(current(c), 0, 32);
++    case CURRENT_VALUE1:
++        return extract64(current(c), 32, 32);
++    case CONTROL:
++        return c->control;
++    case INT_STATUS:
++        return c->pending;
++    }
++    return 0;
++}
++
++static void timer_write(void *opaque, hwaddr offset, uint64_t value,
++                        unsigned size)
++{
++    RockchipTimerState *s = opaque;
++    RockchipTimerChannel *c = &s->ch[offset / 0x20];
++
++    switch (offset % 0x20) {
++    case LOAD_COUNT0:
++        c->load = deposit64(c->load, 0, 32, value);
++        break;
++    case LOAD_COUNT1:
++        c->load = deposit64(c->load, 32, 32, value);
++        break;
++    case CONTROL:
++        if ((value & CONTROL_ENABLE) && !(c->control & CONTROL_ENABLE)) {
++            c->control = value;
++            start(c);
++        } else if (!(value & CONTROL_ENABLE)) {
++            c->count = current(c);
++            c->control = value;
++            timer_del(&c->expiry);
++        } else {
++            c->control = value;
++        }
++        break;
++    case INT_STATUS:
++        c->pending &= !(value & 1);
++        break;
++    }
++    update_irq(c);
++}
++
++static const MemoryRegionOps timer_ops = {
++    .read = timer_read,
++    .write = timer_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++    .impl = { .min_access_size = 4, .max_access_size = 4 },
++    .valid = { .min_access_size = 4, .max_access_size = 8 },
++};
++
++static void timer_reset_hold(Object *obj, ResetType type)
++{
++    RockchipTimerState *s = ROCKCHIP_TIMER(obj);
++
++    for (unsigned i = 0; i < s->channels; i++) {
++        RockchipTimerChannel *c = &s->ch[i];
++
++        timer_del(&c->expiry);
++        c->load = c->count = 0;
++        c->control = 0;
++        c->pending = false;
++    }
++}
++
++static void timer_realize(DeviceState *dev, Error **errp)
++{
++    RockchipTimerState *s = ROCKCHIP_TIMER(dev);
++
++    if (!s->channels || s->channels > ROCKCHIP_TIMER_MAX) {
++        error_setg(errp, "rockchip-timer: 1 to %d channels",
++                   ROCKCHIP_TIMER_MAX);
++        return;
++    }
++    memory_region_init_io(&s->iomem, OBJECT(dev), &timer_ops, s,
++                          TYPE_ROCKCHIP_TIMER, s->channels * 0x20);
++    sysbus_init_mmio(SYS_BUS_DEVICE(dev), &s->iomem);
++    for (unsigned i = 0; i < s->channels; i++) {
++        timer_init_ns(&s->ch[i].expiry, QEMU_CLOCK_VIRTUAL, expired,
++                      &s->ch[i]);
++        sysbus_init_irq(SYS_BUS_DEVICE(dev), &s->ch[i].irq);
++    }
++}
++
++static const VMStateDescription vmstate_channel = {
++    .name = "rockchip-timer-channel",
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .fields = (const VMStateField[]) {
++        VMSTATE_TIMER(expiry, RockchipTimerChannel),
++        VMSTATE_UINT64(load, RockchipTimerChannel),
++        VMSTATE_UINT64(count, RockchipTimerChannel),
++        VMSTATE_INT64(start_ns, RockchipTimerChannel),
++        VMSTATE_UINT32(control, RockchipTimerChannel),
++        VMSTATE_BOOL(pending, RockchipTimerChannel),
++        VMSTATE_END_OF_LIST()
++    },
++};
++
++static const VMStateDescription vmstate_timer_block = {
++    .name = TYPE_ROCKCHIP_TIMER,
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .fields = (const VMStateField[]) {
++        VMSTATE_STRUCT_ARRAY(ch, RockchipTimerState, ROCKCHIP_TIMER_MAX, 1,
++                             vmstate_channel, RockchipTimerChannel),
++        VMSTATE_END_OF_LIST()
++    },
++};
++
++static const Property timer_properties[] = {
++    DEFINE_PROP_UINT32("channels", RockchipTimerState, channels,
++                       ROCKCHIP_TIMER_MAX),
++};
++
++static void timer_class_init(ObjectClass *klass, const void *data)
++{
++    DeviceClass *dc = DEVICE_CLASS(klass);
++
++    dc->realize = timer_realize;
++    dc->vmsd = &vmstate_timer_block;
++    RESETTABLE_CLASS(klass)->phases.hold = timer_reset_hold;
++    device_class_set_props(dc, timer_properties);
++}
++
++static const TypeInfo rockchip_timer_types[] = {
++    {
++        .name = TYPE_ROCKCHIP_TIMER,
++        .parent = TYPE_SYS_BUS_DEVICE,
++        .instance_size = sizeof(RockchipTimerState),
++        .class_init = timer_class_init,
++    },
++};
++
++DEFINE_TYPES(rockchip_timer_types)
+diff --git a/include/hw/timer/rockchip_timer.h b/include/hw/timer/rockchip_timer.h
+new file mode 100644
+index 0000000..61d5798
+--- /dev/null
++++ b/include/hw/timer/rockchip_timer.h
+@@ -0,0 +1,40 @@
++/*
++ * Rockchip timer block: 64-bit counters down to zero, 0x20 apart
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#ifndef HW_TIMER_ROCKCHIP_TIMER_H
++#define HW_TIMER_ROCKCHIP_TIMER_H
++
++#include "hw/core/sysbus.h"
++#include "qemu/timer.h"
++#include "qom/object.h"
++
++#define TYPE_ROCKCHIP_TIMER "rockchip-timer"
++OBJECT_DECLARE_SIMPLE_TYPE(RockchipTimerState, ROCKCHIP_TIMER)
++
++#define ROCKCHIP_TIMER_MAX  6
++
++typedef struct RockchipTimerChannel {
++    RockchipTimerState *block;
++    QEMUTimer expiry;
++    qemu_irq irq;
++    uint64_t load;
++    uint64_t count;             /* at start_ns, or while stopped */
++    int64_t start_ns;
++    uint32_t control;
++    bool pending;
++} RockchipTimerChannel;
++
++struct RockchipTimerState {
++    SysBusDevice parent_obj;
++
++    MemoryRegion iomem;
++    uint32_t channels;
++    RockchipTimerChannel ch[ROCKCHIP_TIMER_MAX];
++};
++
++#endif

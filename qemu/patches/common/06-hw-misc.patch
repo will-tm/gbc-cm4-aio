@@ -1,0 +1,683 @@
+hw/misc: the mainboard's battery and charger, a catch-all register block
+
+diff --git a/hw/misc/bcm2711_stub.c b/hw/misc/bcm2711_stub.c
+new file mode 100644
+index 0000000..1c33266
+--- /dev/null
++++ b/hw/misc/bcm2711_stub.c
+@@ -0,0 +1,191 @@
++/*
++ * BCM2711 catch-all for VC peripheral offsets no model claims yet
++ *
++ * Mapped under every modelled block. A read answers the last value written
++ * to that offset (0 before any write) and the first access to each offset
++ * is logged with -d unimp, so an unmodelled register shows up as a list of
++ * offsets to model rather than as a hang.
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#include "qemu/osdep.h"
++#include "qemu/bswap.h"
++#include "qemu/log.h"
++#include "qapi/error.h"
++#include "hw/core/qdev-properties.h"
++#include "hw/misc/bcm2711_stub.h"
++#include "migration/vmstate.h"
++#include "trace.h"
++
++static void stub_log(BCM2711StubState *s, hwaddr offset, bool write,
++                     uint64_t value, unsigned size)
++{
++    gpointer key = GUINT_TO_POINTER(offset | (write ? 1ull << 40 : 0));
++
++    if (!qemu_loglevel_mask(LOG_UNIMP) ||
++        g_hash_table_contains(s->seen, key)) {
++        return;
++    }
++    g_hash_table_add(s->seen, key);
++    qemu_log("bcm2711-stub: %s 0x%08" PRIx64 " (%u) = 0x%" PRIx64 "\n",
++             write ? "write" : "read ", s->base + offset, size, value);
++}
++
++static uint64_t stub_read(void *opaque, hwaddr offset, unsigned size)
++{
++    BCM2711StubState *s = opaque;
++    uint64_t word = GPOINTER_TO_UINT(g_hash_table_lookup(s->values,
++                                     GUINT_TO_POINTER(offset & ~3)));
++    uint64_t val = extract64(word, (offset & 3) * 8, size * 8);
++
++    trace_bcm2711_stub_read(s->base + offset, size, val);
++    stub_log(s, offset, false, val, size);
++    return val;
++}
++
++static void stub_write(void *opaque, hwaddr offset, uint64_t value,
++                       unsigned size)
++{
++    BCM2711StubState *s = opaque;
++    gpointer key = GUINT_TO_POINTER(offset & ~3);
++    uint32_t word = GPOINTER_TO_UINT(g_hash_table_lookup(s->values, key));
++
++    word = deposit32(word, (offset & 3) * 8, size * 8, value);
++    g_hash_table_insert(s->values, key, GUINT_TO_POINTER(word));
++    trace_bcm2711_stub_write(s->base + offset, size, value);
++    stub_log(s, offset, true, value, size);
++}
++
++static const MemoryRegionOps stub_ops = {
++    .read = stub_read,
++    .write = stub_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++    .impl.min_access_size = 1,
++    .impl.max_access_size = 4,
++    .valid.min_access_size = 1,
++    .valid.max_access_size = 8,
++};
++
++static void stub_reset_hold(Object *obj, ResetType type)
++{
++    BCM2711StubState *s = BCM2711_STUB(obj);
++
++    g_hash_table_remove_all(s->values);
++}
++
++static void stub_init(Object *obj)
++{
++    BCM2711StubState *s = BCM2711_STUB(obj);
++
++    s->values = g_hash_table_new(NULL, NULL);
++    s->seen = g_hash_table_new(NULL, NULL);
++}
++
++static void stub_realize(DeviceState *dev, Error **errp)
++{
++    BCM2711StubState *s = BCM2711_STUB(dev);
++
++    if (!s->size) {
++        error_setg(errp, "bcm2711-stub: 'size' not set");
++        return;
++    }
++    memory_region_init_io(&s->iomem, OBJECT(dev), &stub_ops, s,
++                          "bcm2711-stub", s->size);
++    sysbus_init_mmio(SYS_BUS_DEVICE(dev), &s->iomem);
++}
++
++static void stub_finalize(Object *obj)
++{
++    BCM2711StubState *s = BCM2711_STUB(obj);
++
++    g_hash_table_destroy(s->values);
++    g_hash_table_destroy(s->seen);
++}
++
++static int stub_pre_save(void *opaque)
++{
++    BCM2711StubState *s = opaque;
++    GHashTableIter iter;
++    gpointer key, value;
++    uint8_t *p;
++
++    s->saved_len = g_hash_table_size(s->values) * 8;
++    p = s->saved = g_malloc(s->saved_len);
++    g_hash_table_iter_init(&iter, s->values);
++    while (g_hash_table_iter_next(&iter, &key, &value)) {
++        stl_le_p(p, GPOINTER_TO_UINT(key));
++        stl_le_p(p + 4, GPOINTER_TO_UINT(value));
++        p += 8;
++    }
++    return 0;
++}
++
++static int stub_post_save(void *opaque)
++{
++    BCM2711StubState *s = opaque;
++
++    g_clear_pointer(&s->saved, g_free);
++    return 0;
++}
++
++static int stub_post_load(void *opaque, int version_id)
++{
++    BCM2711StubState *s = opaque;
++    g_autofree uint8_t *saved = g_steal_pointer(&s->saved);
++
++    g_hash_table_remove_all(s->values);
++    for (uint32_t i = 0; i < s->saved_len / 8; i++) {
++        g_hash_table_insert(s->values,
++                            GUINT_TO_POINTER(ldl_le_p(saved + i * 8)),
++                            GUINT_TO_POINTER(ldl_le_p(saved + i * 8 + 4)));
++    }
++    return 0;
++}
++
++static const VMStateDescription vmstate_stub = {
++    .name = TYPE_BCM2711_STUB,
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .pre_save = stub_pre_save,
++    .post_save = stub_post_save,
++    .post_load = stub_post_load,
++    .fields = (const VMStateField[]) {
++        VMSTATE_UINT32(saved_len, BCM2711StubState),
++        VMSTATE_VBUFFER_ALLOC_UINT32(saved, BCM2711StubState, 0, NULL,
++                                     saved_len),
++        VMSTATE_END_OF_LIST()
++    },
++};
++
++static const Property stub_properties[] = {
++    DEFINE_PROP_UINT64("base", BCM2711StubState, base, 0),
++    DEFINE_PROP_UINT64("size", BCM2711StubState, size, 0),
++};
++
++static void stub_class_init(ObjectClass *klass, const void *data)
++{
++    DeviceClass *dc = DEVICE_CLASS(klass);
++    ResettableClass *rc = RESETTABLE_CLASS(klass);
++
++    dc->realize = stub_realize;
++    rc->phases.hold = stub_reset_hold;
++    dc->vmsd = &vmstate_stub;
++    device_class_set_props(dc, stub_properties);
++    dc->desc = "BCM2711 unmodelled peripheral catch-all";
++}
++
++static const TypeInfo stub_types[] = {
++    {
++        .name = TYPE_BCM2711_STUB,
++        .parent = TYPE_SYS_BUS_DEVICE,
++        .instance_size = sizeof(BCM2711StubState),
++        .instance_init = stub_init,
++        .instance_finalize = stub_finalize,
++        .class_init = stub_class_init,
++    },
++};
++
++DEFINE_TYPES(stub_types)
+diff --git a/hw/misc/gbc_power.c b/hw/misc/gbc_power.c
+new file mode 100644
+index 0000000..690e917
+--- /dev/null
++++ b/hw/misc/gbc_power.c
+@@ -0,0 +1,348 @@
++/*
++ * GBC CM4 AIO power: the 1800 mAh cell, the MCP73871 charger on USB-C VBUS
++ * and the load the board puts on them
++ *
++ * The cell (+BATT) feeds the MCP73871 (U9), whose load-sharing output
++ * (/VBAT) runs the TPS61022 boost to the CM4's 5 V through Q1; with VBUS
++ * present the charger powers that output from VBUS and charges the cell
++ * with what is left. The charger keeps running while the board is off.
++ *
++ * Charger programming from the v1.2 schematic: R24 (PROG1) 1 kOhm, a
++ * 1000 mA fast charge; R23 (PROG3) 100 kOhm, 10 mA termination; SEL and
++ * PROG2 tied to VBUS, adapter mode with the 1.8 A input limit; THERM a
++ * fixed 10 kOhm, so temperature never holds the charge; ~TE high, no
++ * safety timer. Thresholds: MCP73871 datasheet, -2CA (4.20 V) option.
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#include "qemu/osdep.h"
++#include "qapi/error.h"
++#include "qapi/visitor.h"
++#include "hw/core/irq.h"
++#include "hw/core/qdev-properties.h"
++#include "hw/misc/bcm2711_avs.h"
++#include "hw/gpio/bcm2711_gpio.h"
++#include "hw/misc/gbc_power.h"
++#include "hw/sensor/max17048.h"
++#include "migration/vmstate.h"
++#include "system/runstate.h"
++#include "trace.h"
++
++#define TICK_MS             250
++
++#define VREG_UV             4200000     /* -2CA regulation voltage */
++#define VRECHARGE_UV        4053000     /* 96.5% of VREG */
++#define VPRECHARGE_UV       3000000     /* 71.5% of VREG, rounded */
++#define IREG_UA             1000000     /* 1000 V / 1 kOhm */
++#define IPREG_UA            100000      /* 10% of IREG */
++#define ITERM_UA            10000       /* 1000 V / 100 kOhm */
++#define INPUT_LIMIT_MW      9000        /* 1.8 A at 5 V, adapter mode */
++
++/* inferred: a typical LiPo pouch cell and the boost converter */
++#define CELL_MOHM           120
++#define BOOST_PERMILLE      900
++/* inferred: LT031 backlight through the FAN5333B, and the rest of the board */
++#define BACKLIGHT_MW        300
++#define BOARD_MW            60
++/* inferred: below this under load the board browns out */
++#define CUTOFF_UV           3000000
++
++/* inferred: open-circuit voltage of a typical LiPo cell, by SOC in 5% steps */
++static const uint32_t ocv_mv[] = {
++    3300, 3600, 3690, 3710, 3740, 3760, 3780, 3795, 3810, 3825,
++    3840, 3860, 3880, 3910, 3940, 3975, 4010, 4050, 4090, 4140, 4200,
++};
++
++static int64_t capacity_uas(GBCPowerState *s)
++{
++    return (int64_t)s->capacity_mah * 3600 * 1000;
++}
++
++static uint32_t ocv_uv(GBCPowerState *s)
++{
++    int64_t cap = capacity_uas(s);
++    int64_t pos = s->charge_uas * 20 * 1000 / cap;  /* 1/1000 of a step */
++    unsigned i = MIN(pos / 1000, ARRAY_SIZE(ocv_mv) - 2);
++    int64_t frac = pos - i * 1000;
++
++    /* mV per step times thousandths of a step: microvolts */
++    return ocv_mv[i] * 1000 + (ocv_mv[i + 1] - ocv_mv[i]) * frac;
++}
++
++/* What the board draws at the charger's output */
++static uint32_t load_mw(GBCPowerState *s)
++{
++    if (!s->system_on) {
++        return 0;
++    }
++    return ((s->avs ? bcm2711_avs_power_mw(s->avs) : 2000) + s->board_mw +
++            (s->gpio && bcm2711_gpio_level(s->gpio, 13) ? BACKLIGHT_MW : 0)) *
++           1000 / BOOST_PERMILLE;
++}
++
++static int32_t charge_current(GBCPowerState *s, uint32_t ocv, uint32_t load)
++{
++    int64_t budget_ua, i;
++
++    if (s->charge == GBC_CHARGE_COMPLETE) {
++        if (ocv >= VRECHARGE_UV) {
++            return 0;
++        }
++        s->charge = GBC_CHARGE_CONSTANT_CURRENT;
++    }
++    /* VBUS runs the board first; the cell gets the rest of the limit */
++    budget_ua = (int64_t)MAX((int64_t)INPUT_LIMIT_MW - load, 0) * 1000000000 /
++                ocv;
++    if (ocv < VPRECHARGE_UV) {
++        s->charge = GBC_CHARGE_PRECONDITION;
++        return MIN(IPREG_UA, budget_ua);
++    }
++    i = MIN(IREG_UA, budget_ua);
++    if (ocv + i * CELL_MOHM / 1000 > VREG_UV) {
++        s->charge = GBC_CHARGE_CONSTANT_VOLTAGE;
++        i = (int64_t)(VREG_UV - MIN(ocv, VREG_UV)) * 1000 / CELL_MOHM;
++        if (i < ITERM_UA) {
++            s->charge = GBC_CHARGE_COMPLETE;
++            return 0;
++        }
++        return i;
++    }
++    s->charge = GBC_CHARGE_CONSTANT_CURRENT;
++    return i;
++}
++
++static void gbc_power_step(GBCPowerState *s, int64_t dt_ns)
++{
++    uint32_t ocv = ocv_uv(s);
++    uint32_t load = load_mw(s);
++    int64_t cap = capacity_uas(s);
++
++    if (s->vbus) {
++        s->current_ua = charge_current(s, ocv, load);
++    } else {
++        s->charge = GBC_CHARGE_OFF;
++        s->current_ua = -(int64_t)load * 1000000000 / ocv;
++    }
++    s->terminal_uv = ocv + (int64_t)s->current_ua * CELL_MOHM / 1000;
++    s->charge_uas += (int64_t)s->current_ua * dt_ns / NANOSECONDS_PER_SECOND;
++    s->charge_uas = MIN(MAX(s->charge_uas, 0), cap);
++
++    if (s->gauge) {
++        /* CRATE: 0.208 %/h per LSB */
++        int32_t crate = (int64_t)s->current_ua * 100 * 1000 /
++                        ((int64_t)s->capacity_mah * 1000 * 208);
++
++        max17048_set_cell(s->gauge, s->terminal_uv,
++                          s->charge_uas * (100 << 8) / cap, crate);
++    }
++    trace_gbc_power_step(s->charge_uas / 3600000, s->terminal_uv,
++                         s->current_ua, s->charge);
++    qemu_set_irq(s->power_good, gbc_power_can_run(s));
++    if (s->system_on && !gbc_power_can_run(s)) {
++        qemu_irq_pulse(s->brownout);
++    }
++}
++
++static void gbc_power_tick(void *opaque)
++{
++    GBCPowerState *s = opaque;
++    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
++
++    gbc_power_step(s, now - s->last_ns);
++    s->last_ns = now;
++    timer_mod(&s->tick, now + TICK_MS * SCALE_MS);
++}
++
++/*
++ * The virtual clock stops with the VM, but the cell and the charger do not:
++ * account for the time the board spent off (or paused) when it resumes.
++ */
++static void gbc_power_vm_state(void *opaque, bool running, RunState state)
++{
++    GBCPowerState *s = opaque;
++    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_REALTIME);
++
++    if (!running) {
++        s->stopped_at_ns = now;
++    } else if (s->stopped_at_ns) {
++        gbc_power_step(s, now - s->stopped_at_ns);
++        s->stopped_at_ns = 0;
++    }
++}
++
++void gbc_power_set_system(GBCPowerState *s, bool on)
++{
++    s->system_on = on;
++}
++
++void gbc_power_set_board_load(GBCPowerState *s, uint32_t mw)
++{
++    s->board_mw = mw;
++}
++
++bool gbc_power_can_run(GBCPowerState *s)
++{
++    return s->vbus || (s->charge_uas > 0 && s->terminal_uv >= CUTOFF_UV);
++}
++
++bool gbc_power_pg(GBCPowerState *s)
++{
++    return s->vbus;
++}
++
++bool gbc_power_charging(GBCPowerState *s)
++{
++    return s->vbus && s->charge != GBC_CHARGE_OFF &&
++           s->charge != GBC_CHARGE_COMPLETE;
++}
++
++bool gbc_power_complete(GBCPowerState *s)
++{
++    return s->vbus && s->charge == GBC_CHARGE_COMPLETE;
++}
++
++static void soc_get(Object *obj, Visitor *v, const char *name, void *opaque,
++                    Error **errp)
++{
++    GBCPowerState *s = GBC_POWER(obj);
++    uint8_t pct = (s->charge_uas * 100 + capacity_uas(s) / 2) / capacity_uas(s);
++
++    visit_type_uint8(v, name, &pct, errp);
++}
++
++/* Fit a cell charged to this percentage */
++static void soc_set(Object *obj, Visitor *v, const char *name, void *opaque,
++                    Error **errp)
++{
++    GBCPowerState *s = GBC_POWER(obj);
++    uint8_t pct;
++
++    if (!visit_type_uint8(v, name, &pct, errp)) {
++        return;
++    }
++    if (pct > 100) {
++        error_setg(errp, "battery charge is a percentage, 0-100");
++        return;
++    }
++    s->charge_uas = capacity_uas(s) * pct / 100;
++    s->charge = GBC_CHARGE_OFF;
++    gbc_power_step(s, 0);
++}
++
++static bool vbus_get(Object *obj, Error **errp)
++{
++    return GBC_POWER(obj)->vbus;
++}
++
++static void vbus_set(Object *obj, bool on, Error **errp)
++{
++    GBCPowerState *s = GBC_POWER(obj);
++
++    s->vbus = on;
++    if (!on) {
++        s->charge = GBC_CHARGE_OFF;
++    }
++    gbc_power_step(s, 0);
++}
++
++static void cell_uv_get(Object *obj, Visitor *v, const char *name,
++                        void *opaque, Error **errp)
++{
++    uint32_t uv = GBC_POWER(obj)->terminal_uv;
++
++    visit_type_uint32(v, name, &uv, errp);
++}
++
++static void current_get(Object *obj, Visitor *v, const char *name,
++                        void *opaque, Error **errp)
++{
++    int32_t ua = GBC_POWER(obj)->current_ua;
++
++    visit_type_int32(v, name, &ua, errp);
++}
++
++static void gbc_power_realize(DeviceState *dev, Error **errp)
++{
++    GBCPowerState *s = GBC_POWER(dev);
++
++    if (!s->capacity_mah) {
++        error_setg(errp, "gbc-power: capacity-mah must be nonzero");
++        return;
++    }
++    s->board_mw = BOARD_MW;
++    s->charge_uas = capacity_uas(s) * 80 / 100;
++    s->last_ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
++    gbc_power_step(s, 0);
++    timer_mod(&s->tick, s->last_ns + TICK_MS * SCALE_MS);
++    qemu_add_vm_change_state_handler(gbc_power_vm_state, s);
++}
++
++static void gbc_power_init(Object *obj)
++{
++    GBCPowerState *s = GBC_POWER(obj);
++
++    timer_init_ns(&s->tick, QEMU_CLOCK_VIRTUAL, gbc_power_tick, s);
++    qdev_init_gpio_out_named(DEVICE(obj), &s->brownout, "brownout", 1);
++    qdev_init_gpio_out_named(DEVICE(obj), &s->power_good, "power-good", 1);
++    object_property_add(obj, "battery-soc", "uint8", soc_get, soc_set,
++                        NULL, NULL);
++    object_property_add_bool(obj, "usb-vbus", vbus_get, vbus_set);
++    object_property_add(obj, "battery-uv", "uint32", cell_uv_get, NULL,
++                        NULL, NULL);
++    object_property_add(obj, "battery-ua", "int32", current_get, NULL,
++                        NULL, NULL);
++}
++
++static const VMStateDescription vmstate_gbc_power = {
++    .name = TYPE_GBC_POWER,
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .fields = (const VMStateField[]) {
++        VMSTATE_TIMER(tick, GBCPowerState),
++        VMSTATE_INT64(last_ns, GBCPowerState),
++        VMSTATE_INT64(charge_uas, GBCPowerState),
++        VMSTATE_INT32(current_ua, GBCPowerState),
++        VMSTATE_UINT32(terminal_uv, GBCPowerState),
++        VMSTATE_BOOL(vbus, GBCPowerState),
++        VMSTATE_BOOL(system_on, GBCPowerState),
++        VMSTATE_UINT32(board_mw, GBCPowerState),
++        VMSTATE_UINT32(charge, GBCPowerState),
++        VMSTATE_END_OF_LIST()
++    },
++};
++
++static const Property gbc_power_properties[] = {
++    DEFINE_PROP_LINK("avs", GBCPowerState, avs, TYPE_BCM2711_AVS,
++                     BCM2711AVSState *),
++    DEFINE_PROP_LINK("gauge", GBCPowerState, gauge, TYPE_MAX17048,
++                     MAX17048State *),
++    DEFINE_PROP_LINK("gpio", GBCPowerState, gpio, TYPE_BCM2711_GPIO,
++                     BCM2711GPIOState *),
++    DEFINE_PROP_UINT32("capacity-mah", GBCPowerState, capacity_mah, 1800),
++};
++
++static void gbc_power_class_init(ObjectClass *klass, const void *data)
++{
++    DeviceClass *dc = DEVICE_CLASS(klass);
++
++    /* The cell is not reset with the SoC: no reset handler on purpose */
++    dc->realize = gbc_power_realize;
++    dc->vmsd = &vmstate_gbc_power;
++    dc->desc = "GBC CM4 AIO battery and MCP73871 charger";
++    device_class_set_props(dc, gbc_power_properties);
++}
++
++static const TypeInfo gbc_power_types[] = {
++    {
++        .name = TYPE_GBC_POWER,
++        .parent = TYPE_DEVICE,
++        .instance_size = sizeof(GBCPowerState),
++        .instance_init = gbc_power_init,
++        .class_init = gbc_power_class_init,
++    },
++};
++
++DEFINE_TYPES(gbc_power_types)
+diff --git a/hw/misc/trace-events b/hw/misc/trace-events
+index b88accc..f707a46 100644
+--- a/hw/misc/trace-events
++++ b/hw/misc/trace-events
+@@ -417,3 +417,17 @@ iommu_testdev_dma_read(uint64_t gva, uint32_t len) "gva=0x%" PRIx64 " len=%u"
+ iommu_testdev_dma_verify(uint32_t expected, uint32_t actual) "expected=0x%x actual=0x%x"
+ iommu_testdev_dma_result(uint32_t result) "DMA completed result=0x%x"
+ iommu_testdev_dma_armed(bool armed) "armed=%d"
++
++# bcm2711_stub.c
++bcm2711_stub_read(uint64_t addr, unsigned size, uint64_t val) "0x%08" PRIx64 " (%u) -> 0x%" PRIx64
++bcm2711_stub_write(uint64_t addr, unsigned size, uint64_t val) "0x%08" PRIx64 " (%u) <- 0x%" PRIx64
++
++# gbc_power.c
++gbc_power_step(int64_t mah, uint32_t uv, int32_t ua, int charge) "cell %" PRId64 " mAh %u uV %d uA charger %d"
++
++# bcm2711_armctrl.c
++bcm2711_armctrl_release(void) "the VPU releases the ARM cores"
++
++# bcm2711_mbox.c
++bcm2711_mbox_config(int m, bool vpu, uint64_t value) "MAIL%d config from vpu %d = 0x%08" PRIx64
++bcm2711_mbox_vpu_irq(bool level, uint32_t pend0, uint32_t pend1) "VPU line %d pending MAIL0 0x%x MAIL1 0x%x"
+diff --git a/include/hw/misc/bcm2711_stub.h b/include/hw/misc/bcm2711_stub.h
+new file mode 100644
+index 0000000..fc5b661
+--- /dev/null
++++ b/include/hw/misc/bcm2711_stub.h
+@@ -0,0 +1,30 @@
++/*
++ * BCM2711 catch-all for VC peripheral offsets no model claims yet
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#ifndef HW_MISC_BCM2711_STUB_H
++#define HW_MISC_BCM2711_STUB_H
++
++#include "hw/core/sysbus.h"
++#include "qom/object.h"
++
++#define TYPE_BCM2711_STUB "bcm2711-stub"
++OBJECT_DECLARE_SIMPLE_TYPE(BCM2711StubState, BCM2711_STUB)
++
++struct BCM2711StubState {
++    SysBusDevice parent_obj;
++
++    MemoryRegion iomem;
++    uint64_t base;          /* bus address of offset 0, for the log */
++    uint64_t size;
++    uint8_t *saved;             /* values, as offset and word pairs */
++    uint32_t saved_len;
++    GHashTable *values;     /* offset -> last value written */
++    GHashTable *seen;       /* offsets already logged */
++};
++
++#endif
+diff --git a/include/hw/misc/gbc_power.h b/include/hw/misc/gbc_power.h
+new file mode 100644
+index 0000000..e9879e4
+--- /dev/null
++++ b/include/hw/misc/gbc_power.h
+@@ -0,0 +1,66 @@
++/*
++ * GBC CM4 AIO power: the 1800 mAh cell, the MCP73871 charger on USB-C VBUS
++ * and the load the board puts on them
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#ifndef HW_MISC_GBC_POWER_H
++#define HW_MISC_GBC_POWER_H
++
++#include "hw/core/qdev.h"
++#include "qemu/timer.h"
++#include "qom/object.h"
++
++#define TYPE_GBC_POWER "gbc-power"
++OBJECT_DECLARE_SIMPLE_TYPE(GBCPowerState, GBC_POWER)
++
++typedef enum GBCChargeState {
++    GBC_CHARGE_OFF,             /* no VBUS */
++    GBC_CHARGE_PRECONDITION,
++    GBC_CHARGE_CONSTANT_CURRENT,
++    GBC_CHARGE_CONSTANT_VOLTAGE,
++    GBC_CHARGE_COMPLETE,
++} GBCChargeState;
++
++struct GBCPowerState {
++    DeviceState parent_obj;
++
++    /* Links: the CM4's power estimate, the gauge on the cell */
++    struct BCM2711AVSState *avs;
++    struct MAX17048State *gauge;
++    /* GPIO13 enables the FAN5333B backlight driver */
++    struct BCM2711GPIOState *gpio;
++    /* Named output "brownout": raised when the cell can no longer run us */
++    qemu_irq brownout;
++    /* Named output "power-good": a source can hold the rails up */
++    qemu_irq power_good;
++
++    QEMUTimer tick;
++    int64_t last_ns;            /* QEMU_CLOCK_VIRTUAL of the last step */
++    int64_t stopped_at_ns;      /* QEMU_CLOCK_REALTIME the VM stopped */
++
++    uint32_t capacity_mah;
++    int64_t charge_uas;         /* in the cell, microamp-seconds */
++    int32_t current_ua;         /* into the cell: + charging */
++    uint32_t terminal_uv;
++    bool vbus;
++    bool system_on;
++    uint32_t board_mw;          /* carrier loads beside the CM4 */
++    GBCChargeState charge;
++};
++
++/* The board's rails came up (true) or went down (false) */
++void gbc_power_set_system(GBCPowerState *s, bool on);
++/* Loads on the carrier other than the CM4: backlight, amplifier */
++void gbc_power_set_board_load(GBCPowerState *s, uint32_t mw);
++/* Whether the cell, or VBUS, can bring the board up */
++bool gbc_power_can_run(GBCPowerState *s);
++/* MCP73871 status: ~PG, STAT1, STAT2 LEDs lit */
++bool gbc_power_pg(GBCPowerState *s);
++bool gbc_power_charging(GBCPowerState *s);
++bool gbc_power_complete(GBCPowerState *s);
++
++#endif

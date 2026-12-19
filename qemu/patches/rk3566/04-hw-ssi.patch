@@ -1,0 +1,395 @@
+hw/ssi: Rockchip serial flash controller
+
+diff --git a/hw/ssi/meson.build b/hw/ssi/meson.build
+index 6afb1ea..43e402c 100644
+--- a/hw/ssi/meson.build
++++ b/hw/ssi/meson.build
+@@ -13,3 +13,4 @@ system_ss.add(when: 'CONFIG_IMX', if_true: files('imx_spi.c'))
+ system_ss.add(when: 'CONFIG_IBEX', if_true: files('ibex_spi_host.c'))
+ system_ss.add(when: 'CONFIG_BCM2835_SPI', if_true: files('bcm2835_spi.c'))
+ system_ss.add(when: 'CONFIG_PNV_SPI', if_true: files('pnv_spi.c'))
++system_ss.add(when: 'CONFIG_RK3566', if_true: files('rockchip_sfc.c'))
+diff --git a/hw/ssi/rockchip_sfc.c b/hw/ssi/rockchip_sfc.c
+new file mode 100644
+index 0000000..98eccd2
+--- /dev/null
++++ b/hw/ssi/rockchip_sfc.c
+@@ -0,0 +1,337 @@
++/*
++ * Rockchip serial flash controller (SFC)
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#include "qemu/osdep.h"
++#include "qemu/log.h"
++#include "hw/core/irq.h"
++#include "hw/ssi/rockchip_sfc.h"
++#include "migration/vmstate.h"
++#include "system/dma.h"
++
++/* Linux drivers/spi/spi-rockchip-sfc.c */
++enum {
++    R_CTRL = 0x00, R_IMR = 0x04, R_ICLR = 0x08, R_FTLR = 0x0c, R_RCVR = 0x10,
++    R_ABIT = 0x18, R_ISR = 0x1c, R_FSR = 0x20, R_SR = 0x24, R_RISR = 0x28,
++    R_VER = 0x2c, R_DLL_CTRL0 = 0x3c, R_DMA_TRIGGER = 0x80, R_DMA_ADDR = 0x84,
++    R_LEN_CTRL = 0x88, R_LEN_EXT = 0x8c, R_CMD = 0x100, R_ADDR = 0x104,
++    R_DATA = 0x108,
++};
++
++#define INT_RX_FULL         BIT(0)
++#define INT_TX_EMPTY        BIT(3)
++#define INT_TRAN_FINISH     BIT(4)
++#define INT_DMA             BIT(7)
++
++#define FIFO_WORDS          16
++
++#define CMD_DUMMY(cmd)      extract32(cmd, 8, 4)        /* clocks */
++#define CMD_WRITE           BIT(12)
++#define CMD_ADDR_BITS(cmd)  extract32(cmd, 14, 2)
++#define CMD_TRAN_BYTES(cmd) extract32(cmd, 16, 14)
++#define CMD_CS(cmd)         extract32(cmd, 30, 2)
++enum { ADDR_NONE, ADDR_24BITS, ADDR_32BITS, ADDR_XBITS };
++
++#define LEN_CTRL_TRB_SEL    BIT(0)
++
++static void update_irq(RockchipSFCState *s)
++{
++    /* A set bit in IMR masks its interrupt */
++    qemu_set_irq(s->irq, !!(s->risr & ~s->imr & 0xff));
++}
++
++static void select_flash(RockchipSFCState *s, bool on)
++{
++    for (unsigned i = 0; i < ROCKCHIP_SFC_NCS; i++) {
++        qemu_set_irq(s->cs[i], !(on && CMD_CS(s->cmd) == i));
++    }
++}
++
++static void finish(RockchipSFCState *s)
++{
++    select_flash(s, false);
++    s->active = false;
++    s->risr |= INT_TRAN_FINISH;
++}
++
++/* The command and its address are in: send them */
++static void start(RockchipSFCState *s)
++{
++    unsigned addr_bits = 0;
++
++    switch (CMD_ADDR_BITS(s->cmd)) {
++    case ADDR_24BITS:
++        addr_bits = 24;
++        break;
++    case ADDR_32BITS:
++        addr_bits = 32;
++        break;
++    case ADDR_XBITS:
++        addr_bits = extract32(s->abit, 0, 5) + 1;
++        break;
++    }
++    s->remaining = s->len_ctrl & LEN_CTRL_TRB_SEL ? s->len_ext :
++                                                    CMD_TRAN_BYTES(s->cmd);
++    s->active = true;
++    select_flash(s, true);
++    ssi_transfer(s->spi, s->cmd & 0xff);
++    for (int shift = (int)addr_bits - 8; shift >= 0; shift -= 8) {
++        ssi_transfer(s->spi, s->addr >> shift & 0xff);
++    }
++    /* m25p80 counts a byte per dummy clock */
++    for (unsigned i = 0; i < CMD_DUMMY(s->cmd); i++) {
++        ssi_transfer(s->spi, 0);
++    }
++    if (!s->remaining) {
++        finish(s);
++    }
++}
++
++static uint32_t data_in(RockchipSFCState *s)
++{
++    uint32_t word = 0;
++
++    for (unsigned i = 0; i < 4 && s->active && s->remaining; i++) {
++        word |= ssi_transfer(s->spi, 0) << (i * 8);
++        s->remaining--;
++    }
++    if (s->active && !s->remaining) {
++        finish(s);
++    }
++    return word;
++}
++
++static void data_out(RockchipSFCState *s, uint32_t word)
++{
++    for (unsigned i = 0; i < 4 && s->active && s->remaining; i++) {
++        ssi_transfer(s->spi, word >> (i * 8) & 0xff);
++        s->remaining--;
++    }
++    if (s->active && !s->remaining) {
++        finish(s);
++    }
++}
++
++static void run_dma(RockchipSFCState *s)
++{
++    uint8_t buf[256];
++
++    while (s->active && s->remaining) {
++        uint32_t n = MIN(s->remaining, sizeof(buf));
++
++        if (s->cmd & CMD_WRITE) {
++            dma_memory_read(&address_space_memory, s->dma_addr, buf, n,
++                            MEMTXATTRS_UNSPECIFIED);
++        }
++        for (unsigned i = 0; i < n; i++) {
++            buf[i] = ssi_transfer(s->spi, s->cmd & CMD_WRITE ? buf[i] : 0);
++        }
++        if (!(s->cmd & CMD_WRITE)) {
++            dma_memory_write(&address_space_memory, s->dma_addr, buf, n,
++                             MEMTXATTRS_UNSPECIFIED);
++        }
++        s->dma_addr += n;
++        s->remaining -= n;
++    }
++    if (s->active) {
++        finish(s);
++    }
++    s->risr |= INT_DMA;
++}
++
++static uint64_t sfc_read(void *opaque, hwaddr offset, unsigned size)
++{
++    RockchipSFCState *s = opaque;
++    uint32_t value;
++    bool rx;
++
++    switch (offset) {
++    case R_CTRL:
++        return s->ctrl;
++    case R_IMR:
++        return s->imr;
++    case R_FTLR:
++        return s->ftlr;
++    case R_RCVR:
++        return 0;
++    case R_ABIT:
++        return s->abit;
++    case R_ISR:
++        return s->risr & ~s->imr;
++    case R_FSR:
++        /* The transmit FIFO drains at once, the receive FIFO never lags */
++        rx = s->active && !(s->cmd & CMD_WRITE);
++        value = rx ? MIN(DIV_ROUND_UP(s->remaining, 4), FIFO_WORDS) : 0;
++        return BIT(1) | (value ? 0 : BIT(2)) |
++               (value == FIFO_WORDS ? BIT(3) : 0) |
++               FIFO_WORDS << 8 | value << 16;
++    case R_SR:
++        return s->active;
++    case R_RISR:
++        return s->risr;
++    case R_VER:
++        return 4;               /* inferred for the RK3566 */
++    case R_DLL_CTRL0:
++        return s->dll_ctrl0;
++    case R_DMA_ADDR:
++        return s->dma_addr;
++    case R_LEN_CTRL:
++        return s->len_ctrl;
++    case R_LEN_EXT:
++        return s->len_ext;
++    case R_DATA:
++        value = data_in(s);
++        update_irq(s);
++        return value;
++    }
++    qemu_log_mask(LOG_UNIMP, "rockchip-sfc: read 0x%" HWADDR_PRIx "\n",
++                  offset);
++    return 0;
++}
++
++static void sfc_write(void *opaque, hwaddr offset, uint64_t value,
++                      unsigned size)
++{
++    RockchipSFCState *s = opaque;
++
++    switch (offset) {
++    case R_CTRL:
++        s->ctrl = value;
++        break;
++    case R_IMR:
++        s->imr = value;
++        break;
++    case R_ICLR:
++        s->risr &= ~value;
++        break;
++    case R_FTLR:
++        s->ftlr = value;
++        break;
++    case R_RCVR:
++        if (value & 1) {
++            select_flash(s, false);
++            s->active = false;
++            s->remaining = 0;
++        }
++        break;
++    case R_ABIT:
++        s->abit = value;
++        break;
++    case R_DLL_CTRL0:
++        s->dll_ctrl0 = value;
++        break;
++    case R_DMA_TRIGGER:
++        if (value & 1) {
++            run_dma(s);
++        }
++        break;
++    case R_DMA_ADDR:
++        s->dma_addr = value;
++        break;
++    case R_LEN_CTRL:
++        s->len_ctrl = value;
++        break;
++    case R_LEN_EXT:
++        s->len_ext = value;
++        break;
++    case R_CMD:
++        s->cmd = value;
++        if (CMD_ADDR_BITS(s->cmd) == ADDR_NONE) {
++            start(s);
++        }
++        break;
++    case R_ADDR:
++        s->addr = value;
++        if (CMD_ADDR_BITS(s->cmd) != ADDR_NONE) {
++            start(s);
++        }
++        break;
++    case R_DATA:
++        data_out(s, value);
++        break;
++    default:
++        qemu_log_mask(LOG_UNIMP, "rockchip-sfc: write 0x%" HWADDR_PRIx
++                      " = 0x%" PRIx64 "\n", offset, value);
++    }
++    update_irq(s);
++}
++
++static const MemoryRegionOps sfc_ops = {
++    .read = sfc_read,
++    .write = sfc_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++    .impl = { .min_access_size = 4, .max_access_size = 4 },
++    .valid = { .min_access_size = 1, .max_access_size = 4 },
++};
++
++static void sfc_reset_hold(Object *obj, ResetType type)
++{
++    RockchipSFCState *s = ROCKCHIP_SFC(obj);
++
++    s->ctrl = s->risr = s->ftlr = s->abit = s->len_ctrl = s->len_ext = 0;
++    s->dll_ctrl0 = s->dma_addr = s->cmd = s->addr = s->remaining = 0;
++    s->imr = 0xff;
++    s->active = false;
++}
++
++static void sfc_reset_exit(Object *obj, ResetType type)
++{
++    select_flash(ROCKCHIP_SFC(obj), false);
++}
++
++static void sfc_init(Object *obj)
++{
++    RockchipSFCState *s = ROCKCHIP_SFC(obj);
++
++    memory_region_init_io(&s->iomem, obj, &sfc_ops, s, TYPE_ROCKCHIP_SFC,
++                          0x4000);
++    sysbus_init_mmio(SYS_BUS_DEVICE(obj), &s->iomem);
++    sysbus_init_irq(SYS_BUS_DEVICE(obj), &s->irq);
++    qdev_init_gpio_out_named(DEVICE(obj), s->cs, "cs", ROCKCHIP_SFC_NCS);
++    s->spi = ssi_create_bus(DEVICE(obj), "spi");
++}
++
++static const VMStateDescription vmstate_sfc = {
++    .name = TYPE_ROCKCHIP_SFC,
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .fields = (const VMStateField[]) {
++        VMSTATE_UINT32(ctrl, RockchipSFCState),
++        VMSTATE_UINT32(imr, RockchipSFCState),
++        VMSTATE_UINT32(risr, RockchipSFCState),
++        VMSTATE_UINT32(ftlr, RockchipSFCState),
++        VMSTATE_UINT32(abit, RockchipSFCState),
++        VMSTATE_UINT32(len_ctrl, RockchipSFCState),
++        VMSTATE_UINT32(len_ext, RockchipSFCState),
++        VMSTATE_UINT32(dll_ctrl0, RockchipSFCState),
++        VMSTATE_UINT32(dma_addr, RockchipSFCState),
++        VMSTATE_UINT32(cmd, RockchipSFCState),
++        VMSTATE_UINT32(addr, RockchipSFCState),
++        VMSTATE_UINT32(remaining, RockchipSFCState),
++        VMSTATE_BOOL(active, RockchipSFCState),
++        VMSTATE_END_OF_LIST()
++    },
++};
++
++static void sfc_class_init(ObjectClass *klass, const void *data)
++{
++    DEVICE_CLASS(klass)->vmsd = &vmstate_sfc;
++    RESETTABLE_CLASS(klass)->phases.hold = sfc_reset_hold;
++    RESETTABLE_CLASS(klass)->phases.exit = sfc_reset_exit;
++}
++
++static const TypeInfo rockchip_sfc_types[] = {
++    {
++        .name = TYPE_ROCKCHIP_SFC,
++        .parent = TYPE_SYS_BUS_DEVICE,
++        .instance_size = sizeof(RockchipSFCState),
++        .instance_init = sfc_init,
++        .class_init = sfc_class_init,
++    },
++};
++
++DEFINE_TYPES(rockchip_sfc_types)
+diff --git a/include/hw/ssi/rockchip_sfc.h b/include/hw/ssi/rockchip_sfc.h
+new file mode 100644
+index 0000000..189f77a
+--- /dev/null
++++ b/include/hw/ssi/rockchip_sfc.h
+@@ -0,0 +1,35 @@
++/*
++ * Rockchip serial flash controller (SFC)
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#ifndef HW_SSI_ROCKCHIP_SFC_H
++#define HW_SSI_ROCKCHIP_SFC_H
++
++#include "hw/core/sysbus.h"
++#include "hw/ssi/ssi.h"
++#include "qom/object.h"
++
++#define TYPE_ROCKCHIP_SFC "rockchip-sfc"
++OBJECT_DECLARE_SIMPLE_TYPE(RockchipSFCState, ROCKCHIP_SFC)
++
++#define ROCKCHIP_SFC_NCS    2
++
++struct RockchipSFCState {
++    SysBusDevice parent_obj;
++
++    MemoryRegion iomem;
++    qemu_irq irq;
++    SSIBus *spi;
++    qemu_irq cs[ROCKCHIP_SFC_NCS];
++
++    uint32_t ctrl, imr, risr, ftlr, abit, len_ctrl, len_ext, dll_ctrl0;
++    uint32_t dma_addr, cmd, addr;
++    uint32_t remaining;         /* data bytes the transfer still owes */
++    bool active;
++};
++
++#endif

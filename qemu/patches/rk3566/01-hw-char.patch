@@ -1,0 +1,210 @@
+hw/char: the RK3566's DesignWare UART
+
+diff --git a/hw/char/dw_apb_uart.c b/hw/char/dw_apb_uart.c
+new file mode 100644
+index 0000000..6d8d077
+--- /dev/null
++++ b/hw/char/dw_apb_uart.c
+@@ -0,0 +1,154 @@
++/*
++ * Synopsys DesignWare APB UART: a 16550 with status and version registers
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#include "qemu/osdep.h"
++#include "qemu/log.h"
++#include "qapi/error.h"
++#include "hw/char/dw_apb_uart.h"
++#include "hw/core/irq.h"
++#include "hw/core/qdev-properties.h"
++
++/* Linux drivers/tty/serial/8250/8250_dwlib.c */
++enum { UART_USR = 0x7c, UART_SRR = 0x88, UART_CPR = 0xf4, UART_UCV = 0xf8,
++       UART_CTR = 0xfc };
++
++#define USR_TFNF    BIT(1)      /* transmit FIFO not full */
++#define USR_TFE     BIT(2)      /* transmit FIFO empty */
++#define USR_RFNE    BIT(3)      /* receive FIFO not empty */
++#define LSR_DR      BIT(0)
++#define LSR_THRE    BIT(5)
++
++#define EXTRA_START 0x20
++
++static void update_rx_busy(DWAPBUartState *s)
++{
++    SerialState *serial = &s->serial.serial;
++
++    qemu_set_irq(s->rx_busy,
++                 fifo8_num_used(&serial->recv_fifo) < serial->recv_fifo_itl);
++}
++
++/* The 16550 updates its interrupt with every byte it receives */
++static void serial_irq(void *opaque, int n, int level)
++{
++    DWAPBUartState *s = opaque;
++
++    update_rx_busy(s);
++    qemu_set_irq(s->irq, level);
++}
++
++static uint64_t regs_read(void *opaque, hwaddr offset, unsigned size)
++{
++    DWAPBUartState *s = opaque;
++    uint64_t value = serial_io_ops.read(&s->serial.serial, offset >> 2, 1);
++
++    update_rx_busy(s);
++    return value;
++}
++
++static void regs_write(void *opaque, hwaddr offset, uint64_t value,
++                       unsigned size)
++{
++    DWAPBUartState *s = opaque;
++
++    serial_io_ops.write(&s->serial.serial, offset >> 2, value & 0xff, 1);
++    update_rx_busy(s);
++}
++
++static const MemoryRegionOps regs_ops = {
++    .read = regs_read,
++    .write = regs_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++};
++
++static uint64_t extra_read(void *opaque, hwaddr offset, unsigned size)
++{
++    SerialState *serial = &DW_APB_UART(opaque)->serial.serial;
++
++    switch (offset + EXTRA_START) {
++    case UART_USR:
++        return (serial->lsr & LSR_DR ? USR_RFNE : 0) |
++               (serial->lsr & LSR_THRE ? USR_TFNF | USR_TFE : 0);
++    case UART_CPR:
++        return 0;               /* no component parameters */
++    case UART_UCV:
++        return 0x3430322a;      /* "402*" */
++    case UART_CTR:
++        return 0x44570110;
++    }
++    return 0;
++}
++
++static void extra_write(void *opaque, hwaddr offset, uint64_t value,
++                        unsigned size)
++{
++    if (offset + EXTRA_START == UART_SRR) {
++        return;                 /* FIFO resets: nothing is ever stuck */
++    }
++    qemu_log_mask(LOG_UNIMP, "dw-apb-uart: write 0x%" HWADDR_PRIx " = 0x%"
++                  PRIx64 "\n", offset + EXTRA_START, value);
++}
++
++static const MemoryRegionOps extra_ops = {
++    .read = extra_read,
++    .write = extra_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++    .impl = { .min_access_size = 4, .max_access_size = 4 },
++};
++
++static void uart_realize(DeviceState *dev, Error **errp)
++{
++    DWAPBUartState *s = DW_APB_UART(dev);
++    SysBusDevice *serial = SYS_BUS_DEVICE(&s->serial);
++
++    qdev_prop_set_uint8(DEVICE(serial), "regshift", 2);
++    qdev_prop_set_uint8(DEVICE(serial), "endianness", DEVICE_LITTLE_ENDIAN);
++    if (!sysbus_realize(serial, errp)) {
++        return;
++    }
++    sysbus_connect_irq(serial, 0, &s->serial_irq);
++    update_rx_busy(s);
++}
++
++static void uart_init(Object *obj)
++{
++    DWAPBUartState *s = DW_APB_UART(obj);
++
++    memory_region_init(&s->container, obj, TYPE_DW_APB_UART, 0x100);
++    memory_region_init_io(&s->regs, obj, &regs_ops, s, "dw-apb-uart",
++                          EXTRA_START);
++    memory_region_add_subregion(&s->container, 0, &s->regs);
++    memory_region_init_io(&s->extra, obj, &extra_ops, s, "dw-apb-uart-extra",
++                          0x100 - EXTRA_START);
++    memory_region_add_subregion(&s->container, EXTRA_START, &s->extra);
++    sysbus_init_mmio(SYS_BUS_DEVICE(obj), &s->container);
++    sysbus_init_irq(SYS_BUS_DEVICE(obj), &s->irq);
++    qdev_init_gpio_out_named(DEVICE(obj), &s->rx_busy, "rx-busy", 1);
++    qemu_init_irq_child(obj, "serial-irq", &s->serial_irq, serial_irq, s, 0);
++    object_initialize_child(obj, "serial", &s->serial, TYPE_SERIAL_MM);
++    object_property_add_alias(obj, "chardev", OBJECT(&s->serial), "chardev");
++    object_property_add_alias(obj, "baudbase", OBJECT(&s->serial),
++                              "baudbase");
++}
++
++static void uart_class_init(ObjectClass *klass, const void *data)
++{
++    DEVICE_CLASS(klass)->realize = uart_realize;
++}
++
++static const TypeInfo dw_apb_uart_types[] = {
++    {
++        .name = TYPE_DW_APB_UART,
++        .parent = TYPE_SYS_BUS_DEVICE,
++        .instance_size = sizeof(DWAPBUartState),
++        .instance_init = uart_init,
++        .class_init = uart_class_init,
++    },
++};
++
++DEFINE_TYPES(dw_apb_uart_types)
+diff --git a/hw/char/meson.build b/hw/char/meson.build
+index fc3d7ee..1226e3e 100644
+--- a/hw/char/meson.build
++++ b/hw/char/meson.build
+@@ -38,6 +38,7 @@ system_ss.add(when: 'CONFIG_STM32L4X5_USART', if_true: files('stm32l4x5_usart.c'
+ system_ss.add(when: 'CONFIG_MCHP_PFSOC_MMUART', if_true: files('mchp_pfsoc_mmuart.c'))
+ system_ss.add(when: 'CONFIG_HTIF', if_true: files('riscv_htif.c'))
+ system_ss.add(when: 'CONFIG_GOLDFISH_TTY', if_true: files('goldfish_tty.c'))
++system_ss.add(when: 'CONFIG_RK3566', if_true: files('dw_apb_uart.c'))
+ 
+ specific_ss.add(when: 'CONFIG_TERMINAL3270', if_true: files('terminal3270.c'))
+ specific_ss.add(when: 'CONFIG_PSERIES', if_true: files('spapr_vty.c'))
+diff --git a/include/hw/char/dw_apb_uart.h b/include/hw/char/dw_apb_uart.h
+new file mode 100644
+index 0000000..e091331
+--- /dev/null
++++ b/include/hw/char/dw_apb_uart.h
+@@ -0,0 +1,30 @@
++/*
++ * Synopsys DesignWare APB UART: a 16550 with status and version registers
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#ifndef HW_CHAR_DW_APB_UART_H
++#define HW_CHAR_DW_APB_UART_H
++
++#include "hw/char/serial-mm.h"
++#include "hw/core/irq.h"
++#include "hw/core/sysbus.h"
++#include "qom/object.h"
++
++#define TYPE_DW_APB_UART "dw-apb-uart"
++OBJECT_DECLARE_SIMPLE_TYPE(DWAPBUartState, DW_APB_UART)
++
++struct DWAPBUartState {
++    SysBusDevice parent_obj;
++
++    MemoryRegion container, regs, extra;
++    qemu_irq irq;
++    qemu_irq rx_busy;           /* high until a receive DMA burst is there */
++    IRQState serial_irq;
++    SerialMM serial;            /* registers 0x00-0x1c */
++};
++
++#endif

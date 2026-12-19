@@ -1,0 +1,1659 @@
+hw/arm: the RK3566 SoC and the gbc-aio-opi-cm4 board
+
+diff --git a/hw/arm/gbc-aio-opi-cm4.c b/hw/arm/gbc-aio-opi-cm4.c
+new file mode 100644
+index 0000000..3cec5f0
+--- /dev/null
++++ b/hw/arm/gbc-aio-opi-cm4.c
+@@ -0,0 +1,567 @@
++/*
++ * GBC CM4 AIO: a Game Boy Color replacement mainboard carrying an Orange Pi
++ * Compute Module 4 (RK3566)
++ *
++ * The machine powers up like the board: the RK3566's boot ROM looks for a
++ * bootloader in the module's SPI flash (-drive if=mtd), in its eMMC (-drive
++ * if=sd,index=1) and on the microSD card (-drive if=sd). -kernel starts
++ * Linux without any of them.
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#include "qemu/osdep.h"
++#include "qemu/units.h"
++#include "qapi/error.h"
++#include "qapi/visitor.h"
++#include "hw/arm/boot.h"
++#include "hw/arm/machines-qom.h"
++#include "hw/arm/rk3566.h"
++#include "hw/core/boards.h"
++#include "hw/core/irq.h"
++#include "hw/core/split-irq.h"
++#include "hw/core/qdev-properties-system.h"
++#include "hw/display/lt031mdz4000.h"
++#include "hw/core/qdev-properties.h"
++#include "hw/misc/gbc_power.h"
++#include "hw/misc/rk809.h"
++#include "hw/net/cyw43455.h"
++#include "hw/net/cyw43455_bt.h"
++#include "hw/sd/sd.h"
++#include "hw/sensor/max17048.h"
++#include "hw/ssi/ssi.h"
++#include "qemu/main-loop.h"
++#include "chardev/char-fe.h"
++#include "system/blockdev.h"
++#include "system/reset.h"
++#include "system/runstate.h"
++#include "system/system.h"
++#include "net/net.h"
++
++#define TYPE_GBC_AIO_OPI_CM4_MACHINE MACHINE_TYPE_NAME("gbc-aio-opi-cm4")
++OBJECT_DECLARE_SIMPLE_TYPE(GBCAIOOPiCM4State, GBC_AIO_OPI_CM4_MACHINE)
++
++struct GBCAIOOPiCM4State {
++    MachineState parent_obj;
++
++    RK3566State soc;
++    struct arm_boot_info binfo;
++    IRQState power_hold;
++    IRQState gauge_alrt;
++    IRQState brownout;
++    IRQState power_good;
++    QEMUBH *power_up;
++    MAX17048State *gauge;
++    GBCPowerState *power;
++    CYW43455BTState *bt;
++    /* The 3.3 V and 5 V rails are up: Q1 is on */
++    bool rails_up;
++    /* Power came back with SW1 closed: run once the reset is done */
++    bool autostart;
++};
++
++/* A module pin: RK3566 GPIO bank and line, bank * 32 + line */
++#define PIN(bank, group, n) ((bank) * 32 + (group) * 8 + (n))
++enum { A, B, C, D };
++
++/* Mainboard nets, by the Raspberry Pi CM4 GPIO its schematic names */
++#define PIN_PWR_SW      PIN(4, A, 5)    /* GPIO5 */
++#define PIN_LCD_BL      PIN(3, D, 7)    /* GPIO13 */
++#define PIN_LCD_RST     PIN(3, D, 3)    /* GPIO26 */
++#define PIN_GAUGE_ALRT  PIN(3, D, 4)    /* GPIO6 */
++#define PIN_PWR_ON      PIN(4, B, 3)    /* GPIO11 */
++#define PIN_LED_PWR     PIN(0, C, 0)    /* nPI_LED_PWR */
++#define PIN_LED_ACT     PIN(0, C, 1)    /* PI_nLED_Activity */
++#define PIN_PMIC_INT    PIN(0, A, 3)
++#define PIN_WL_REG_ON   PIN(0, D, 3)
++#define PIN_WL_HOST_WAKE PIN(0, D, 6)
++#define PIN_BT_REG_ON   PIN(2, B, 7)
++
++/* Board switches short their pads to ground; release restores the pull. */
++static const struct {
++    const char *name;
++    unsigned pin;
++} keys[] = {
++    { "up", PIN(4, A, 3) }, { "down", PIN(4, A, 4) },
++    { "left", PIN(4, A, 1) }, { "right", PIN(4, A, 6) },
++    { "a", PIN(3, D, 5) }, { "b", PIN(4, C, 0) },
++    { "x", PIN(4, B, 0) }, { "y", PIN(4, A, 7) },
++    { "start", PIN(3, C, 6) }, { "select", PIN(4, C, 3) },
++    { "nav_up", PIN(4, B, 2) }, { "nav_down", PIN(4, A, 0) },
++    { "nav_click", PIN(4, A, 2) },
++};
++
++/* LEDs, bit by bit, for the "leds" property */
++enum {
++    LED_3V3,        /* D11 behind the lens: the 3.3 V rail */
++    LED_5V,         /* D10: the 5 V rail */
++    LED_PWR,        /* D5 */
++    LED_ACT,        /* D6 */
++    LED_PG,         /* D3: MCP73871 ~PG */
++    LED_CHG,        /* D7: STAT1, charging */
++    LED_FULL,       /* D4: STAT2, charge complete */
++};
++
++static RockchipGPIOState *pin_bank(GBCAIOOPiCM4State *s, unsigned pin)
++{
++    return &s->soc.gpio[pin / 32];
++}
++
++static void drive_pin(GBCAIOOPiCM4State *s, unsigned pin, int level)
++{
++    qemu_set_irq(qdev_get_gpio_in_named(DEVICE(pin_bank(s, pin)), "pin-in",
++                                        pin % 32), level);
++}
++
++static bool pin_level(GBCAIOOPiCM4State *s, unsigned pin)
++{
++    return rockchip_gpio_level(pin_bank(s, pin), pin % 32);
++}
++
++static void connect_pin(GBCAIOOPiCM4State *s, unsigned pin, qemu_irq to)
++{
++    qdev_connect_gpio_out_named(DEVICE(pin_bank(s, pin)), "pin-out", pin % 32,
++                                to);
++}
++
++static bool pin_grounded(GBCAIOOPiCM4State *s, unsigned pin)
++{
++    RockchipGPIOState *gpio = pin_bank(s, pin);
++
++    return (gpio->ext_driven & ~gpio->ext_level) & BIT(pin % 32);
++}
++
++static void key_set(Object *obj, Visitor *v, const char *name, void *opaque,
++                    Error **errp)
++{
++    bool down;
++
++    if (visit_type_bool(v, name, &down, errp)) {
++        drive_pin(GBC_AIO_OPI_CM4_MACHINE(obj), GPOINTER_TO_UINT(opaque),
++                  down ? 0 : ROCKCHIP_GPIO_FLOAT);
++    }
++}
++
++static void key_get(Object *obj, Visitor *v, const char *name, void *opaque,
++                    Error **errp)
++{
++    bool down = pin_grounded(GBC_AIO_OPI_CM4_MACHINE(obj),
++                             GPOINTER_TO_UINT(opaque));
++
++    visit_type_bool(v, name, &down, errp);
++}
++
++static bool switch_closed(GBCAIOOPiCM4State *s)
++{
++    return pin_grounded(s, PIN_PWR_SW);
++}
++
++/*
++ * SW1 grounds D8/D9. R34 pulls PWR_SW high when the switch opens.
++ * Q3 can hold Q1 on independently until Linux releases PWR_ON.
++ */
++static void rails_down(GBCAIOOPiCM4State *s)
++{
++    s->rails_up = false;
++    gbc_power_set_system(s->power, false);
++    qemu_system_shutdown_request(SHUTDOWN_CAUSE_GUEST_SHUTDOWN);
++}
++
++static void power_hold(void *opaque, int n, int level)
++{
++    GBCAIOOPiCM4State *s = opaque;
++
++    if (!level && !switch_closed(s)) {
++        rails_down(s);
++    }
++}
++
++/*
++ * SW1 closed and a source that can hold the rails: Q1 turns on and the
++ * board comes up from reset, whatever QEMU's run state was.
++ */
++static void power_up_bh(void *opaque)
++{
++    if (!runstate_is_running()) {
++        vm_start();
++    }
++}
++
++static void try_power_up(GBCAIOOPiCM4State *s)
++{
++    if (!s->rails_up && switch_closed(s) && gbc_power_can_run(s->power)) {
++        s->autostart = true;
++        qemu_system_reset_request(SHUTDOWN_CAUSE_GUEST_RESET);
++    }
++}
++
++static void power_good(void *opaque, int n, int level)
++{
++    if (level) {
++        try_power_up(opaque);
++    }
++}
++
++/* The cell or VBUS can no longer hold the boost converter up */
++static void brownout(void *opaque, int n, int level)
++{
++    GBCAIOOPiCM4State *s = opaque;
++
++    if (level && s->rails_up) {
++        rails_down(s);
++    }
++}
++
++/* MAX17048 ALRT is open drain */
++static void gauge_alrt(void *opaque, int n, int level)
++{
++    drive_pin(opaque, PIN_GAUGE_ALRT, level ? ROCKCHIP_GPIO_FLOAT : 0);
++}
++
++static void leds_get(Object *obj, Visitor *v, const char *name, void *opaque,
++                     Error **errp)
++{
++    GBCAIOOPiCM4State *s = GBC_AIO_OPI_CM4_MACHINE(obj);
++    uint32_t leds = 0;
++
++    if (s->rails_up && runstate_is_running()) {
++        leds |= BIT(LED_3V3) | BIT(LED_5V);
++        leds |= pin_level(s, PIN_LED_PWR) ? 0 : BIT(LED_PWR);
++        leds |= pin_level(s, PIN_LED_ACT) ? 0 : BIT(LED_ACT);
++    }
++    /* The charger LEDs hang off VBUS, lit with the board off too */
++    leds |= gbc_power_pg(s->power) ? BIT(LED_PG) : 0;
++    leds |= gbc_power_charging(s->power) ? BIT(LED_CHG) : 0;
++    leds |= gbc_power_complete(s->power) ? BIT(LED_FULL) : 0;
++    visit_type_uint32(v, name, &leds, errp);
++}
++
++static bool switch_get(Object *obj, Error **errp)
++{
++    return switch_closed(GBC_AIO_OPI_CM4_MACHINE(obj));
++}
++
++static void switch_set(Object *obj, bool on, Error **errp)
++{
++    GBCAIOOPiCM4State *s = GBC_AIO_OPI_CM4_MACHINE(obj);
++
++    drive_pin(s, PIN_PWR_SW, !on);
++    power_hold(s, 0, pin_level(s, PIN_PWR_ON));
++    if (on && s->power) {
++        try_power_up(s);
++    }
++}
++
++static void init_power(GBCAIOOPiCM4State *s)
++{
++    static const char *const power_props[] = {
++        "usb-vbus", "battery-soc", "battery-uv", "battery-ua",
++    };
++    Object *obj = OBJECT(s);
++
++    /* The cell, the charger and the fuel gauge on GPIO2/3 */
++    s->gauge = MAX17048(i2c_slave_create_simple(s->soc.i2c[2].bus,
++                                                TYPE_MAX17048,
++                                                MAX17048_I2C_ADDR));
++    qemu_init_irq_child(obj, "gauge-alrt", &s->gauge_alrt, gauge_alrt, s, 0);
++    qdev_connect_gpio_out_named(DEVICE(s->gauge), "alrt", 0, &s->gauge_alrt);
++    s->power = GBC_POWER(qdev_new(TYPE_GBC_POWER));
++    object_property_add_child(obj, "power", OBJECT(s->power));
++    object_property_set_link(OBJECT(s->power), "gauge", OBJECT(s->gauge),
++                             &error_abort);
++    qdev_realize_and_unref(DEVICE(s->power), NULL, &error_fatal);
++    qemu_init_irq_child(obj, "brownout", &s->brownout, brownout, s, 0);
++    qdev_connect_gpio_out_named(DEVICE(s->power), "brownout", 0,
++                                &s->brownout);
++    qemu_init_irq_child(obj, "power-good", &s->power_good, power_good, s, 0);
++    qdev_connect_gpio_out_named(DEVICE(s->power), "power-good", 0,
++                                &s->power_good);
++    s->power_up = qemu_bh_new(power_up_bh, s);
++    for (int i = 0; i < ARRAY_SIZE(power_props); i++) {
++        object_property_add_alias(obj, power_props[i], OBJECT(s->power),
++                                  power_props[i]);
++    }
++
++    /* Closed: the machine's first reset brings the rails up */
++    drive_pin(s, PIN_PWR_SW, 0);
++    qemu_init_irq_child(obj, "power-hold", &s->power_hold, power_hold, s, 0);
++    connect_pin(s, PIN_PWR_ON, &s->power_hold);
++}
++
++static DeviceState *new_with_drive(const char *type, DriveInfo *dinfo)
++{
++    DeviceState *dev = qdev_new(type);
++
++    if (dinfo) {
++        qdev_prop_set_drive_err(dev, "drive", blk_by_legacy_dinfo(dinfo),
++                                &error_fatal);
++    }
++    return dev;
++}
++
++/*
++ * The module's AP6256 Wi-Fi on SDMMC1, modelled as the CYW43455, which the
++ * same driver runs: an SDIO card whose functions are the chip, both powered
++ * by WL_REG_ON. -nic user,model=cyw43455 is the network behind the access
++ * point.
++ */
++static void init_wlan(GBCAIOOPiCM4State *s)
++{
++    DeviceState *card = qdev_new(TYPE_SDIO_CARD);
++    DeviceState *chip = qdev_new(TYPE_CYW43455);
++    DeviceState *reg_on = qdev_new(TYPE_SPLIT_IRQ);
++
++    object_property_add_child(OBJECT(s), "wlan", OBJECT(chip));
++    qemu_configure_nic_device(chip, false, NULL);
++    qdev_realize_and_unref(chip, NULL, &error_fatal);
++
++    /* Broadcom's vendor ID and the 4345's device ID on both functions */
++    qdev_prop_set_uint8(card, "class", 0);
++    qdev_prop_set_uint16(card, "vendor-id", 0x02d0);
++    qdev_prop_set_uint16(card, "device-id", 0x4345);
++    qdev_prop_set_uint16(card, "device-id-f2", 0x4345);
++    object_property_set_link(OBJECT(card), "function-device", OBJECT(chip),
++                             &error_fatal);
++    qdev_realize_and_unref(card, BUS(&s->soc.mshc[1].sdbus), &error_fatal);
++    qdev_connect_gpio_out_named(chip, "card-int", 0,
++                                qdev_get_gpio_in_named(card, "card-int", 0));
++    qdev_connect_gpio_out_named(
++        chip, "host-wake", 0,
++        qdev_get_gpio_in_named(DEVICE(pin_bank(s, PIN_WL_HOST_WAKE)),
++                               "pin-in", PIN_WL_HOST_WAKE % 32));
++
++    object_property_add_child(OBJECT(s), "wl-reg-on", OBJECT(reg_on));
++    qdev_prop_set_uint32(reg_on, "num-lines", 2);
++    qdev_realize_and_unref(reg_on, NULL, &error_fatal);
++    qdev_connect_gpio_out(reg_on, 0, qdev_get_gpio_in_named(card, "power", 0));
++    qdev_connect_gpio_out(reg_on, 1, qdev_get_gpio_in_named(chip, "power", 0));
++    connect_pin(s, PIN_WL_REG_ON, qdev_get_gpio_in(reg_on, 0));
++}
++
++/* The wire between UART1 and the AP6256's Bluetooth */
++#define TYPE_CHARDEV_GBC_OPI_BT "chardev-gbc-opi-bt"
++OBJECT_DECLARE_SIMPLE_TYPE(GBCOPiBTChardev, CHARDEV_GBC_OPI_BT)
++
++struct GBCOPiBTChardev {
++    Chardev parent;
++    CYW43455BTState *bt;
++    Fifo8 from_bt;
++};
++
++static int bt_uart_write(Chardev *chr, const uint8_t *buf, int len)
++{
++    cyw43455_bt_receive(CHARDEV_GBC_OPI_BT(chr)->bt, buf, len);
++    return len;
++}
++
++/* The chip's bytes into the UART's receive FIFO, as it has room */
++static void bt_uart_accept_input(Chardev *chr)
++{
++    GBCOPiBTChardev *u = CHARDEV_GBC_OPI_BT(chr);
++
++    while (!fifo8_is_empty(&u->from_bt) && qemu_chr_be_can_write(chr)) {
++        uint8_t byte = fifo8_pop(&u->from_bt);
++
++        qemu_chr_be_write(chr, &byte, 1);
++    }
++}
++
++static void bt_uart_from_bt(void *opaque, const uint8_t *buf, int len)
++{
++    GBCOPiBTChardev *u = opaque;
++
++    fifo8_push_all(&u->from_bt, buf,
++                   MIN((uint32_t)len, fifo8_num_free(&u->from_bt)));
++    bt_uart_accept_input(CHARDEV(u));
++}
++
++static void bt_uart_finalize(Object *obj)
++{
++    fifo8_destroy(&CHARDEV_GBC_OPI_BT(obj)->from_bt);
++}
++
++static void bt_uart_class_init(ObjectClass *oc, const void *data)
++{
++    ChardevClass *cc = CHARDEV_CLASS(oc);
++
++    cc->chr_write = bt_uart_write;
++    cc->chr_accept_input = bt_uart_accept_input;
++}
++
++/* Before the SoC is realized: UART1 takes its chardev then */
++static void init_bt(GBCAIOOPiCM4State *s)
++{
++    ChardevCommon common = {};
++    ChardevBackend backend = {
++        .type = CHARDEV_BACKEND_KIND_NULL,
++        .u.null.data = &common,
++    };
++    Chardev *chr = qemu_chardev_new("gbc-opi-bt", TYPE_CHARDEV_GBC_OPI_BT,
++                                    &backend, NULL, &error_fatal);
++    GBCOPiBTChardev *u = CHARDEV_GBC_OPI_BT(chr);
++
++    s->bt = CYW43455_BT(qdev_new(TYPE_CYW43455_BT));
++    object_property_add_child(OBJECT(s), "bt", OBJECT(s->bt));
++    qdev_realize_and_unref(DEVICE(s->bt), NULL, &error_fatal);
++    qemu_register_resettable(OBJECT(s->bt));
++    u->bt = s->bt;
++    fifo8_create(&u->from_bt, 4096);
++    cyw43455_bt_attach(s->bt, bt_uart_from_bt, u);
++    qdev_prop_set_chr(DEVICE(&s->soc.uart[1]), "chardev", chr);
++}
++
++/* The LT031 panel on DSI1 */
++static void init_lcd(GBCAIOOPiCM4State *s)
++{
++    DeviceState *lcd = qdev_new(TYPE_LT031MDZ4000);
++
++    object_property_add_child(OBJECT(s), "lcd", OBJECT(lcd));
++    object_property_set_link(OBJECT(lcd), "host", OBJECT(&s->soc.dsi[1]),
++                             &error_abort);
++    sysbus_realize_and_unref(SYS_BUS_DEVICE(lcd), &error_fatal);
++    connect_pin(s, PIN_LCD_RST, qdev_get_gpio_in(lcd, 0));
++    connect_pin(s, PIN_LCD_BL, qdev_get_gpio_in(lcd, 1));
++}
++
++static void init_storage(GBCAIOOPiCM4State *s)
++{
++    DriveInfo *dinfo = drive_get(IF_MTD, 0, 0);
++    DeviceState *dev;
++
++    /* inferred: the module's SPI flash is a 128 Mbit part */
++    dev = new_with_drive("mx25l12805d", dinfo);
++    qdev_realize_and_unref(dev, BUS(s->soc.sfc.spi), &error_fatal);
++    qdev_connect_gpio_out_named(DEVICE(&s->soc.sfc), "cs", 0,
++                                qdev_get_gpio_in_named(dev, SSI_GPIO_CS, 0));
++    if (dinfo) {
++        rk3566_set_boot_drive(&s->soc, RK3566_BOOT_SPI_NOR,
++                              blk_by_legacy_dinfo(dinfo));
++    }
++
++    /* The microSD slot (J4), and the module's eMMC */
++    dinfo = drive_get(IF_SD, 0, 0);
++    if (dinfo) {
++        dev = new_with_drive(TYPE_SD_CARD, dinfo);
++        qdev_realize_and_unref(dev, BUS(&s->soc.mshc[0].sdbus),
++                               &error_fatal);
++        rk3566_set_boot_drive(&s->soc, RK3566_BOOT_SD,
++                              blk_by_legacy_dinfo(dinfo));
++    }
++    dinfo = drive_get(IF_SD, 0, 1);
++    if (dinfo) {
++        dev = new_with_drive(TYPE_EMMC, dinfo);
++        qdev_realize_and_unref(dev,
++                               qdev_get_child_bus(DEVICE(&s->soc.sdhci.sdhci),
++                                                  "sd-bus"), &error_fatal);
++        rk3566_set_boot_drive(&s->soc, RK3566_BOOT_EMMC,
++                              blk_by_legacy_dinfo(dinfo));
++    }
++}
++
++static void gbc_aio_opi_cm4_init(MachineState *machine)
++{
++    GBCAIOOPiCM4State *s = GBC_AIO_OPI_CM4_MACHINE(machine);
++
++    object_initialize_child(OBJECT(machine), "soc", &s->soc, TYPE_RK3566);
++    object_property_set_link(OBJECT(&s->soc), "sdram", OBJECT(machine->ram),
++                             &error_abort);
++    qdev_prop_set_bit(DEVICE(&s->soc), "direct-boot",
++                      machine->kernel_filename);
++    /* The test points on GPIO14/15 are UART2, the SoC's debug port */
++    qdev_prop_set_chr(DEVICE(&s->soc.uart[2]), "chardev", serial_hd(0));
++    if (qemu_chr_find("pcm-out")) {
++        qdev_prop_set_chr(DEVICE(&s->soc.i2s1), "chardev",
++                          qemu_chr_find("pcm-out"));
++    }
++    init_bt(s);
++    qdev_realize(DEVICE(&s->soc), NULL, &error_fatal);
++
++    i2c_slave_create_simple(s->soc.i2c[0].bus, TYPE_RK809, RK809_I2C_ADDR);
++    i2c_slave_create_simple(s->soc.i2c[0].bus, TYPE_SYR827, SYR827_I2C_ADDR);
++    drive_pin(s, PIN_PMIC_INT, 1);
++    /* R34 and R35 hold the latch with the module's pin floating */
++    init_power(s);
++    init_lcd(s);
++    init_wlan(s);
++    connect_pin(s, PIN_BT_REG_ON,
++                qdev_get_gpio_in_named(DEVICE(s->bt), "reg-on", 0));
++    init_storage(s);
++
++    object_property_add(OBJECT(machine), "leds", "uint32", leds_get, NULL,
++                        NULL, NULL);
++    object_property_add_bool(OBJECT(machine), "power-switch", switch_get,
++                             switch_set);
++    for (int i = 0; i < ARRAY_SIZE(keys); i++) {
++        g_autofree char *name = g_strdup_printf("key-%s", keys[i].name);
++
++        object_property_add(OBJECT(machine), name, "bool", key_get, key_set,
++                            NULL, GUINT_TO_POINTER(keys[i].pin));
++    }
++
++    if (machine->kernel_filename) {
++        s->binfo.ram_size = MIN(machine->ram_size, RK3566_PERI_BASE);
++        s->binfo.psci_conduit = QEMU_PSCI_CONDUIT_SMC;
++        arm_load_kernel(&s->soc.cpu[0], machine, &s->binfo);
++    }
++}
++
++static void gbc_aio_opi_cm4_reset(MachineState *machine, ResetType type)
++{
++    GBCAIOOPiCM4State *s = GBC_AIO_OPI_CM4_MACHINE(machine);
++
++    qemu_devices_reset(type);
++    if (!gbc_power_can_run(s->power)) {
++        /* Nothing to bring the rails up from: nothing runs, all dark */
++        s->rails_up = false;
++        gbc_power_set_system(s->power, false);
++        return;
++    }
++    if (!s->rails_up) {
++        /* The gauge's VDD is the 3.3 V rail: it resets as the rail rises */
++        max17048_power_on(s->gauge);
++        s->rails_up = true;
++    }
++    gbc_power_set_system(s->power, true);
++    if (s->autostart) {
++        s->autostart = false;
++        qemu_bh_schedule(s->power_up);
++    }
++}
++
++static void gbc_aio_opi_cm4_class_init(ObjectClass *oc, const void *data)
++{
++    MachineClass *mc = MACHINE_CLASS(oc);
++
++    mc->desc = "GBC CM4 AIO (Orange Pi Compute Module 4, RK3566)";
++    mc->init = gbc_aio_opi_cm4_init;
++    mc->reset = gbc_aio_opi_cm4_reset;
++    mc->default_ram_size = 4 * GiB;
++    mc->default_ram_id = "ram";
++    mc->min_cpus = RK3566_NCPUS;
++    mc->max_cpus = RK3566_NCPUS;
++    mc->default_cpus = RK3566_NCPUS;
++    mc->no_parallel = 1;
++    mc->no_floppy = 1;
++    mc->no_cdrom = 1;
++}
++
++static const TypeInfo gbc_aio_opi_cm4_types[] = {
++    {
++        .name = TYPE_CHARDEV_GBC_OPI_BT,
++        .parent = TYPE_CHARDEV,
++        .instance_size = sizeof(GBCOPiBTChardev),
++        .instance_finalize = bt_uart_finalize,
++        .class_init = bt_uart_class_init,
++    },
++    {
++        .name = TYPE_GBC_AIO_OPI_CM4_MACHINE,
++        .parent = TYPE_MACHINE,
++        .instance_size = sizeof(GBCAIOOPiCM4State),
++        .class_init = gbc_aio_opi_cm4_class_init,
++        .interfaces = aarch64_machine_interfaces,
++    },
++};
++
++DEFINE_TYPES(gbc_aio_opi_cm4_types)
+diff --git a/hw/arm/rk3566.c b/hw/arm/rk3566.c
+new file mode 100644
+index 0000000..fcd71a3
+--- /dev/null
++++ b/hw/arm/rk3566.c
+@@ -0,0 +1,941 @@
++/*
++ * Rockchip RK3566 SoC: four Cortex-A55 cores and the peripherals
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++/*
++ * Addresses, interrupts and register layouts: Linux
++ * arch/arm64/boot/dts/rockchip/rk356x-base.dtsi and rk3566.dtsi, Arm Trusted
++ * Firmware plat/rockchip/rk3568.
++ */
++
++#include "qemu/osdep.h"
++#include "qemu/error-report.h"
++#include "qemu/log.h"
++#include "qemu/units.h"
++#include "qapi/error.h"
++#include "qobject/qlist.h"
++#include "crypto/hash.h"
++#include "hw/arm/bsa.h"
++#include "hw/arm/rk3566.h"
++#include "hw/core/qdev-clock.h"
++#include "hw/core/irq.h"
++#include "hw/core/qdev-properties.h"
++#include "hw/usb/hcd-dwc3.h"
++#include "hw/usb/hcd-ehci.h"
++#include "hw/usb/hcd-ohci.h"
++#include "migration/vmstate.h"
++#include "system/address-spaces.h"
++#include "system/system.h"
++#include "target/arm/gtimer.h"
++#include "system/reset.h"
++
++#define SRAM_BASE           0xfdcc0000
++#define SRAM_SIZE           (64 * KiB)
++#define PMU_SRAM_BASE       0xfdcd0000
++#define PMU_SRAM_SIZE       (8 * KiB)
++#define RESET_VECTOR        0xffff0000
++
++#define GICD_BASE           0xfd400000
++#define GITS_BASE           0xfd440000
++#define GICR_BASE           0xfd460000
++
++static const struct {
++    const char *name, *type;
++    uint32_t base, size;
++} grfs[RK3566_NUM_GRFS] = {
++    { "pmusgrf", TYPE_RK3566_PMUSGRF, 0xfdc00000, 0x10000 },
++    { "syssgrf", TYPE_RK3566_SYSCON, 0xfdc10000, 0x10000 },
++    { "pmugrf", TYPE_RK3566_SYSCON, 0xfdc20000, 0x10000 },
++    { "cpugrf", TYPE_RK3566_SYSCON, 0xfdc30000, 0x10000 },
++    { "ddrgrf", TYPE_RK3566_SYSCON, 0xfdc40000, 0x10000 },
++    { "pipegrf", TYPE_RK3566_SYSCON, 0xfdc50000, 0x1000 },
++    { "grf", TYPE_RK3566_SYSCON, 0xfdc60000, 0x10000 },
++    { "pipephy0grf", TYPE_RK3566_SYSCON, 0xfdc70000, 0x1000 },
++    { "pipephy1grf", TYPE_RK3566_SYSCON, 0xfdc80000, 0x1000 },
++    { "pipephy2grf", TYPE_RK3566_SYSCON, 0xfdc90000, 0x1000 },
++    { "usb2phy0grf", TYPE_RK3566_SYSCON, 0xfdca0000, 0x8000 },
++    { "usb2phy1grf", TYPE_RK3566_SYSCON, 0xfdca8000, 0x8000 },
++    { "edpphygrf", TYPE_RK3566_SYSCON, 0xfdcb0000, 0x8000 },
++    { "sgrf", TYPE_RK3566_SYSCON, 0xfdd18000, 0x4000 },
++};
++/* Software's own: the RAM size and the reboot mode live here */
++#define PMUGRF_OS_REG0      0x200
++#define PMUGRF_OS_REG11     0x22c
++
++enum { GRF_PMUSGRF = 0, GRF_PMUGRF = 2, GRF_DDRGRF = 4, GRF_GRF = 6 };
++
++static const uint32_t cru_base[] = { 0xfdd00000, 0xfdd10000, 0xfdd20000 };
++enum { CRU_PMU, CRU_SECURE, CRU_MAIN };
++
++#define PMU_BASE            0xfdd90000
++#define DDR_CTL_BASE        0xfe250000
++#define DDR_PHY_BASE        0xfe800000
++#define SARADC_BASE         0xfe720000
++#define SARADC_SPI          93
++#define TSADC_BASE          0xfe710000
++#define TSADC_SPI           115
++#define RNG_BASE            0xfe388000
++#define SFC_BASE            0xfe300000
++#define SFC_SPI             101
++#define SDHCI_BASE          0xfe310000
++#define SDHCI_SPI           19
++#define I2S1_BASE           0xfe410000
++#define I2S1_SPI            53
++#define I2S1_TX_REQ         2           /* on DMAC1 */
++#define VOP_BASE            0xfe040000
++#define VOP_LUT_BASE        0xfe044000
++#define VOP_SPI             148
++#define GPU_BASE            0xfde60000
++
++static const uint8_t gpu_spis[MALI_G52_NUM_IRQS] = {
++    [MALI_G52_IRQ_JOB] = 40, [MALI_G52_IRQ_MMU] = 41, [MALI_G52_IRQ_GPU] = 39,
++};
++
++/* Non-secure and secure OTP controllers */
++static const uint32_t otp_base[] = { 0xfe38c000, 0xfe3a0000 };
++
++static const struct {
++    uint32_t base;
++    int spi;                    /* the first channel's; -1: not modelled */
++} timers[] = { { 0xfe5f0000, 109 }, { 0xfdd1c000, -1 } };
++
++static const struct {
++    uint32_t base;
++    int spi;
++} uarts[RK3566_NUM_UARTS] = {
++    { 0xfdd50000, 116 }, { 0xfe650000, 117 }, { 0xfe660000, 118 },
++    { 0xfe670000, 119 }, { 0xfe680000, 120 }, { 0xfe690000, 121 },
++    { 0xfe6a0000, 122 }, { 0xfe6b0000, 123 }, { 0xfe6c0000, 124 },
++    { 0xfe6d0000, 125 },
++}, i2cs[RK3566_NUM_I2CS] = {
++    { 0xfdd40000, 46 }, { 0xfe5a0000, 47 }, { 0xfe5b0000, 48 },
++    { 0xfe5c0000, 49 }, { 0xfe5d0000, 50 }, { 0xfe5e0000, 51 },
++}, gpios[RK3566_NUM_GPIOS] = {
++    { 0xfdd60000, 33 }, { 0xfe740000, 34 }, { 0xfe750000, 35 },
++    { 0xfe760000, 36 }, { 0xfe770000, 37 },
++}, mshcs[RK3566_NUM_MSHCS] = {
++    { 0xfe2b0000, 98 }, { 0xfe2c0000, 99 }, { 0xfe000000, 100 },
++}, dmacs[] = {
++    { 0xfe530000, 14 }, { 0xfe550000, 16 },
++}, ehcis[RK3566_NUM_EHCIS] = {
++    { 0xfd800000, 130 }, { 0xfd880000, 133 },
++}, ohcis[RK3566_NUM_EHCIS] = {
++    { 0xfd840000, 131 }, { 0xfd8c0000, 134 },
++}, xhcis[RK3566_NUM_XHCIS] = {
++    { 0xfcc00000, 169 }, { 0xfd000000, 170 },
++}, dsis[RK3566_NUM_DSIS] = {
++    { 0xfe060000, 68 }, { 0xfe070000, 69 },
++};
++
++enum { IOMMU_VPU, IOMMU_JPEG, IOMMU_VDEC, IOMMU_VICAP, IOMMU_VOP };
++static const struct {
++    uint32_t base;
++    int spi;
++    uint32_t banks, bank_size;
++} iommus[RK3566_NUM_IOMMUS] = {
++    [IOMMU_VPU] = { 0xfdea0800, 138, 1, 0x40 },
++    [IOMMU_JPEG] = { 0xfdee0800, 63, 1, 0x40 },
++    [IOMMU_VDEC] = { 0xfdf80800, 92, 2, 0x40 },
++    [IOMMU_VICAP] = { 0xfdfe0800, 146, 1, 0x100 },
++    [IOMMU_VOP] = { 0xfe043e00, -1, 2, 0x100 },
++};
++
++qemu_irq rk3566_spi(RK3566State *s, unsigned n)
++{
++    return qdev_get_gpio_in(DEVICE(&s->gic), n);
++}
++
++/*
++ * The mask ROM. The boot CPU hands each image's return value to the service
++ * below, which finds and checks the images the way the ROM does, and jumps to
++ * the next one. The other CPUs wait for TF-A's message in SRAM
++ * (nonboot_cpus_off()).
++ */
++static const uint32_t rom_code[] = {
++    0xd53800a0,     /* start:  mrs   x0, mpidr_el1 */
++    0xf2781c1f,     /*         tst   x0, #0xff00 */
++    0x540001e1,     /*         b.ne  secondary */
++    0x52800000,     /*         mov   w0, #0 */
++    0x580002c9,     /* stage:  ldr   x9, service */
++    0xb9000120,     /*         str   w0, [x9]   ; the image's result */
++    0xb9400521,     /*         ldr   w1, [x9, #4]    ; is there a next one? */
++    0x34000101,     /*         cbz   w1, hang */
++    0xb9400922,     /*         ldr   w2, [x9, #8]    ; its entry */
++    0x58000263,     /*         ldr   x3, stack */
++    0x9100007f,     /*         mov   sp, x3 */
++    0x58000260,     /*         ldr   x0, sram */
++    0xd2800101,     /*         mov   x1, #8 */
++    0xd63f0040,     /*         blr   x2 */
++    0x17fffff6,     /*         b     stage */
++    0xd503207f,     /* hang:   wfi */
++    0x17ffffff,     /*         b     hang */
++    0x580001a3,     /* secondary: ldr x3, sram */
++    0x180001c4,     /*         ldr   w4, magic */
++    0xd503205f,     /* poll:   wfe */
++    0xb9400461,     /*         ldr   w1, [x3, #4] */
++    0x6b04003f,     /*         cmp   w1, w4 */
++    0x54ffffa1,     /*         b.ne  poll */
++    0xb9400862,     /*         ldr   w2, [x3, #8] */
++    0xd61f0040,     /*         br    x2 */
++    0xd503201f,     /*         nop */
++    0xfffff000,     /* service: */
++    0x00000000,
++    0xfdcd1d00,     /* stack: */
++    0x00000000,
++    0xfdcc0000,     /* sram: */
++    0x00000000,
++    0xdeadbeaf,     /* magic: */
++};
++
++#define ROM_SERVICE         0xf000
++
++/* U-Boot tools/rkcommon.c: header v2, after 32 KiB on every medium */
++#define RKNS_OFFSET         0x8000
++#define RKNS_MAGIC          0x534e4b52
++#define RKNS_HASHED         0x600       /* the header, up to its own hash */
++#define RKNS_SIZE           0x800
++#define RKNS_FLAG_SHA256    BIT(0)
++#define RKNS_IMAGES         4
++#define RKNS_SECTOR         512
++
++typedef struct QEMU_PACKED RKNSImage {
++    uint16_t offset, size;      /* sectors */
++    uint32_t address;
++    uint32_t flag;
++    uint32_t counter;
++    uint8_t reserved[8];
++    uint8_t hash[64];
++} RKNSImage;
++
++typedef struct QEMU_PACKED RKNSHeader {
++    uint32_t magic;
++    uint32_t reserved;
++    uint16_t size, images;
++    uint32_t boot_flag;
++    uint8_t reserved1[0x78 - 0x10];
++    RKNSImage image[RKNS_IMAGES];
++    uint8_t reserved2[RKNS_HASHED - 0x78 - RKNS_IMAGES * sizeof(RKNSImage)];
++    uint8_t hash[RKNS_SIZE - RKNS_HASHED];
++} RKNSHeader;
++
++QEMU_BUILD_BUG_ON(sizeof(RKNSHeader) != RKNS_SIZE);
++
++/* Where U-Boot's SPL looks for the medium (arch/arm/mach-rockchip) */
++#define SRAM_BOOT_SOURCE    0x10
++static const struct {
++    const char *name;
++    uint32_t id;
++} media[RK3566_BOOT_MEDIA] = {
++    { "SPI NOR", 3 }, { "eMMC", 2 }, { "SD", 5 },
++};
++
++/* The DRAM initialisation runs in SRAM, the next image at the DRAM's start */
++#define STAGE0_ADDRESS      (SRAM_BASE + 0x1000)
++#define STAGE0_MAX          (SRAM_SIZE - 0x1000)
++#define STAGE1_ADDRESS      0
++
++void rk3566_set_boot_drive(RK3566State *s, RK3566BootMedium medium,
++                           BlockBackend *blk)
++{
++    s->boot_blk[medium] = blk;
++}
++
++static bool hash_matches(const void *data, size_t len, const uint8_t *hash)
++{
++    g_autofree uint8_t *digest = NULL;
++    size_t digest_len = 0;
++
++    return qcrypto_hash_bytes(QCRYPTO_HASH_ALGO_SHA256, data, len, &digest,
++                              &digest_len, NULL) == 0 &&
++           !memcmp(digest, hash, digest_len);
++}
++
++static bool rom_read_header(RK3566State *s, unsigned medium, RKNSHeader *hdr)
++{
++    BlockBackend *blk = s->boot_blk[medium];
++
++    if (!blk || blk_getlength(blk) < RKNS_OFFSET + RKNS_SIZE ||
++        blk_pread(blk, RKNS_OFFSET, sizeof(*hdr), hdr, 0) < 0 ||
++        le32_to_cpu(hdr->magic) != RKNS_MAGIC) {
++        return false;
++    }
++    if ((le32_to_cpu(hdr->boot_flag) & RKNS_FLAG_SHA256) &&
++        !hash_matches(hdr, RKNS_HASHED, hdr->hash)) {
++        qemu_log_mask(LOG_GUEST_ERROR, "rk3566: boot ROM: bad header hash on "
++                      "%s\n", media[medium].name);
++        return false;
++    }
++    return true;
++}
++
++static bool rom_load_image(RK3566State *s, unsigned medium, unsigned n)
++{
++    g_autofree uint8_t *data = NULL;
++    uint32_t address = n ? STAGE1_ADDRESS : STAGE0_ADDRESS;
++    uint32_t source = cpu_to_le32(media[medium].id);
++    RKNSHeader hdr;
++    size_t len;
++
++    if (!rom_read_header(s, medium, &hdr) || n >= le16_to_cpu(hdr.images) ||
++        n >= RKNS_IMAGES) {
++        return false;
++    }
++    len = (size_t)le16_to_cpu(hdr.image[n].size) * RKNS_SECTOR;
++    if (!len || (n == 0 && len > STAGE0_MAX)) {
++        return false;
++    }
++    data = g_malloc(len);
++    if (blk_pread(s->boot_blk[medium], RKNS_OFFSET +
++                  (int64_t)le16_to_cpu(hdr.image[n].offset) * RKNS_SECTOR,
++                  len, data, 0) < 0) {
++        return false;
++    }
++    if ((le32_to_cpu(hdr.boot_flag) & RKNS_FLAG_SHA256) &&
++        !hash_matches(data, len, hdr.image[n].hash)) {
++        qemu_log_mask(LOG_GUEST_ERROR, "rk3566: boot ROM: bad hash of image "
++                      "%u on %s\n", n, media[medium].name);
++        return false;
++    }
++    address_space_write(&address_space_memory, address,
++                        MEMTXATTRS_UNSPECIFIED, data, len);
++    address_space_write(&address_space_memory, SRAM_BASE + SRAM_BOOT_SOURCE,
++                        MEMTXATTRS_UNSPECIFIED, &source, sizeof(source));
++    s->boot_entry = address;
++    return true;
++}
++
++/* An image returned "result": load the next one */
++static void rom_next_image(RK3566State *s, uint32_t result)
++{
++    s->boot_loaded = false;
++    if (s->boot_stage == 0) {
++        for (unsigned i = 0; i < RK3566_BOOT_MEDIA; i++) {
++            if (rom_load_image(s, i, 0)) {
++                s->boot_medium = i;
++                s->boot_loaded = true;
++                break;
++            }
++        }
++        if (!s->boot_loaded) {
++            qemu_log_mask(LOG_GUEST_ERROR,
++                          "rk3566: boot ROM: nothing to boot\n");
++        }
++    } else if (result) {
++        qemu_log_mask(LOG_GUEST_ERROR, "rk3566: boot ROM: image %u returned "
++                      "0x%x\n", s->boot_stage - 1, result);
++    } else {
++        s->boot_loaded = rom_load_image(s, s->boot_medium, s->boot_stage);
++    }
++    s->boot_stage++;
++}
++
++static uint64_t rom_service_read(void *opaque, hwaddr offset, unsigned size)
++{
++    RK3566State *s = opaque;
++
++    switch (offset) {
++    case 4:
++        return s->boot_loaded;
++    case 8:
++        return s->boot_entry;
++    }
++    return 0;
++}
++
++static void rom_service_write(void *opaque, hwaddr offset, uint64_t value,
++                              unsigned size)
++{
++    if (offset == 0) {
++        rom_next_image(opaque, value);
++    }
++}
++
++static const MemoryRegionOps rom_service_ops = {
++    .read = rom_service_read,
++    .write = rom_service_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++    .valid = { .min_access_size = 4, .max_access_size = 4 },
++};
++
++/* DRAM that was not set up yet: no one drives the data lines */
++static uint64_t dram_idle_read(void *opaque, hwaddr offset, unsigned size)
++{
++    return 0;
++}
++
++static void dram_idle_write(void *opaque, hwaddr offset, uint64_t value,
++                            unsigned size)
++{
++}
++
++static const MemoryRegionOps dram_idle_ops = {
++    .read = dram_idle_read,
++    .write = dram_idle_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++};
++
++static void set_dram_on(void *opaque, int n, int level)
++{
++    memory_region_set_enabled(&RK3566(opaque)->dram_window, level);
++}
++
++static void set_remap(void *opaque, int n, int level)
++{
++    RK3566State *s = opaque;
++
++    memory_region_transaction_begin();
++    for (int i = 0; i < ARRAY_SIZE(s->reset_vector); i++) {
++        memory_region_set_enabled(&s->reset_vector[i], i == level);
++    }
++    memory_region_transaction_commit();
++}
++
++static void rk3566_init(Object *obj)
++{
++    RK3566State *s = RK3566(obj);
++
++    for (int i = 0; i < RK3566_NCPUS; i++) {
++        object_initialize_child(obj, "cpu[*]", &s->cpu[i],
++                                ARM_CPU_TYPE_NAME("cortex-a55"));
++    }
++    object_initialize_child(obj, "gic", &s->gic, gicv3_class_name());
++    object_initialize_child(obj, "unimp", &s->unimp, TYPE_BCM2711_STUB);
++    for (int i = 0; i < RK3566_NUM_GRFS; i++) {
++        object_initialize_child_with_props(obj, grfs[i].name, &s->grf[i],
++                                           sizeof(s->grf[i]), grfs[i].type,
++                                           &error_abort, NULL);
++    }
++    for (int i = 0; i < ARRAY_SIZE(s->cru); i++) {
++        object_initialize_child(obj, "cru[*]", &s->cru[i],
++                                i == CRU_PMU ? TYPE_RK3566_PMUCRU :
++                                               TYPE_RK3566_CRU);
++    }
++    object_initialize_child(obj, "pmu", &s->pmu, TYPE_RK3566_PMU);
++    object_initialize_child(obj, "ddr", &s->ddr, TYPE_RK3566_DDR);
++    for (int i = 0; i < ARRAY_SIZE(s->otp); i++) {
++        object_initialize_child(obj, "otp[*]", &s->otp[i], TYPE_RK3566_OTP);
++    }
++    for (int i = 0; i < ARRAY_SIZE(s->dmac_irq); i++) {
++        object_initialize_child(obj, "dmac-irq[*]", &s->dmac_irq[i],
++                                TYPE_OR_IRQ);
++    }
++    object_initialize_child(obj, "saradc", &s->saradc, TYPE_RK3566_SARADC);
++    object_initialize_child(obj, "tsadc", &s->tsadc, TYPE_RK3566_TSADC);
++    object_initialize_child(obj, "rng", &s->rng, TYPE_RK3566_RNG);
++    for (int i = 0; i < ARRAY_SIZE(s->timer); i++) {
++        object_initialize_child(obj, "timer[*]", &s->timer[i],
++                                TYPE_ROCKCHIP_TIMER);
++    }
++    for (int i = 0; i < RK3566_NUM_UARTS; i++) {
++        object_initialize_child(obj, "uart[*]", &s->uart[i],
++                                TYPE_DW_APB_UART);
++    }
++    for (int i = 0; i < RK3566_NUM_I2CS; i++) {
++        object_initialize_child(obj, "i2c[*]", &s->i2c[i], TYPE_ROCKCHIP_I2C);
++    }
++    for (int i = 0; i < RK3566_NUM_GPIOS; i++) {
++        object_initialize_child(obj, "gpio[*]", &s->gpio[i],
++                                TYPE_ROCKCHIP_GPIO);
++    }
++    for (int i = 0; i < RK3566_NUM_MSHCS; i++) {
++        object_initialize_child(obj, "mshc[*]", &s->mshc[i], TYPE_DW_MSHC);
++    }
++    object_initialize_child(obj, "sdhci", &s->sdhci, TYPE_ROCKCHIP_SDHCI);
++    object_initialize_child(obj, "sfc", &s->sfc, TYPE_ROCKCHIP_SFC);
++    for (int i = 0; i < RK3566_NUM_IOMMUS; i++) {
++        object_initialize_child(obj, "iommu[*]", &s->iommu[i],
++                                TYPE_ROCKCHIP_IOMMU);
++    }
++    object_initialize_child(obj, "i2s1", &s->i2s1, TYPE_ROCKCHIP_I2S_TDM);
++    s->i2s1_mclk = clock_new(obj, "i2s1-mclk");
++    object_initialize_child(obj, "vop", &s->vop, TYPE_RK3566_VOP2);
++    s->gpu = MALI_G52(object_new(TYPE_MALI_G52));
++    object_property_add_child(obj, "gpu", OBJECT(s->gpu));
++    object_unref(OBJECT(s->gpu));
++    object_initialize_child(obj, "vop-irq", &s->vop_irq, TYPE_OR_IRQ);
++    for (int i = 0; i < RK3566_NUM_DSIS; i++) {
++        object_initialize_child(obj, "dsi[*]", &s->dsi[i], TYPE_DW_MIPI_DSI);
++    }
++}
++
++/* Realize a child and put its region 0 on the bus, its interrupt on an SPI */
++static void place(RK3566State *s, void *dev, hwaddr base, int spi)
++{
++    SysBusDevice *sbd = SYS_BUS_DEVICE(dev);
++
++    sysbus_realize(sbd, &error_fatal);
++    sysbus_mmio_map(sbd, 0, base);
++    if (spi >= 0) {
++        sysbus_connect_irq(sbd, 0, rk3566_spi(s, spi));
++    }
++}
++
++static DeviceState *place_new(RK3566State *s, const char *name,
++                              const char *type, hwaddr base, int spi)
++{
++    DeviceState *dev = qdev_new(type);
++
++    object_property_add_child(OBJECT(s), name, OBJECT(dev));
++    place(s, dev, base, spi);
++    object_unref(OBJECT(dev));
++    return dev;
++}
++
++static void realize_memory(RK3566State *s)
++{
++    MemoryRegion *sys = get_system_memory();
++    uint64_t size = memory_region_size(s->sdram);
++
++    /*
++     * DRAM decodes modulo its capacity: below the peripherals, and again
++     * from 4 GiB up, where firmware finds what the peripherals hide.
++     */
++    memory_region_init(&s->dram_window, OBJECT(s), "rk3566.dram",
++                       RK3566_DRAM_WINDOW);
++    for (int i = 0; i < ARRAY_SIZE(s->dram_alias) &&
++         i * size < RK3566_DRAM_WINDOW; i++) {
++        memory_region_init_alias(&s->dram_alias[i], OBJECT(s),
++                                 "rk3566.dram-alias", s->sdram, 0, size);
++        memory_region_add_subregion(&s->dram_window, i * size,
++                                    &s->dram_alias[i]);
++    }
++    memory_region_add_subregion_overlap(sys, 0, &s->dram_window, -2);
++    memory_region_init_io(&s->dram_idle, OBJECT(s), &dram_idle_ops, s,
++                          "rk3566.dram-idle", RK3566_DRAM_WINDOW);
++    memory_region_add_subregion_overlap(sys, 0, &s->dram_idle, -3);
++    qdev_init_gpio_in_named(DEVICE(s), set_dram_on, "dram-on", 1);
++
++    qdev_prop_set_uint64(DEVICE(&s->unimp), "base", RK3566_PERI_BASE);
++    qdev_prop_set_uint64(DEVICE(&s->unimp), "size",
++                         4 * GiB - RK3566_PERI_BASE);
++    sysbus_realize(SYS_BUS_DEVICE(&s->unimp), &error_fatal);
++    sysbus_mmio_map_overlap(SYS_BUS_DEVICE(&s->unimp), 0, RK3566_PERI_BASE,
++                            -1);
++
++    memory_region_init_ram(&s->sram, OBJECT(s), "rk3566.sram", SRAM_SIZE,
++                           &error_fatal);
++    memory_region_add_subregion(sys, SRAM_BASE, &s->sram);
++    memory_region_init_ram(&s->pmu_sram, OBJECT(s), "rk3566.pmu-sram",
++                           PMU_SRAM_SIZE, &error_fatal);
++    memory_region_add_subregion(sys, PMU_SRAM_BASE, &s->pmu_sram);
++
++    memory_region_init(&s->rom, OBJECT(s), "rk3566.rom", 64 * KiB);
++    memory_region_init_rom(&s->rom_code, OBJECT(s), "rk3566.rom-code",
++                           4 * KiB, &error_fatal);
++    for (int i = 0; i < ARRAY_SIZE(rom_code); i++) {
++        stl_le_p(memory_region_get_ram_ptr(&s->rom_code) + i * 4,
++                 rom_code[i]);
++    }
++    memory_region_add_subregion(&s->rom, 0, &s->rom_code);
++    memory_region_init_io(&s->rom_service, OBJECT(s), &rom_service_ops, s,
++                          "rk3566.rom-service", 16);
++    memory_region_add_subregion(&s->rom, ROM_SERVICE, &s->rom_service);
++
++    memory_region_init_alias(&s->reset_vector[0], OBJECT(s),
++                             "rk3566.vector-rom", &s->rom, 0, 64 * KiB);
++    memory_region_init_alias(&s->reset_vector[1], OBJECT(s),
++                             "rk3566.vector-pmu-sram", &s->pmu_sram, 0,
++                             PMU_SRAM_SIZE);
++    memory_region_init_alias(&s->reset_vector[2], OBJECT(s),
++                             "rk3566.vector-sram", &s->sram, 0, SRAM_SIZE);
++    for (int i = 0; i < ARRAY_SIZE(s->reset_vector); i++) {
++        memory_region_set_enabled(&s->reset_vector[i], i == 0);
++        memory_region_add_subregion_overlap(sys, RESET_VECTOR,
++                                            &s->reset_vector[i], 1);
++    }
++    qdev_init_gpio_in_named(DEVICE(s), set_remap, "remap", 1);
++}
++
++static void realize_cpus(RK3566State *s)
++{
++    static const int timer_ppi[] = {
++        [GTIMER_PHYS] = ARCH_TIMER_NS_EL1_IRQ,
++        [GTIMER_VIRT] = ARCH_TIMER_VIRT_IRQ,
++        [GTIMER_HYP] = ARCH_TIMER_NS_EL2_IRQ,
++        [GTIMER_SEC] = ARCH_TIMER_S_EL1_IRQ,
++        [GTIMER_HYPVIRT] = ARCH_TIMER_NS_EL2_VIRT_IRQ,
++    };
++    DeviceState *gic = DEVICE(&s->gic);
++    QList *redists = qlist_new();
++
++    for (int i = 0; i < RK3566_NCPUS; i++) {
++        Object *cpu = OBJECT(&s->cpu[i]);
++
++        object_property_set_int(cpu, "cntfrq", 24000000, &error_abort);
++        object_property_set_int(cpu, "mp-affinity", i << 8, &error_abort);
++        object_property_set_int(cpu, "rvbar", RESET_VECTOR, &error_abort);
++        qdev_realize(DEVICE(cpu), NULL, &error_fatal);
++        if (!s->direct_boot) {
++            /* arm_load_kernel() sees to it otherwise */
++            qemu_register_resettable(cpu);
++        }
++    }
++
++    qdev_prop_set_uint32(gic, "num-cpu", RK3566_NCPUS);
++    qdev_prop_set_uint32(gic, "num-irq", RK3566_NUM_SPIS + GIC_INTERNAL);
++    qdev_prop_set_uint32(gic, "revision", 3);
++    qdev_prop_set_bit(gic, "has-security-extensions", true);
++    qlist_append_int(redists, RK3566_NCPUS);
++    qdev_prop_set_array(gic, "redist-region-count", redists);
++    object_property_set_link(OBJECT(gic), "sysmem",
++                             OBJECT(get_system_memory()), &error_abort);
++    qdev_prop_set_bit(gic, "has-lpi", true);
++    sysbus_realize(SYS_BUS_DEVICE(gic), &error_fatal);
++    sysbus_mmio_map(SYS_BUS_DEVICE(gic), 0, GICD_BASE);
++    sysbus_mmio_map(SYS_BUS_DEVICE(gic), 1, GICR_BASE);
++
++    for (int i = 0; i < RK3566_NCPUS; i++) {
++        DeviceState *cpu = DEVICE(&s->cpu[i]);
++        int ppis = RK3566_NUM_SPIS + i * GIC_INTERNAL;
++
++        for (int t = 0; t < ARRAY_SIZE(timer_ppi); t++) {
++            qdev_connect_gpio_out(cpu, t,
++                                  qdev_get_gpio_in(gic, ppis + timer_ppi[t]));
++        }
++        qdev_connect_gpio_out_named(cpu, "gicv3-maintenance-interrupt", 0,
++            qdev_get_gpio_in(gic, ppis + ARCH_GIC_MAINT_IRQ));
++        qdev_connect_gpio_out_named(cpu, "pmu-interrupt", 0,
++                                    rk3566_spi(s, 228 + i));
++        sysbus_connect_irq(SYS_BUS_DEVICE(gic), i,
++                           qdev_get_gpio_in(cpu, ARM_CPU_IRQ));
++        sysbus_connect_irq(SYS_BUS_DEVICE(gic), i + RK3566_NCPUS,
++                           qdev_get_gpio_in(cpu, ARM_CPU_FIQ));
++        sysbus_connect_irq(SYS_BUS_DEVICE(gic), i + 2 * RK3566_NCPUS,
++                           qdev_get_gpio_in(cpu, ARM_CPU_VIRQ));
++        sysbus_connect_irq(SYS_BUS_DEVICE(gic), i + 3 * RK3566_NCPUS,
++                           qdev_get_gpio_in(cpu, ARM_CPU_VFIQ));
++    }
++
++    s->its = qdev_new(TYPE_ARM_GICV3_ITS);
++    object_property_add_child(OBJECT(s), "its", OBJECT(s->its));
++    object_property_set_link(OBJECT(s->its), "parent-gicv3", OBJECT(gic),
++                             &error_abort);
++    sysbus_realize_and_unref(SYS_BUS_DEVICE(s->its), &error_fatal);
++    sysbus_mmio_map(SYS_BUS_DEVICE(s->its), 0, GITS_BASE);
++}
++
++static void realize_system(RK3566State *s)
++{
++    for (int i = 0; i < RK3566_NUM_GRFS; i++) {
++        qdev_prop_set_string(DEVICE(&s->grf[i]), "name", grfs[i].name);
++        qdev_prop_set_uint32(DEVICE(&s->grf[i]), "size", grfs[i].size);
++        if (i == GRF_PMUGRF) {
++            qdev_prop_set_uint32(DEVICE(&s->grf[i]), "plain-start",
++                                 PMUGRF_OS_REG0);
++            qdev_prop_set_uint32(DEVICE(&s->grf[i]), "plain-end",
++                                 PMUGRF_OS_REG11 + 4);
++        }
++        place(s, &s->grf[i], grfs[i].base, -1);
++    }
++    qdev_connect_gpio_out_named(DEVICE(&s->grf[GRF_PMUSGRF]), "remap", 0,
++                                qdev_get_gpio_in_named(DEVICE(s), "remap",
++                                                       0));
++    for (int i = 0; i < ARRAY_SIZE(s->cru); i++) {
++        place(s, &s->cru[i], cru_base[i], -1);
++    }
++    place(s, &s->pmu, PMU_BASE, -1);
++
++    object_property_set_link(OBJECT(&s->ddr), "grf",
++                             OBJECT(&s->grf[GRF_DDRGRF]), &error_abort);
++    qdev_prop_set_uint64(DEVICE(&s->ddr), "capacity",
++                         memory_region_size(s->sdram));
++    qdev_prop_set_bit(DEVICE(&s->ddr), "trained", s->direct_boot);
++    qdev_connect_gpio_out_named(DEVICE(&s->ddr), "dram-on", 0,
++                                qdev_get_gpio_in_named(DEVICE(s), "dram-on",
++                                                       0));
++    place(s, &s->ddr, DDR_CTL_BASE, -1);
++    sysbus_mmio_map(SYS_BUS_DEVICE(&s->ddr), 1, DDR_PHY_BASE);
++
++    for (int i = 0; i < ARRAY_SIZE(s->otp); i++) {
++        place(s, &s->otp[i], otp_base[i], -1);
++    }
++    place(s, &s->saradc, SARADC_BASE, SARADC_SPI);
++    place(s, &s->tsadc, TSADC_BASE, TSADC_SPI);
++    place(s, &s->rng, RNG_BASE, -1);
++    for (int i = 0; i < ARRAY_SIZE(s->timer); i++) {
++        place(s, &s->timer[i], timers[i].base, -1);
++        for (int c = 0; timers[i].spi >= 0 && c < ROCKCHIP_TIMER_MAX; c++) {
++            sysbus_connect_irq(SYS_BUS_DEVICE(&s->timer[i]), c,
++                               rk3566_spi(s, timers[i].spi + c));
++        }
++    }
++    for (int i = 0; i < ARRAY_SIZE(s->dmac); i++) {
++        DeviceState *dmac = qdev_new("pl330");
++        g_autofree char *name = g_strdup_printf("dmac%d", i);
++
++        qdev_prop_set_uint8(dmac, "num_periph_req", 32);
++        object_property_set_link(OBJECT(dmac), "memory",
++                                 OBJECT(get_system_memory()), &error_abort);
++        object_property_add_child(OBJECT(s), name, OBJECT(dmac));
++        place(s, dmac, dmacs[i].base, dmacs[i].spi - 1);
++        /*
++         * inferred: the 4 KiB of registers repeat over the 16 KiB window,
++         * Linux reads the IDs from its end
++         */
++        for (int m = 0; m < ARRAY_SIZE(s->dmac_mirror[i]); m++) {
++            memory_region_init_alias(&s->dmac_mirror[i][m], OBJECT(s),
++                                     "rk3566.dmac-mirror",
++                                     sysbus_mmio_get_region(
++                                         SYS_BUS_DEVICE(dmac), 0),
++                                     0, 4 * KiB);
++            memory_region_add_subregion(get_system_memory(),
++                                        dmacs[i].base + (m + 1) * 4 * KiB,
++                                        &s->dmac_mirror[i][m]);
++        }
++        /* Output 0 is the abort; inferred: the events share the other SPI */
++        object_property_set_int(OBJECT(&s->dmac_irq[i]), "num-lines",
++                                RK3566_DMAC_EVENTS, &error_abort);
++        qdev_realize(DEVICE(&s->dmac_irq[i]), NULL, &error_abort);
++        for (int e = 0; e < RK3566_DMAC_EVENTS; e++) {
++            sysbus_connect_irq(SYS_BUS_DEVICE(dmac), 1 + e,
++                               qdev_get_gpio_in(DEVICE(&s->dmac_irq[i]), e));
++        }
++        qdev_connect_gpio_out(DEVICE(&s->dmac_irq[i]), 0,
++                              rk3566_spi(s, dmacs[i].spi));
++        s->dmac[i] = dmac;
++        object_unref(OBJECT(dmac));
++    }
++}
++
++/*
++ * The USB 3 controllers' device mode registers (Linux drivers/usb/dwc3/core.h)
++ * with no host on the port: resets and commands complete, nothing connects.
++ */
++#define DWC3_MODE_DRD       2           /* GHWPARAMS0: host and device */
++#define DWC3_DEV_BASE       0xc700
++#define DWC3_DCTL           0x04
++#define DWC3_DCTL_RUN_STOP  BIT(31)
++#define DWC3_DCTL_CSFTRST   BIT(30)
++#define DWC3_DSTS           0x0c
++#define DWC3_DSTS_SS_DIS    (4 << 18)
++#define DWC3_DSTS_HALTED    BIT(22)
++#define DWC3_DGCMD          0x14
++#define DWC3_DEPCMD0        0x10c
++#define DWC3_CMDACT         BIT(10)
++
++static uint64_t dwc3_dev_read(void *opaque, hwaddr offset, unsigned size)
++{
++    uint32_t *regs = opaque;
++
++    if (offset == DWC3_DSTS) {
++        return DWC3_DSTS_SS_DIS |
++               (regs[DWC3_DCTL / 4] & DWC3_DCTL_RUN_STOP ? 0 :
++                DWC3_DSTS_HALTED);
++    }
++    return regs[offset / 4];
++}
++
++static void dwc3_dev_write(void *opaque, hwaddr offset, uint64_t value,
++                           unsigned size)
++{
++    uint32_t *regs = opaque;
++
++    if (offset == DWC3_DCTL) {
++        value &= ~DWC3_DCTL_CSFTRST;
++    } else if (offset == DWC3_DGCMD ||
++               (offset >= DWC3_DEPCMD0 && offset % 16 == 12)) {
++        value &= ~DWC3_CMDACT;
++    }
++    regs[offset / 4] = value;
++}
++
++static const MemoryRegionOps dwc3_dev_ops = {
++    .read = dwc3_dev_read,
++    .write = dwc3_dev_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++    .impl = { .min_access_size = 4, .max_access_size = 4 },
++};
++
++static void realize_peripherals(RK3566State *s)
++{
++    for (int i = 0; i < RK3566_NUM_UARTS; i++) {
++        /* 24 MHz / 16 until a driver picks a faster clock */
++        qdev_prop_set_uint32(DEVICE(&s->uart[i]), "baudbase", 1500000);
++        place(s, &s->uart[i], uarts[i].base, uarts[i].spi);
++        /* Requests 2n and 2n + 1; a transmit burst always fits */
++        qdev_connect_gpio_out_named(DEVICE(&s->uart[i]), "rx-busy", 0,
++                                    qdev_get_gpio_in(s->dmac[0], 2 * i + 1));
++    }
++    for (int i = 0; i < RK3566_NUM_I2CS; i++) {
++        place(s, &s->i2c[i], i2cs[i].base, i2cs[i].spi);
++    }
++    for (int i = 0; i < RK3566_NUM_GPIOS; i++) {
++        DeviceState *gpio = DEVICE(&s->gpio[i]);
++        RK3566SysconState *grf = &s->grf[i ? GRF_GRF : GRF_PMUGRF];
++
++        object_property_set_link(OBJECT(gpio), "grf", OBJECT(grf),
++                                 &error_abort);
++        qdev_prop_set_uint32(gpio, "mux-offset", i ? (i - 1) * 0x20 : 0);
++        qdev_prop_set_uint32(gpio, "pull-offset",
++                             i ? 0x80 + (i - 1) * 0x10 : 0x20);
++        place(s, gpio, gpios[i].base, gpios[i].spi);
++    }
++    for (int i = 0; i < RK3566_NUM_MSHCS; i++) {
++        place(s, &s->mshc[i], mshcs[i].base, mshcs[i].spi);
++    }
++    place(s, &s->sdhci, SDHCI_BASE, SDHCI_SPI);
++    place(s, &s->sfc, SFC_BASE, SFC_SPI);
++
++    for (int i = 0; i < RK3566_NUM_EHCIS; i++) {
++        g_autofree char *ehci = g_strdup_printf("ehci%d", i);
++        g_autofree char *ohci = g_strdup_printf("ohci%d", i);
++
++        s->ehci[i] = place_new(s, ehci, TYPE_PLATFORM_EHCI, ehcis[i].base,
++                               ehcis[i].spi);
++        s->ohci[i] = place_new(s, ohci, TYPE_SYSBUS_OHCI, ohcis[i].base,
++                               ohcis[i].spi);
++    }
++    for (int i = 0; i < RK3566_NUM_XHCIS; i++) {
++        g_autofree char *name = g_strdup_printf("xhci%d", i);
++        USBDWC3 *dwc3 = USB_DWC3(qdev_new(TYPE_USB_DWC3));
++
++        s->xhci[i] = DEVICE(dwc3);
++        object_property_add_child(OBJECT(s), name, OBJECT(dwc3));
++        dwc3->cfg.mode = DWC3_MODE_DRD;
++        place(s, dwc3, xhcis[i].base, -1);
++        object_unref(OBJECT(dwc3));
++        sysbus_connect_irq(SYS_BUS_DEVICE(&dwc3->sysbus_xhci), 0,
++                           rk3566_spi(s, xhcis[i].spi));
++        memory_region_init_io(&s->dwc3_dev[i], OBJECT(s), &dwc3_dev_ops,
++                              s->dwc3_regs[i], "rk3566.dwc3-device",
++                              sizeof(s->dwc3_regs[i]));
++        memory_region_add_subregion(get_system_memory(),
++                                    xhcis[i].base + DWC3_DEV_BASE,
++                                    &s->dwc3_dev[i]);
++    }
++}
++
++static void update_i2s1_mclk(Notifier *n, void *data)
++{
++    RK3566State *s = container_of(n, RK3566State, cru_written);
++
++    clock_update_hz(s->i2s1_mclk, rk3566_cru_i2s1_tx_hz(&s->cru[CRU_MAIN]));
++}
++
++static void realize_audio(RK3566State *s)
++{
++    qdev_connect_clock_in(DEVICE(&s->i2s1), "mclk", s->i2s1_mclk);
++    place(s, &s->i2s1, I2S1_BASE, I2S1_SPI);
++    qdev_connect_gpio_out_named(DEVICE(&s->i2s1), "tx-busy", 0,
++                                qdev_get_gpio_in(s->dmac[1], I2S1_TX_REQ));
++    s->cru_written.notify = update_i2s1_mclk;
++    rk3566_syscon_add_notifier(&s->cru[CRU_MAIN], &s->cru_written);
++}
++
++static void realize_display(RK3566State *s)
++{
++    DeviceState *irq = DEVICE(&s->vop_irq);
++
++    for (int i = 0; i < RK3566_NUM_IOMMUS; i++) {
++        qdev_prop_set_uint32(DEVICE(&s->iommu[i]), "num-banks",
++                             iommus[i].banks);
++        qdev_prop_set_uint32(DEVICE(&s->iommu[i]), "bank-size",
++                             iommus[i].bank_size);
++        place(s, &s->iommu[i], iommus[i].base, iommus[i].spi);
++    }
++
++    object_property_set_int(OBJECT(irq), "num-lines", 2, &error_abort);
++    qdev_realize(irq, NULL, &error_abort);
++    qdev_connect_gpio_out(irq, 0, rk3566_spi(s, VOP_SPI));
++    object_property_set_link(OBJECT(&s->vop), "iommu",
++                             OBJECT(&s->iommu[IOMMU_VOP]), &error_abort);
++    place(s, &s->vop, VOP_BASE, -1);
++    sysbus_mmio_map(SYS_BUS_DEVICE(&s->vop), 1, VOP_LUT_BASE);
++    sysbus_connect_irq(SYS_BUS_DEVICE(&s->vop), 0, qdev_get_gpio_in(irq, 0));
++    sysbus_connect_irq(SYS_BUS_DEVICE(&s->iommu[IOMMU_VOP]), 0,
++                       qdev_get_gpio_in(irq, 1));
++
++    object_property_set_link(OBJECT(s->gpu), "ram", OBJECT(s->sdram),
++                             &error_abort);
++    qdev_prop_set_uint64(DEVICE(s->gpu), "io-base", RK3566_PERI_BASE);
++    place(s, s->gpu, GPU_BASE, -1);
++    for (int i = 0; i < MALI_G52_NUM_IRQS; i++) {
++        sysbus_connect_irq(SYS_BUS_DEVICE(s->gpu), i,
++                           rk3566_spi(s, gpu_spis[i]));
++    }
++
++    for (int i = 0; i < RK3566_NUM_DSIS; i++) {
++        object_property_set_link(OBJECT(&s->dsi[i]), "vop", OBJECT(&s->vop),
++                                 &error_abort);
++        qdev_prop_set_uint32(DEVICE(&s->dsi[i]), "output",
++                             RK3566_VOP2_DSI0 + i);
++        place(s, &s->dsi[i], dsis[i].base, dsis[i].spi);
++    }
++}
++
++static void rk3566_realize(DeviceState *dev, Error **errp)
++{
++    RK3566State *s = RK3566(dev);
++
++    if (!s->sdram) {
++        error_setg(errp, "rk3566: link 'sdram' not set");
++        return;
++    }
++    realize_memory(s);
++    realize_cpus(s);
++    realize_system(s);
++    realize_peripherals(s);
++    realize_display(s);
++    realize_audio(s);
++    /* No bus to pass a reset on to us */
++    qemu_register_resettable(OBJECT(s));
++}
++
++static void rk3566_reset_hold(Object *obj, ResetType type)
++{
++    RK3566State *s = RK3566(obj);
++
++    s->boot_stage = s->boot_medium = 0;
++    s->boot_loaded = s->boot_entry = 0;
++    memset(s->dwc3_regs, 0, sizeof(s->dwc3_regs));
++    /* The mailbox the other CPUs watch, and what the ROM tells the images */
++    memset(memory_region_get_ram_ptr(&s->sram), 0, 0x20);
++    memory_region_set_dirty(&s->sram, 0, 0x20);
++}
++
++static const VMStateDescription vmstate_rk3566 = {
++    .name = TYPE_RK3566,
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .fields = (const VMStateField[]) {
++        VMSTATE_UINT32(boot_stage, RK3566State),
++        VMSTATE_UINT32(boot_medium, RK3566State),
++        VMSTATE_UINT32(boot_loaded, RK3566State),
++        VMSTATE_UINT32(boot_entry, RK3566State),
++        VMSTATE_UINT32_2DARRAY(dwc3_regs, RK3566State, RK3566_NUM_XHCIS,
++                               RK3566_DWC3_DEV_REGS),
++        VMSTATE_END_OF_LIST()
++    },
++};
++
++static const Property rk3566_properties[] = {
++    DEFINE_PROP_LINK("sdram", RK3566State, sdram, TYPE_MEMORY_REGION,
++                     MemoryRegion *),
++    DEFINE_PROP_BOOL("direct-boot", RK3566State, direct_boot, false),
++};
++
++static void rk3566_class_init(ObjectClass *klass, const void *data)
++{
++    DeviceClass *dc = DEVICE_CLASS(klass);
++
++    dc->realize = rk3566_realize;
++    dc->vmsd = &vmstate_rk3566;
++    dc->user_creatable = false;
++    RESETTABLE_CLASS(klass)->phases.hold = rk3566_reset_hold;
++    device_class_set_props(dc, rk3566_properties);
++}
++
++static const TypeInfo rk3566_types[] = {
++    {
++        .name = TYPE_RK3566,
++        .parent = TYPE_DEVICE,
++        .instance_size = sizeof(RK3566State),
++        .instance_init = rk3566_init,
++        .class_init = rk3566_class_init,
++    },
++};
++
++DEFINE_TYPES(rk3566_types)
+diff --git a/include/hw/arm/rk3566.h b/include/hw/arm/rk3566.h
+new file mode 100644
+index 0000000..9a0a736
+--- /dev/null
++++ b/include/hw/arm/rk3566.h
+@@ -0,0 +1,131 @@
++/*
++ * Rockchip RK3566 SoC: four Cortex-A55 cores and the peripherals
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#ifndef HW_ARM_RK3566_H
++#define HW_ARM_RK3566_H
++
++#include "hw/audio/rockchip_i2s_tdm.h"
++#include "hw/char/dw_apb_uart.h"
++#include "hw/core/or-irq.h"
++#include "hw/core/sysbus.h"
++#include "hw/display/dw_mipi_dsi.h"
++#include "hw/display/mali-g52.h"
++#include "hw/display/rk3566_vop2.h"
++#include "hw/gpio/rockchip_gpio.h"
++#include "hw/i2c/rockchip_i2c.h"
++#include "hw/intc/arm_gicv3.h"
++#include "hw/intc/arm_gicv3_its_common.h"
++#include "hw/misc/bcm2711_stub.h"
++#include "hw/misc/rk3566_ddr.h"
++#include "hw/misc/rk3566_misc.h"
++#include "hw/misc/rk3566_syscon.h"
++#include "hw/misc/rockchip_iommu.h"
++#include "hw/sd/dw_mshc.h"
++#include "hw/sd/rockchip_sdhci.h"
++#include "hw/ssi/rockchip_sfc.h"
++#include "hw/timer/rockchip_timer.h"
++#include "qom/object.h"
++#include "system/block-backend.h"
++#include "target/arm/cpu.h"
++
++#define TYPE_RK3566 "rk3566"
++OBJECT_DECLARE_SIMPLE_TYPE(RK3566State, RK3566)
++
++#define RK3566_DMAC_EVENTS  16
++#define RK3566_NCPUS        4
++#define RK3566_NUM_SPIS     352
++#define RK3566_NUM_GRFS     14
++#define RK3566_NUM_UARTS    10
++#define RK3566_NUM_I2CS     6
++#define RK3566_NUM_GPIOS    5
++#define RK3566_NUM_MSHCS    3
++#define RK3566_NUM_EHCIS    2
++#define RK3566_NUM_XHCIS    2
++#define RK3566_DWC3_DEV_REGS    (0x500 / 4)
++#define RK3566_NUM_IOMMUS   5
++#define RK3566_NUM_DSIS     2
++
++/* The DRAM below the peripherals, and where the rest of it shows */
++#define RK3566_PERI_BASE    0xf0000000ULL
++#define RK3566_DRAM_WINDOW  0x400000000ULL
++
++/* The boot media, in the order the mask ROM tries them */
++typedef enum RK3566BootMedium {
++    RK3566_BOOT_SPI_NOR,
++    RK3566_BOOT_EMMC,
++    RK3566_BOOT_SD,
++    RK3566_BOOT_MEDIA,
++} RK3566BootMedium;
++
++struct RK3566State {
++    DeviceState parent_obj;
++
++    MemoryRegion *sdram;
++    bool direct_boot;           /* no boot ROM: DRAM works from reset */
++
++    ARMCPU cpu[RK3566_NCPUS];
++    GICv3State gic;
++    DeviceState *its;
++
++    MemoryRegion dram_window, dram_idle;
++    MemoryRegion dram_alias[16];
++    MemoryRegion sram, pmu_sram;
++    MemoryRegion rom, rom_code, rom_service;
++    /* What 0xffff0000 decodes to: boot ROM, PMU SRAM, system SRAM */
++    MemoryRegion reset_vector[3];
++
++    BCM2711StubState unimp;
++    RK3566SysconState grf[RK3566_NUM_GRFS];
++    RK3566SysconState cru[3];
++    RK3566PMUState pmu;
++    RK3566DDRState ddr;
++    RK3566OTPState otp[2];
++    RK3566SARADCState saradc;
++    RK3566TSADCState tsadc;
++    RK3566RNGState rng;
++    RockchipTimerState timer[2];
++    DWAPBUartState uart[RK3566_NUM_UARTS];
++    RockchipI2CState i2c[RK3566_NUM_I2CS];
++    RockchipGPIOState gpio[RK3566_NUM_GPIOS];
++    DWMshcState mshc[RK3566_NUM_MSHCS];
++    RockchipSDHCIState sdhci;
++    RockchipSFCState sfc;
++    RockchipIOMMUState iommu[RK3566_NUM_IOMMUS];
++    RK3566VOP2State vop;
++    MaliG52State *gpu;
++    OrIRQState vop_irq;         /* shared with the VOP's IOMMU */
++    DWMipiDSIState dsi[RK3566_NUM_DSIS];
++    RockchipI2SState i2s1;
++    Clock *i2s1_mclk;
++    Notifier cru_written;
++    DeviceState *dmac[2];
++    MemoryRegion dmac_mirror[2][3];
++    OrIRQState dmac_irq[2];
++    DeviceState *ehci[RK3566_NUM_EHCIS];
++    DeviceState *ohci[RK3566_NUM_EHCIS];
++    DeviceState *xhci[RK3566_NUM_XHCIS];
++    MemoryRegion dwc3_dev[RK3566_NUM_XHCIS];
++    uint32_t dwc3_regs[RK3566_NUM_XHCIS][RK3566_DWC3_DEV_REGS];
++
++    BlockBackend *boot_blk[RK3566_BOOT_MEDIA];
++
++    /* The mask ROM's progress: images run so far, and the one loaded */
++    uint32_t boot_stage;
++    uint32_t boot_medium;
++    uint32_t boot_loaded;
++    uint32_t boot_entry;
++};
++
++/* GIC SPI input n */
++qemu_irq rk3566_spi(RK3566State *s, unsigned n);
++
++/* The drive behind a boot medium, before the machine resets */
++void rk3566_set_boot_drive(RK3566State *s, RK3566BootMedium medium,
++                           BlockBackend *blk);
++
++#endif
