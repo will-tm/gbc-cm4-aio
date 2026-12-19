@@ -1,7 +1,7 @@
-From a88f3e8135a6cb465b4a71e5c10c59457fe97406 Mon Sep 17 00:00:00 2001
+From 86522d7fdd589e1359b1b5e85cb865fa06ffc0ae Mon Sep 17 00:00:00 2001
 From: will <will-tm@users.noreply.github.com>
 Date: Thu, 17 Dec 2026 23:25:34 -0500
-Subject: [PATCH 1/6] gbc-aio-cm4: board target
+Subject: [PATCH 1/4] gbc-aio-cm4: board target
 
 A BCM2711 target for the GBC CM4 AIO mainboard (CM4 Lite in a Game Boy
 Color shell). It builds on bcm2711: same kernel, defconfig, patches and
@@ -10,6 +10,12 @@ overlay, plus
 - a kernel patch with the JDI LT031MDZ4000 DSI panel driver and its
   overlay, and the gbc-aio-buttons overlay that makes the D-pad, A, B,
   X, Y, Start and Select one gpio-keys gamepad;
+- the panel's visible-area: the shell's lens shows 640x576 of the
+  720x720 panel, at (37, 54). The panel reports that part as its mode,
+  and vc4 (a second kernel patch) drives the whole panel with the HVS
+  placing every plane at the area's offset over a black background, so
+  the console, the splash, labwc and every emulator draw a native
+  640x576 screen inside the lens;
 - the gbc-aio-fuel-gauge overlay, which puts the MAX17048G (U4) on I2C1
   at 0x36 with its alert on GPIO6, and a max17040 patch that leaves out
   the temperature property when no thermistor channel is wired and
@@ -33,10 +39,11 @@ overlay, plus
  .../broadcom/gbc-aio-cm4/genimage.cfg         |  53 ++
  .../batocera/broadcom/gbc-aio-cm4/image.infos |   7 +
  .../linux-defconfig-fragment.config           |  12 +
- .../linux_patches/linux-gbc-aio-cm4.patch     | 663 ++++++++++++++++++
+ .../linux_patches/linux-gbc-aio-cm4.patch     | 691 ++++++++++++++++++
  .../linux_patches/linux-max17040.patch        | 114 +++
+ .../linux-vc4-visible-area.patch              | 120 +++
  configs/batocera-gbc-aio-cm4.board            |  53 ++
- 10 files changed, 1121 insertions(+)
+ 11 files changed, 1269 insertions(+)
  create mode 100644 board/batocera/broadcom/gbc-aio-cm4/boot/cmdline.txt
  create mode 100644 board/batocera/broadcom/gbc-aio-cm4/boot/config.txt
  create mode 100755 board/batocera/broadcom/gbc-aio-cm4/create-boot-script.sh
@@ -46,6 +53,7 @@ overlay, plus
  create mode 100644 board/batocera/broadcom/gbc-aio-cm4/linux-defconfig-fragment.config
  create mode 100644 board/batocera/broadcom/gbc-aio-cm4/linux_patches/linux-gbc-aio-cm4.patch
  create mode 100644 board/batocera/broadcom/gbc-aio-cm4/linux_patches/linux-max17040.patch
+ create mode 100644 board/batocera/broadcom/gbc-aio-cm4/linux_patches/linux-vc4-visible-area.patch
  create mode 100644 configs/batocera-gbc-aio-cm4.board
 
 diff --git a/board/batocera/broadcom/gbc-aio-cm4/boot/cmdline.txt b/board/batocera/broadcom/gbc-aio-cm4/boot/cmdline.txt
@@ -380,10 +388,10 @@ index 0000000..26de0a0
 +CONFIG_BACKLIGHT_CLASS_DEVICE=y
 diff --git a/board/batocera/broadcom/gbc-aio-cm4/linux_patches/linux-gbc-aio-cm4.patch b/board/batocera/broadcom/gbc-aio-cm4/linux_patches/linux-gbc-aio-cm4.patch
 new file mode 100644
-index 0000000..6f9eb22
+index 0000000..e656b1b
 --- /dev/null
 +++ b/board/batocera/broadcom/gbc-aio-cm4/linux_patches/linux-gbc-aio-cm4.patch
-@@ -0,0 +1,663 @@
+@@ -0,0 +1,691 @@
 +diff --git a/arch/arm/boot/dts/overlays/Makefile b/arch/arm/boot/dts/overlays/Makefile
 +index 688e3f7..5bb8ddb 100644
 +--- a/arch/arm/boot/dts/overlays/Makefile
@@ -541,7 +549,7 @@ index 0000000..6f9eb22
 +index 0000000..18f31e4
 +--- /dev/null
 ++++ b/arch/arm/boot/dts/overlays/vc4-kms-dsi-lt031mdz4000-overlay.dts
-+@@ -0,0 +1,54 @@
++@@ -0,0 +1,59 @@
 ++/dts-v1/;
 ++/plugin/;
 ++
@@ -566,6 +574,11 @@ index 0000000..6f9eb22
 ++				reg           = <0>;
 ++				reset-gpios   = <&gpio 26 0>;   // LCD RST
 ++				bl-en-gpios  = <&gpio 13 0>;    // LCD backlight enable
+++				/*
+++				 * The 720x720 panel's part the shell's lens
+++				 * shows: 640x576 at (37, 54)
+++				 */
+++				visible-area = <720 720 37 54 640 576>;
 ++				port {
 ++					panel_dsi_port: endpoint {
 ++						remote-endpoint = <&dsi_out_port>;
@@ -634,7 +647,7 @@ index 0000000..6f9eb22
 +index 0000000..2893ff5
 +--- /dev/null
 ++++ b/drivers/gpu/drm/panel/panel-jdi-lt031mdz4000.c
-+@@ -0,0 +1,412 @@
++@@ -0,0 +1,435 @@
 ++// SPDX-License-Identifier: GPL-2.0-only
 ++
 ++#include <linux/backlight.h>
@@ -663,6 +676,13 @@ index 0000000..6f9eb22
 ++	bool enabled;
 ++
 ++	const struct drm_display_mode *mode;
+++
+++	/*
+++	 * visible-area: the panel's width and height, then the part of it
+++	 * the modes show (x, y, width, height); vc4_dsi.c drives the full
+++	 * panel and offsets the picture. Zero when absent.
+++	 */
+++	u32 visible[6];
 ++};
 ++
 ++static inline struct jdi_panel *to_jdi_panel(struct drm_panel *panel)
@@ -844,6 +864,11 @@ index 0000000..6f9eb22
 ++	struct device *dev = &jdi->dsi->dev;
 ++
 ++	mode = drm_mode_duplicate(connector->dev, &default_mode);
+++	if (mode && jdi->visible[0]) {
+++		/* The visible part, with the full panel's sync and totals */
+++		mode->hdisplay = jdi->visible[4];
+++		mode->vdisplay = jdi->visible[5];
+++	}
 ++	if (!mode) {
 ++		dev_err(dev, "failed to add mode %ux%ux@%u\n",
 ++			default_mode.hdisplay, default_mode.vdisplay,
@@ -855,8 +880,10 @@ index 0000000..6f9eb22
 ++
 ++	drm_mode_probed_add(connector, mode);
 ++
-++	connector->display_info.width_mm = 51;
-++	connector->display_info.height_mm = 51;
+++	connector->display_info.width_mm = 51 * mode->hdisplay /
+++					   default_mode.hdisplay;
+++	connector->display_info.height_mm = 51 * mode->vdisplay /
+++					    default_mode.vdisplay;
 ++
 ++	return 1;
 ++}
@@ -936,6 +963,15 @@ index 0000000..6f9eb22
 ++	int ret;
 ++
 ++	jdi->mode = &default_mode;
+++
+++	if (of_property_read_u32_array(dev->of_node, "visible-area",
+++				       jdi->visible, ARRAY_SIZE(jdi->visible)) ||
+++	    jdi->visible[0] != default_mode.hdisplay ||
+++	    jdi->visible[1] != default_mode.vdisplay ||
+++	    jdi->visible[2] + jdi->visible[4] > jdi->visible[0] ||
+++	    jdi->visible[3] + jdi->visible[5] > jdi->visible[1] ||
+++	    !jdi->visible[4] || !jdi->visible[5])
+++		memset(jdi->visible, 0, sizeof(jdi->visible));
 ++
 ++	jdi->bl_en_gpio = devm_gpiod_get(dev, "bl-en", GPIOD_OUT_LOW);
 ++	if (IS_ERR(jdi->bl_en_gpio)) {
@@ -1167,6 +1203,132 @@ index 0000000..677b567
 + 	if (IS_ERR(chip->battery)) {
 + 		dev_err(&client->dev, "failed: power supply register\n");
 + 		return PTR_ERR(chip->battery);
+diff --git a/board/batocera/broadcom/gbc-aio-cm4/linux_patches/linux-vc4-visible-area.patch b/board/batocera/broadcom/gbc-aio-cm4/linux_patches/linux-vc4-visible-area.patch
+new file mode 100644
+index 0000000..77d3297
+--- /dev/null
++++ b/board/batocera/broadcom/gbc-aio-cm4/linux_patches/linux-vc4-visible-area.patch
+@@ -0,0 +1,120 @@
++diff --git a/drivers/gpu/drm/vc4/vc4_crtc.c b/drivers/gpu/drm/vc4/vc4_crtc.c
++--- a/drivers/gpu/drm/vc4/vc4_crtc.c
+++++ b/drivers/gpu/drm/vc4/vc4_crtc.c
++@@ -1130,6 +1130,8 @@
++ 
++ 	old_vc4_state = to_vc4_crtc_state(crtc->state);
++ 	vc4_state->margins = old_vc4_state->margins;
+++	vc4_state->visible_x = old_vc4_state->visible_x;
+++	vc4_state->visible_y = old_vc4_state->visible_y;
++ 	vc4_state->assigned_channel = old_vc4_state->assigned_channel;
++ 
++ 	__drm_atomic_helper_crtc_duplicate_state(crtc, &vc4_state->base);
++diff --git a/drivers/gpu/drm/vc4/vc4_drv.h b/drivers/gpu/drm/vc4/vc4_drv.h
++--- a/drivers/gpu/drm/vc4/vc4_drv.h
+++++ b/drivers/gpu/drm/vc4/vc4_drv.h
++@@ -681,6 +681,12 @@
++ 
++ 	struct drm_connector_tv_margins margins;
++ 
+++	/*
+++	 * Where the mode's picture sits on a panel larger than it
+++	 * (vc4_dsi.c, visible-area): planes move by this offset.
+++	 */
+++	unsigned int visible_x, visible_y;
+++
++ 	unsigned long hvs_load;
++ 
++ 	/* Transitional state below, only valid during atomic commits */
++diff --git a/drivers/gpu/drm/vc4/vc4_dsi.c b/drivers/gpu/drm/vc4/vc4_dsi.c
++--- a/drivers/gpu/drm/vc4/vc4_dsi.c
+++++ b/drivers/gpu/drm/vc4/vc4_dsi.c
++@@ -590,6 +590,12 @@
++ 	u32 divider;
++ 	u32 mode_flags;
++ 
+++	/*
+++	 * The panel's visible-area: its full width and height, then the part
+++	 * of it its modes show (x, y, width, height). Zero when absent.
+++	 */
+++	u32 visible[6];
+++
++ 	/* Input clock from CPRMAN to the digital PHY, for the DSI
++ 	 * escape clock.
++ 	 */
++@@ -912,6 +918,39 @@
++ 	return true;
++ }
++ 
+++/*
+++ * A panel with a visible-area reports modes of that part only, with the
+++ * full panel's sync and totals. The pixel valve and HVS run the full
+++ * panel, and the HVS places the planes at the area's offset over its
+++ * background.
+++ */
+++static int vc4_dsi_bridge_atomic_check(struct drm_bridge *bridge,
+++				       struct drm_bridge_state *bridge_state,
+++				       struct drm_crtc_state *crtc_state,
+++				       struct drm_connector_state *conn_state)
+++{
+++	struct vc4_dsi *dsi = bridge_to_vc4_dsi(bridge);
+++	struct vc4_crtc_state *vc4_crtc_state = to_vc4_crtc_state(crtc_state);
+++	struct drm_display_mode *adjusted_mode = &crtc_state->adjusted_mode;
+++	const u32 *v = dsi->visible;
+++
+++	if (!vc4_dsi_bridge_mode_fixup(bridge, &crtc_state->mode, adjusted_mode))
+++		return -EINVAL;
+++
+++	vc4_crtc_state->visible_x = 0;
+++	vc4_crtc_state->visible_y = 0;
+++	if (v[0] && crtc_state->mode.hdisplay == v[4] &&
+++	    crtc_state->mode.vdisplay == v[5]) {
+++		adjusted_mode->hdisplay = v[0];
+++		adjusted_mode->vdisplay = v[1];
+++		drm_mode_set_crtcinfo(adjusted_mode, 0);
+++		vc4_crtc_state->visible_x = v[2];
+++		vc4_crtc_state->visible_y = v[3];
+++	}
+++
+++	return 0;
+++}
+++
++ static void vc4_dsi_bridge_pre_enable(struct drm_bridge *bridge,
++ 				      struct drm_atomic_state *state)
++ {
++@@ -1445,6 +1484,12 @@
++ 	dsi->channel = device->channel;
++ 	dsi->mode_flags = device->mode_flags;
++ 
+++	if (of_property_read_u32_array(device->dev.of_node, "visible-area",
+++				       dsi->visible, ARRAY_SIZE(dsi->visible)) ||
+++	    dsi->visible[2] + dsi->visible[4] > dsi->visible[0] ||
+++	    dsi->visible[3] + dsi->visible[5] > dsi->visible[1])
+++		memset(dsi->visible, 0, sizeof(dsi->visible));
+++
++ 	switch (device->format) {
++ 	case MIPI_DSI_FMT_RGB888:
++ 		dsi->format = DSI_PFORMAT_RGB888;
++@@ -1510,7 +1555,7 @@
++ 	.atomic_disable = vc4_dsi_bridge_disable,
++ 	.atomic_post_disable = vc4_dsi_bridge_post_disable,
++ 	.attach = vc4_dsi_bridge_attach,
++-	.mode_fixup = vc4_dsi_bridge_mode_fixup,
+++	.atomic_check = vc4_dsi_bridge_atomic_check,
++ };
++ 
++ static void vc4_dsi_reset_fifo(struct drm_encoder *encoder)
++diff --git a/drivers/gpu/drm/vc4/vc4_plane.c b/drivers/gpu/drm/vc4/vc4_plane.c
++--- a/drivers/gpu/drm/vc4/vc4_plane.c
+++++ b/drivers/gpu/drm/vc4/vc4_plane.c
++@@ -536,6 +536,10 @@
++ 	crtc_state = drm_atomic_get_new_crtc_state(pstate->state,
++ 						   pstate->crtc);
++ 
+++	/* The mode's picture on a larger panel; the rest shows the background */
+++	vc4_pstate->crtc_x += to_vc4_crtc_state(crtc_state)->visible_x;
+++	vc4_pstate->crtc_y += to_vc4_crtc_state(crtc_state)->visible_y;
+++
++ 	vc4_crtc_get_margins(crtc_state, &left, &right, &top, &bottom);
++ 	if (!left && !right && !top && !bottom)
++ 		return 0;
 diff --git a/configs/batocera-gbc-aio-cm4.board b/configs/batocera-gbc-aio-cm4.board
 new file mode 100644
 index 0000000..138de04

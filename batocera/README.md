@@ -45,12 +45,11 @@ patches and root overlay, plus `board/batocera/broadcom/gbc-aio-cm4/`:
 - An `es_input.cfg` entry for the gamepad: B confirms, Select is the
   hotkey, Select+Start quits a game.
 - The lens: the shell shows 640 × 576 of the 720 × 720 panel, 37 pixels
-  from its left and 54 from its top. The board's sysconfig
-  `batocera.conf` sets `display.margin.DSI-1` there; labwc keeps every
-  window inside it, fullscreen ones included (emulators keep their aspect
-  ratio, centered), and EmulationStation draws a 640 × 576 window.
+  from its left and 54 from its top. The panel overlay's `visible-area`
+  makes the panel report that part as its mode, and a vc4 patch drives
+  the whole panel with the HVS placing every plane at that offset over
+  black: the console, the splash, labwc, EmulationStation and the
+  emulators all draw a 640 × 576 screen.
 
-Outside the board directory the series adds two general features:
-`display.margin.<output>` in `batocera-labwc-config` with labwc keeping
-fullscreen windows inside `<margin>`, and the serial getty using
+Outside the board directory the series adds the serial getty using
 `BR2_TARGET_GENERIC_GETTY_TERM` (the board sets `xterm-256color`).
