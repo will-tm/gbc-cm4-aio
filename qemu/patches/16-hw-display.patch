@@ -2,10 +2,10 @@ hw/display: BCM2711 HVS, DSI and HDMI
 
 diff --git a/hw/display/bcm2711_dsi.c b/hw/display/bcm2711_dsi.c
 new file mode 100644
-index 0000000..6335e4c
+index 0000000..686d866
 --- /dev/null
 +++ b/hw/display/bcm2711_dsi.c
-@@ -0,0 +1,560 @@
+@@ -0,0 +1,612 @@
 +/*
 + * BCM2711 pixel valve 1, DSI1 and the LT031MDZ4000 video-mode panel.
 + * Register layout: Linux 6.6 vc4_dsi.c, vc4_crtc.c and vc4_regs.h.
@@ -264,25 +264,26 @@ index 0000000..6335e4c
 +    update_irqs(s);
 +}
 +
-+/* A source pixel as 0xRRGGBB */
++/* A source pixel as 0xAARRGGBB; RGB565 is opaque */
 +static uint32_t plane_pixel(const uint8_t *src, unsigned pitch, unsigned bpp,
 +                            unsigned order, unsigned x, unsigned y)
 +{
 +    const uint8_t *p = src + y * pitch + x * bpp;
-+    uint32_t rgb;
++    uint32_t argb;
 +
 +    if (bpp == 4) {
-+        rgb = ldl_le_p(p) & 0xffffff;
++        argb = ldl_le_p(p);
 +    } else {
 +        unsigned v = lduw_le_p(p);
 +
-+        rgb = (v >> 11) * 255 / 31 << 16 | ((v >> 5) & 63) * 255 / 63 << 8 |
-+              (v & 31) * 255 / 31;
++        argb = 0xff000000u | (v >> 11) * 255 / 31 << 16 |
++               ((v >> 5) & 63) * 255 / 63 << 8 | (v & 31) * 255 / 31;
 +    }
 +    if (order == 3) {
-+        rgb = (rgb & 255) << 16 | (rgb & 0xff00) | (rgb >> 16);
++        argb = (argb & 0xff00ff00u) | (argb & 255) << 16 |
++               ((argb >> 16) & 255);
 +    }
-+    return rgb;
++    return argb;
 +}
 +
 +/*
@@ -296,7 +297,7 @@ index 0000000..6335e4c
 +{
 +    double fx0 = (double)x * sw / dw, fx1 = (double)(x + 1) * sw / dw;
 +    double fy0 = (double)y * sh / dh, fy1 = (double)(y + 1) * sh / dh;
-+    double sum[3] = {}, weight = 0;
++    double sum[4] = {}, weight = 0;
 +    unsigned x0, x1, y0, y1;
 +
 +    if (sw <= dw) {     /* bilinear about the pixel centre */
@@ -328,8 +329,8 @@ index 0000000..6335e4c
 +            if (w <= 0) {
 +                continue;
 +            }
-+            for (unsigned k = 0; k < 3; k++) {
-+                sum[k] += w * extract32(rgb, 16 - 8 * k, 8);
++            for (unsigned k = 0; k < 4; k++) {
++                sum[k] += w * extract32(rgb, 24 - 8 * k, 8);
 +            }
 +            weight += w;
 +        }
@@ -337,9 +338,54 @@ index 0000000..6335e4c
 +    if (weight <= 0) {
 +        return plane_pixel(src, pitch, bpp, order, x0, y0);
 +    }
-+    return (uint32_t)(sum[0] / weight + 0.5) << 16 |
-+           (uint32_t)(sum[1] / weight + 0.5) << 8 |
-+           (uint32_t)(sum[2] / weight + 0.5);
++    return (uint32_t)(sum[0] / weight + 0.5) << 24 |
++           (uint32_t)(sum[1] / weight + 0.5) << 16 |
++           (uint32_t)(sum[2] / weight + 0.5) << 8 |
++           (uint32_t)(sum[3] / weight + 0.5);
++}
++
++/*
++ * A plane's pixel over what the planes below left (0xRRGGBB). CTL2
++ * (vc4_regs.h SCALER5_CTL2_*): alpha mode 31:30 takes the pixel's alpha
++ * (pipeline), the plane alpha 15:4 (fixed), or the plane alpha where the
++ * pixel's is non-zero or above 7; premultiplied 29; mix 28 scales the
++ * pixel's alpha by the plane's. Linux vc4_plane.c maps DRM's pixel blend
++ * modes onto them: none is fixed, coverage is pipeline, premultiplied is
++ * pipeline with premultiplied.
++ */
++static uint32_t blend_pixel(uint32_t ctl2, uint32_t src, uint32_t dst)
++{
++    unsigned plane = extract32(ctl2, 4, 12) * 255 / 4095;
++    unsigned pixel = src >> 24, a, cs;
++    bool premult = ctl2 & BIT(29);
++    uint32_t out = 0;
++
++    switch (extract32(ctl2, 30, 2)) {
++    case 0:
++        a = ctl2 & BIT(28) ? pixel * plane / 255 : pixel;
++        break;
++    case 1:
++        a = plane;
++        premult = false;
++        break;
++    case 2:
++        a = pixel ? plane : 0;
++        break;
++    default:
++        a = pixel > 7 ? plane : 0;
++        break;
++    }
++    if (a == 255 && !premult) {
++        return src & 0xffffff;
++    }
++    for (unsigned k = 0; k < 24; k += 8) {
++        unsigned s = extract32(src, k, 8), d = extract32(dst, k, 8);
++
++        /* Premultiplied colour already carries the pixel's alpha */
++        cs = premult ? (ctl2 & BIT(28) ? s * plane / 255 : s) : s * a / 255;
++        out |= MIN(cs + d * (255 - a) / 255, 255u) << k;
++    }
++    return out;
 +}
 +
 +/*
@@ -361,6 +407,9 @@ index 0000000..6335e4c
 +    unsigned dw = unity ? sw : extract32(list[3], 0, 13);
 +    unsigned dh = unity ? sh : extract32(list[3], 16, 13);
 +    unsigned pitch = w[7] & 0xffff, bpp = format == 7 ? 4 : 2;
++    uint32_t ctl2 = list[2];
++    bool opaque = extract32(ctl2, 30, 2) == 1 &&
++                  extract32(ctl2, 4, 12) == 0xfff;
 +    uint64_t addr = w[5] & 0x3fffffff;
 +    const uint8_t *src;
 +
@@ -379,9 +428,12 @@ index 0000000..6335e4c
 +        uint32_t *row = (uint32_t *)(dst + (py + y) * stride);
 +
 +        for (unsigned x = 0; x < dw && px + x < LCD; x++) {
-+            row[px + x] = unity ?
++            uint32_t argb = unity ?
 +                plane_pixel(src, pitch, bpp, order, x, y) :
 +                scaled_pixel(src, pitch, bpp, order, sw, sh, dw, dh, x, y);
++
++            row[px + x] = opaque ? argb & 0xffffff :
++                          blend_pixel(ctl2, argb, row[px + x]);
 +        }
 +    }
 +    return true;

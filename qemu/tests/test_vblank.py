@@ -44,6 +44,7 @@ class VBlank(unittest.TestCase):
                 qt('writel 0xfe400000 0x80000000')
                 qt('writel 0xfe400040 0x800002d0')
                 qt('writel 0xfe404000 0x4800c007')
+                qt('writel 0xfe404008 0x4000fff0')  # CTL2: fixed, opaque
                 qt('writel 0xfe40400c 0x02d002d0')
                 qt('writel 0xfe404014 0x100000')
                 qt('writel 0xfe40401c 2880')
@@ -82,7 +83,7 @@ class VBlank(unittest.TestCase):
                 # A 360x360 source scaled to the whole 720x720 panel:
                 # CTL0 without unity, POS0, CTL2, POS1 (on screen), POS2
                 # (source), context, pointer, its context, pitch.
-                for k, word in enumerate([0x4c004007, 0, 0, 0x02d002d0,
+                for k, word in enumerate([0x4c004007, 0, 0x4000fff0, 0x02d002d0,
                                           0x01680168, 0, 0x100000, 0, 1440,
                                           0, 0, 0, 0x80000000]):
                     qt(f'writel {0xfe404000 + 4 * k:#x} {word:#x}')
@@ -94,6 +95,23 @@ class VBlank(unittest.TestCase):
                 seq = struct.unpack_from('=I', mirror)[0]
                 base = 4 + (seq & 1) * 720 * 720 * 4
                 for x, y, rgb in [(0, 0, 0x808080), (1, 1, 0x484848)]:
+                    pixel = struct.unpack_from('=I', mirror, base + (y * 720 + x) * 4)[0]
+                    self.assertEqual(pixel, rgb, (x, y))
+                qt('writel 0xfe207028 128')
+                # Half-transparent premultiplied red (CTL2 pipeline alpha,
+                # premultiplied) over an opaque blue plane
+                planes = [0x4800c007, 0, 0x4000fff0, 0x02d002d0, 0, 0x100000, 0, 2880,
+                          0x4800c007, 0, 0x2000fff0, 0x00010001, 0, 0x200000, 0, 4,
+                          0x80000000]
+                for k, word in enumerate(planes):
+                    qt(f'writel {0xfe404000 + 4 * k:#x} {word:#x}')
+                for addr, argb in [(0x100000, 0xff), (0x100004, 0xff), (0x200000, 0x80800000)]:
+                    qt(f'writel {addr:#x} {argb:#x}')
+                edge = epoch + (123 * 1_000_000_000 + 59) // 60
+                qt(f'clock_set {edge}')
+                seq = struct.unpack_from('=I', mirror)[0]
+                base = 4 + (seq & 1) * 720 * 720 * 4
+                for x, y, rgb in [(0, 0, 0x80007f), (1, 0, 0xff)]:
                     pixel = struct.unpack_from('=I', mirror, base + (y * 720 + x) * 4)[0]
                     self.assertEqual(pixel, rgb, (x, y))
                 qt('writel 0xfe207028 128')
