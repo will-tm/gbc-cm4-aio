@@ -388,6 +388,11 @@
       <stop offset=".58" stop-color="#e9e9ef"/><stop offset=".91" stop-color="#b9b9c4"/>
       <stop offset="1" stop-color="#91909e"/>
     </linearGradient>
+    <linearGradient id="jack-rubber" x2="1" y2="0">
+      <stop stop-color="#111217"/><stop offset=".14" stop-color="#373942"/>
+      <stop offset=".27" stop-color="#565964"/><stop offset=".46" stop-color="#30323a"/>
+      <stop offset=".83" stop-color="#15161b"/><stop offset="1" stop-color="#30313a"/>
+    </linearGradient>
     <linearGradient id="switch-face" x2="1" y2=".16">
       <stop stop-color="#898b98"/><stop offset=".56" stop-color="#b4b5be"/>
       <stop offset=".8" stop-color="#fffefa"/><stop offset="1" stop-color="#adaeb8"/>
@@ -688,8 +693,27 @@ function buildSides() {
   const gj = el("g", { class: "hot" }, root);
   el("ellipse", { cx: jack.x, cy: SHELL.h, rx: 2.4, ry: 0.9, fill: "#0c0d10",
                   stroke: "#8a91a0", "stroke-width": 0.25 }, gj);
-  const jplug = el("rect", { x: jack.x - 1.8, y: SHELL.h + 0.6, width: 3.6, height: 6,
-                             rx: 0.8, fill: "#2a2d33", opacity: 0 }, gj);
+  const jplug = el("g", { transform: `translate(${jack.x} ${SHELL.h})`,
+                          opacity: 0, "pointer-events": "none" }, gj);
+  const cord = "M0 12C0 20 9 17 15 23";
+  for (const [width, color, offset] of [[1.8, "#111217", 0], [1.15, "#30323a", -0.12],
+                                        [0.32, "#60636e", -0.38]]) {
+    el("path", { d: cord, transform: `translate(${offset} ${-offset})`, fill: "none",
+                 stroke: color, "stroke-width": width, "stroke-linecap": "round" }, jplug);
+  }
+  el("path", { d: "M-2 8L-1.15 12.8Q-1.1 13 -.9 13H.9Q1.1 13 1.15 12.8L2 8Z",
+               fill: "url(#jack-rubber)", stroke: "#121318", "stroke-width": 0.12 }, jplug);
+  el("rect", { x: 0, y: -1.75, width: 1, height: 3.5, transform: "rotate(90)",
+               fill: "url(#side-metal)" }, jplug);
+  el("rect", { x: -2.9, y: 0.7, width: 5.8, height: 8, rx: 0.65,
+               fill: "url(#jack-rubber)", stroke: "#101116", "stroke-width": 0.14 }, jplug);
+  for (const y of [5.7, 6.9]) {
+    el("rect", { x: -3.05, y, width: 6.1, height: 0.65, rx: 0.25,
+                 fill: "url(#jack-rubber)", stroke: "#101116", "stroke-width": 0.12 }, jplug);
+    el("path", { d: `M-2.8 ${y + 0.1}H2.8`, stroke: "#fff", "stroke-width": 0.12,
+                 opacity: 0.28 }, jplug);
+  }
+  el("rect", { x: jack.x - 3, y: SHELL.h - 1, width: 6, height: 7, fill: "transparent" }, gj);
   gj.addEventListener("click", () => toggle("jack", !state.jack));
   pressables.jack_plug = jplug;
 }
