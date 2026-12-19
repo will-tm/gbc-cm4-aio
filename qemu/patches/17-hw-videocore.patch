@@ -1484,10 +1484,10 @@ index 0000000..4d2c107
 +#endif
 diff --git a/hw/videocore/bcm2711-v3d.c b/hw/videocore/bcm2711-v3d.c
 new file mode 100644
-index 0000000..2d0222e
+index 0000000..b1dad31
 --- /dev/null
 +++ b/hw/videocore/bcm2711-v3d.c
-@@ -0,0 +1,4196 @@
+@@ -0,0 +1,4199 @@
 +/*
 + * BCM2711 V3D 4.2 hub and core register interface.
 + * SPDX-License-Identifier: GPL-2.0-or-later
@@ -4259,15 +4259,18 @@ index 0000000..2d0222e
 +                    continue;
 +                }
 +                x++;
-+                /* RGBA16F memory or tile buffers convert at the transfer */
++                /*
++                 * RGBA16F memory or tile buffers convert at the transfer;
++                 * the half-float form is made only where one of them is.
++                 */
 +                if (store) {
-+                    h = tile->f16 ? *hpixel : rgba8_f16(*pixel);
 +                    c = tile->f16 ? f16_rgba8(*hpixel) : *pixel;
++                    h = !half ? 0 : tile->f16 ? *hpixel : rgba8_f16(*pixel);
 +                } else {
 +                    h = half ? ldq_le_p(ptr) : 0;
 +                    c = half ? f16_rgba8(h) : cpp == 4 ? ldl_le_p(ptr) :
 +                        tex_rgba8(type, cpp == 2 ? lduw_le_p(ptr) : *ptr);
-+                    h = half ? h : rgba8_f16(c);
++                    h = half || !tile->f16 ? h : rgba8_f16(c);
 +                }
 +                if (half && store) {
 +                    stq_le_p(ptr, h);
