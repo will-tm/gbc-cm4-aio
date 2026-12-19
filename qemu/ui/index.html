@@ -866,9 +866,18 @@ function playPCM(ev) {
   const rate = data.getUint32(0, true);
   if (rate < 8000 || rate > 192000) return;
   const buffer = audio.createBuffer(2, 256, rate);
-  for (let ch = 0; ch < 2; ch++) {
-    const out = buffer.getChannelData(ch);
-    for (let i = 0; i < 256; i++) out[i] = data.getInt16(4 + i*4 + ch*2, true) / 32768;
+  const left = buffer.getChannelData(0), right = buffer.getChannelData(1);
+  for (let i = 0; i < 256; i++) {
+    left[i] = data.getInt16(4 + i*4, true) / 32768;
+    right[i] = data.getInt16(4 + i*4 + 2, true) / 32768;
+    if (!state.jack) {
+      /*
+       * The jack's normally closed contacts pass the DAC's L and R to the
+       * PAM8302A, summed into the speaker; a plug opens them and takes the
+       * DAC's stereo itself.
+       */
+      left[i] = right[i] = (left[i] + right[i]) / 2;
+    }
   }
   if (nextSample < audio.currentTime) nextSample = audio.currentTime + .05;
   if (nextSample > audio.currentTime + .25) return;
