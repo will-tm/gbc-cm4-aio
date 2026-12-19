@@ -784,7 +784,7 @@ index b43d45b..24b7c2e 100644
  system_ss.add(when: 'CONFIG_CADENCE_SDHCI', if_true: files('cadence_sdhci.c'))
 +system_ss.add(when: 'CONFIG_BCM2711', if_true: files('bcm2711_emmc.c'))
 diff --git a/hw/sd/sd.c b/hw/sd/sd.c
-index 37f6e07..a6ced3a 100644
+index 37f6e07..44218eb 100644
 --- a/hw/sd/sd.c
 +++ b/hw/sd/sd.c
 @@ -69,6 +69,8 @@ typedef enum {
@@ -804,7 +804,7 @@ index 37f6e07..a6ced3a 100644
      bool wp_switch;
      unsigned long *wp_group_bmap;
      int32_t wp_group_bits;
-@@ -196,6 +199,13 @@ struct SDState {
+@@ -196,6 +199,17 @@ struct SDState {
      uint32_t data_offset;
      size_t data_size;
      uint8_t data[512];
@@ -815,10 +815,14 @@ index 37f6e07..a6ced3a 100644
 +    uint8_t *ra_buf;
 +    uint64_t ra_addr;
 +    uint32_t ra_len;
++    /* A write command's blocks, written to the image when it ends */
++    uint8_t *wb_buf;
++    uint64_t wb_addr;
++    uint32_t wb_len;
      struct {
          uint32_t write_counter;
          uint8_t key[RPMB_KEY_MAC_LEN];
-@@ -205,6 +215,28 @@ struct SDState {
+@@ -205,6 +219,28 @@ struct SDState {
      QEMUTimer *ocr_power_timer;
      uint8_t dat_lines;
      bool cmd_line;
@@ -847,7 +851,7 @@ index 37f6e07..a6ced3a 100644
  };
  
  static void sd_realize(DeviceState *dev, Error **errp);
-@@ -282,6 +314,8 @@ static const char *sd_response_name(sd_rsp_type_t rsp)
+@@ -282,6 +318,8 @@ static const char *sd_response_name(sd_rsp_type_t rsp)
          [sd_r3]     = "RESP#3 (OCR reg)",
          [sd_r6]     = "RESP#6 (RCA)",
          [sd_r7]     = "RESP#7 (operating voltage)",
@@ -856,7 +860,7 @@ index 37f6e07..a6ced3a 100644
      };
      if (rsp == sd_illegal) {
          return "ILLEGAL RESP";
-@@ -778,6 +812,11 @@ static size_t sd_response_size(SDState *sd, sd_rsp_type_t rtype)
+@@ -778,6 +816,11 @@ static size_t sd_response_size(SDState *sd, sd_rsp_type_t rtype)
          assert(!sd_is_spi(sd));
          return 4;
  
@@ -868,7 +872,7 @@ index 37f6e07..a6ced3a 100644
      case sd_r0:
      case sd_illegal:
          return sd_is_spi(sd) ? 1 : 0;
-@@ -910,6 +949,13 @@ static inline uint64_t sd_addr_to_wpnum(uint64_t addr)
+@@ -910,6 +953,31 @@ static inline uint64_t sd_addr_to_wpnum(uint64_t addr)
      return addr >> (HWBLOCK_SHIFT + SECTOR_SHIFT + WPGROUP_SHIFT);
  }
  
@@ -879,18 +883,37 @@ index 37f6e07..a6ced3a 100644
 +    sd->ra_len = 0;
 +}
 +
++/*
++ * Host-side write-behind of the backing image: the contiguous blocks of a
++ * write command reach it in one write when the command ends, rather than
++ * a synchronous 512-byte write per block on the main loop.
++ */
++#define SD_WRITE_BEHIND (256 * KiB)
++
++static void sd_write_behind_flush(SDState *sd)
++{
++    if (sd->wb_len) {
++        if (!sd->blk ||
++            blk_pwrite(sd->blk, sd->wb_addr, sd->wb_len, sd->wb_buf, 0) < 0) {
++            fprintf(stderr, "sd_blk_write: write error on host side\n");
++        }
++        sd->wb_len = 0;
++    }
++}
++
  static void sd_reset(DeviceState *dev)
  {
      SDState *sd = SDMMC_COMMON(dev);
-@@ -918,6 +964,7 @@ static void sd_reset(DeviceState *dev)
+@@ -918,6 +986,8 @@ static void sd_reset(DeviceState *dev)
      uint64_t sect;
  
      trace_sdcard_reset();
++    sd_write_behind_flush(sd);
 +    sd_read_ahead_drop(sd);
      if (sd->blk) {
          blk_get_geometry(sd->blk, &sect);
      } else {
-@@ -959,7 +1006,8 @@ static void sd_reset(DeviceState *dev)
+@@ -959,7 +1029,8 @@ static void sd_reset(DeviceState *dev)
  
  static bool sd_get_inserted(SDState *sd)
  {
@@ -900,7 +923,7 @@ index 37f6e07..a6ced3a 100644
  }
  
  static bool sd_get_readonly(SDState *sd)
-@@ -975,6 +1023,8 @@ static void sd_cardchange(void *opaque, bool load, Error **errp)
+@@ -975,6 +1046,8 @@ static void sd_cardchange(void *opaque, bool load, Error **errp)
      bool inserted = sd_get_inserted(sd);
      bool readonly = sd_get_readonly(sd);
  
@@ -909,7 +932,7 @@ index 37f6e07..a6ced3a 100644
      if (inserted) {
          trace_sdcard_inserted(readonly);
          sd_reset(dev);
-@@ -1063,6 +1113,8 @@ static int sd_vmstate_pre_load(void *opaque)
+@@ -1063,6 +1136,8 @@ static int sd_vmstate_pre_load(void *opaque)
  {
      SDState *sd = opaque;
  
@@ -918,19 +941,39 @@ index 37f6e07..a6ced3a 100644
      /* If the OCR state is not included (prior versions, or not
       * needed), then the OCR must be set as powered up. If the OCR state
       * is included, this will be replaced by the state restore.
-@@ -1114,17 +1166,45 @@ static const VMStateDescription sd_vmstate = {
+@@ -1072,11 +1147,18 @@ static int sd_vmstate_pre_load(void *opaque)
+     return 0;
+ }
+ 
++static int sd_vmstate_pre_save(void *opaque)
++{
++    sd_write_behind_flush(opaque);
++    return 0;
++}
++
+ static const VMStateDescription sd_vmstate = {
+     .name = "sd-card",
+     .version_id = 2,
+     .minimum_version_id = 2,
+     .pre_load = sd_vmstate_pre_load,
++    .pre_save = sd_vmstate_pre_save,
+     .fields = (const VMStateField[]) {
+         VMSTATE_UNUSED(4),
+         VMSTATE_INT32(state, SDState),
+@@ -1114,20 +1196,64 @@ static const VMStateDescription sd_vmstate = {
  
  static void sd_blk_read(SDState *sd, uint64_t addr, uint32_t len)
  {
 +    int64_t end;
 +
      trace_sdcard_read_block(addr, len);
++    sd_write_behind_flush(sd);
      addr += sd_part_offset(sd);
 -    if (!sd->blk || blk_pread(sd->blk, addr, len, sd->data, 0) < 0) {
 +    if (!sd->blk) {
          fprintf(stderr, "sd_blk_read: read error on host side\n");
 +        return;
-     }
++    }
 +    if (addr < sd->ra_addr || addr + len > sd->ra_addr + sd->ra_len) {
 +        end = blk_getlength(sd->blk);
 +        sd->ra_len = 0;
@@ -951,7 +994,7 @@ index 37f6e07..a6ced3a 100644
 +            }
 +            return;
 +        }
-+    }
+     }
 +    memcpy(sd->data, sd->ra_buf + (addr - sd->ra_addr), len);
  }
  
@@ -959,17 +1002,48 @@ index 37f6e07..a6ced3a 100644
  {
      trace_sdcard_write_block(addr, len);
      addr += sd_part_offset(sd);
+-    if (!sd->blk || blk_pwrite(sd->blk, addr, len, sd->data, 0) < 0) {
+-        fprintf(stderr, "sd_blk_write: write error on host side\n");
 +    if (addr < sd->ra_addr + sd->ra_len && addr + len > sd->ra_addr) {
 +        sd_read_ahead_drop(sd);
 +    }
-     if (!sd->blk || blk_pwrite(sd->blk, addr, len, sd->data, 0) < 0) {
-         fprintf(stderr, "sd_blk_write: write error on host side\n");
++    if (sd->wb_len && (addr != sd->wb_addr + sd->wb_len ||
++                       sd->wb_len + len > SD_WRITE_BEHIND)) {
++        sd_write_behind_flush(sd);
      }
-@@ -2492,7 +2572,17 @@ static size_t sd_do_command(SDState *sd, SDRequest *req,
++    if (len > SD_WRITE_BEHIND) {
++        if (!sd->blk || blk_pwrite(sd->blk, addr, len, sd->data, 0) < 0) {
++            fprintf(stderr, "sd_blk_write: write error on host side\n");
++        }
++        return;
++    }
++    if (!sd->wb_buf) {
++        sd->wb_buf = g_malloc(SD_WRITE_BEHIND);
++    }
++    if (!sd->wb_len) {
++        sd->wb_addr = addr;
++    }
++    memcpy(sd->wb_buf + sd->wb_len, sd->data, len);
++    sd->wb_len += len;
+ }
+ 
+ static bool rpmb_calc_hmac(SDState *sd, const RPMBDataFrame *frame,
+@@ -1365,6 +1491,7 @@ static void sd_erase(SDState *sd)
+         }
+         sd_blk_write(sd, erase_addr, erase_len);
+     }
++    sd_write_behind_flush(sd);
+ }
+ 
+ static uint32_t sd_wpbits(SDState *sd, uint64_t addr)
+@@ -2492,7 +2619,20 @@ static size_t sd_do_command(SDState *sd, SDRequest *req,
      sd_rsp_type_t rtype;
      int rsplen;
  
 -    if (!sd->blk || !blk_is_inserted(sd->blk)) {
++    /* Any command, STOP_TRANSMISSION included, ends a write's data phase */
++    sd_write_behind_flush(sd);
++
 +    /*
 +     * A memory card with no medium answers nothing. An I/O-only SDIO card
 +     * has no medium by definition (its functions are the whole card), so it
@@ -984,7 +1058,7 @@ index 37f6e07..a6ced3a 100644
          return 0;
      }
  
-@@ -2582,6 +2672,20 @@ send_response:
+@@ -2582,6 +2722,20 @@ send_response:
          sd_response_r7_make(sd, response);
          break;
  
@@ -1005,7 +1079,7 @@ index 37f6e07..a6ced3a 100644
      case sd_r0:
          /*
           * Invalid state transition, reset implementation
-@@ -2643,7 +2747,7 @@ static void sd_write_byte(SDState *sd, uint8_t value)
+@@ -2643,7 +2797,7 @@ static void sd_write_byte(SDState *sd, uint8_t value)
      unsigned int partition_access;
      int i;
  
@@ -1014,7 +1088,23 @@ index 37f6e07..a6ced3a 100644
          return;
      }
  
-@@ -2783,7 +2887,7 @@ static uint8_t sd_read_byte(SDState *sd)
+@@ -2665,6 +2819,7 @@ static void sd_write_byte(SDState *sd, uint8_t value)
+             /* TODO: Check CRC before committing */
+             sd->state = sd_programming_state;
+             sd_blk_write(sd, sd->data_start, sd->data_offset);
++            sd_write_behind_flush(sd);
+             sd->blk_written ++;
+             sd->csd[14] |= 0x40;
+             /* Bzzzzzzztt .... Operation complete.  */
+@@ -2706,6 +2861,7 @@ static void sd_write_byte(SDState *sd, uint8_t value)
+             if (sd->multi_blk_cnt != 0) {
+                 if (--sd->multi_blk_cnt == 0) {
+                     /* Stop! */
++                    sd_write_behind_flush(sd);
+                     sd->state = sd_transfer_state;
+                     break;
+                 }
+@@ -2783,7 +2939,7 @@ static uint8_t sd_read_byte(SDState *sd)
      uint8_t ret;
      uint32_t io_len;
  
@@ -1023,15 +1113,17 @@ index 37f6e07..a6ced3a 100644
          return dummy_byte;
      }
  
-@@ -3033,6 +3137,7 @@ static void sd_instance_finalize(Object *obj)
+@@ -3033,6 +3189,9 @@ static void sd_instance_finalize(Object *obj)
      SDState *sd = SDMMC_COMMON(obj);
  
      timer_free(sd->ocr_power_timer);
++    sd_write_behind_flush(sd);
 +    g_free(sd->ra_buf);
++    g_free(sd->wb_buf);
  }
  
  static void sd_blk_size_error(SDState *sd, int64_t blk_size,
-@@ -3112,6 +3217,7 @@ static void sd_realize(DeviceState *dev, Error **errp)
+@@ -3112,6 +3271,7 @@ static void sd_realize(DeviceState *dev, Error **errp)
              return;
          }
          blk_set_dev_ops(sd->blk, &sd_block_ops, sd);
@@ -1039,7 +1131,7 @@ index 37f6e07..a6ced3a 100644
      }
      if (!QEMU_IS_ALIGNED(sd->boot_part_size, 128 * KiB) ||
          sd->boot_part_size > 255 * 128 * KiB) {
-@@ -3226,7 +3332,452 @@ static void emmc_class_init(ObjectClass *klass, const void *data)
+@@ -3226,7 +3386,452 @@ static void emmc_class_init(ObjectClass *klass, const void *data)
      sc->set_csd = emmc_set_csd;
  }
  
@@ -1492,7 +1584,7 @@ index 37f6e07..a6ced3a 100644
      {
          .name           = TYPE_SDMMC_COMMON,
          .parent         = TYPE_DEVICE,
-@@ -3247,6 +3798,11 @@ static const TypeInfo sd_types[] = {
+@@ -3247,6 +3852,11 @@ static const TypeInfo sd_types[] = {
          .parent         = TYPE_SD_CARD,
          .class_init     = sd_spi_class_init,
      },
