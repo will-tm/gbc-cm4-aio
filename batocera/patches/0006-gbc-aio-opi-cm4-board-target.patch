@@ -1,0 +1,1137 @@
+From 5ed6119888d73119e201e2427783a911196a2eb2 Mon Sep 17 00:00:00 2001
+From: will <will-tm@users.noreply.github.com>
+Date: Sat, 19 Dec 2026 07:08:20 -0500
+Subject: [PATCH 6/6] gbc-aio-opi-cm4: board target
+
+The GBC CM4 AIO mainboard with an Orange Pi CM4 (RK3566): the rk3568
+target with device trees for the module and the mainboard, and U-Boot's
+generic RK3568 build. A kernel patch gives the Rockchip DSI host and VOP2
+the panel's visible-area, as the CM4's has for vc4: planes land inside the
+shell's lens.
+---
+ .../rk3568/gbc-aio-opi-cm4/boot/extlinux.conf |   4 +
+ .../gbc-aio-opi-cm4/create-boot-script.sh     |  29 ++
+ .../dts/rockchip/rk3566-gbc-aio-opi-cm4.dts   | 366 ++++++++++++++
+ .../dts/rockchip/rk3566-orangepi-cm4.dtsi     | 449 ++++++++++++++++++
+ .../rk3568/gbc-aio-opi-cm4/genimage.cfg       |  42 ++
+ .../rk3568/gbc-aio-opi-cm4/image.infos        |   7 +
+ .../linux-defconfig-fragment.config           |   6 +
+ .../linux_patches/rockchip-visible-area.patch |  82 ++++
+ configs/batocera-gbc-aio-opi-cm4.board        |  51 ++
+ .../boot/uboot-rk356x/uboot-rk356x.mk         |   1 +
+ 10 files changed, 1037 insertions(+)
+ create mode 100644 board/batocera/rockchip/rk3568/gbc-aio-opi-cm4/boot/extlinux.conf
+ create mode 100755 board/batocera/rockchip/rk3568/gbc-aio-opi-cm4/create-boot-script.sh
+ create mode 100644 board/batocera/rockchip/rk3568/gbc-aio-opi-cm4/dts/rockchip/rk3566-gbc-aio-opi-cm4.dts
+ create mode 100644 board/batocera/rockchip/rk3568/gbc-aio-opi-cm4/dts/rockchip/rk3566-orangepi-cm4.dtsi
+ create mode 100644 board/batocera/rockchip/rk3568/gbc-aio-opi-cm4/genimage.cfg
+ create mode 100644 board/batocera/rockchip/rk3568/gbc-aio-opi-cm4/image.infos
+ create mode 100644 board/batocera/rockchip/rk3568/gbc-aio-opi-cm4/linux-defconfig-fragment.config
+ create mode 100644 board/batocera/rockchip/rk3568/gbc-aio-opi-cm4/linux_patches/rockchip-visible-area.patch
+ create mode 100644 configs/batocera-gbc-aio-opi-cm4.board
+
+diff --git a/board/batocera/rockchip/rk3568/gbc-aio-opi-cm4/boot/extlinux.conf b/board/batocera/rockchip/rk3568/gbc-aio-opi-cm4/boot/extlinux.conf
+new file mode 100644
+index 0000000..62a01e8
+--- /dev/null
++++ b/board/batocera/rockchip/rk3568/gbc-aio-opi-cm4/boot/extlinux.conf
+@@ -0,0 +1,4 @@
++LABEL batocera.linux
++LINUX /boot/linux
++FDT /boot/rk3566-gbc-aio-opi-cm4.dtb
++APPEND initrd=/boot/initrd.lz4 label=BATOCERA rootwait quiet loglevel=0 console=tty3 console=ttyS2,1500000n8 vt.global_cursor_default=0
+diff --git a/board/batocera/rockchip/rk3568/gbc-aio-opi-cm4/create-boot-script.sh b/board/batocera/rockchip/rk3568/gbc-aio-opi-cm4/create-boot-script.sh
+new file mode 100755
+index 0000000..3b94e9d
+--- /dev/null
++++ b/board/batocera/rockchip/rk3568/gbc-aio-opi-cm4/create-boot-script.sh
+@@ -0,0 +1,29 @@
++#!/bin/bash
++
++# HOST_DIR = host dir
++# BOARD_DIR = board specific dir
++# BUILD_DIR = base dir/build
++# BINARIES_DIR = images dir
++# TARGET_DIR = target dir
++# BATOCERA_BINARIES_DIR = batocera binaries sub directory
++
++HOST_DIR=$1
++BOARD_DIR=$2
++BUILD_DIR=$3
++BINARIES_DIR=$4
++TARGET_DIR=$5
++BATOCERA_BINARIES_DIR=$6
++
++mkdir -p "${BATOCERA_BINARIES_DIR}/boot/boot"          || exit 1
++mkdir -p "${BATOCERA_BINARIES_DIR}/boot/boot/extlinux" || exit 1
++
++cp "${BINARIES_DIR}/Image"           "${BATOCERA_BINARIES_DIR}/boot/boot/linux"               || exit 1
++cp "${BINARIES_DIR}/initrd.lz4"      "${BATOCERA_BINARIES_DIR}/boot/boot/initrd.lz4"          || exit 1
++cp "${BINARIES_DIR}/rootfs.squashfs" "${BATOCERA_BINARIES_DIR}/boot/boot/batocera.update"     || exit 1
++cp "${BINARIES_DIR}/rufomaculata"    "${BATOCERA_BINARIES_DIR}/boot/boot/rufomaculata.update" || exit 1
++cp "${BOARD_DIR}/boot/extlinux.conf" "${BATOCERA_BINARIES_DIR}/boot/boot/extlinux/"           || exit 1
++
++# Device Tree
++cp "${BINARIES_DIR}/rk3566-gbc-aio-opi-cm4.dtb" "${BATOCERA_BINARIES_DIR}/boot/boot/" || exit 1
++
++exit 0
+diff --git a/board/batocera/rockchip/rk3568/gbc-aio-opi-cm4/dts/rockchip/rk3566-gbc-aio-opi-cm4.dts b/board/batocera/rockchip/rk3568/gbc-aio-opi-cm4/dts/rockchip/rk3566-gbc-aio-opi-cm4.dts
+new file mode 100644
+index 0000000..d978681
+--- /dev/null
++++ b/board/batocera/rockchip/rk3568/gbc-aio-opi-cm4/dts/rockchip/rk3566-gbc-aio-opi-cm4.dts
+@@ -0,0 +1,366 @@
++// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
++/*
++ * GBC CM4 AIO mainboard v1.2 with an Orange Pi CM4. Comments name the
++ * Raspberry Pi CM4 GPIO the mainboard schematic calls each pin.
++ */
++
++/dts-v1/;
++
++#include <dt-bindings/input/linux-event-codes.h>
++#include <dt-bindings/leds/common.h>
++#include <dt-bindings/soc/rockchip,vop2.h>
++#include "rk3566-orangepi-cm4.dtsi"
++
++/ {
++	model = "GBC AIO (Orange Pi CM4)";
++	compatible = "will-tm,gbc-aio-opi-cm4", "xunlong,orangepi-cm4", "rockchip,rk3566";
++	chassis-type = "handset";
++
++	chosen {
++		stdout-path = "serial2:1500000n8";
++	};
++
++	/* The contacts short to ground; the SoC pulls them up. */
++	gamepad {
++		compatible = "gpio-keys";
++		label = "GBC AIO Gamepad";
++		pinctrl-names = "default";
++		pinctrl-0 = <&gamepad_pins>;
++
++		button-up { /* GPIO23 */
++			label = "UP";
++			linux,code = <BTN_DPAD_UP>;
++			gpios = <&gpio4 RK_PA3 GPIO_ACTIVE_LOW>;
++		};
++
++		button-down { /* GPIO25 */
++			label = "DOWN";
++			linux,code = <BTN_DPAD_DOWN>;
++			gpios = <&gpio4 RK_PA4 GPIO_ACTIVE_LOW>;
++		};
++
++		button-left { /* GPIO24 */
++			label = "LEFT";
++			linux,code = <BTN_DPAD_LEFT>;
++			gpios = <&gpio4 RK_PA1 GPIO_ACTIVE_LOW>;
++		};
++
++		button-right { /* GPIO8 */
++			label = "RIGHT";
++			linux,code = <BTN_DPAD_RIGHT>;
++			gpios = <&gpio4 RK_PA6 GPIO_ACTIVE_LOW>;
++		};
++
++		button-a { /* GPIO16 */
++			label = "A";
++			linux,code = <BTN_EAST>;
++			gpios = <&gpio3 RK_PD5 GPIO_ACTIVE_LOW>;
++		};
++
++		button-b { /* GPIO12 */
++			label = "B";
++			linux,code = <BTN_SOUTH>;
++			gpios = <&gpio4 RK_PC0 GPIO_ACTIVE_LOW>;
++		};
++
++		button-x { /* GPIO9 */
++			label = "X";
++			linux,code = <BTN_NORTH>;
++			gpios = <&gpio4 RK_PB0 GPIO_ACTIVE_LOW>;
++		};
++
++		button-y { /* GPIO7 */
++			label = "Y";
++			linux,code = <BTN_WEST>;
++			gpios = <&gpio4 RK_PA7 GPIO_ACTIVE_LOW>;
++		};
++
++		button-start { /* GPIO17 */
++			label = "START";
++			linux,code = <BTN_START>;
++			gpios = <&gpio3 RK_PC6 GPIO_ACTIVE_LOW>;
++		};
++
++		button-select { /* GPIO4 */
++			label = "SELECT";
++			linux,code = <BTN_SELECT>;
++			gpios = <&gpio4 RK_PC3 GPIO_ACTIVE_LOW>;
++		};
++	};
++
++	/* Navigation switch SW3 */
++	navigation {
++		compatible = "gpio-keys";
++		label = "GBC AIO Navigation";
++		pinctrl-names = "default";
++		pinctrl-0 = <&navigation_pins>;
++
++		button-up { /* GPIO10 */
++			label = "Volume Up";
++			linux,code = <KEY_VOLUMEUP>;
++			gpios = <&gpio4 RK_PB2 GPIO_ACTIVE_LOW>;
++		};
++
++		button-down { /* GPIO27 */
++			label = "Volume Down";
++			linux,code = <KEY_VOLUMEDOWN>;
++			gpios = <&gpio4 RK_PA0 GPIO_ACTIVE_LOW>;
++		};
++
++		button-click { /* GPIO22 */
++			label = "Escape";
++			linux,code = <KEY_ESC>;
++			gpios = <&gpio4 RK_PA2 GPIO_ACTIVE_LOW>;
++		};
++	};
++
++	/* SW1 pulls GPIO5 low while it is closed: opening it shuts down. */
++	power-switch {
++		compatible = "gpio-keys";
++		label = "GBC AIO Power Switch";
++		pinctrl-names = "default";
++		pinctrl-0 = <&power_switch_pin>;
++
++		switch-power {
++			label = "Power";
++			linux,code = <KEY_POWER>;
++			gpios = <&gpio4 RK_PA5 GPIO_ACTIVE_HIGH>;
++			debounce-interval = <100>;
++		};
++	};
++
++	/*
++	 * GPIO11 high holds the power latch (Q3). SW1 also holds the rails
++	 * while it is closed: halt until it opens.
++	 */
++	gpio-poweroff {
++		compatible = "gpio-poweroff";
++		pinctrl-names = "default";
++		pinctrl-0 = <&power_latch_pin>;
++		gpios = <&gpio4 RK_PB3 GPIO_ACTIVE_LOW>;
++		timeout-ms = <4294967295>;
++	};
++
++	/* Board edge LEDs, from +3V3 to the module's pins */
++	leds {
++		compatible = "gpio-leds";
++		pinctrl-names = "default";
++		pinctrl-0 = <&led_pins>;
++
++		led-0 { /* D5, nPI_LED_PWR */
++			color = <LED_COLOR_ID_ORANGE>;
++			function = LED_FUNCTION_POWER;
++			default-state = "on";
++			gpios = <&gpio0 RK_PC0 GPIO_ACTIVE_LOW>;
++		};
++
++		led-1 { /* D6, PI_nLED_Activity */
++			color = <LED_COLOR_ID_ORANGE>;
++			function = LED_FUNCTION_DISK_ACTIVITY;
++			gpios = <&gpio0 RK_PC1 GPIO_ACTIVE_LOW>;
++			linux,default-trigger = "mmc1";
++		};
++	};
++
++	sound {
++		compatible = "simple-audio-card";
++		simple-audio-card,format = "i2s";
++		simple-audio-card,name = "PCM5102A";
++		simple-audio-card,mclk-fs = <256>;
++
++		simple-audio-card,cpu {
++			sound-dai = <&i2s1_8ch>;
++		};
++
++		simple-audio-card,codec {
++			sound-dai = <&pcm5102a>;
++		};
++	};
++
++	pcm5102a: audio-codec {
++		compatible = "ti,pcm5102a";
++		#sound-dai-cells = <0>;
++	};
++};
++
++/* dclk_vop1 only divides VPLL: 241.5 MHz / 7 is the panel's 34.5 MHz. */
++&cru {
++	assigned-clocks = <&pmucru CLK_RTC_32K>, <&cru PLL_GPLL>,
++			  <&pmucru PLL_PPLL>, <&cru PLL_VPLL>;
++	assigned-clock-rates = <32768>, <1200000000>,
++			       <200000000>, <241500000>;
++};
++
++&dsi1 {
++	#address-cells = <1>;
++	#size-cells = <0>;
++	status = "okay";
++
++	panel@0 {
++		compatible = "jdi,lt031mdz4000";
++		reg = <0>;
++		reset-gpios = <&gpio3 RK_PD3 GPIO_ACTIVE_HIGH>; /* GPIO26 */
++		bl-en-gpios = <&gpio3 RK_PD7 GPIO_ACTIVE_HIGH>; /* GPIO13 */
++		pinctrl-names = "default";
++		pinctrl-0 = <&panel_pins>;
++		/*
++		 * The 720x720 panel's part the shell's lens shows: 640x576 at
++		 * (37, 54)
++		 */
++		visible-area = <720 720 37 54 640 576>;
++
++		port {
++			panel_in_dsi1: endpoint {
++				remote-endpoint = <&dsi1_out_panel>;
++			};
++		};
++	};
++};
++
++&dsi1_in {
++	dsi1_in_vp1: endpoint {
++		remote-endpoint = <&vp1_out_dsi1>;
++	};
++};
++
++&dsi1_out {
++	dsi1_out_panel: endpoint {
++		remote-endpoint = <&panel_in_dsi1>;
++	};
++};
++
++&dsi_dphy1 {
++	status = "okay";
++};
++
++/* GPIO2/3 */
++&i2c2 {
++	pinctrl-0 = <&i2c2m1_xfer>;
++	status = "okay";
++
++	battery@36 {
++		compatible = "maxim,max17048";
++		reg = <0x36>;
++		interrupt-parent = <&gpio3>;
++		interrupts = <RK_PD4 IRQ_TYPE_LEVEL_LOW>; /* GPIO6 */
++		maxim,alert-low-soc-level = <10>;
++		pinctrl-names = "default";
++		pinctrl-0 = <&fuel_gauge_alert_l>;
++		wakeup-source;
++	};
++};
++
++/*
++ * GPIO18/19/21. GPIO3_C6, this bus's MCLK, is the Start button: the DAC
++ * derives its clock from BCK.
++ */
++&i2s1_8ch {
++	pinctrl-names = "default";
++	pinctrl-0 = <&i2s1m1_sclktx &i2s1m1_lrcktx &i2s1m1_sdo0>;
++	rockchip,trcm-sync-tx-only;
++	status = "okay";
++};
++
++&pinctrl {
++	gbc-aio {
++		gamepad_pins: gamepad-pins {
++			rockchip,pins = <4 RK_PA3 RK_FUNC_GPIO &pcfg_pull_up>,
++					<4 RK_PA4 RK_FUNC_GPIO &pcfg_pull_up>,
++					<4 RK_PA1 RK_FUNC_GPIO &pcfg_pull_up>,
++					<4 RK_PA6 RK_FUNC_GPIO &pcfg_pull_up>,
++					<3 RK_PD5 RK_FUNC_GPIO &pcfg_pull_up>,
++					<4 RK_PC0 RK_FUNC_GPIO &pcfg_pull_up>,
++					<4 RK_PB0 RK_FUNC_GPIO &pcfg_pull_up>,
++					<4 RK_PA7 RK_FUNC_GPIO &pcfg_pull_up>,
++					<3 RK_PC6 RK_FUNC_GPIO &pcfg_pull_up>,
++					<4 RK_PC3 RK_FUNC_GPIO &pcfg_pull_up>;
++		};
++
++		navigation_pins: navigation-pins {
++			rockchip,pins = <4 RK_PB2 RK_FUNC_GPIO &pcfg_pull_up>,
++					<4 RK_PA0 RK_FUNC_GPIO &pcfg_pull_up>,
++					<4 RK_PA2 RK_FUNC_GPIO &pcfg_pull_up>;
++		};
++
++		power_switch_pin: power-switch-pin {
++			rockchip,pins = <4 RK_PA5 RK_FUNC_GPIO &pcfg_pull_up>;
++		};
++
++		power_latch_pin: power-latch-pin {
++			rockchip,pins = <4 RK_PB3 RK_FUNC_GPIO &pcfg_pull_none>;
++		};
++
++		led_pins: led-pins {
++			rockchip,pins = <0 RK_PC0 RK_FUNC_GPIO &pcfg_pull_none>,
++					<0 RK_PC1 RK_FUNC_GPIO &pcfg_pull_none>;
++		};
++
++		panel_pins: panel-pins {
++			rockchip,pins = <3 RK_PD3 RK_FUNC_GPIO &pcfg_pull_none>,
++					<3 RK_PD7 RK_FUNC_GPIO &pcfg_pull_none>;
++		};
++
++		fuel_gauge_alert_l: fuel-gauge-alert-l {
++			rockchip,pins = <3 RK_PD4 RK_FUNC_GPIO &pcfg_pull_up>;
++		};
++	};
++};
++
++&pmu_io_domains {
++	vccio6-supply = <&vcc_3v3>;
++};
++
++/*
++ * The socket has no card detect line, and its supply is the 3.3 V rail: a
++ * card switched to 1.8 V signalling would stay there over a reboot, where
++ * the boot ROM cannot read it, so no UHS modes.
++ */
++&sdmmc0 {
++	broken-cd;
++	bus-width = <4>;
++	cap-sd-highspeed;
++	disable-wp;
++	no-mmc;
++	no-sdio;
++	pinctrl-names = "default";
++	pinctrl-0 = <&sdmmc0_bus4 &sdmmc0_clk &sdmmc0_cmd>;
++	vmmc-supply = <&vcc_3v3>;
++	vqmmc-supply = <&vccio_sd>;
++	status = "okay";
++};
++
++/* GPIO14/15: the serial test points */
++&uart2 {
++	status = "okay";
++};
++
++/* USB-C P1 is a power sink (Rd on both CC lines): USB device only. */
++&usb_host0_xhci {
++	dr_mode = "peripheral";
++	status = "okay";
++};
++
++&usb2phy0 {
++	status = "okay";
++};
++
++&usb2phy0_otg {
++	status = "okay";
++};
++
++&vop {
++	assigned-clocks = <&cru DCLK_VOP0>, <&cru DCLK_VOP1>;
++	assigned-clock-parents = <&pmucru PLL_HPLL>, <&cru PLL_VPLL>;
++	status = "okay";
++};
++
++&vop_mmu {
++	status = "okay";
++};
++
++&vp1 {
++	vp1_out_dsi1: endpoint@ROCKCHIP_VOP2_EP_MIPI1 {
++		reg = <ROCKCHIP_VOP2_EP_MIPI1>;
++		remote-endpoint = <&dsi1_in_vp1>;
++	};
++};
+diff --git a/board/batocera/rockchip/rk3568/gbc-aio-opi-cm4/dts/rockchip/rk3566-orangepi-cm4.dtsi b/board/batocera/rockchip/rk3568/gbc-aio-opi-cm4/dts/rockchip/rk3566-orangepi-cm4.dtsi
+new file mode 100644
+index 0000000..2a69ec8
+--- /dev/null
++++ b/board/batocera/rockchip/rk3568/gbc-aio-opi-cm4/dts/rockchip/rk3566-orangepi-cm4.dtsi
+@@ -0,0 +1,449 @@
++// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
++/*
++ * Xunlong Orange Pi Compute Module 4: RK3566, RK809 PMIC, eMMC, SPI flash
++ * and AP6256 Wi-Fi/Bluetooth. Regulators, IO domains and module GPIOs follow
++ * rk3566-orangepi-cm4.dts in Xunlong's linux-orangepi.
++ *
++ * The carrier board enables what it wires to the module's connectors.
++ */
++
++#include <dt-bindings/gpio/gpio.h>
++#include <dt-bindings/pinctrl/rockchip.h>
++#include "rk3566.dtsi"
++
++/ {
++	compatible = "xunlong,orangepi-cm4", "rockchip,rk3566";
++
++	aliases {
++		mmc0 = &sdhci;
++		mmc1 = &sdmmc0;
++		mmc2 = &sdmmc1;
++	};
++
++	vcc5v0_sys: regulator-5v0-vcc-sys {
++		compatible = "regulator-fixed";
++		regulator-name = "vcc5v0_sys";
++		regulator-always-on;
++		regulator-boot-on;
++		regulator-min-microvolt = <5000000>;
++		regulator-max-microvolt = <5000000>;
++	};
++
++	vcc3v3_sys: regulator-3v3-vcc-sys {
++		compatible = "regulator-fixed";
++		regulator-name = "vcc3v3_sys";
++		regulator-always-on;
++		regulator-boot-on;
++		regulator-min-microvolt = <3300000>;
++		regulator-max-microvolt = <3300000>;
++		vin-supply = <&vcc5v0_sys>;
++	};
++
++	sdio_pwrseq: sdio-pwrseq {
++		compatible = "mmc-pwrseq-simple";
++		clocks = <&rk809 1>;
++		clock-names = "ext_clock";
++		pinctrl-names = "default";
++		pinctrl-0 = <&wifi_reg_on_h>;
++		post-power-on-delay-ms = <200>;
++		reset-gpios = <&gpio0 RK_PD3 GPIO_ACTIVE_LOW>;
++	};
++};
++
++&cpu0 {
++	cpu-supply = <&vdd_cpu>;
++};
++
++&cpu1 {
++	cpu-supply = <&vdd_cpu>;
++};
++
++&cpu2 {
++	cpu-supply = <&vdd_cpu>;
++};
++
++&cpu3 {
++	cpu-supply = <&vdd_cpu>;
++};
++
++&gpu {
++	mali-supply = <&vdd_gpu>;
++	status = "okay";
++};
++
++&i2c0 {
++	status = "okay";
++
++	rk809: pmic@20 {
++		compatible = "rockchip,rk809";
++		reg = <0x20>;
++		#clock-cells = <1>;
++		clock-output-names = "rk809-clkout1", "rk809-clkout2";
++		interrupt-parent = <&gpio0>;
++		interrupts = <RK_PA3 IRQ_TYPE_LEVEL_LOW>;
++		pinctrl-names = "default";
++		pinctrl-0 = <&pmic_int_l>;
++		wakeup-source;
++
++		vcc1-supply = <&vcc3v3_sys>;
++		vcc2-supply = <&vcc3v3_sys>;
++		vcc3-supply = <&vcc3v3_sys>;
++		vcc4-supply = <&vcc3v3_sys>;
++		vcc5-supply = <&vcc3v3_sys>;
++		vcc6-supply = <&vcc3v3_sys>;
++		vcc7-supply = <&vcc3v3_sys>;
++		vcc8-supply = <&vcc3v3_sys>;
++		vcc9-supply = <&vcc3v3_sys>;
++
++		regulators {
++			vdd_logic: DCDC_REG1 {
++				regulator-name = "vdd_logic";
++				regulator-always-on;
++				regulator-boot-on;
++				regulator-initial-mode = <0x2>;
++				regulator-min-microvolt = <500000>;
++				regulator-max-microvolt = <1350000>;
++				regulator-ramp-delay = <6001>;
++
++				regulator-state-mem {
++					regulator-off-in-suspend;
++				};
++			};
++
++			vdd_gpu: DCDC_REG2 {
++				regulator-name = "vdd_gpu";
++				regulator-always-on;
++				regulator-boot-on;
++				regulator-initial-mode = <0x2>;
++				regulator-min-microvolt = <500000>;
++				regulator-max-microvolt = <1350000>;
++				regulator-ramp-delay = <6001>;
++
++				regulator-state-mem {
++					regulator-off-in-suspend;
++				};
++			};
++
++			vcc_ddr: DCDC_REG3 {
++				regulator-name = "vcc_ddr";
++				regulator-always-on;
++				regulator-boot-on;
++				regulator-initial-mode = <0x2>;
++
++				regulator-state-mem {
++					regulator-on-in-suspend;
++				};
++			};
++
++			vdd_npu: DCDC_REG4 {
++				regulator-name = "vdd_npu";
++				regulator-initial-mode = <0x2>;
++				regulator-min-microvolt = <500000>;
++				regulator-max-microvolt = <1350000>;
++				regulator-ramp-delay = <6001>;
++
++				regulator-state-mem {
++					regulator-off-in-suspend;
++				};
++			};
++
++			vcc_1v8: DCDC_REG5 {
++				regulator-name = "vcc_1v8";
++				regulator-always-on;
++				regulator-boot-on;
++				regulator-min-microvolt = <1800000>;
++				regulator-max-microvolt = <1800000>;
++
++				regulator-state-mem {
++					regulator-off-in-suspend;
++				};
++			};
++
++			/*
++			 * The image rails also feed the MIPI DSI PHYs, whose
++			 * binding has no supply: keep them on without HDMI.
++			 */
++			vdda0v9_image: LDO_REG1 {
++				regulator-name = "vdda0v9_image";
++				regulator-always-on;
++				regulator-boot-on;
++				regulator-min-microvolt = <900000>;
++				regulator-max-microvolt = <900000>;
++
++				regulator-state-mem {
++					regulator-off-in-suspend;
++				};
++			};
++
++			vdda_0v9: LDO_REG2 {
++				regulator-name = "vdda_0v9";
++				regulator-always-on;
++				regulator-boot-on;
++				regulator-min-microvolt = <900000>;
++				regulator-max-microvolt = <900000>;
++
++				regulator-state-mem {
++					regulator-off-in-suspend;
++				};
++			};
++
++			vdda0v9_pmu: LDO_REG3 {
++				regulator-name = "vdda0v9_pmu";
++				regulator-always-on;
++				regulator-boot-on;
++				regulator-min-microvolt = <900000>;
++				regulator-max-microvolt = <900000>;
++
++				regulator-state-mem {
++					regulator-on-in-suspend;
++					regulator-suspend-microvolt = <900000>;
++				};
++			};
++
++			vccio_acodec: LDO_REG4 {
++				regulator-name = "vccio_acodec";
++				regulator-always-on;
++				regulator-boot-on;
++				regulator-min-microvolt = <3000000>;
++				regulator-max-microvolt = <3000000>;
++
++				regulator-state-mem {
++					regulator-off-in-suspend;
++				};
++			};
++
++			vccio_sd: LDO_REG5 {
++				regulator-name = "vccio_sd";
++				regulator-always-on;
++				regulator-boot-on;
++				regulator-min-microvolt = <1800000>;
++				regulator-max-microvolt = <3300000>;
++
++				regulator-state-mem {
++					regulator-off-in-suspend;
++				};
++			};
++
++			vcc3v3_pmu: LDO_REG6 {
++				regulator-name = "vcc3v3_pmu";
++				regulator-always-on;
++				regulator-boot-on;
++				regulator-min-microvolt = <3300000>;
++				regulator-max-microvolt = <3300000>;
++
++				regulator-state-mem {
++					regulator-on-in-suspend;
++					regulator-suspend-microvolt = <3300000>;
++				};
++			};
++
++			vcca_1v8: LDO_REG7 {
++				regulator-name = "vcca_1v8";
++				regulator-always-on;
++				regulator-boot-on;
++				regulator-min-microvolt = <1800000>;
++				regulator-max-microvolt = <1800000>;
++
++				regulator-state-mem {
++					regulator-off-in-suspend;
++				};
++			};
++
++			vcca1v8_pmu: LDO_REG8 {
++				regulator-name = "vcca1v8_pmu";
++				regulator-always-on;
++				regulator-boot-on;
++				regulator-min-microvolt = <1800000>;
++				regulator-max-microvolt = <1800000>;
++
++				regulator-state-mem {
++					regulator-on-in-suspend;
++					regulator-suspend-microvolt = <1800000>;
++				};
++			};
++
++			vcca1v8_image: LDO_REG9 {
++				regulator-name = "vcca1v8_image";
++				regulator-always-on;
++				regulator-boot-on;
++				regulator-min-microvolt = <1800000>;
++				regulator-max-microvolt = <1800000>;
++
++				regulator-state-mem {
++					regulator-off-in-suspend;
++				};
++			};
++
++			vcc_3v3: SWITCH_REG1 {
++				regulator-name = "vcc_3v3";
++				regulator-always-on;
++				regulator-boot-on;
++
++				regulator-state-mem {
++					regulator-off-in-suspend;
++				};
++			};
++
++			vcc3v3_sd: SWITCH_REG2 {
++				regulator-name = "vcc3v3_sd";
++				regulator-always-on;
++				regulator-boot-on;
++
++				regulator-state-mem {
++					regulator-off-in-suspend;
++				};
++			};
++		};
++	};
++
++	vdd_cpu: regulator@40 {
++		compatible = "silergy,syr827";
++		reg = <0x40>;
++		fcs,suspend-voltage-selector = <1>;
++		regulator-name = "vdd_cpu";
++		regulator-always-on;
++		regulator-boot-on;
++		regulator-min-microvolt = <712500>;
++		regulator-max-microvolt = <1390000>;
++		regulator-ramp-delay = <2300>;
++		vin-supply = <&vcc5v0_sys>;
++
++		regulator-state-mem {
++			regulator-off-in-suspend;
++		};
++	};
++};
++
++&pinctrl {
++	bluetooth {
++		bt_reg_on_h: bt-reg-on-h {
++			rockchip,pins = <2 RK_PB7 RK_FUNC_GPIO &pcfg_pull_none>;
++		};
++
++		bt_wake_host_h: bt-wake-host-h {
++			rockchip,pins = <2 RK_PC0 RK_FUNC_GPIO &pcfg_pull_down>;
++		};
++
++		host_wake_bt_h: host-wake-bt-h {
++			rockchip,pins = <2 RK_PC1 RK_FUNC_GPIO &pcfg_pull_none>;
++		};
++	};
++
++	pmic {
++		pmic_int_l: pmic-int-l {
++			rockchip,pins = <0 RK_PA3 RK_FUNC_GPIO &pcfg_pull_up>;
++		};
++	};
++
++	wifi {
++		wifi_reg_on_h: wifi-reg-on-h {
++			rockchip,pins = <0 RK_PD3 RK_FUNC_GPIO &pcfg_pull_none>;
++		};
++
++		wifi_wake_host_h: wifi-wake-host-h {
++			rockchip,pins = <0 RK_PD6 RK_FUNC_GPIO &pcfg_pull_down>;
++		};
++	};
++};
++
++/* VCCIO6, connector pin 78, is the carrier's choice: 3.3 V or 1.8 V */
++&pmu_io_domains {
++	pmuio1-supply = <&vcc3v3_pmu>;
++	pmuio2-supply = <&vcc3v3_pmu>;
++	vccio1-supply = <&vcc_3v3>;
++	vccio2-supply = <&vcc_1v8>;
++	vccio3-supply = <&vccio_sd>;
++	vccio4-supply = <&vcc_1v8>;
++	vccio5-supply = <&vcc_3v3>;
++	vccio7-supply = <&vcc_3v3>;
++	status = "okay";
++};
++
++&saradc {
++	vref-supply = <&vcca_1v8>;
++	status = "okay";
++};
++
++&sdhci {
++	bus-width = <8>;
++	cap-mmc-highspeed;
++	max-frequency = <200000000>;
++	mmc-hs200-1_8v;
++	non-removable;
++	pinctrl-names = "default";
++	pinctrl-0 = <&emmc_bus8 &emmc_clk &emmc_cmd &emmc_datastrobe>;
++	vmmc-supply = <&vcc_3v3>;
++	vqmmc-supply = <&vcc_1v8>;
++	status = "okay";
++};
++
++&sdmmc1 {
++	#address-cells = <1>;
++	#size-cells = <0>;
++	bus-width = <4>;
++	cap-sd-highspeed;
++	cap-sdio-irq;
++	keep-power-in-suspend;
++	mmc-pwrseq = <&sdio_pwrseq>;
++	no-mmc;
++	no-sd;
++	non-removable;
++	pinctrl-names = "default";
++	pinctrl-0 = <&sdmmc1_bus4 &sdmmc1_clk &sdmmc1_cmd>;
++	sd-uhs-sdr104;
++	vmmc-supply = <&vcc_3v3>;
++	vqmmc-supply = <&vcc_1v8>;
++	status = "okay";
++
++	wifi@1 {
++		compatible = "brcm,bcm4329-fmac";
++		reg = <1>;
++		interrupt-parent = <&gpio0>;
++		interrupts = <RK_PD6 IRQ_TYPE_LEVEL_HIGH>;
++		interrupt-names = "host-wake";
++		pinctrl-names = "default";
++		pinctrl-0 = <&wifi_wake_host_h>;
++	};
++};
++
++&sfc {
++	#address-cells = <1>;
++	#size-cells = <0>;
++	status = "okay";
++
++	flash@0 {
++		compatible = "jedec,spi-nor";
++		reg = <0>;
++		spi-max-frequency = <100000000>;
++		spi-rx-bus-width = <4>;
++		spi-tx-bus-width = <1>;
++	};
++};
++
++&tsadc {
++	rockchip,hw-tshut-mode = <1>;
++	rockchip,hw-tshut-polarity = <0>;
++	status = "okay";
++};
++
++&uart1 {
++	dma-names = "tx", "rx";
++	pinctrl-names = "default";
++	pinctrl-0 = <&uart1m0_xfer &uart1m0_ctsn &uart1m0_rtsn>;
++	uart-has-rtscts;
++	status = "okay";
++
++	bluetooth {
++		compatible = "brcm,bcm4345c5";
++		clocks = <&rk809 1>;
++		clock-names = "lpo";
++		device-wakeup-gpios = <&gpio2 RK_PC1 GPIO_ACTIVE_HIGH>;
++		host-wakeup-gpios = <&gpio2 RK_PC0 GPIO_ACTIVE_HIGH>;
++		shutdown-gpios = <&gpio2 RK_PB7 GPIO_ACTIVE_HIGH>;
++		max-speed = <1500000>;
++		pinctrl-names = "default";
++		pinctrl-0 = <&bt_reg_on_h &bt_wake_host_h &host_wake_bt_h>;
++		vbat-supply = <&vcc_3v3>;
++		vddio-supply = <&vcc_1v8>;
++	};
++};
+diff --git a/board/batocera/rockchip/rk3568/gbc-aio-opi-cm4/genimage.cfg b/board/batocera/rockchip/rk3568/gbc-aio-opi-cm4/genimage.cfg
+new file mode 100644
+index 0000000..1e6366e
+--- /dev/null
++++ b/board/batocera/rockchip/rk3568/gbc-aio-opi-cm4/genimage.cfg
+@@ -0,0 +1,42 @@
++image boot.vfat {
++	vfat {
++		extraargs = "-F 32 -n BATOCERA"
++		@files
++	}
++	size = 8G
++}
++
++image userdata.ext4 {
++	ext4 {
++		label = "SHARE"
++		use-mke2fs = "true"
++		extraargs = "-m 0"
++	}
++	size = "512M"
++	# include files from TARGET_DIR/userdata
++	mountpoint = "/userdata"
++}
++
++image batocera.img {
++	hdimage {
++		partition-table-type = "hybrid"
++		align = "1M"
++	}
++
++	partition part_idbloader {
++		in-partition-table = "no"
++		image = "../../orangepi-cm4/u-boot-rockchip.bin"
++		offset = 32K
++	}
++
++	partition vfat {
++		partition-type = 0xC
++		image = "boot.vfat"
++		offset = 16M
++	}
++
++	partition userdata {
++		partition-type = 0x83
++		image = "userdata.ext4"
++	}
++}
+diff --git a/board/batocera/rockchip/rk3568/gbc-aio-opi-cm4/image.infos b/board/batocera/rockchip/rk3568/gbc-aio-opi-cm4/image.infos
+new file mode 100644
+index 0000000..6aa48cd
+--- /dev/null
++++ b/board/batocera/rockchip/rk3568/gbc-aio-opi-cm4/image.infos
+@@ -0,0 +1,7 @@
++images:
++  - name:   gbc-aio-opi-cm4
++    family: rk3568
++    hardwares:
++      - name:   GBC AIO (Orange Pi CM4)
++        vendor: will-tm
++        type:   handheld
+diff --git a/board/batocera/rockchip/rk3568/gbc-aio-opi-cm4/linux-defconfig-fragment.config b/board/batocera/rockchip/rk3568/gbc-aio-opi-cm4/linux-defconfig-fragment.config
+new file mode 100644
+index 0000000..0b8bfca
+--- /dev/null
++++ b/board/batocera/rockchip/rk3568/gbc-aio-opi-cm4/linux-defconfig-fragment.config
+@@ -0,0 +1,6 @@
++# The JDI LT031MDZ4000 panel on the display adapter
++CONFIG_DRM_PANEL_JDI_LT031MDZ4000=y
++# The PCM5102A DAC
++CONFIG_SND_SOC_PCM5102A=y
++# The MAX17048G fuel gauge
++CONFIG_BATTERY_MAX17040=m
+diff --git a/board/batocera/rockchip/rk3568/gbc-aio-opi-cm4/linux_patches/rockchip-visible-area.patch b/board/batocera/rockchip/rk3568/gbc-aio-opi-cm4/linux_patches/rockchip-visible-area.patch
+new file mode 100644
+index 0000000..e4dafa6
+--- /dev/null
++++ b/board/batocera/rockchip/rk3568/gbc-aio-opi-cm4/linux_patches/rockchip-visible-area.patch
+@@ -0,0 +1,82 @@
++diff --git a/drivers/gpu/drm/rockchip/dw-mipi-dsi-rockchip.c b/drivers/gpu/drm/rockchip/dw-mipi-dsi-rockchip.c
++--- a/drivers/gpu/drm/rockchip/dw-mipi-dsi-rockchip.c
+++++ b/drivers/gpu/drm/rockchip/dw-mipi-dsi-rockchip.c
++@@ -300,6 +300,12 @@ struct dw_mipi_dsi_rockchip {
++ 	u16 feedback_div;
++ 	u32 format;
++ 
+++	/*
+++	 * The panel's visible-area: its full width and height, then the part
+++	 * of it its modes show (x, y, width, height). Zero when absent.
+++	 */
+++	u32 visible[6];
+++
++ 	struct dw_mipi_dsi *dmd;
++ 	const struct rockchip_dw_dsi_chip_data *cdata;
++ 	struct dw_mipi_dsi_plat_data pdata;
++@@ -774,6 +780,23 @@ dw_mipi_dsi_encoder_atomic_check(struct
++ {
++ 	struct rockchip_crtc_state *s = to_rockchip_crtc_state(crtc_state);
++ 	struct dw_mipi_dsi_rockchip *dsi = to_dsi(encoder);
+++	struct drm_display_mode *adjusted_mode = &crtc_state->adjusted_mode;
+++	const u32 *v = dsi->visible;
+++
+++	/*
+++	 * A panel with a visible-area reports modes of that part only, with
+++	 * the full panel's sync and totals. The VOP2 runs the full panel and
+++	 * places the planes at the area's offset over its background.
+++	 */
+++	s->visible_x = 0;
+++	s->visible_y = 0;
+++	if (v[0] && crtc_state->mode.hdisplay == v[4] &&
+++	    crtc_state->mode.vdisplay == v[5]) {
+++		adjusted_mode->hdisplay = v[0];
+++		adjusted_mode->vdisplay = v[1];
+++		s->visible_x = v[2];
+++		s->visible_y = v[3];
+++	}
++ 
++ 	switch (dsi->format) {
++ 	case MIPI_DSI_FMT_RGB888:
++@@ -1057,6 +1080,12 @@ static int dw_mipi_dsi_rockchip_host_att
++ 	dsi->usage_mode = DW_DSI_USAGE_DSI;
++ 	mutex_unlock(&dsi->usage_mutex);
++ 
+++	if (of_property_read_u32_array(device->dev.of_node, "visible-area",
+++				       dsi->visible, ARRAY_SIZE(dsi->visible)) ||
+++	    dsi->visible[2] + dsi->visible[4] > dsi->visible[0] ||
+++	    dsi->visible[3] + dsi->visible[5] > dsi->visible[1])
+++		memset(dsi->visible, 0, sizeof(dsi->visible));
+++
++ 	ret = component_add(dsi->dev, &dw_mipi_dsi_rockchip_ops);
++ 	if (ret) {
++ 		DRM_DEV_ERROR(dsi->dev, "Failed to register component: %d\n",
++diff --git a/drivers/gpu/drm/rockchip/rockchip_drm_drv.h b/drivers/gpu/drm/rockchip/rockchip_drm_drv.h
++--- a/drivers/gpu/drm/rockchip/rockchip_drm_drv.h
+++++ b/drivers/gpu/drm/rockchip/rockchip_drm_drv.h
++@@ -53,6 +53,11 @@ struct rockchip_crtc_state {
++ 	u32 bus_format;
++ 	u32 bus_flags;
++ 	int color_space;
+++	/*
+++	 * Where the mode's picture sits on a panel larger than it
+++	 * (dw-mipi-dsi-rockchip.c, visible-area): planes move by this offset.
+++	 */
+++	unsigned int visible_x, visible_y;
++ };
++ #define to_rockchip_crtc_state(s) \
++ 		container_of(s, struct rockchip_crtc_state, base)
++diff --git a/drivers/gpu/drm/rockchip/rockchip_drm_vop2.c b/drivers/gpu/drm/rockchip/rockchip_drm_vop2.c
++--- a/drivers/gpu/drm/rockchip/rockchip_drm_vop2.c
+++++ b/drivers/gpu/drm/rockchip/rockchip_drm_vop2.c
++@@ -1021,6 +1021,10 @@ static int vop2_plane_atomic_check(struc
++ 	if (!pstate->visible)
++ 		return 0;
++ 
+++	/* The mode's picture on a larger panel; the rest shows the background */
+++	drm_rect_translate(dest, to_rockchip_crtc_state(cstate)->visible_x,
+++			   to_rockchip_crtc_state(cstate)->visible_y);
+++
++ 	format = vop2_convert_format(fb->format->format);
++ 	/* We shouldn't be able to create a fb for an unsupported format */
++ 	if (WARN_ON(format < 0))
+diff --git a/configs/batocera-gbc-aio-opi-cm4.board b/configs/batocera-gbc-aio-opi-cm4.board
+new file mode 100644
+index 0000000..b13b341
+--- /dev/null
++++ b/configs/batocera-gbc-aio-opi-cm4.board
+@@ -0,0 +1,51 @@
++include batocera-board.common
++
++# Target definition
++BR2_aarch64=y
++BR2_cortex_a55=y
++BR2_ARM_FPU_NEON_FP_ARMV8=y
++BR2_PACKAGE_BATOCERA_TARGET_RK3568=y
++BR2_TARGET_OPTIMIZATION="-pipe -fsigned-char"
++BR2_TARGET_GENERIC_GETTY_BAUDRATE_115200=y
++BR2_GLOBAL_PATCH_DIR="$(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/patches $(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/rockchip/patches $(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/rockchip/rk3568/patches"
++BR2_ROOTFS_OVERLAY="$(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/fsoverlay $(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/rockchip/fsoverlay $(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/rockchip/rk3568/fsoverlay"
++
++# Kernel
++BR2_LINUX_KERNEL=y
++BR2_LINUX_KERNEL_CUSTOM_VERSION=y
++BR2_LINUX_KERNEL_CUSTOM_VERSION_VALUE="7.2.8"
++BR2_KERNEL_HEADERS_7_2=y
++BR2_LINUX_KERNEL_PATCH="$(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/rockchip/rk3568/linux_patches $(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/gbc-aio/linux_patches $(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/rockchip/rk3568/gbc-aio-opi-cm4/linux_patches"
++BR2_LINUX_KERNEL_USE_CUSTOM_CONFIG=y
++BR2_LINUX_KERNEL_CUSTOM_CONFIG_FILE="$(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/rockchip/rk3568/linux-defconfig.config"
++BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES="$(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/linux-defconfig-fragment.config $(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/rockchip/rk3568/gbc-aio-opi-cm4/linux-defconfig-fragment.config"
++BR2_LINUX_KERNEL_NEEDS_HOST_OPENSSL=y
++
++# Build the DTB from the kernel sources
++BR2_LINUX_KERNEL_DTS_SUPPORT=y
++BR2_LINUX_KERNEL_INTREE_DTS_NAME="rockchip/rk3566-gbc-aio-opi-cm4"
++BR2_LINUX_KERNEL_CUSTOM_DTS_PATH="$(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/rockchip/rk3568/gbc-aio-opi-cm4/dts/rockchip"
++
++# Bootloader
++BR2_PACKAGE_HOST_DOSFSTOOLS=y
++BR2_PACKAGE_UBOOT_RK356X=y
++
++# System
++BR2_PACKAGE_BATOCERA_KODI21=y
++BR2_TARGET_ROOTFS_SQUASHFS4_ZSTD=y
++
++# GPU
++BR2_PACKAGE_BATOCERA_PANFROST_MESA3D=y
++
++# Enable Wayland & XWayland
++BR2_PACKAGE_BATOCERA_WAYLAND_LABWC=y
++BR2_PACKAGE_BATOCERA_XWAYLAND=y
++
++# Firmware
++BR2_PACKAGE_FIRMWARE_ARMBIAN=y
++
++# choices can be put in _defconfig files only
++BR2_PACKAGE_BATOCERA_SPLASH_MPV=y
++
++# GBC AIO with an Orange Pi CM4: boot files, genimage and create-boot-script
++BR2_TARGET_BATOCERA_IMAGES="rockchip/rk3568/gbc-aio-opi-cm4"
+diff --git a/package/batocera/boot/uboot-rk356x/uboot-rk356x.mk b/package/batocera/boot/uboot-rk356x/uboot-rk356x.mk
+index 1f0a94f..6e21039 100644
+--- a/package/batocera/boot/uboot-rk356x/uboot-rk356x.mk
++++ b/package/batocera/boot/uboot-rk356x/uboot-rk356x.mk
+@@ -43,6 +43,7 @@ UBOOT_RK356X_BUILDPAIR += uboot-rk356x/quartz64-a-rk3566_defconfig/rk3568_ddr_10
+ UBOOT_RK356X_BUILDPAIR += rock-3a/rock-3a-rk3568_defconfig/rk3568_ddr_1560MHz_v1.25.bin
+ UBOOT_RK356X_BUILDPAIR += rock-3c/rock-3c-rk3566_defconfig/rk3568_ddr_1056MHz_v1.25.bin
+ UBOOT_RK356X_BUILDPAIR += orangepi-3b/orangepi-3b-rk3566_defconfig/rk3568_ddr_1056MHz_v1.25.bin
++UBOOT_RK356X_BUILDPAIR += orangepi-cm4/generic-rk3568_defconfig/rk3568_ddr_1056MHz_v1.25.bin
+ UBOOT_RK356X_BUILDPAIR += powkiddy-x55/powkiddy-x55-rk3566_defconfig/rk3568_ddr_1056MHz_v1.25.bin
+ UBOOT_RK356X_BUILDPAIR += radxa-zero-3/radxa-zero-3-rk3566_defconfig/rk3568_ddr_1056MHz_v1.25.bin
+ UBOOT_RK356X_BUILDPAIR += anbernic-rgxx3/anbernic-rgxx3-rk3566_defconfig/rk3568_ddr_1056MHz_v1.25.bin
+-- 
+2.54.0 (Apple Git-157)
+

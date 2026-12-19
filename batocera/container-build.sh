@@ -32,13 +32,14 @@ batocera_make() {
         OUTPUT_DIR=/work/output DL_DIR=/work/dl CCACHE_DIR=/work/ccache "$@"
 }
 
-if [ "$*" = gbc-aio-cm4-build ]; then
+target=${1%-*}
+if [ "$*" = "$target-build" ]; then
     # Batocera's Makefile sets --no-builtin-rules, which a direct build
     # passes down to every package's make. Configure through it, then run
     # Buildroot in a make of its own, as the Docker build does.
-    batocera_make gbc-aio-cm4-config
+    batocera_make "$target-config"
     as_user env -u MAKEFLAGS -u MAKELEVEL -u MFLAGS make \
-        O=/work/output/gbc-aio-cm4 BR2_EXTERNAL="$gbc/batocera-src" \
+        O="/work/output/$target" BR2_EXTERNAL="$gbc/batocera-src" \
         BR2_DL_DIR=/work/dl BR2_CCACHE_DIR=/work/ccache \
         BATOCERA_GIT_COMMIT="$(git -C "$gbc/batocera-src" rev-parse --short HEAD)" \
         -C "$gbc/batocera-src/buildroot"
@@ -46,7 +47,7 @@ else
     batocera_make "$@"
 fi
 
-out=/work/output/gbc-aio-cm4/images/batocera/images
+out=/work/output/$target/images/batocera/images
 if [ -d "$out" ]; then
     mkdir -p "$gbc/images"
     cp -r "$out/." "$gbc/images/"

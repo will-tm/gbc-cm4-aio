@@ -1,9 +1,10 @@
 #!/bin/sh
-# Build the gbc-aio-cm4 image in Batocera's build container. The Buildroot
-# tree lives on build.ext4, a sparse file loop-mounted in the container
+# Build an image in Batocera's build container. The Buildroot tree lives on
+# build.ext4, a sparse file loop-mounted in the container
 # (container-build.sh); the finished image is copied to images/.
 #
 #   ./build.sh                     # make gbc-aio-cm4-build
+#   ./build.sh gbc-aio-opi-cm4-build
 #   ./build.sh gbc-aio-cm4-clean
 set -eu
 
