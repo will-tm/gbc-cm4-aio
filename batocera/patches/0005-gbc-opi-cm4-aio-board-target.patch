@@ -1,4 +1,4 @@
-From c71e0946f3f82b2fc8ede7b9a522c7b87c3e4c1f Mon Sep 17 00:00:00 2001
+From c8bc8772754554f7b00a270de96f9933154baaa1 Mon Sep 17 00:00:00 2001
 From: will <will-tm@users.noreply.github.com>
 Date: Sat, 19 Dec 2026 10:12:20 -0500
 Subject: [PATCH 5/5] gbc-opi-cm4-aio: board target
@@ -17,9 +17,9 @@ shell's lens.
  .../rk3568/gbc-opi-cm4-aio/image.infos        |   7 +
  .../linux-defconfig-fragment.config           |   6 +
  .../linux_patches/rockchip-visible-area.patch |  82 ++++
- configs/batocera-gbc-opi-cm4-aio.board        |  51 ++
+ configs/batocera-gbc-opi-cm4-aio.board        |  52 ++
  .../boot/uboot-rk356x/uboot-rk356x.mk         |   1 +
- 10 files changed, 1037 insertions(+)
+ 10 files changed, 1038 insertions(+)
  create mode 100644 board/batocera/rockchip/rk3568/gbc-opi-cm4-aio/boot/extlinux.conf
  create mode 100755 board/batocera/rockchip/rk3568/gbc-opi-cm4-aio/create-boot-script.sh
  create mode 100644 board/batocera/rockchip/rk3568/gbc-opi-cm4-aio/dts/rockchip/rk3566-gbc-opi-cm4-aio.dts
@@ -1065,10 +1065,10 @@ index 0000000..e4dafa6
 + 	if (WARN_ON(format < 0))
 diff --git a/configs/batocera-gbc-opi-cm4-aio.board b/configs/batocera-gbc-opi-cm4-aio.board
 new file mode 100644
-index 0000000..ba8936f
+index 0000000..5441168
 --- /dev/null
 +++ b/configs/batocera-gbc-opi-cm4-aio.board
-@@ -0,0 +1,51 @@
+@@ -0,0 +1,52 @@
 +include batocera-board.common
 +
 +# Target definition
@@ -1092,10 +1092,11 @@ index 0000000..ba8936f
 +BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES="$(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/linux-defconfig-fragment.config $(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/rockchip/rk3568/gbc-opi-cm4-aio/linux-defconfig-fragment.config"
 +BR2_LINUX_KERNEL_NEEDS_HOST_OPENSSL=y
 +
-+# Build the DTB from the kernel sources
++# Build the DTB from the kernel sources. The kernel builds every Rockchip
++# board's, and rk3568's patches need its dts/rockchip for theirs.
 +BR2_LINUX_KERNEL_DTS_SUPPORT=y
 +BR2_LINUX_KERNEL_INTREE_DTS_NAME="rockchip/rk3566-gbc-opi-cm4-aio"
-+BR2_LINUX_KERNEL_CUSTOM_DTS_PATH="$(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/rockchip/rk3568/gbc-opi-cm4-aio/dts/rockchip"
++BR2_LINUX_KERNEL_CUSTOM_DTS_PATH="$(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/rockchip/rk3568/dts/rockchip $(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/rockchip/rk3568/gbc-opi-cm4-aio/dts/rockchip"
 +
 +# Bootloader
 +BR2_PACKAGE_HOST_DOSFSTOOLS=y
