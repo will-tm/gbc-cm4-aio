@@ -1,6 +1,10 @@
 """CYW43455 Bluetooth controller on UART0's GPIO32/33 pads, via qtest."""
 from pathlib import Path
+import json
+import socket
+import struct
 import subprocess
+import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -83,6 +87,111 @@ class Bluetooth(unittest.TestCase):
         # An unknown command completes with status 0x01.
         send(bytes.fromhex('01ff3f00'))
         self.assertEqual(receive(), bytes.fromhex('040e0401ff3f01'))
+
+
+    def test_gamepad(self):
+        with tempfile.TemporaryDirectory(dir=ROOT / '.state') as tmp:
+            args = [str(ROOT / 'qemu-src/build/qemu-system-aarch64'),
+                    '-M', 'gbc-cm4-aio', '-display', 'none', '-serial', 'none',
+                    '-accel', 'qtest', '-qtest', 'stdio', '-qtest-log', '/dev/null',
+                    '-qmp', 'unix:monitor,server=on,wait=off']
+            with subprocess.Popen(args, cwd=tmp, stdin=subprocess.PIPE,
+                                  stdout=subprocess.PIPE, text=True) as proc:
+                try:
+                    self.run_gamepad(proc, tmp)
+                finally:
+                    proc.kill()
+
+    def run_gamepad(self, proc, tmp):
+        def qt(line):
+            proc.stdin.write(line + '\n')
+            proc.stdin.flush()
+            reply = proc.stdout.readline().split()
+            self.assertTrue(reply and reply[0] == 'OK', (line, reply))
+            return int(reply[1], 0) if len(reply) > 1 else None
+
+        def send(data):
+            for byte in data:
+                qt(f'writel {UART0 + DR:#x} {byte:#x}')
+
+        def receive(ms=60):
+            # The PL011 holds 32 bytes, 2.8 ms at 115200: drain every 1 ms
+            out = bytearray()
+            for _ in range(ms):
+                qt('clock_step 1000000')
+                while not qt(f'readl {UART0 + FR:#x}') & FR_RXFE:
+                    out.append(qt(f'readl {UART0 + DR:#x}') & 0xff)
+            return bytes(out)
+
+        def acl(cid, payload):
+            frame = struct.pack('<HH', len(payload), cid) + payload
+            return bytes([0x02]) + struct.pack('<HH', 0x200b, len(frame)) + frame
+
+        qt('clock_step 1')
+        mon = socket.socket(socket.AF_UNIX)
+        mon.settimeout(5)
+        mon.connect(tmp + '/monitor')
+        f = mon.makefile('rb')
+        f.readline()
+
+        def qom_set(prop, value):
+            mon.sendall(json.dumps({'execute': 'qom-set', 'arguments': {
+                'path': '/machine/bt', 'property': prop, 'value': value}}).encode() + b'\n')
+            while 'return' not in (r := json.loads(f.readline())):
+                self.assertNotIn('error', r)
+
+        mon.sendall(b'{"execute": "qmp_capabilities"}\n')
+        f.readline()
+        qt(f'writel {UART0 + LCRH:#x} 0x70')
+        qt(f'writel {UART0 + CR:#x} 0x301')
+        qt(f'writel {GPFSEL3:#x} {(ALT3 << 6) | (ALT3 << 9):#x}')
+        qt('set_irq_in /machine/bt reg-on 0 1')
+        send(RESET)
+        self.assertEqual(receive(), RESET_DONE)
+        send(bytes.fromhex('01560c0101'))        # Write Simple Pairing Mode
+        send(bytes.fromhex('01450c0102'))        # Write Inquiry Mode: extended
+        receive()
+
+        # Switched on, an inquiry finds it, with its name in the EIR
+        qom_set('gamepad', True)
+        send(bytes.fromhex('0101040533' '8b9e' '0100'))
+        out = receive()
+        self.assertIn(bytes.fromhex('042fff01' '010043424702'), out)
+        self.assertIn(b'Virtual Gamepad', out)
+
+        # Its page: an ACL link with handle 0x000b
+        send(bytes.fromhex('0105040d' '010043424702' '18cc' '01' '00' '0000' '00'))
+        self.assertIn(bytes.fromhex('04030b00' '0b00' '010043424702' '0100'), receive())
+
+        # An L2CAP channel to SDP, configured both ways
+        send(acl(1, bytes.fromhex('02010400' '0100' '4000')))
+        out = receive()
+        self.assertIn(bytes.fromhex('03010800' '4000' '4000' '0000' '0000'), out)
+        # Its own Configuration Request: MTU 672 for our CID 0x40
+        ident = out[out.index(bytes.fromhex('0800' '4000' '0000' '0102a002')) - 1]
+        send(acl(1, bytes.fromhex('04020400' '4000' '0000')))
+        send(acl(1, bytes([0x05, ident]) + bytes.fromhex('0600' '4000' '0000' '0000')))
+        self.assertIn(bytes.fromhex('05020600' '4000' '0000' '0000'), receive())
+
+        # SDP: the HID record's report descriptor (a gamepad)
+        send(acl(0x40, bytes.fromhex('060001000f' '3503191124' '03f0' '35050a0000ffff' '00')))
+        out = receive(100)
+        self.assertIn(bytes.fromhex('07' '0001'), out)
+        self.assertIn(bytes.fromhex('05010905a101'), out)
+
+        # The interrupt channel; a pressed button 1 is an input report
+        send(acl(1, bytes.fromhex('02030400' '1300' '4100')))
+        out = receive()
+        ident = out[out.index(bytes.fromhex('0800' '4100' '0000' '0102a002')) - 1]
+        send(acl(1, bytes.fromhex('04040400' '4100' '0000')))
+        send(acl(1, bytes([0x05, ident]) + bytes.fromhex('0600' '4100' '0000' '0000')))
+        receive()
+        qom_set('gamepad-input', 0x80001)
+        self.assertIn(bytes.fromhex('0600' '4100' 'a1' '0100' '08' '0000'), receive())
+
+        # Off, it drops the link: Disconnection Complete, remote user
+        qom_set('gamepad', False)
+        self.assertIn(bytes.fromhex('0405' '04' '00' '0b00' '13'), receive())
 
 
 if __name__ == '__main__':

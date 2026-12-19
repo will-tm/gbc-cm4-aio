@@ -1918,6 +1918,786 @@ index 0000000..5c4e10f
 +};
 +
 +DEFINE_TYPES(bcm54210pe_types)
+diff --git a/hw/net/bt_gamepad.c b/hw/net/bt_gamepad.c
+new file mode 100644
+index 0000000..ef77188
+--- /dev/null
++++ b/hw/net/bt_gamepad.c
+@@ -0,0 +1,774 @@
++/*
++ * A Bluetooth HID gamepad: the remote device's L2CAP, SDP and HIDP
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ *
++ * The device the CYW43455's radio can find and pair with: a classic
++ * (BR/EDR) HID gamepad. Above the link the controller model manages, it
++ * answers L2CAP signalling (Bluetooth Core 5.0 Vol 3 Part A), serves an
++ * HID and a Device ID record over SDP (Vol 3 Part B; HID Profile 1.1 5.3,
++ * Device ID Profile 1.3) and sends its input reports on the HID interrupt
++ * channel (HID Profile 1.1 7). A plain gamepad report: 16 buttons, a hat
++ * and two axes, which Linux's hid-generic drives.
++ */
++
++#include "qemu/osdep.h"
++#include "qemu/bitops.h"
++#include "qemu/bswap.h"
++#include "qemu/log.h"
++#include "hw/net/bt_gamepad.h"
++
++#define CID_SIGNALING       0x0001
++#define CID_FIRST           0x0040          /* our channels: 0x40 + index */
++#define PSM_SDP             0x0001
++#define PSM_HID_CONTROL     0x0011
++#define PSM_HID_INTERRUPT   0x0013
++#define L2CAP_MTU           672             /* the default (Vol 3 Part A 5.1) */
++
++/* pid.codes's open source vendor ID and test product ID */
++#define PNP_VENDOR          0x1209
++#define PNP_PRODUCT         0x0001
++#define PNP_VERSION         0x0100
++
++static const uint8_t report_descriptor[] = {
++    0x05, 0x01,         /* Usage Page (Generic Desktop) */
++    0x09, 0x05,         /* Usage (Game Pad) */
++    0xa1, 0x01,         /* Collection (Application) */
++    0x05, 0x09,         /*   Usage Page (Button) */
++    0x19, 0x01,         /*   Usage Minimum (1) */
++    0x29, 0x10,         /*   Usage Maximum (16) */
++    0x15, 0x00,         /*   Logical Minimum (0) */
++    0x25, 0x01,         /*   Logical Maximum (1) */
++    0x75, 0x01,         /*   Report Size (1) */
++    0x95, 0x10,         /*   Report Count (16) */
++    0x81, 0x02,         /*   Input (Data, Variable, Absolute) */
++    0x05, 0x01,         /*   Usage Page (Generic Desktop) */
++    0x09, 0x39,         /*   Usage (Hat Switch) */
++    0x15, 0x00,         /*   Logical Minimum (0) */
++    0x25, 0x07,         /*   Logical Maximum (7) */
++    0x35, 0x00,         /*   Physical Minimum (0) */
++    0x46, 0x3b, 0x01,   /*   Physical Maximum (315) */
++    0x65, 0x14,         /*   Unit (Degrees) */
++    0x75, 0x04,         /*   Report Size (4) */
++    0x95, 0x01,         /*   Report Count (1) */
++    0x81, 0x42,         /*   Input (Data, Variable, Absolute, Null) */
++    0x65, 0x00,         /*   Unit (None) */
++    0x95, 0x01,         /*   Report Count (1) */
++    0x81, 0x01,         /*   Input (Constant): the byte's high nibble */
++    0x09, 0x30,         /*   Usage (X) */
++    0x09, 0x31,         /*   Usage (Y) */
++    0x15, 0x81,         /*   Logical Minimum (-127) */
++    0x25, 0x7f,         /*   Logical Maximum (127) */
++    0x75, 0x08,         /*   Report Size (8) */
++    0x95, 0x02,         /*   Report Count (2) */
++    0x81, 0x02,         /*   Input (Data, Variable, Absolute) */
++    0xc0,               /* End Collection */
++};
++
++/* -- SDP data elements (Vol 3 Part B 3) ---------------------------------- */
++
++static void de_uint8(GByteArray *b, uint8_t v)
++{
++    g_byte_array_append(b, (uint8_t[]){ 0x08, v }, 2);
++}
++
++static void de_uint16(GByteArray *b, uint16_t v)
++{
++    uint8_t e[3] = { 0x09 };
++
++    stw_be_p(e + 1, v);
++    g_byte_array_append(b, e, sizeof(e));
++}
++
++static void de_uint32(GByteArray *b, uint32_t v)
++{
++    uint8_t e[5] = { 0x0a };
++
++    stl_be_p(e + 1, v);
++    g_byte_array_append(b, e, sizeof(e));
++}
++
++static void de_uuid16(GByteArray *b, uint16_t v)
++{
++    uint8_t e[3] = { 0x19 };
++
++    stw_be_p(e + 1, v);
++    g_byte_array_append(b, e, sizeof(e));
++}
++
++static void de_bool(GByteArray *b, bool v)
++{
++    g_byte_array_append(b, (uint8_t[]){ 0x28, v }, 2);
++}
++
++static void de_text(GByteArray *b, const void *data, uint8_t len)
++{
++    g_byte_array_append(b, (uint8_t[]){ 0x25, len }, 2);
++    g_byte_array_append(b, data, len);
++}
++
++/* A sequence, with a 16-bit length patched in by de_end() */
++static unsigned de_begin(GByteArray *b)
++{
++    g_byte_array_append(b, (uint8_t[]){ 0x36, 0, 0 }, 3);
++    return b->len;
++}
++
++static void de_end(GByteArray *b, unsigned start)
++{
++    stw_be_p(b->data + start - 2, b->len - start);
++}
++
++/* L2CAP with a PSM, then a protocol without parameters */
++static void de_protocols(GByteArray *b, uint16_t psm, uint16_t protocol)
++{
++    unsigned list = de_begin(b), l2cap, upper;
++
++    l2cap = de_begin(b);
++    de_uuid16(b, 0x0100);       /* L2CAP */
++    de_uint16(b, psm);
++    de_end(b, l2cap);
++    upper = de_begin(b);
++    de_uuid16(b, protocol);
++    de_end(b, upper);
++    de_end(b, list);
++}
++
++/* -- The two service records --------------------------------------------- */
++
++typedef struct SDPAttr {
++    uint16_t id;
++    GByteArray *value;
++} SDPAttr;
++
++typedef struct SDPRecord {
++    uint32_t handle;
++    uint16_t uuids[4];          /* every UUID the record holds */
++    SDPAttr attr[20];
++    unsigned n;
++} SDPRecord;
++
++static SDPRecord records[2];
++
++static GByteArray *attr_add(SDPRecord *r, uint16_t id)
++{
++    SDPAttr *a = &r->attr[r->n++];
++
++    assert(r->n <= ARRAY_SIZE(r->attr));
++    a->id = id;
++    a->value = g_byte_array_new();
++    return a->value;
++}
++
++static void record_common(SDPRecord *r, uint16_t class_uuid)
++{
++    GByteArray *v;
++    unsigned s;
++
++    de_uint32(attr_add(r, 0x0000), r->handle);      /* ServiceRecordHandle */
++    v = attr_add(r, 0x0001);                        /* ServiceClassIDList */
++    s = de_begin(v);
++    de_uuid16(v, class_uuid);
++    de_end(v, s);
++}
++
++static void records_init(void)
++{
++    SDPRecord *hid = &records[0], *pnp = &records[1];
++    GByteArray *v;
++    unsigned s, t;
++
++    if (hid->n) {
++        return;
++    }
++
++    /* HID Profile 1.1 5.3 */
++    *hid = (SDPRecord){ .handle = 0x00010000,
++                        .uuids = { 0x1124, 0x0100, 0x0011, 0x1002 } };
++    record_common(hid, 0x1124);
++    de_protocols(attr_add(hid, 0x0004), PSM_HID_CONTROL, 0x0011);
++    v = attr_add(hid, 0x0005);                      /* BrowseGroupList */
++    s = de_begin(v);
++    de_uuid16(v, 0x1002);
++    de_end(v, s);
++    v = attr_add(hid, 0x0006);                      /* LanguageBase */
++    s = de_begin(v);
++    de_uint16(v, 0x656e);                           /* "en" */
++    de_uint16(v, 0x006a);                           /* UTF-8 */
++    de_uint16(v, 0x0100);
++    de_end(v, s);
++    v = attr_add(hid, 0x0009);                      /* ProfileDescriptorList */
++    s = de_begin(v);
++    t = de_begin(v);
++    de_uuid16(v, 0x1124);
++    de_uint16(v, 0x0101);
++    de_end(v, t);
++    de_end(v, s);
++    v = attr_add(hid, 0x000d);                      /* the interrupt channel */
++    s = de_begin(v);
++    de_protocols(v, PSM_HID_INTERRUPT, 0x0011);
++    de_end(v, s);
++    de_text(attr_add(hid, 0x0100), BT_GAMEPAD_NAME, strlen(BT_GAMEPAD_NAME));
++    de_uint16(attr_add(hid, 0x0201), 0x0111);       /* HIDParserVersion */
++    de_uint8(attr_add(hid, 0x0202), 0x08);          /* HIDDeviceSubclass */
++    de_uint8(attr_add(hid, 0x0203), 0);             /* HIDCountryCode */
++    de_bool(attr_add(hid, 0x0204), true);           /* HIDVirtualCable */
++    de_bool(attr_add(hid, 0x0205), true);           /* HIDReconnectInitiate */
++    v = attr_add(hid, 0x0206);                      /* HIDDescriptorList */
++    s = de_begin(v);
++    t = de_begin(v);
++    de_uint8(v, 0x22);                              /* a report descriptor */
++    de_text(v, report_descriptor, sizeof(report_descriptor));
++    de_end(v, t);
++    de_end(v, s);
++    v = attr_add(hid, 0x0207);                      /* HIDLANGIDBaseList */
++    s = de_begin(v);
++    t = de_begin(v);
++    de_uint16(v, 0x0409);
++    de_uint16(v, 0x0100);
++    de_end(v, t);
++    de_end(v, s);
++    de_uint16(attr_add(hid, 0x020b), 0x0100);       /* HIDProfileVersion */
++    de_uint16(attr_add(hid, 0x020c), 0x0c80);       /* HIDSupervisionTimeout */
++    de_bool(attr_add(hid, 0x020d), false);          /* NormallyConnectable */
++    de_bool(attr_add(hid, 0x020e), false);          /* HIDBootDevice */
++
++    /* Device ID Profile 1.3 5 */
++    *pnp = (SDPRecord){ .handle = 0x00010001,
++                        .uuids = { 0x1200, 0x0100, 0x0001, 0x1002 } };
++    record_common(pnp, 0x1200);
++    de_protocols(attr_add(pnp, 0x0004), PSM_SDP, 0x0001);
++    v = attr_add(pnp, 0x0005);
++    s = de_begin(v);
++    de_uuid16(v, 0x1002);
++    de_end(v, s);
++    de_uint16(attr_add(pnp, 0x0200), 0x0103);       /* SpecificationID */
++    de_uint16(attr_add(pnp, 0x0201), PNP_VENDOR);
++    de_uint16(attr_add(pnp, 0x0202), PNP_PRODUCT);
++    de_uint16(attr_add(pnp, 0x0203), PNP_VERSION);
++    de_bool(attr_add(pnp, 0x0204), true);           /* PrimaryRecord */
++    de_uint16(attr_add(pnp, 0x0205), 0x0002);       /* VendorIDSource: USB */
++}
++
++/* -- SDP requests --------------------------------------------------------- */
++
++/* A sequence's contents at *p; false if it is not one or overruns */
++static bool de_seq(const uint8_t **p, const uint8_t *end, const uint8_t **body,
++                   unsigned *len)
++{
++    const uint8_t *q = *p;
++
++    if (q >= end || (q[0] >> 3) != 6) {
++        return false;
++    }
++    switch (q[0] & 7) {
++    case 5:
++        if (end - q < 2) {
++            return false;
++        }
++        *len = q[1];
++        q += 2;
++        break;
++    case 6:
++        if (end - q < 3) {
++            return false;
++        }
++        *len = lduw_be_p(q + 1);
++        q += 3;
++        break;
++    case 7:
++        if (end - q < 5) {
++            return false;
++        }
++        *len = ldl_be_p(q + 1);
++        q += 5;
++        break;
++    default:
++        return false;
++    }
++    if (*len > end - q) {
++        return false;
++    }
++    *body = q;
++    *p = q + *len;
++    return true;
++}
++
++/* UUIDs as 16-bit values when on the Bluetooth base UUID, else 0 */
++static unsigned sdp_pattern(const uint8_t *p, unsigned len, uint32_t *uuid,
++                            unsigned max)
++{
++    static const uint8_t base[12] = {
++        0x00, 0x00, 0x10, 0x00, 0x80, 0x00,
++        0x00, 0x80, 0x5f, 0x9b, 0x34, 0xfb,
++    };
++    const uint8_t *end = p + len;
++    unsigned n = 0;
++
++    while (p < end && n < max) {
++        switch (p[0]) {
++        case 0x19:
++            uuid[n++] = lduw_be_p(p + 1);
++            p += 3;
++            break;
++        case 0x1a:
++            uuid[n++] = ldl_be_p(p + 1);
++            p += 5;
++            break;
++        case 0x1c:
++            uuid[n++] = memcmp(p + 5, base, sizeof(base)) ? 0 :
++                        ldl_be_p(p + 1);
++            p += 17;
++            break;
++        default:
++            return n;
++        }
++    }
++    return n;
++}
++
++static bool record_matches(const SDPRecord *r, const uint32_t *uuid,
++                           unsigned n)
++{
++    for (unsigned i = 0; i < n; i++) {
++        bool found = false;
++
++        for (unsigned j = 0; j < ARRAY_SIZE(r->uuids); j++) {
++            found |= r->uuids[j] && r->uuids[j] == uuid[i];
++        }
++        if (!found) {
++            return false;
++        }
++    }
++    return n > 0;
++}
++
++/* The record's attributes within the ID list's IDs and ranges */
++static void sdp_attributes(GByteArray *out, const SDPRecord *r,
++                           const uint8_t *ids, unsigned len)
++{
++    unsigned s = de_begin(out);
++
++    for (unsigned i = 0; i < r->n; i++) {
++        const uint8_t *p = ids, *end = ids + len;
++        bool want = false;
++
++        while (p < end && !want) {
++            if (p[0] == 0x09 && end - p >= 3) {
++                want = lduw_be_p(p + 1) == r->attr[i].id;
++                p += 3;
++            } else if (p[0] == 0x0a && end - p >= 5) {
++                want = r->attr[i].id >= lduw_be_p(p + 1) &&
++                       r->attr[i].id <= lduw_be_p(p + 3);
++                p += 5;
++            } else {
++                break;
++            }
++        }
++        if (want) {
++            de_uint16(out, r->attr[i].id);
++            g_byte_array_append(out, r->attr[i].value->data,
++                                r->attr[i].value->len);
++        }
++    }
++    de_end(out, s);
++}
++
++static void send_frame(BTGamepad *g, uint16_t cid, const uint8_t *data,
++                       unsigned len)
++{
++    g_autofree uint8_t *f = g_malloc(4 + len);
++
++    stw_le_p(f, len);
++    stw_le_p(f + 2, cid);
++    memcpy(f + 4, data, len);
++    g->send(g->opaque, f, 4 + len);
++}
++
++static void sdp_reply(BTGamepad *g, uint16_t cid, uint8_t pdu, uint16_t tid,
++                      GByteArray *params)
++{
++    g_autoptr(GByteArray) b = g_byte_array_new();
++    uint8_t h[5] = { pdu };
++
++    stw_be_p(h + 1, tid);
++    stw_be_p(h + 3, params->len);
++    g_byte_array_append(b, h, sizeof(h));
++    g_byte_array_append(b, params->data, params->len);
++    send_frame(g, cid, b->data, b->len);
++}
++
++static void sdp_request(BTGamepad *g, uint16_t cid, const uint8_t *p,
++                        unsigned len)
++{
++    g_autoptr(GByteArray) out = g_byte_array_new();
++    const uint8_t *end = p + len, *q = p + 5, *body;
++    uint32_t uuid[12];
++    unsigned n, blen;
++    uint16_t tid;
++
++    if (len < 5) {
++        return;
++    }
++    tid = lduw_be_p(p + 1);
++    switch (p[0]) {
++    case 0x02: /* ServiceSearchRequest */
++        if (!de_seq(&q, end, &body, &blen)) {
++            break;
++        }
++        n = sdp_pattern(body, blen, uuid, ARRAY_SIZE(uuid));
++        g_byte_array_append(out, (uint8_t[]){ 0, 0, 0, 0 }, 4);
++        for (unsigned i = 0, m = 0; i < ARRAY_SIZE(records); i++) {
++            if (record_matches(&records[i], uuid, n)) {
++                uint8_t h[4];
++
++                stl_be_p(h, records[i].handle);
++                g_byte_array_append(out, h, 4);
++                stw_be_p(out->data, ++m);
++                stw_be_p(out->data + 2, m);
++            }
++        }
++        g_byte_array_append(out, (uint8_t[]){ 0 }, 1);  /* no continuation */
++        sdp_reply(g, cid, 0x03, tid, out);
++        return;
++    case 0x04: /* ServiceAttributeRequest */
++        if (len < 5 + 6) {
++            break;
++        }
++        q = p + 11;
++        if (!de_seq(&q, end, &body, &blen)) {
++            break;
++        }
++        for (unsigned i = 0; i < ARRAY_SIZE(records); i++) {
++            if (records[i].handle == ldl_be_p(p + 5)) {
++                g_autoptr(GByteArray) list = g_byte_array_new();
++                uint8_t c[2];
++
++                sdp_attributes(list, &records[i], body, blen);
++                stw_be_p(c, list->len);
++                g_byte_array_append(out, c, 2);
++                g_byte_array_append(out, list->data, list->len);
++                g_byte_array_append(out, (uint8_t[]){ 0 }, 1);
++                sdp_reply(g, cid, 0x05, tid, out);
++                return;
++            }
++        }
++        g_byte_array_append(out, (uint8_t[]){ 0x00, 0x02 }, 2); /* handle */
++        sdp_reply(g, cid, 0x01, tid, out);
++        return;
++    case 0x06: /* ServiceSearchAttributeRequest */
++        if (!de_seq(&q, end, &body, &blen)) {
++            break;
++        }
++        n = sdp_pattern(body, blen, uuid, ARRAY_SIZE(uuid));
++        q += 2;                         /* MaximumAttributeByteCount */
++        if (!de_seq(&q, end, &body, &blen)) {
++            break;
++        } else {
++            g_autoptr(GByteArray) lists = g_byte_array_new();
++            unsigned s = de_begin(lists);
++            uint8_t c[2];
++
++            for (unsigned i = 0; i < ARRAY_SIZE(records); i++) {
++                if (record_matches(&records[i], uuid, n)) {
++                    sdp_attributes(lists, &records[i], body, blen);
++                }
++            }
++            de_end(lists, s);
++            stw_be_p(c, lists->len);
++            g_byte_array_append(out, c, 2);
++            g_byte_array_append(out, lists->data, lists->len);
++            g_byte_array_append(out, (uint8_t[]){ 0 }, 1);
++            sdp_reply(g, cid, 0x07, tid, out);
++            return;
++        }
++    default:
++        qemu_log_mask(LOG_UNIMP, "bt-gamepad: SDP PDU 0x%02x\n", p[0]);
++        break;
++    }
++    g_byte_array_append(out, (uint8_t[]){ 0x00, 0x03 }, 2); /* syntax */
++    sdp_reply(g, cid, 0x01, tid, out);
++}
++
++/* -- HIDP ----------------------------------------------------------------- */
++
++static BTGamepadChannel *channel_psm(BTGamepad *g, uint16_t psm)
++{
++    for (unsigned i = 0; i < BT_GAMEPAD_CHANNELS; i++) {
++        if (g->ch[i].psm == psm && g->ch[i].host_configured &&
++            g->ch[i].configured) {
++            return &g->ch[i];
++        }
++    }
++    return NULL;
++}
++
++static void hid_send_report(BTGamepad *g, BTGamepadChannel *c)
++{
++    uint8_t m[1 + sizeof(g->report)] = { 0xa1 };   /* DATA, input */
++
++    memcpy(m + 1, g->report, sizeof(g->report));
++    send_frame(g, c->remote, m, sizeof(m));
++}
++
++static void hid_control(BTGamepad *g, BTGamepadChannel *c, const uint8_t *p,
++                        unsigned len)
++{
++    uint8_t handshake = 0x00;       /* successful */
++
++    if (!len) {
++        return;
++    }
++    switch (p[0] >> 4) {
++    case 0x1: /* HID_CONTROL: no reply */
++        return;
++    case 0x4: /* GET_REPORT: the input report only */
++        if ((p[0] & 3) == 1) {
++            hid_send_report(g, c);
++            return;
++        }
++        handshake = 0x02;           /* ERR_INVALID_REPORT_ID */
++        break;
++    case 0x6: /* GET_PROTOCOL: report protocol */
++    case 0x8: /* GET_IDLE: infinite */
++        send_frame(g, c->remote,
++                   (uint8_t[]){ 0xa0, (p[0] >> 4) == 0x6 }, 2);
++        return;
++    case 0x5: /* SET_REPORT */
++    case 0x7: /* SET_PROTOCOL */
++    case 0x9: /* SET_IDLE */
++        break;
++    case 0xa: /* DATA: an output report, which this gamepad ignores */
++        return;
++    default:
++        handshake = 0x03;           /* ERR_UNSUPPORTED_REQUEST */
++        break;
++    }
++    send_frame(g, c->remote, &handshake, 1);
++}
++
++/* -- L2CAP signalling ----------------------------------------------------- */
++
++static void l2cap_signal(BTGamepad *g, uint8_t code, uint8_t ident,
++                   const uint8_t *data, unsigned len)
++{
++    uint8_t m[4 + 16];
++
++    assert(len <= 16);
++    m[0] = code;
++    m[1] = ident;
++    stw_le_p(m + 2, len);
++    memcpy(m + 4, data, len);
++    send_frame(g, CID_SIGNALING, m, 4 + len);
++}
++
++static void configure_request(BTGamepad *g, BTGamepadChannel *c)
++{
++    uint8_t d[8];
++
++    stw_le_p(d, c->remote);
++    stw_le_p(d + 2, 0);             /* flags */
++    d[4] = 0x01;                    /* MTU option */
++    d[5] = 2;
++    stw_le_p(d + 6, L2CAP_MTU);
++    g->ident = g->ident % 255 + 1;
++    l2cap_signal(g, 0x04, g->ident, d, sizeof(d));
++}
++
++static BTGamepadChannel *channel_cid(BTGamepad *g, uint16_t cid)
++{
++    unsigned i = cid - CID_FIRST;
++
++    return i < BT_GAMEPAD_CHANNELS && g->ch[i].psm ? &g->ch[i] : NULL;
++}
++
++static void signalling(BTGamepad *g, const uint8_t *p, unsigned len)
++{
++    while (len >= 4) {
++        uint8_t code = p[0], ident = p[1];
++        unsigned n = lduw_le_p(p + 2);
++        const uint8_t *d = p + 4;
++        BTGamepadChannel *c;
++        uint8_t r[12];
++
++        if (n > len - 4) {
++            return;
++        }
++        switch (code) {
++        case 0x02: { /* Connection Request: PSM, source CID */
++            uint16_t psm = n >= 4 ? lduw_le_p(d) : 0;
++            uint16_t result = 0x0002;           /* PSM not supported */
++            unsigned i;
++
++            for (i = 0; i < BT_GAMEPAD_CHANNELS && g->ch[i].psm; i++) {
++                /* the first free channel */
++            }
++            if (psm == PSM_SDP || psm == PSM_HID_CONTROL ||
++                psm == PSM_HID_INTERRUPT) {
++                result = i < BT_GAMEPAD_CHANNELS ? 0x0000 : 0x0004;
++            }
++            stw_le_p(r, result ? 0 : CID_FIRST + i);
++            stw_le_p(r + 2, n >= 4 ? lduw_le_p(d + 2) : 0);
++            stw_le_p(r + 4, result);
++            stw_le_p(r + 6, 0);
++            l2cap_signal(g, 0x03, ident, r, 8);
++            if (!result) {
++                g->ch[i] = (BTGamepadChannel){ .psm = psm,
++                                               .remote = lduw_le_p(d + 2) };
++                configure_request(g, &g->ch[i]);
++            }
++            break;
++        }
++        case 0x04: /* Configuration Request: our CID, flags, options */
++            c = n >= 4 ? channel_cid(g, lduw_le_p(d)) : NULL;
++            stw_le_p(r, c ? c->remote : 0);
++            stw_le_p(r + 2, 0);
++            stw_le_p(r + 4, c ? 0x0000 : 0x0002);   /* success, rejected */
++            l2cap_signal(g, 0x05, ident, r, 6);
++            if (c) {
++                c->host_configured = true;
++            }
++            break;
++        case 0x05: /* Configuration Response: our CID, flags, result */
++            c = n >= 6 ? channel_cid(g, lduw_le_p(d)) : NULL;
++            if (c && !lduw_le_p(d + 4)) {
++                c->configured = true;
++            }
++            break;
++        case 0x06: /* Disconnection Request: our CID, the host's */
++            c = n >= 4 ? channel_cid(g, lduw_le_p(d)) : NULL;
++            if (c) {
++                memcpy(r, d, 4);
++                l2cap_signal(g, 0x07, ident, r, 4);
++                *c = (BTGamepadChannel){ 0 };
++            }
++            break;
++        case 0x08: /* Echo Request */
++            l2cap_signal(g, 0x09, ident, NULL, 0);
++            break;
++        case 0x0a: /* Information Request */
++            if (n < 2) {
++                break;
++            }
++            stw_le_p(r, lduw_le_p(d));
++            if (lduw_le_p(d) == 0x0002) {       /* extended features */
++                stw_le_p(r + 2, 0);
++                stl_le_p(r + 4, 0x00000080);    /* fixed channels */
++                l2cap_signal(g, 0x0b, ident, r, 8);
++            } else if (lduw_le_p(d) == 0x0003) { /* fixed channels */
++                stw_le_p(r + 2, 0);
++                stq_le_p(r + 4, 0x02);          /* signalling */
++                l2cap_signal(g, 0x0b, ident, r, 12);
++            } else {
++                stw_le_p(r + 2, 0x0001);        /* not supported */
++                l2cap_signal(g, 0x0b, ident, r, 4);
++            }
++            break;
++        case 0x01: /* Command Reject */
++        case 0x03: /* Connection Response */
++        case 0x07: /* Disconnection Response */
++        case 0x09: /* Echo Response */
++        case 0x0b: /* Information Response */
++            break;
++        default:
++            stw_le_p(r, 0x0000);                /* command not understood */
++            l2cap_signal(g, 0x01, ident, r, 2);
++            break;
++        }
++        p += 4 + n;
++        len -= 4 + n;
++    }
++}
++
++/* -- Interface ------------------------------------------------------------ */
++
++void bt_gamepad_l2cap(BTGamepad *g, const uint8_t *frame, unsigned len)
++{
++    BTGamepadChannel *c;
++    unsigned n;
++    uint16_t cid;
++
++    if (len < 4) {
++        return;
++    }
++    n = MIN(lduw_le_p(frame), len - 4);
++    cid = lduw_le_p(frame + 2);
++    if (cid == CID_SIGNALING) {
++        signalling(g, frame + 4, n);
++        return;
++    }
++    c = channel_cid(g, cid);
++    if (!c) {
++        return;
++    }
++    switch (c->psm) {
++    case PSM_SDP:
++        sdp_request(g, c->remote, frame + 4, n);
++        break;
++    case PSM_HID_CONTROL:
++        hid_control(g, c, frame + 4, n);
++        break;
++    default:
++        /* Output reports on the interrupt channel: ignored */
++        break;
++    }
++}
++
++void bt_gamepad_disconnected(BTGamepad *g)
++{
++    memset(g->ch, 0, sizeof(g->ch));
++}
++
++void bt_gamepad_input(BTGamepad *g, uint64_t state)
++{
++    uint8_t report[sizeof(g->report)];
++    BTGamepadChannel *c;
++
++    stw_le_p(report, state);
++    report[2] = extract64(state, 16, 4);
++    report[3] = extract64(state, 32, 8);
++    report[4] = extract64(state, 40, 8);
++    if (!memcmp(report, g->report, sizeof(report))) {
++        return;
++    }
++    memcpy(g->report, report, sizeof(report));
++    c = channel_psm(g, PSM_HID_INTERRUPT);
++    if (c) {
++        hid_send_report(g, c);
++    }
++}
++
++void bt_gamepad_init(BTGamepad *g, BTGamepadSend *send, void *opaque)
++{
++    records_init();
++    *g = (BTGamepad){ .send = send, .opaque = opaque,
++                      .report = { 0, 0, 8, 0, 0 } };
++}
++
++static const VMStateDescription bt_gamepad_channel_vmstate = {
++    .name = "bt-gamepad-channel",
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .fields = (const VMStateField[]) {
++        VMSTATE_UINT16(psm, BTGamepadChannel),
++        VMSTATE_UINT16(remote, BTGamepadChannel),
++        VMSTATE_BOOL(host_configured, BTGamepadChannel),
++        VMSTATE_BOOL(configured, BTGamepadChannel),
++        VMSTATE_END_OF_LIST()
++    },
++};
++
++const VMStateDescription bt_gamepad_vmstate = {
++    .name = "bt-gamepad",
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .fields = (const VMStateField[]) {
++        VMSTATE_STRUCT_ARRAY(ch, BTGamepad, BT_GAMEPAD_CHANNELS, 1,
++                             bt_gamepad_channel_vmstate, BTGamepadChannel),
++        VMSTATE_UINT8(ident, BTGamepad),
++        VMSTATE_UINT8_ARRAY(report, BTGamepad, 5),
++        VMSTATE_END_OF_LIST()
++    },
++};
 diff --git a/hw/net/cyw43455.c b/hw/net/cyw43455.c
 new file mode 100644
 index 0000000..07c76eb
@@ -4068,10 +4848,10 @@ index 0000000..07c76eb
 +DEFINE_TYPES(cyw43455_types)
 diff --git a/hw/net/cyw43455_bt.c b/hw/net/cyw43455_bt.c
 new file mode 100644
-index 0000000..ce15ff4
+index 0000000..45b864f
 --- /dev/null
 +++ b/hw/net/cyw43455_bt.c
-@@ -0,0 +1,616 @@
+@@ -0,0 +1,1063 @@
 +/*
 + * CYW43455 Bluetooth controller: HCI over the H4 UART transport
 + *
@@ -4083,9 +4863,12 @@ index 0000000..ce15ff4
 + * btbcm send while bringing it up (Broadcom vendor commands included:
 + * verbose config, controller features, UART baud rate, minidriver and
 + * RAM patch download, BD_ADDR) and those BlueZ's init sequence sends.
-+ * There is no radio: inquiries and scans end with nothing found, and no
-+ * connection is made. BT_REG_ON powers the chip; while it is low the
-+ * controller drops what it receives and forgets its state.
++ * The radio reaches one device, a HID gamepad (bt_gamepad.c) when its
++ * "gamepad" property is on: inquiries find it, and the controller makes
++ * its ACL link, pairs with it by Secure Simple Pairing (Just Works, as it
++ * has no display or keyboard) or a PIN, encrypts the link and carries its
++ * L2CAP frames. BT_REG_ON powers the chip; while it is low the controller
++ * drops what it receives and forgets its state.
 + *
 + * Command and event formats: Bluetooth Core 5.0 Vol 2 Part E. Broadcom
 + * vendor commands and reply lengths: Linux drivers/bluetooth/btbcm.c and
@@ -4097,6 +4880,7 @@ index 0000000..ce15ff4
 +#include "qemu/cutils.h"
 +#include "qemu/log.h"
 +#include "hw/core/irq.h"
++#include "qapi/visitor.h"
 +#include "hw/net/cyw43455_bt.h"
 +#include "migration/vmstate.h"
 +#include "trace.h"
@@ -4107,11 +4891,43 @@ index 0000000..ce15ff4
 +#define H4_EVENT            0x04
 +
 +#define EV_INQUIRY_COMPLETE 0x01
++#define EV_INQUIRY_RESULT   0x02
++#define EV_CONN_COMPLETE    0x03
++#define EV_DISCONN_COMPLETE 0x05
++#define EV_AUTH_COMPLETE    0x06
++#define EV_NAME_COMPLETE    0x07
++#define EV_ENCRYPT_CHANGE   0x08
++#define EV_REMOTE_FEATURES  0x0b
++#define EV_REMOTE_VERSION   0x0c
 +#define EV_COMMAND_COMPLETE 0x0e
 +#define EV_COMMAND_STATUS   0x0f
++#define EV_COMPLETED_PKTS   0x13
++#define EV_MODE_CHANGE      0x14
++#define EV_PIN_REQUEST      0x16
++#define EV_LINK_KEY_REQUEST 0x17
++#define EV_LINK_KEY_NOTIFY  0x18
++#define EV_CLOCK_OFFSET     0x1c
++#define EV_PKT_TYPE_CHANGED 0x1d
++#define EV_INQUIRY_RSSI     0x22
++#define EV_REMOTE_EXT_FEAT  0x23
++#define EV_EXT_INQUIRY      0x2f
++#define EV_IO_CAP_REQUEST   0x31
++#define EV_IO_CAP_RESPONSE  0x32
++#define EV_USER_CONFIRM     0x33
++#define EV_PAIRING_COMPLETE 0x36
 +
 +#define ST_SUCCESS          0x00
 +#define ST_UNKNOWN_COMMAND  0x01
++#define ST_UNKNOWN_CONN     0x02
++#define ST_PAGE_TIMEOUT     0x04
++#define ST_AUTH_FAILURE     0x05
++#define ST_KEY_MISSING      0x06
++#define ST_REMOTE_USER_END  0x13
++#define ST_LOCAL_HOST_END   0x16
++
++/* The gamepad's link and address (locally administered) */
++#define GAMEPAD_HANDLE      0x000b
++static const uint8_t gamepad_bdaddr[6] = { 0x01, 0x00, 0x43, 0x42, 0x47, 0x02 };
 +
 +/*
 + * Version: HCI and LMP 5.0 (9), Broadcom (15). btbcm names subversion
@@ -4129,10 +4945,12 @@ index 0000000..ce15ff4
 +static const uint8_t default_bdaddr[6] = { 0xac, 0x1f, 0x00, 0xc0, 0x45, 0x43 };
 +
 +/*
-+ * LMP features: LE (controller and host bits are separate), nothing for
-+ * BR/EDR beyond the basics. inferred: the subset this model can honour.
++ * LMP features: encryption, LE, Extended Inquiry Response, Secure Simple
++ * Pairing and extended feature pages (Core 5.0 Vol 2 Part C 3.3), the
++ * gamepad's too, but for LE. inferred: the subset this model can honour.
 + */
-+static const uint8_t lmp_features[8] = { 0, 0, 0, 0, 0x40, 0, 0, 0 };
++static const uint8_t lmp_features[8] = { 0x04, 0, 0, 0, 0x40, 0, 0x09, 0x80 };
++static const uint8_t gamepad_features[8] = { 0x04, 0, 0, 0, 0, 0, 0x09, 0x80 };
 +
 +/*
 + * Supported commands (Core 5.0 Vol 2 Part E 6.27), octet.bit, for the
@@ -4153,6 +4971,15 @@ index 0000000..ce15ff4
 +    { 26, 0 }, { 26, 1 }, { 26, 2 }, { 26, 3 }, /* LE adv, scan */
 +    { 26, 6 }, { 26, 7 }, { 27, 0 }, { 27, 1 }, /* LE accept list */
 +    { 27, 7 }, { 28, 3 },                   /* LE Rand, supported states */
++    { 0, 4 }, { 0, 5 }, { 0, 7 },           /* connect, disconnect */
++    { 1, 2 }, { 1, 3 }, { 1, 4 }, { 1, 5 }, /* link key, PIN replies */
++    { 1, 6 }, { 1, 7 },                     /* packet type, authenticate */
++    { 2, 0 }, { 2, 3 }, { 2, 4 }, { 2, 5 }, /* encryption, remote name */
++    { 2, 6 }, { 2, 7 }, { 3, 0 },           /* remote features, clock */
++    { 4, 2 }, { 4, 3 }, { 4, 7 },           /* sniff, role discovery */
++    { 5, 1 }, { 5, 2 },                     /* link policy */
++    { 18, 7 }, { 19, 0 }, { 19, 1 },        /* IO capability, confirm */
++    { 20, 2 }, { 20, 4 },                   /* IO negative, key size */
 +};
 +
 +static void bt_kick(CYW43455BTState *s)
@@ -4223,6 +5050,9 @@ index 0000000..ce15ff4
 +    s->page_timeout = 0x2000;
 +    s->accept_timeout = 0x7d00;
 +    timer_del(&s->inquiry);
++    s->connected = false;
++    s->acl_len = 0;
++    bt_gamepad_disconnected(&s->gamepad);
 +}
 +
 +/* Power on, or held in reset: everything, the ROM address included */
@@ -4237,6 +5067,301 @@ index 0000000..ce15ff4
 +    bt_reset_state(s);
 +}
 +
++/* -- The gamepad's link ------------------------------------------------- */
++
++static bool bt_is_gamepad(const uint8_t *bdaddr)
++{
++    return !memcmp(bdaddr, gamepad_bdaddr, 6);
++}
++
++/* An event that starts with a status and the gamepad's address */
++static void bt_addr_event(CYW43455BTState *s, uint8_t code, uint8_t status)
++{
++    uint8_t e[7] = { status };
++
++    memcpy(e + 1, gamepad_bdaddr, 6);
++    bt_event(s, code, e, sizeof(e));
++}
++
++/* An event that starts with a status and the link's handle */
++static void bt_link_event(CYW43455BTState *s, uint8_t code, uint8_t status,
++                          const uint8_t *rest, unsigned len)
++{
++    uint8_t e[3 + 16] = { status };
++
++    stw_le_p(e + 1, GAMEPAD_HANDLE);
++    memcpy(e + 3, rest, len);
++    bt_event(s, code, e, 3 + len);
++}
++
++/* Found during an inquiry, in the format its mode asks for (7.7.2/33/38) */
++static void bt_inquiry_result(CYW43455BTState *s)
++{
++    uint8_t e[255] = { 1 };     /* one response */
++    unsigned n;
++
++    memcpy(e + 1, gamepad_bdaddr, 6);
++    e[7] = 1;                   /* page scan repetition mode R1 */
++    if (!s->inquiry_mode) {
++        n = 10;                 /* two reserved bytes */
++    } else {
++        n = 9;
++    }
++    e[n] = BT_GAMEPAD_CLASS & 0xff;
++    e[n + 1] = (BT_GAMEPAD_CLASS >> 8) & 0xff;
++    e[n + 2] = BT_GAMEPAD_CLASS >> 16;
++    n += 5;                     /* class, clock offset 0 */
++    if (!s->inquiry_mode) {
++        bt_event(s, EV_INQUIRY_RESULT, e, n);
++        return;
++    }
++    e[n++] = (uint8_t)-50;      /* RSSI, dBm */
++    if (s->inquiry_mode == 1) {
++        bt_event(s, EV_INQUIRY_RSSI, e, n);
++        return;
++    }
++    /* EIR: the complete name, then the HID service class */
++    e[n] = 1 + strlen(BT_GAMEPAD_NAME);
++    e[n + 1] = 0x09;
++    memcpy(e + n + 2, BT_GAMEPAD_NAME, strlen(BT_GAMEPAD_NAME));
++    n += 1 + e[n];
++    memcpy(e + n, (uint8_t[]){ 3, 0x03, 0x24, 0x11 }, 4);
++    bt_event(s, EV_EXT_INQUIRY, e, sizeof(e));
++}
++
++static void bt_disconnected(CYW43455BTState *s, uint8_t reason)
++{
++    if (s->connected) {
++        s->connected = false;
++        s->acl_len = 0;
++        bt_gamepad_disconnected(&s->gamepad);
++        bt_link_event(s, EV_DISCONN_COMPLETE, ST_SUCCESS, &reason, 1);
++    }
++}
++
++/* A new link key, which the gamepad keeps as its bond */
++static void bt_bonded(CYW43455BTState *s, uint8_t type)
++{
++    uint8_t e[23];
++
++    for (unsigned i = 0; i < 16; i++) {
++        s->link_key[i] = g_random_int();
++    }
++    s->has_key = true;
++    memcpy(e, gamepad_bdaddr, 6);
++    memcpy(e + 6, s->link_key, 16);
++    e[22] = type;
++    bt_event(s, EV_LINK_KEY_NOTIFY, e, sizeof(e));
++    bt_link_event(s, EV_AUTH_COMPLETE, ST_SUCCESS, NULL, 0);
++}
++
++/* The gamepad's L2CAP frames, one ACL packet each (they fit 1021 bytes) */
++static void bt_gamepad_send(void *opaque, const uint8_t *frame, unsigned len)
++{
++    CYW43455BTState *s = opaque;
++
++    if (!s->reg_on || !s->connected || len > 1021 ||
++        fifo8_num_free(&s->txq) < len + 5) {
++        return;
++    }
++    fifo8_push(&s->txq, H4_ACL);
++    /* first automatically flushable packet (Vol 2 Part E 5.4.2) */
++    fifo8_push(&s->txq, GAMEPAD_HANDLE & 0xff);
++    fifo8_push(&s->txq, (GAMEPAD_HANDLE >> 8) | 0x20);
++    fifo8_push(&s->txq, len);
++    fifo8_push(&s->txq, len >> 8);
++    fifo8_push_all(&s->txq, frame, len);
++    bt_kick(s);
++}
++
++/* Host data for the link: reassemble L2CAP frames, return the buffer */
++static void bt_acl(CYW43455BTState *s, const uint8_t *p, unsigned len)
++{
++    uint16_t hf = lduw_le_p(p);
++    unsigned n = MIN(lduw_le_p(p + 2), len - 4);
++
++    if (!s->connected || (hf & 0xfff) != GAMEPAD_HANDLE) {
++        return;
++    }
++    bt_event(s, EV_COMPLETED_PKTS,
++             (uint8_t[]){ 1, GAMEPAD_HANDLE & 0xff, GAMEPAD_HANDLE >> 8,
++                          1, 0 }, 5);
++    if (((hf >> 12) & 3) != 1) {        /* a frame starts */
++        s->acl_len = 0;
++    }
++    if (s->acl_len + n > sizeof(s->acl)) {
++        s->acl_len = 0;
++        return;
++    }
++    memcpy(s->acl + s->acl_len, p + 4, n);
++    s->acl_len += n;
++    if (s->acl_len >= 4 && s->acl_len >= 4u + lduw_le_p(s->acl)) {
++        bt_gamepad_l2cap(&s->gamepad, s->acl, 4 + lduw_le_p(s->acl));
++        s->acl_len = 0;
++    }
++}
++
++/* Link control and policy commands that name the gamepad's link */
++static bool bt_link_command(CYW43455BTState *s, uint16_t opcode,
++                            const uint8_t *p, unsigned len)
++{
++    uint8_t r[8] = { ST_SUCCESS };
++    bool link = len >= 2 && s->connected &&
++                (lduw_le_p(p) & 0xfff) == GAMEPAD_HANDLE;
++    bool addr = len >= 6 && bt_is_gamepad(p);
++
++    switch (opcode) {
++    case 0x0406: /* Disconnect */
++    case 0x040f: /* Change Connection Packet Type */
++    case 0x0411: /* Authentication Requested */
++    case 0x0413: /* Set Connection Encryption */
++    case 0x041b: /* Read Remote Supported Features */
++    case 0x041c: /* Read Remote Extended Features */
++    case 0x041d: /* Read Remote Version Information */
++    case 0x041f: /* Read Clock Offset */
++    case 0x0803: /* Sniff Mode */
++    case 0x0804: /* Exit Sniff Mode */
++        bt_status(s, opcode, link ? ST_SUCCESS : ST_UNKNOWN_CONN);
++        if (!link) {
++            return true;
++        }
++        break;
++    case 0x080c: /* Read Link Policy Settings */
++    case 0x080d: /* Write Link Policy Settings */
++    case 0x0809: /* Role Discovery: central */
++    case 0x0c36: /* Read Link Supervision Timeout */
++    case 0x0c37: /* Write Link Supervision Timeout */
++    case 0x1405: /* Read RSSI */
++    case 0x1408: /* Read Encryption Key Size */
++        r[0] = link ? ST_SUCCESS : ST_UNKNOWN_CONN;
++        stw_le_p(r + 1, len >= 2 ? lduw_le_p(p) : 0);
++        {
++            unsigned n = 3;
++
++            if (link && opcode == 0x080c) {
++                n = 5;                      /* no policies */
++            } else if (link && opcode == 0x0809) {
++                n = 4;
++            } else if (link && opcode == 0x0c36) {
++                stw_le_p(r + 3, 0x7d00);
++                n = 5;
++            } else if (link && opcode == 0x1405) {
++                r[3] = (uint8_t)-50;
++                n = 4;
++            } else if (link && opcode == 0x1408) {
++                r[3] = 16;
++                n = 4;
++            }
++            bt_complete(s, opcode, r, n);
++        }
++        return true;
++    case 0x040b: /* Link Key Request Reply */
++    case 0x040c: /* Link Key Request Negative Reply */
++    case 0x040d: /* PIN Code Request Reply */
++    case 0x040e: /* PIN Code Request Negative Reply */
++    case 0x042b: /* IO Capability Request Reply */
++    case 0x042c: /* User Confirmation Request Reply */
++    case 0x042d: /* User Confirmation Request Negative Reply */
++    case 0x0434: /* IO Capability Request Negative Reply */
++        r[0] = addr && s->connected ? ST_SUCCESS : ST_UNKNOWN_CONN;
++        memcpy(r + 1, len >= 6 ? p : gamepad_bdaddr, 6);
++        bt_complete(s, opcode, r, 7);
++        if (r[0]) {
++            return true;
++        }
++        break;
++    default:
++        return false;
++    }
++
++    switch (opcode) {
++    case 0x0406:
++        bt_disconnected(s, ST_LOCAL_HOST_END);
++        break;
++    case 0x040f:
++        bt_link_event(s, EV_PKT_TYPE_CHANGED, ST_SUCCESS, p + 2, 2);
++        break;
++    case 0x0411:
++        bt_event(s, EV_LINK_KEY_REQUEST, gamepad_bdaddr, 6);
++        break;
++    case 0x0413:
++        bt_link_event(s, EV_ENCRYPT_CHANGE, ST_SUCCESS,
++                      (uint8_t[]){ len >= 3 && p[2] }, 1);
++        break;
++    case 0x041b:
++        bt_link_event(s, EV_REMOTE_FEATURES, ST_SUCCESS, gamepad_features, 8);
++        break;
++    case 0x041c: { /* page 1: host Secure Simple Pairing support */
++        uint8_t f[10] = { len >= 3 ? p[2] : 0, 1 };
++
++        if (!f[0]) {
++            memcpy(f + 2, gamepad_features, 8);
++        } else if (f[0] == 1) {
++            f[2] = 0x01;
++        }
++        bt_link_event(s, EV_REMOTE_EXT_FEAT, ST_SUCCESS, f, sizeof(f));
++        break;
++    }
++    case 0x041d: /* Bluetooth 4.0; 0xffff: no company (testing) */
++        bt_link_event(s, EV_REMOTE_VERSION, ST_SUCCESS,
++                      (uint8_t[]){ 6, 0xff, 0xff, 0, 0 }, 5);
++        break;
++    case 0x041f:
++        bt_link_event(s, EV_CLOCK_OFFSET, ST_SUCCESS, (uint8_t[]){ 0, 0 }, 2);
++        break;
++    case 0x0803: /* sniff at the minimum interval */
++        bt_link_event(s, EV_MODE_CHANGE, ST_SUCCESS,
++                      (uint8_t[]){ 2, len >= 6 ? p[4] : 0,
++                                   len >= 6 ? p[5] : 0 }, 3);
++        break;
++    case 0x0804:
++        bt_link_event(s, EV_MODE_CHANGE, ST_SUCCESS,
++                      (uint8_t[]){ 0, 0, 0 }, 3);
++        break;
++    case 0x040b: /* the bond holds when the key is the gamepad's */
++        if (len >= 22 && s->has_key && !memcmp(p + 6, s->link_key, 16)) {
++            bt_link_event(s, EV_AUTH_COMPLETE, ST_SUCCESS, NULL, 0);
++        } else {
++            bt_link_event(s, EV_AUTH_COMPLETE, ST_KEY_MISSING, NULL, 0);
++        }
++        break;
++    case 0x040c: /* pair: Secure Simple Pairing, else a PIN */
++        bt_event(s, s->ssp_mode ? EV_IO_CAP_REQUEST : EV_PIN_REQUEST,
++                 gamepad_bdaddr, 6);
++        break;
++    case 0x040d: /* any PIN: a combination key */
++        bt_bonded(s, 0x00);
++        break;
++    case 0x042b: { /* NoInputNoOutput, no OOB data, no MITM protection */
++        uint8_t e[9];
++        uint8_t c[10];
++
++        memcpy(e, gamepad_bdaddr, 6);
++        e[6] = 0x03;
++        e[7] = 0x00;
++        e[8] = 0x00;
++        bt_event(s, EV_IO_CAP_RESPONSE, e, sizeof(e));
++        memcpy(c, gamepad_bdaddr, 6);
++        stl_le_p(c + 6, g_random_int() % 1000000);
++        bt_event(s, EV_USER_CONFIRM, c, sizeof(c));
++        break;
++    }
++    case 0x042c: /* Just Works: an unauthenticated P-192 key */
++        bt_addr_event(s, EV_PAIRING_COMPLETE, ST_SUCCESS);
++        bt_bonded(s, 0x04);
++        break;
++    case 0x040e:
++    case 0x042d:
++    case 0x0434:
++        if (opcode != 0x040e) {
++            bt_addr_event(s, EV_PAIRING_COMPLETE, ST_AUTH_FAILURE);
++        }
++        bt_link_event(s, EV_AUTH_COMPLETE, ST_AUTH_FAILURE, NULL, 0);
++        break;
++    }
++    return true;
++}
++
 +static void bt_command(CYW43455BTState *s, uint16_t opcode, const uint8_t *p,
 +                       unsigned len)
 +{
@@ -4249,6 +5374,9 @@ index 0000000..ce15ff4
 +        bt_complete(s, opcode, (uint8_t[]){ ST_UNKNOWN_COMMAND }, 1);
 +        return;
 +    }
++    if (bt_link_command(s, opcode, p, len)) {
++        return;
++    }
 +    switch (opcode) {
 +    /* Link control */
 +    case 0x0401: /* Inquiry: LAP, length in 1.28 s units, responses */
@@ -4257,12 +5385,49 @@ index 0000000..ce15ff4
 +            return;
 +        }
 +        bt_status(s, opcode, ST_SUCCESS);
++        if (s->gamepad_on) {
++            bt_inquiry_result(s);
++        }
 +        timer_mod(&s->inquiry, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) +
 +                  (int64_t)p[3] * 1280 * SCALE_MS);
 +        return;
 +    case 0x0402: /* Inquiry Cancel */
 +        timer_del(&s->inquiry);
 +        break;
++    case 0x0405: { /* Create Connection: the gamepad answers its page */
++        uint8_t e[11] = { ST_PAGE_TIMEOUT };
++
++        bt_status(s, opcode, ST_SUCCESS);
++        memcpy(e + 3, len >= 6 ? p : gamepad_bdaddr, 6);
++        e[9] = 1;                           /* ACL */
++        if (len >= 6 && bt_is_gamepad(p) && s->gamepad_on && !s->connected) {
++            s->connected = true;
++            s->acl_len = 0;
++            bt_gamepad_disconnected(&s->gamepad);
++            e[0] = ST_SUCCESS;
++            stw_le_p(e + 1, GAMEPAD_HANDLE);
++        }
++        bt_event(s, EV_CONN_COMPLETE, e, sizeof(e));
++        return;
++    }
++    case 0x0408: /* Create Connection Cancel: nothing pending */
++    case 0x041a: /* Remote Name Request Cancel */
++        r[0] = ST_UNKNOWN_CONN;
++        memcpy(r + 1, len >= 6 ? p : gamepad_bdaddr, 6);
++        n = 7;
++        break;
++    case 0x0419: { /* Remote Name Request */
++        uint8_t e[255] = { ST_PAGE_TIMEOUT };
++
++        bt_status(s, opcode, ST_SUCCESS);
++        memcpy(e + 1, len >= 6 ? p : gamepad_bdaddr, 6);
++        if (len >= 6 && bt_is_gamepad(p) && s->gamepad_on) {
++            e[0] = ST_SUCCESS;
++            pstrcpy((char *)e + 7, 248, BT_GAMEPAD_NAME);
++        }
++        bt_event(s, EV_NAME_COMPLETE, e, sizeof(e));
++        return;
++    }
 +
 +    /* Controller and baseband */
 +    case 0x0c01: /* Set Event Mask */
@@ -4414,11 +5579,13 @@ index 0000000..ce15ff4
 +        memcpy(r + 1, lmp_features, 8);
 +        n = 9;
 +        break;
-+    case 0x1004: /* Read Local Extended Features: page 0 only */
++    case 0x1004: /* Read Local Extended Features: page 1 is the host's */
 +        r[1] = len ? p[0] : 0;
-+        r[2] = 0;
++        r[2] = 1;
 +        if (!r[1]) {
 +            memcpy(r + 3, lmp_features, 8);
++        } else if (r[1] == 1) {
++            r[3] = (s->ssp_mode ? 0x01 : 0) | (s->le_host ? 0x02 : 0);
 +        }
 +        n = 11;
 +        break;
@@ -4554,7 +5721,7 @@ index 0000000..ce15ff4
 +            continue;
 +        }
 +        if (need > sizeof(s->rx)) {
-+            /* No connections, so no ACL or SCO data is expected. */
++            /* Larger than Read Buffer Size allows: the host lost sync */
 +            s->rx_len = 0;
 +            return;
 +        }
@@ -4563,6 +5730,8 @@ index 0000000..ce15ff4
 +        }
 +        if (s->rx[0] == H4_COMMAND) {
 +            bt_command(s, lduw_le_p(s->rx + 1), s->rx + 4, s->rx[3]);
++        } else if (s->rx[0] == H4_ACL) {
++            bt_acl(s, s->rx + 1, need - 1);
 +        }
 +        memmove(s->rx, s->rx + need, s->rx_len - need);
 +        s->rx_len -= need;
@@ -4618,9 +5787,58 @@ index 0000000..ce15ff4
 +    bt_power_on(s);
 +}
 +
++/* The gamepad's power switch: off, it drops its link */
++static bool bt_get_gamepad(Object *obj, Error **errp)
++{
++    return CYW43455_BT(obj)->gamepad_on;
++}
++
++static void bt_set_gamepad(Object *obj, bool on, Error **errp)
++{
++    CYW43455BTState *s = CYW43455_BT(obj);
++
++    s->gamepad_on = on;
++    if (!on) {
++        bt_disconnected(s, ST_REMOTE_USER_END);
++    }
++}
++
++static bool bt_get_gamepad_connected(Object *obj, Error **errp)
++{
++    return CYW43455_BT(obj)->connected;
++}
++
++/* The gamepad's controls, as bt_gamepad_input() reads them */
++static void bt_get_gamepad_input(Object *obj, Visitor *v, const char *name,
++                                 void *opaque, Error **errp)
++{
++    visit_type_uint64(v, name, &CYW43455_BT(obj)->gamepad_input, errp);
++}
++
++static void bt_set_gamepad_input(Object *obj, Visitor *v, const char *name,
++                                 void *opaque, Error **errp)
++{
++    CYW43455BTState *s = CYW43455_BT(obj);
++    uint64_t value;
++
++    if (visit_type_uint64(v, name, &value, errp)) {
++        s->gamepad_input = value;
++        bt_gamepad_input(&s->gamepad, value);
++    }
++}
++
 +static void bt_init(Object *obj)
 +{
 +    CYW43455BTState *s = CYW43455_BT(obj);
++
++    bt_gamepad_init(&s->gamepad, bt_gamepad_send, s);
++    bt_gamepad_input(&s->gamepad, 8ull << 16);  /* hat centred */
++    s->gamepad_input = 8ull << 16;
++    object_property_add_bool(obj, "gamepad", bt_get_gamepad, bt_set_gamepad);
++    object_property_add_bool(obj, "gamepad-connected",
++                             bt_get_gamepad_connected, NULL);
++    object_property_add(obj, "gamepad-input", "uint64", bt_get_gamepad_input,
++                        bt_set_gamepad_input, NULL, NULL);
 +
 +    fifo8_create(&s->txq, CYW43455_BT_TXQ);
 +    timer_init_ns(&s->timer, QEMU_CLOCK_VIRTUAL, bt_send, s);
@@ -4640,8 +5858,8 @@ index 0000000..ce15ff4
 +
 +static const VMStateDescription bt_vmstate = {
 +    .name = TYPE_CYW43455_BT,
-+    .version_id = 1,
-+    .minimum_version_id = 1,
++    .version_id = 2,
++    .minimum_version_id = 2,
 +    .fields = (const VMStateField[]) {
 +        VMSTATE_TIMER(timer, CYW43455BTState),
 +        VMSTATE_BOOL(reg_on, CYW43455BTState),
@@ -4662,6 +5880,15 @@ index 0000000..ce15ff4
 +        VMSTATE_UINT16(page_timeout, CYW43455BTState),
 +        VMSTATE_UINT16(accept_timeout, CYW43455BTState),
 +        VMSTATE_TIMER(inquiry, CYW43455BTState),
++        VMSTATE_STRUCT(gamepad, CYW43455BTState, 1, bt_gamepad_vmstate,
++                       BTGamepad),
++        VMSTATE_BOOL(gamepad_on, CYW43455BTState),
++        VMSTATE_UINT64(gamepad_input, CYW43455BTState),
++        VMSTATE_BOOL(connected, CYW43455BTState),
++        VMSTATE_BOOL(has_key, CYW43455BTState),
++        VMSTATE_UINT8_ARRAY(link_key, CYW43455BTState, 16),
++        VMSTATE_UINT8_ARRAY(acl, CYW43455BTState, 2048),
++        VMSTATE_UINT32(acl_len, CYW43455BTState),
 +        VMSTATE_END_OF_LIST()
 +    },
 +};
@@ -4689,14 +5916,14 @@ index 0000000..ce15ff4
 +
 +DEFINE_TYPES(bt_types)
 diff --git a/hw/net/meson.build b/hw/net/meson.build
-index 3102587..2ff08e3 100644
+index 3102587..a1cf5a1 100644
 --- a/hw/net/meson.build
 +++ b/hw/net/meson.build
 @@ -71,3 +71,4 @@ stub_ss.add(files('rocker/rocker-stubs.c'))
  system_ss.add(files('rocker/rocker-hmp-cmds.c'))
  
  subdir('can')
-+system_ss.add(when: 'CONFIG_BCM2711', if_true: files('bcm2711_genet.c', 'bcm54210pe.c', 'cyw43455.c', 'cyw43455_bt.c'))
++system_ss.add(when: 'CONFIG_BCM2711', if_true: files('bcm2711_genet.c', 'bcm54210pe.c', 'cyw43455.c', 'cyw43455_bt.c', 'bt_gamepad.c'))
 diff --git a/hw/net/trace-events b/hw/net/trace-events
 index 001a20b..5a52777 100644
 --- a/hw/net/trace-events
@@ -4851,6 +6078,63 @@ index 0000000..c5c50ad
 +bool bcm54210pe_link_up(BCM54210PEState *s);
 +
 +#endif
+diff --git a/include/hw/net/bt_gamepad.h b/include/hw/net/bt_gamepad.h
+new file mode 100644
+index 0000000..a8860d4
+--- /dev/null
++++ b/include/hw/net/bt_gamepad.h
+@@ -0,0 +1,51 @@
++/*
++ * A Bluetooth HID gamepad: the remote device's L2CAP, SDP and HIDP
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#ifndef HW_NET_BT_GAMEPAD_H
++#define HW_NET_BT_GAMEPAD_H
++
++#include "migration/vmstate.h"
++
++/* One L2CAP frame (length, CID, payload) for the host */
++typedef void BTGamepadSend(void *opaque, const uint8_t *frame, unsigned len);
++
++#define BT_GAMEPAD_CHANNELS 3       /* SDP, HID control, HID interrupt */
++
++typedef struct BTGamepadChannel {
++    uint16_t psm;                   /* 0: free */
++    uint16_t remote;                /* the host's CID */
++    bool host_configured, configured;
++} BTGamepadChannel;
++
++typedef struct BTGamepad {
++    BTGamepadSend *send;
++    void *opaque;
++    BTGamepadChannel ch[BT_GAMEPAD_CHANNELS];
++    uint8_t ident;                  /* of our next signalling request */
++    uint8_t report[5];              /* buttons, hat, X, Y */
++} BTGamepad;
++
++extern const VMStateDescription bt_gamepad_vmstate;
++
++#define BT_GAMEPAD_NAME     "Virtual Gamepad"
++/* Class of Device: major class peripheral (5), minor class gamepad (2) */
++#define BT_GAMEPAD_CLASS    0x002508
++
++void bt_gamepad_init(BTGamepad *g, BTGamepadSend *send, void *opaque);
++/* The ACL link went down: every channel closes */
++void bt_gamepad_disconnected(BTGamepad *g);
++/* A whole L2CAP frame from the host */
++void bt_gamepad_l2cap(BTGamepad *g, const uint8_t *frame, unsigned len);
++/*
++ * New input: buttons 1-16 in bits 0-15, the hat (0 up, clockwise to 7;
++ * 8 centred) in bits 16-19, X and Y as signed bytes in bits 32-47. Sent
++ * when the interrupt channel is open.
++ */
++void bt_gamepad_input(BTGamepad *g, uint64_t state);
++
++#endif
 diff --git a/include/hw/net/cyw43455.h b/include/hw/net/cyw43455.h
 new file mode 100644
 index 0000000..c974902
@@ -4875,10 +6159,10 @@ index 0000000..c974902
 +#endif /* HW_NET_CYW43455_H */
 diff --git a/include/hw/net/cyw43455_bt.h b/include/hw/net/cyw43455_bt.h
 new file mode 100644
-index 0000000..82dd07e
+index 0000000..0b4d725
 --- /dev/null
 +++ b/include/hw/net/cyw43455_bt.h
-@@ -0,0 +1,54 @@
+@@ -0,0 +1,65 @@
 +/*
 + * CYW43455 Bluetooth controller: HCI over the H4 UART transport
 + *
@@ -4891,6 +6175,7 @@ index 0000000..82dd07e
 +#define HW_NET_CYW43455_BT_H
 +
 +#include "hw/core/qdev.h"
++#include "hw/net/bt_gamepad.h"
 +#include "qemu/fifo8.h"
 +#include "qemu/timer.h"
 +#include "qom/object.h"
@@ -4901,7 +6186,7 @@ index 0000000..82dd07e
 +/* Bytes the controller sends towards the host's UART */
 +typedef void CYW43455BTTx(void *opaque, const uint8_t *buf, int len);
 +
-+#define CYW43455_BT_PACKET  (3 + 255 + 1)
++#define CYW43455_BT_PACKET  (5 + 1021)    /* an ACL packet at the most */
 +#define CYW43455_BT_TXQ     4096
 +
 +struct CYW43455BTState {
@@ -4924,6 +6209,16 @@ index 0000000..82dd07e
 +    uint8_t name[248];
 +    uint8_t bdaddr[6];
 +    uint16_t page_timeout, accept_timeout;
++
++    /* The one device in range: a HID gamepad (bt_gamepad.c) */
++    BTGamepad gamepad;
++    bool gamepad_on;            /* discoverable and connectable */
++    uint64_t gamepad_input;
++    bool connected;             /* its ACL link */
++    bool has_key;               /* the gamepad's bond */
++    uint8_t link_key[16];
++    uint8_t acl[2048];          /* an L2CAP frame from the host */
++    uint32_t acl_len;
 +};
 +
 +/* Connect the controller's transmit side to the host UART's receive side */

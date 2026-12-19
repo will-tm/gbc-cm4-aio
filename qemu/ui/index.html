@@ -65,6 +65,7 @@
   #gbc:has(#nav_click.down) #nav-lever { transform: translateX(.5px); }
   .row { display: flex; justify-content: space-between; gap: 8px; }
   .row b { font-weight: 500; }
+  .row .mini { padding: 0 8px; font-size: 12px; }
   input[type=range] { width: 100%; accent-color: var(--accent); }
   button {
     font: inherit; font-size: 12px;
@@ -434,6 +435,8 @@
       <div class="row"><span>USB-C</span><b id="st-usb">unplugged</b></div>
       <div class="row"><span>Headphones</span><b id="st-jack">unplugged</b></div>
       <div class="row"><span>Charger</span><b id="st-charger">&mdash;</b></div>
+      <div class="row" title="A Bluetooth HID gamepad the guest can pair with; a controller on this computer drives it">
+        <span>BT gamepad</span><button id="st-gamepad" class="mini" aria-pressed="false">off</button></div>
     </div>
     <div class="card">
       <h2>Battery</h2>
@@ -763,6 +766,9 @@ function render() {
     state.power ? "not connected" : "\u2014";
   document.getElementById("st-usb").textContent = state.usb ? "charger" : "unplugged";
   document.getElementById("st-jack").textContent = state.jack ? "plugged" : "unplugged";
+  const pad = document.getElementById("st-gamepad");
+  pad.textContent = !state.gamepad ? "off" : state.gamepadConnected ? "connected" : "on";
+  pad.setAttribute("aria-pressed", String(!!state.gamepad));
   document.getElementById("st-charger").textContent =
     !state.usb ? "\u2014" : state.leds.led_full ? "charged" :
     state.leds.led_chg ? "charging" : "standby";
@@ -923,6 +929,38 @@ function watchState() {
   });
 }
 
+/*
+ * The Bluetooth gamepad's controls, from the first controller the browser
+ * sees (Gamepad API, standard mapping): buttons 0-11 as 1-12 and home as
+ * 13, the d-pad as the hat, the left stick as X and Y.
+ */
+document.getElementById("st-gamepad").onclick = () => post("/api/gamepad", { on: !state.gamepad });
+const HAT = ["1000", "1001", "0001", "0101", "0100", "0110", "0010", "1010"];
+function padInput(gp) {
+  const down = (i) => gp.buttons[i]?.pressed ? 1 : 0;
+  const axis = (v) => (Math.abs(v || 0) < 0.15 ? 0 : Math.round(Math.max(-1, Math.min(1, v)) * 127)) & 0xff;
+  let bits = down(16) << 12;
+  for (let i = 0; i < 12; i++) bits |= down(i) << i;
+  const hat = HAT.indexOf(`${down(12)}${down(13)}${down(14)}${down(15)}`);
+  return bits + (hat < 0 ? 8 : hat) * 2 ** 16 + axis(gp.axes[0]) * 2 ** 32 + axis(gp.axes[1]) * 2 ** 40;
+}
+async function gamepad() {
+  let sent = null;
+  for (;;) {
+    await new Promise(requestAnimationFrame);
+    if (!state.gamepad) {
+      sent = null;
+      continue;
+    }
+    const gp = [...(navigator.getGamepads?.() ?? [])].find(Boolean);
+    const input = gp ? padInput(gp) : 8 * 2 ** 16;
+    if (input !== sent) {
+      sent = input;
+      await post("/api/gamepad", { input });
+    }
+  }
+}
+
 /* One panel request at a time, paced by the browser's refresh. */
 let frameUrl = null;
 async function frames() {
@@ -1032,6 +1070,7 @@ fetch("assets/board.json").then((r) => r.json()).then((b) => {
   render();
   watchState();
   frames();
+  gamepad();
 });
 </script>
 </body>

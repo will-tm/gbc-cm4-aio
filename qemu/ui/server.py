@@ -9,6 +9,9 @@ Serves ui/index.html, the board drawing and a small JSON API:
     POST /api/input     {"input": NAME, "pressed": BOOL}
     POST /api/battery   {"percent": N}
     POST /api/sound     {"on": BOOL}
+    POST /api/gamepad   {"on": BOOL} switches the Bluetooth gamepad on or
+                        off; {"input": N} sets its controls (buttons in bits
+                        0-15, hat 16-19, X and Y as signed bytes 32-47)
     POST /console/input raw bytes for serial
 
 With --serial PATH it connects to QEMU's serial on that Unix socket, shows
@@ -73,7 +76,7 @@ class Board:
     def __init__(self):
         self.lock = threading.Lock()
         self.state = {"serialConnected": False, "power": False, "powerSwitch": False,
-                      "usb": False, "jack": False,
+                      "usb": False, "jack": False, "gamepad": False, "gamepadConnected": False,
                       "battery": 80, "sound": False, "leds": {},
                       "wifi": None, "fps": None}
         self.inputs = {}
@@ -258,6 +261,21 @@ class Handler(SimpleHTTPRequestHandler):
             self.board.update(battery=pct)
         elif self.path == "/api/sound":
             self.board.update(sound=bool(body.get("on")))
+        elif self.path == "/api/gamepad":
+            value = body.get("input", 0)
+            if ("on" in body and type(body["on"]) is not bool) or \
+                    type(value) is not int or not 0 <= value < 1 << 48:
+                return self._reply(400)
+            try:
+                if "on" in body:
+                    self.board.command("qom-set", path="/machine/bt", property="gamepad",
+                                       value=body["on"])
+                    self.board.update(gamepad=body["on"])
+                if "input" in body:
+                    self.board.command("qom-set", path="/machine/bt",
+                                       property="gamepad-input", value=value)
+            except (OSError, ValueError, RuntimeError) as exc:
+                return self._reply(503, str(exc).encode(), "text/plain")
         else:
             return self._reply(HTTPStatus.NOT_FOUND)
         return self._reply(HTTPStatus.NO_CONTENT)
@@ -366,8 +384,13 @@ def display_relay(board, path):
                                                    property="link-ssid")
                                 secured = qmp_command(stream, "qom-get", path="/machine/wlan",
                                                       property="link-secured")
+                                pad = qmp_command(stream, "qom-get", path="/machine/bt",
+                                                  property="gamepad")
+                                linked = qmp_command(stream, "qom-get", path="/machine/bt",
+                                                     property="gamepad-connected")
                                 now = dict(power=running, powerSwitch=switch, leds=leds,
-                                           battery=battery, usb=usb,
+                                           battery=battery, usb=usb, gamepad=pad,
+                                           gamepadConnected=linked,
                                            wifi={"ssid": ssid, "secured": secured} if ssid else None)
                                 if any(board.state[k] != v for k, v in now.items()):
                                     board.update(**now)
