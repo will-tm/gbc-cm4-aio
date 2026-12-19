@@ -73,7 +73,8 @@ are kept as patches in [`qemu/image-patches/`](qemu/image-patches/), with notes 
 [`qemu/`](qemu/) is a QEMU v11.0.0 machine, `-M gbc-cm4-aio`, that runs the unmodified image: the VideoCore VPU runs
 the CM4's EEPROM bootloader and `start4.elf`, which load Linux on the A72 cores. It models the board's parts: the
 panel over DSI, the V3D GPU (drawn on the host GPU), audio, the buttons, the battery and charger, Wi-Fi and
-Bluetooth.
+Bluetooth. `./run.sh --opi` runs `-M gbc-aio-opi-cm4`, the board with an Orange Pi CM4, and runs its
+Mali-G52 GPU on the CPU.
 
 ```sh
 cd qemu

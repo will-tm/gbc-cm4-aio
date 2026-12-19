@@ -1,4 +1,4 @@
-hw/sd: SDIO cards, the BCM2711 EMMC2 and image read-ahead
+hw/sd: SDIO cards, the BCM2711 EMMC2, image read-ahead, SDHCI auto CMD23
 
 diff --git a/hw/sd/bcm2711_emmc.c b/hw/sd/bcm2711_emmc.c
 new file mode 100644
@@ -775,16 +775,17 @@ index 3568a81..9673f7f 100644
  {
      SDState *card = get_card(from);
 diff --git a/hw/sd/meson.build b/hw/sd/meson.build
-index b43d45b..24b7c2e 100644
+index b43d45b..a9f0b68 100644
 --- a/hw/sd/meson.build
 +++ b/hw/sd/meson.build
-@@ -10,3 +10,4 @@ system_ss.add(when: 'CONFIG_ASPEED_SOC', if_true: files('aspeed_sdhci.c'))
+@@ -10,3 +10,5 @@ system_ss.add(when: 'CONFIG_ASPEED_SOC', if_true: files('aspeed_sdhci.c'))
  system_ss.add(when: 'CONFIG_ALLWINNER_H3', if_true: files('allwinner-sdhost.c'))
  system_ss.add(when: 'CONFIG_NPCM7XX', if_true: files('npcm7xx_sdhci.c'))
  system_ss.add(when: 'CONFIG_CADENCE_SDHCI', if_true: files('cadence_sdhci.c'))
 +system_ss.add(when: 'CONFIG_BCM2711', if_true: files('bcm2711_emmc.c'))
++system_ss.add(when: 'CONFIG_RK3566', if_true: files('dw_mshc.c', 'rockchip_sdhci.c'))
 diff --git a/hw/sd/sd.c b/hw/sd/sd.c
-index 37f6e07..44218eb 100644
+index 37f6e07..18c66b7 100644
 --- a/hw/sd/sd.c
 +++ b/hw/sd/sd.c
 @@ -69,6 +69,8 @@ typedef enum {
@@ -973,7 +974,7 @@ index 37f6e07..44218eb 100644
 +    if (!sd->blk) {
          fprintf(stderr, "sd_blk_read: read error on host side\n");
 +        return;
-+    }
+     }
 +    if (addr < sd->ra_addr || addr + len > sd->ra_addr + sd->ra_len) {
 +        end = blk_getlength(sd->blk);
 +        sd->ra_len = 0;
@@ -994,7 +995,7 @@ index 37f6e07..44218eb 100644
 +            }
 +            return;
 +        }
-     }
++    }
 +    memcpy(sd->data, sd->ra_buf + (addr - sd->ra_addr), len);
  }
  
@@ -1010,7 +1011,7 @@ index 37f6e07..44218eb 100644
 +    if (sd->wb_len && (addr != sd->wb_addr + sd->wb_len ||
 +                       sd->wb_len + len > SD_WRITE_BEHIND)) {
 +        sd_write_behind_flush(sd);
-     }
++    }
 +    if (len > SD_WRITE_BEHIND) {
 +        if (!sd->blk || blk_pwrite(sd->blk, addr, len, sd->data, 0) < 0) {
 +            fprintf(stderr, "sd_blk_write: write error on host side\n");
@@ -1022,7 +1023,7 @@ index 37f6e07..44218eb 100644
 +    }
 +    if (!sd->wb_len) {
 +        sd->wb_addr = addr;
-+    }
+     }
 +    memcpy(sd->wb_buf + sd->wb_len, sd->data, len);
 +    sd->wb_len += len;
  }
@@ -1131,7 +1132,7 @@ index 37f6e07..44218eb 100644
      }
      if (!QEMU_IS_ALIGNED(sd->boot_part_size, 128 * KiB) ||
          sd->boot_part_size > 255 * 128 * KiB) {
-@@ -3226,7 +3386,452 @@ static void emmc_class_init(ObjectClass *klass, const void *data)
+@@ -3226,7 +3386,449 @@ static void emmc_class_init(ObjectClass *klass, const void *data)
      sc->set_csd = emmc_set_csd;
  }
  
@@ -1519,11 +1520,8 @@ index 37f6e07..44218eb 100644
 +
 +static void sdio_card_reset(DeviceState *dev)
 +{
-+    SDState *sd = SDMMC_COMMON(dev);
-+
-+    sdio_build_io(sd);
-+    sd->state = sd_idle_state;
-+    sd->blk_len = 512;
++    sd_reset(dev);
++    sdio_build_io(SDMMC_COMMON(dev));
 +}
 +
 +/* An I/O-only card has no CID or CSD; CMD0 resets it all the same. */
@@ -1584,7 +1582,7 @@ index 37f6e07..44218eb 100644
      {
          .name           = TYPE_SDMMC_COMMON,
          .parent         = TYPE_DEVICE,
-@@ -3247,6 +3852,11 @@ static const TypeInfo sd_types[] = {
+@@ -3247,6 +3849,11 @@ static const TypeInfo sd_types[] = {
          .parent         = TYPE_SD_CARD,
          .class_init     = sd_spi_class_init,
      },
@@ -1596,8 +1594,21 @@ index 37f6e07..44218eb 100644
      {
          .name           = TYPE_EMMC,
          .parent         = TYPE_SDMMC_COMMON,
+diff --git a/hw/sd/sdhci-internal.h b/hw/sd/sdhci-internal.h
+index 4aeed12..6c41527 100644
+--- a/hw/sd/sdhci-internal.h
++++ b/hw/sd/sdhci-internal.h
+@@ -46,7 +46,7 @@
+ #define SDHC_TRNS_ACMD23               0x0008 /* since v3 */
+ #define SDHC_TRNS_READ                 0x0010
+ #define SDHC_TRNS_MULTI                0x0020
+-#define SDHC_TRNMOD_MASK               0x0037
++#define SDHC_TRNMOD_MASK               0x003f
+ 
+ /* R/W Command Register 0x0 */
+ #define SDHC_CMDREG                    0x0E
 diff --git a/hw/sd/sdhci.c b/hw/sd/sdhci.c
-index c86dfa2..13a8940 100644
+index c86dfa2..cbdf4fb 100644
 --- a/hw/sd/sdhci.c
 +++ b/hw/sd/sdhci.c
 @@ -270,6 +270,22 @@ static void sdhci_set_inserted(DeviceState *dev, bool level)
@@ -1623,7 +1634,43 @@ index c86dfa2..13a8940 100644
  static void sdhci_set_readonly(DeviceState *dev, bool level)
  {
      SDHCIState *s = (SDHCIState *)dev;
-@@ -780,7 +796,7 @@ static void sdhci_do_adma(SDHCIState *s)
+@@ -343,6 +359,17 @@ static void sdhci_send_command(SDHCIState *s)
+ 
+     s->errintsts = 0;
+     s->acmd12errsts = 0;
++
++    /* Auto CMD23: the block count is in the register SDMA addresses use */
++    if ((s->cmdreg & SDHC_CMD_DATA_PRESENT) &&
++        (s->trnmod & (SDHC_TRNS_ACMD12 | SDHC_TRNS_ACMD23)) ==
++        SDHC_TRNS_ACMD23) {
++        request.cmd = 23;
++        request.arg = s->sdmasysad;
++        trace_sdhci_send_command(request.cmd, request.arg);
++        sdbus_do_command(&s->sdbus, &request, response, sizeof(response));
++    }
++
+     request.cmd = s->cmdreg >> 8;
+     request.arg = s->argument;
+ 
+@@ -596,6 +623,17 @@ static void sdhci_write_dataport(SDHCIState *s, uint32_t value, unsigned size)
+  * Single DMA data transfer
+  */
+ 
++/*
++ * SDMA stops at every buffer boundary until the driver writes the next
++ * address. A transfer runs to its stop within one register access, so the
++ * driver never sees one that is under way.
++ */
++static bool sdhci_sdma_paused(SDHCIState *s)
++{
++    return TRANSFERRING_DATA(s->prnsts) && (s->trnmod & SDHC_TRNS_DMA) &&
++           SDHC_DMA_TYPE(s->hostctl1) == SDHC_CTRL_SDMA;
++}
++
+ /* Multi block SDMA transfer */
+ static void sdhci_sdma_transfer_multi_blocks(SDHCIState *s)
+ {
+@@ -780,7 +818,7 @@ static void sdhci_do_adma(SDHCIState *s)
      const MemTxAttrs attrs = { .memory = true };
      ADMADescr dscr = {};
      MemTxResult res = MEMTX_ERROR;
@@ -1632,7 +1679,7 @@ index c86dfa2..13a8940 100644
  
      if (s->trnmod & SDHC_TRNS_BLK_CNT_EN && !s->blkcnt) {
          /* Stop Multiple Transfer */
-@@ -788,7 +804,7 @@ static void sdhci_do_adma(SDHCIState *s)
+@@ -788,7 +826,7 @@ static void sdhci_do_adma(SDHCIState *s)
          return;
      }
  
@@ -1641,7 +1688,16 @@ index c86dfa2..13a8940 100644
          s->admaerr &= ~SDHC_ADMAERR_LENGTH_MISMATCH;
  
          get_adma_description(s, &dscr);
-@@ -1316,6 +1332,10 @@ sdhci_write(void *opaque, hwaddr offset, uint64_t val, unsigned size)
+@@ -1185,7 +1223,7 @@ sdhci_write(void *opaque, hwaddr offset, uint64_t val, unsigned size)
+ 
+     switch (offset & ~0x3) {
+     case SDHC_SYSAD:
+-        if (!TRANSFERRING_DATA(s->prnsts)) {
++        if (!TRANSFERRING_DATA(s->prnsts) || sdhci_sdma_paused(s)) {
+             s->sdmasysad = (s->sdmasysad & mask) | value;
+             MASKED_WRITE(s->sdmasysad, mask, value);
+             /* Writing to last byte of sdmasysad might trigger transfer */
+@@ -1316,6 +1354,10 @@ sdhci_write(void *opaque, hwaddr offset, uint64_t val, unsigned size)
              s->norintsts |= SDHC_NIS_INSERT;
              s->pending_insert_state = false;
          }
@@ -1652,7 +1708,7 @@ index c86dfa2..13a8940 100644
          sdhci_update_irq(s);
          break;
      case SDHC_NORINTSIGEN:
-@@ -1409,6 +1429,7 @@ static void sdhci_init_readonly_registers(SDHCIState *s, Error **errp)
+@@ -1409,6 +1451,7 @@ static void sdhci_init_readonly_registers(SDHCIState *s, Error **errp)
  
  void sdhci_initfn(SDHCIState *s)
  {
@@ -1660,7 +1716,7 @@ index c86dfa2..13a8940 100644
      qbus_init(&s->sdbus, sizeof(s->sdbus), TYPE_SDHCI_BUS, DEVICE(s), "sd-bus");
  
      s->insert_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL,
-@@ -1605,6 +1626,7 @@ static void sdhci_bus_class_init(ObjectClass *klass, const void *data)
+@@ -1605,6 +1648,7 @@ static void sdhci_bus_class_init(ObjectClass *klass, const void *data)
  
      sbc->set_inserted = sdhci_set_inserted;
      sbc->set_readonly = sdhci_set_readonly;

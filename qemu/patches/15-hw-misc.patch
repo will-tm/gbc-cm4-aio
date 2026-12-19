@@ -5705,7 +5705,7 @@ index 0000000..690e917
 +
 +DEFINE_TYPES(gbc_power_types)
 diff --git a/hw/misc/meson.build b/hw/misc/meson.build
-index 092f70b..29a24a6 100644
+index 092f70b..6c1ebcb 100644
 --- a/hw/misc/meson.build
 +++ b/hw/misc/meson.build
 @@ -85,6 +85,23 @@ system_ss.add(when: 'CONFIG_NPCM7XX', if_true: files(
@@ -5732,11 +5732,18 @@ index 092f70b..29a24a6 100644
  system_ss.add(when: 'CONFIG_RASPI', if_true: files(
    'bcm2835_mbox.c',
    'bcm2835_mphi.c',
-@@ -166,3 +183,4 @@ system_ss.add(when: 'CONFIG_SBSA_REF', if_true: files('sbsa_ec.c'))
+@@ -166,3 +183,11 @@ system_ss.add(when: 'CONFIG_SBSA_REF', if_true: files('sbsa_ec.c'))
  
  # HPPA devices
  system_ss.add(when: 'CONFIG_LASI', if_true: files('lasi.c'))
 +system_ss.add(when: 'CONFIG_GBC_CM4_AIO', if_true: files('gbc_power.c'))
++system_ss.add(when: 'CONFIG_RK3566', if_true: files(
++  'rk3566_ddr.c',
++  'rk3566_misc.c',
++  'rk3566_syscon.c',
++  'rockchip_iommu.c',
++  'rk809.c',
++))
 diff --git a/hw/misc/mxl7704.c b/hw/misc/mxl7704.c
 new file mode 100644
 index 0000000..87db87f

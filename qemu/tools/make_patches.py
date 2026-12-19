@@ -26,7 +26,7 @@ SKIP_DIRS = {".git", "build", ".cache", "__pycache__", "subprojects"}
 # (name, subject, paths): a path is a file or a directory prefix. New groups
 # go at the end, so the patches before them keep their numbers.
 GROUPS = [
-    ("target-arm", "target/arm: the BCM2711 54 MHz generic timer, lock-free counter reads",
+    ("target-arm", "target/arm: the BCM2711 54 MHz timer, lock-free counter reads, Cortex-A55 registers, saved EL2 timers",
      ["target/arm/"]),
     ("hw-intc", "hw/intc: GIC accesses without a current CPU",
      ["hw/intc/"]),
@@ -42,9 +42,9 @@ GROUPS = [
      ["hw/ssi/", "include/hw/ssi/"]),
     ("hw-gpio", "hw/gpio: BCM2711 GPIO and the FXL6408 expander",
      ["hw/gpio/", "include/hw/gpio/"]),
-    ("hw-dma", "hw/dma: BCM2711 DMA controller",
+    ("hw-dma", "hw/dma: BCM2711 DMA controller, PL330 peripheral acknowledge",
      ["hw/dma/", "include/hw/dma/"]),
-    ("hw-sd", "hw/sd: SDIO cards, the BCM2711 EMMC2 and image read-ahead",
+    ("hw-sd", "hw/sd: SDIO cards, the BCM2711 EMMC2, image read-ahead, SDHCI auto CMD23",
      ["hw/sd/", "include/hw/sd/"]),
     ("hw-pci-host", "hw/pci-host: BCM2711 PCIe root complex",
      ["hw/pci-host/", "include/hw/pci-host/"]),
@@ -65,6 +65,72 @@ GROUPS = [
      ["hw/arm/", "include/hw/arm/"]),
     ("util", "util: microsecond main loop waits on hosts without ppoll",
      ["util/"]),
+    ("rk3566", "hw: the Rockchip RK3566 SoC and the gbc-aio-opi-cm4 board",
+     [
+      "hw/arm/gbc-aio-opi-cm4.c",
+      "hw/arm/rk3566.c",
+      "hw/audio/rockchip_i2s_tdm.c",
+      "hw/char/dw_apb_uart.c",
+      "hw/display/dw_mipi_dsi.c",
+      "hw/display/lt031mdz4000.c",
+      "hw/display/rk3566_vop2.c",
+      "hw/gpio/rockchip_gpio.c",
+      "hw/i2c/rockchip_i2c.c",
+      "hw/misc/rk3566_ddr.c",
+      "hw/misc/rk3566_misc.c",
+      "hw/misc/rk3566_syscon.c",
+      "hw/misc/rk809.c",
+      "hw/misc/rockchip_iommu.c",
+      "hw/sd/dw_mshc.c",
+      "hw/sd/rockchip_sdhci.c",
+      "hw/ssi/rockchip_sfc.c",
+      "hw/timer/rockchip_timer.c",
+      "include/hw/arm/rk3566.h",
+      "include/hw/audio/rockchip_i2s_tdm.h",
+      "include/hw/char/dw_apb_uart.h",
+      "include/hw/display/dw_mipi_dsi.h",
+      "include/hw/display/lt031mdz4000.h",
+      "include/hw/display/rk3566_vop2.h",
+      "include/hw/gpio/rockchip_gpio.h",
+      "include/hw/i2c/rockchip_i2c.h",
+      "include/hw/misc/rk3566_ddr.h",
+      "include/hw/misc/rk3566_misc.h",
+      "include/hw/misc/rk3566_syscon.h",
+      "include/hw/misc/rk809.h",
+      "include/hw/misc/rockchip_iommu.h",
+      "include/hw/sd/dw_mshc.h",
+      "include/hw/sd/rockchip_sdhci.h",
+      "include/hw/ssi/rockchip_sfc.h",
+      "include/hw/timer/rockchip_timer.h",
+     ]),
+    ("mali-g52", "hw/display: the Mali-G52 GPU",
+     [
+      "hw/display/mali-g52.c",
+      "hw/display/mali/mali-exec.h",
+      "hw/display/mali/mali-float.h",
+      "hw/display/mali/mali-format.c",
+      "hw/display/mali/mali-format.h",
+      "hw/display/mali/mali-fragment.c",
+      "hw/display/mali/mali-fragment.h",
+      "hw/display/mali/mali-isa.c",
+      "hw/display/mali/mali-isa.h",
+      "hw/display/mali/mali-job.c",
+      "hw/display/mali/mali-job.h",
+      "hw/display/mali/mali-mem.c",
+      "hw/display/mali/mali-message.c",
+      "hw/display/mali/mali-raster.c",
+      "hw/display/mali/mali-shader.c",
+      "hw/display/mali/mali-state.c",
+      "hw/display/mali/mali-state.h",
+      "hw/display/mali/mali-texcomp.c",
+      "hw/display/mali/mali-texcomp.h",
+      "hw/display/mali/mali-texture.c",
+      "hw/display/mali/mali-texture.h",
+      "hw/display/mali/mali-tile.c",
+      "hw/display/mali/mali-tiler.c",
+      "hw/display/mali/mali.h",
+      "include/hw/display/mali-g52.h",
+     ]),
 ]
 
 
@@ -87,8 +153,12 @@ def changed_files(tree):
 
 
 def group_of(rel):
+    """The group that names the file, else the one that has its directory."""
     for name, _, paths in GROUPS:
-        if any(rel == p or (p.endswith("/") and rel.startswith(p)) for p in paths):
+        if rel in paths:
+            return name
+    for name, _, paths in GROUPS:
+        if any(p.endswith("/") and rel.startswith(p) for p in paths):
             return name
     return None
 

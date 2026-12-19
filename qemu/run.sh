@@ -2,7 +2,7 @@
 #
 # Power up the GBC CM4 AIO in QEMU.
 #
-# Usage: ./run.sh [--ui] [--review] [--no-host-gpu] [--sd IMAGE]
+# Usage: ./run.sh [--opi] [--ui] [--review] [--no-host-gpu] [--sd IMAGE]
 #                 [-- extra QEMU arguments]
 #
 # The machine boots like the board: the BCM2711 boot ROM reads the CM4's
@@ -23,6 +23,9 @@
 # behind the chip model's access points; with e2fsprogs installed they
 # include the networks the card's batocera.conf joins (tools/card_wifi.py).
 #
+#   --opi    the board with an Orange Pi CM4 (RK3566): its boot ROM loads
+#            U-Boot from the card, .state/sd-opi.img, and UART2 is the only
+#            console; --review and --no-host-gpu do not apply
 #   --no-host-gpu  draw V3D render jobs in software; by default the host's
 #            OpenGL draws them (macOS, or Linux with libepoxy), falling back
 #            to software per job
@@ -43,6 +46,7 @@ EEPROM_FILE=firmware-2711/default/pieeprom-2026-11-17.bin
 EEPROM_SHA256=6b579ecce533f07526561d88da4838f77ac6e13afca3f9e75443d66403893af5
 
 ui=
+opi=
 review=
 image=
 host_gpu=on
@@ -50,6 +54,7 @@ while :; do
     case "$1" in
         --review) ui=1; review=1; shift ;;
         --ui) ui=1; shift ;;
+        --opi) opi=1; sd="$state/sd-opi.img"; shift ;;
         --sd) image="$2"; shift 2 ;;
         --no-host-gpu) host_gpu=off; shift ;;
         --) shift; break ;;
@@ -60,7 +65,12 @@ done
 [ -x "$qemu" ] || { echo "run ./setup.sh first" >&2; exit 1; }
 mkdir -p "$state"
 
-if [ ! -f "$eeprom" ]; then
+if [ -n "$opi" ] && [ -n "$review" ]; then
+    echo "--review is for the Raspberry Pi CM4" >&2
+    exit 1
+fi
+
+if [ -z "$opi" ] && [ ! -f "$eeprom" ]; then
     echo "--- Fetching the CM4 EEPROM bootloader ---"
     curl -fsSL -o "$eeprom.tmp" \
         "https://raw.githubusercontent.com/raspberrypi/rpi-eeprom/$EEPROM_COMMIT/$EEPROM_FILE"
@@ -101,10 +111,14 @@ if [ -f "$sd" ]; then
     [ -n "$aps" ] && set -- -global "cyw43455.aps=$(printf '%s' "$aps" |
                                                      sed 's/,/,,/g')" "$@"
 fi
-set -- -M gbc-cm4-aio \
-    -global bcm2711-v3d.host-gpu=$host_gpu \
-    -nic user,model=cyw43455 \
-    -drive if=mtd,format=raw,file="$eeprom" \
+if [ -n "$opi" ]; then
+    set -- -M gbc-aio-opi-cm4 "$@"
+else
+    set -- -M gbc-cm4-aio \
+        -global bcm2711-v3d.host-gpu=$host_gpu \
+        -drive if=mtd,format=raw,file="$eeprom" "$@"
+fi
+set -- -nic user,model=cyw43455 \
     -d unimp,guest_errors -D "$state/qemu.log" "$@"
 if [ -f "$sd" ]; then
     set -- -drive if=sd,format=raw,file="$sd" "$@"

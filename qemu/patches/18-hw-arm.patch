@@ -1,7 +1,7 @@
 hw/arm: the BCM2711 SoC and the gbc-cm4-aio board
 
 diff --git a/hw/arm/Kconfig b/hw/arm/Kconfig
-index 4e50fb1..a77280f 100644
+index 4e50fb1..2fc79ad 100644
 --- a/hw/arm/Kconfig
 +++ b/hw/arm/Kconfig
 @@ -197,6 +197,7 @@ config SABRELITE
@@ -44,7 +44,7 @@ index 4e50fb1..a77280f 100644
  
  config MSF2
      bool
-@@ -691,3 +696,25 @@ config ARMSSE
+@@ -691,3 +696,48 @@ config ARMSSE
      select UNIMP
      select SSE_COUNTER
      select SSE_TIMER
@@ -61,6 +61,29 @@ index 4e50fb1..a77280f 100644
 +    select BCM2835_I2C
 +    select BCM2711_VPU
 +    select RASPI # bcm2835-sys-timer
++
++config RK3566
++    bool
++    select ARM_GICV3
++    select MALI_G52
++    select OR_IRQ
++    select PL330
++    select SDHCI
++    select SERIAL_MM
++    select SSI
++    select USB_EHCI_SYSBUS
++    select USB_OHCI_SYSBUS
++    select USB_DWC3
++
++config GBC_AIO_OPI_CM4
++    bool
++    default y
++    depends on TCG && AARCH64
++    select SPLIT_IRQ
++    select RK3566
++    select SSI_M25P80
++    select MAX17048
++    select BCM2711 # the battery and charger model links to its blocks
 +
 +config GBC_CM4_AIO
 +    bool
@@ -1389,15 +1412,17 @@ index 0000000..6f1700b
 +
 +DEFINE_TYPES(gbc_cm4_aio_types)
 diff --git a/hw/arm/meson.build b/hw/arm/meson.build
-index b187b94..f8722cf 100644
+index b187b94..1874dde 100644
 --- a/hw/arm/meson.build
 +++ b/hw/arm/meson.build
-@@ -29,6 +29,8 @@ arm_common_ss.add(when: 'CONFIG_ALLWINNER_R40', if_true: files('allwinner-r40.c'
+@@ -29,6 +29,10 @@ arm_common_ss.add(when: 'CONFIG_ALLWINNER_R40', if_true: files('allwinner-r40.c'
  arm_common_ss.add(when: 'CONFIG_MAX78000_SOC', if_true: files('max78000_soc.c'))
  arm_ss.add(when: 'CONFIG_RASPI', if_true: files('bcm2836.c', 'raspi.c'))
  arm_common_ss.add(when: ['CONFIG_RASPI', 'TARGET_AARCH64'], if_true: files('bcm2838.c', 'raspi4b.c'))
 +arm_common_ss.add(when: ['CONFIG_BCM2711', 'TARGET_AARCH64'], if_true: files('bcm2711.c'))
 +arm_common_ss.add(when: ['CONFIG_GBC_CM4_AIO', 'TARGET_AARCH64'], if_true: files('gbc-cm4-aio.c'))
++arm_common_ss.add(when: ['CONFIG_RK3566', 'TARGET_AARCH64'], if_true: files('rk3566.c'))
++arm_common_ss.add(when: ['CONFIG_GBC_AIO_OPI_CM4', 'TARGET_AARCH64'], if_true: files('gbc-aio-opi-cm4.c'))
  arm_common_ss.add(when: 'CONFIG_STM32F100_SOC', if_true: files('stm32f100_soc.c'))
  arm_common_ss.add(when: 'CONFIG_STM32F205_SOC', if_true: files('stm32f205_soc.c'))
  arm_common_ss.add(when: 'CONFIG_STM32F405_SOC', if_true: files('stm32f405_soc.c'))

@@ -10,6 +10,11 @@ the boot path is replaced by a host-side shortcut except the mask ROM, whose
 hand-off state is reproduced (`bcm2711_boot_rom`). Roadmap: `TODO.md`
 (local, not in git); board map: `../hardware/board-map.md`.
 
+`-M gbc-aio-opi-cm4` is the same board with an Orange Pi Compute Module 4
+(RK3566, 4 GB). Its boot ROM loads the DRAM blob and U-Boot SPL from SPI
+flash, eMMC or the microSD card, in that order; they start BL31, U-Boot and
+Linux.
+
 ## Commands
 
 ```sh
@@ -18,6 +23,9 @@ rm -rf qemu-src && ./setup.sh     # after patches/ changes: patches apply only t
 python3 -I tests/test_firmware.py # stock EEPROM and seeded SD, snapshot mode
 make -C tests/vpu test            # VPU instruction-set tests (standalone, no QEMU build)
 make -C tests/vpu coverage        # decode coverage over start4.elf and the bootcode
+python3 -I tests/test_opi.py      # Orange Pi CM4: buttons and power latch
+# tests/mali/README.md: dEQP with Mesa's panfrost on the Mali-G52 model
+./run.sh --opi --ui --sd IMAGE    # Orange Pi CM4, IMAGE with U-Boot at 32 KiB
 python3 ui/server.py              # web UI on http://127.0.0.1:8079
 python3 ui/tools/make_board_assets.py   # regenerate ui/assets from the KiCad board
 ```
@@ -47,6 +55,28 @@ Every patch must pass `perl scripts/checkpatch.pl --no-signoff -q`.
 - `hw/misc/bcm2711_stub.c` — catch-all under the whole window: reads return
   the last value written, the first access to each offset is logged with
   `-d unimp`. Its log is the list of registers still to model.
+
+- `hw/arm/rk3566.c`, `include/hw/arm/rk3566.h` — the RK3566: CPUs, GICv3,
+  PL330s, USB, the boot ROM, and where every block sits.
+- `hw/arm/gbc-aio-opi-cm4.c` — the board with the Orange Pi CM4: the same
+  parts on the module's pins, the RK809 PMIC, Wi-Fi and Bluetooth.
+- `hw/display/mali/` — the Mali-G52: shader core, tiler, texture units and
+  tile buffer, without QEMU dependencies, also built by `tests/mali/`.
+  `mali-isa.c` and `mali-isa.h` are generated from Mesa's `ISA.xml` by
+  `tools/mali_isa.py`. `hw/display/mali-g52.c` is the device: registers,
+  MMU, job slots on their own threads, performance counters.
+- `rockchip_*`, `rk3566_*`, `rk809`, `dw_*`, `lt031mdz4000` in their QEMU
+  directories — the RK3566's blocks and the panel on its DSI host.
+
+## What the RK3566 lacks
+
+- In the Mali-G52: YUV render targets, compressed subblocks in AFBC,
+  protected mode, and the instructions only Arm's own driver emits. Where no
+  public source says what the GPU does, the code says `inferred`.
+- The Wi-Fi chip's state in a saved machine: `cyw43455` saves none of it.
+- The VPU, JPEG, RGA and NPU; in the VOP2, YUV and AFBC planes.
+- SFDP on the SPI flash: U-Boot reads it, Linux's `spi-nor` does not probe.
+- A host on the USB device port: the controller registers, nothing connects.
 
 ## Writing a BCM2711 device model
 

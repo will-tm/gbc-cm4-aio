@@ -488,14 +488,22 @@ def launch(server, args):
         with panel.open('x+b') as f:
             f.truncate(4 * 1024 * 1024)
             Handler.board.mirror = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
+        # The Orange Pi CM4 has one console, UART2, from boot loader to login
+        opi = 'gbc-aio-opi-cm4' in args.launch
+        serials = ['-chardev', f'socket,id=mini,path={args.serial},server=on,wait=on']
+        if opi:
+            args.boot_serial = None
+            serials += ['-serial', 'chardev:mini']
+        else:
+            serials += ['-chardev', f'socket,id=uart0,path={args.boot_serial},server=on,wait=on',
+                        '-serial', 'chardev:uart0', '-serial', 'chardev:mini']
+        panel_device = 'lt031mdz4000' if opi else 'bcm2711-dsi1'
         cmd = [args.launch[0], '-display', 'none', '-monitor', 'none', '-no-shutdown',
                '-object', f'memory-backend-file,id=panel,mem-path={panel},size=4M,share=on',
-               '-global', 'bcm2711-dsi1.mirror=panel',
+               '-global', f'{panel_device}.mirror=panel',
                '-qmp', f'unix:{args.qmp},server=on,wait=off',
-               '-chardev', f'socket,id=uart0,path={args.boot_serial},server=on,wait=on',
                '-chardev', f'socket,id=pcm-out,path={args.audio},server=on,wait=off',
-               '-chardev', f'socket,id=mini,path={args.serial},server=on,wait=on',
-               '-serial', 'chardev:uart0', '-serial', 'chardev:mini', *args.launch[1:]]
+               *serials, *args.launch[1:]]
         stopping = threading.Event()
         for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
             signal.signal(sig, lambda *_: stopping.set())

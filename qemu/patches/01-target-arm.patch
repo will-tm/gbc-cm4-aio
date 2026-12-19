@@ -1,7 +1,7 @@
-target/arm: the BCM2711 54 MHz generic timer, lock-free counter reads
+target/arm: the BCM2711 54 MHz timer, lock-free counter reads, Cortex-A55 registers, saved EL2 timers
 
 diff --git a/target/arm/cpregs.h b/target/arm/cpregs.h
-index f5ec748..a70899e 100644
+index f5ec748..b176a5b 100644
 --- a/target/arm/cpregs.h
 +++ b/target/arm/cpregs.h
 @@ -149,6 +149,8 @@ enum {
@@ -13,6 +13,14 @@ index f5ec748..a70899e 100644
  };
  
  /*
+@@ -820,6 +822,7 @@ typedef enum FGTBit {
+     DO_BIT(HDFGRTR, OSLSR_EL1),
+     DO_BIT(HDFGRTR, OSECCR_EL1),
+     DO_BIT(HDFGRTR, OSDLR_EL1),
++    DO_BIT(HDFGRTR, DBGPRCR_EL1),
+     DO_BIT(HDFGRTR, PMEVCNTRN_EL0),
+     DO_BIT(HDFGRTR, PMEVTYPERN_EL0),
+     DO_BIT(HDFGRTR, PMCCFILTR_EL0),
 diff --git a/target/arm/cpu.c b/target/arm/cpu.c
 index ccc47c8..90cf18b 100644
 --- a/target/arm/cpu.c
@@ -46,8 +54,25 @@ index 657ff4a..59e4e9b 100644
  
      int32_t node_id; /* NUMA node this CPU belongs to */
  
+diff --git a/target/arm/debug_helper.c b/target/arm/debug_helper.c
+index 352c8e5..250131c 100644
+--- a/target/arm/debug_helper.c
++++ b/target/arm/debug_helper.c
+@@ -301,6 +301,12 @@ static const ARMCPRegInfo debug_cp_reginfo[] = {
+       .fgt = FGT_OSDLR_EL1,
+       .writefn = osdlr_write,
+       .fieldoffset = offsetof(CPUARMState, cp15.osdlr_el1) },
++    /* We never emulate power-down for a debugger, so CORENPDRQ is WI */
++    { .name = "DBGPRCR_EL1", .state = ARM_CP_STATE_BOTH,
++      .cp = 14, .opc0 = 2, .opc1 = 0, .crn = 1, .crm = 4, .opc2 = 4,
++      .access = PL1_RW, .accessfn = access_tdosa,
++      .fgt = FGT_DBGPRCR_EL1,
++      .type = ARM_CP_CONST, .resetvalue = 0 },
+     /*
+      * Dummy DBGVCR: Linux wants to clear this on startup, but we don't
+      * implement vector catch debug events yet.
 diff --git a/target/arm/helper.c b/target/arm/helper.c
-index 7389f29..931aab4 100644
+index 7389f29..2100a4d 100644
 --- a/target/arm/helper.c
 +++ b/target/arm/helper.c
 @@ -1339,8 +1339,13 @@ static CPAccessResult gt_sel2timer_access(CPUARMState *env,
@@ -82,7 +107,23 @@ index 7389f29..931aab4 100644
              timer_mod_ns(cpu->gt_timer[timeridx], INT64_MAX);
          } else {
              timer_mod(cpu->gt_timer[timeridx], nexttick);
-@@ -2128,23 +2141,25 @@ static const ARMCPRegInfo generic_timer_cp_reginfo[] = {
+@@ -1525,6 +1538,15 @@ static void gt_recalc_timer(ARMCPU *cpu, int timeridx)
+     gt_update_irq(cpu, timeridx);
+ }
+ 
++void arm_gt_post_load(ARMCPU *cpu)
++{
++    if (arm_feature(&cpu->env, ARM_FEATURE_GENERIC_TIMER)) {
++        for (int i = GTIMER_HYP; i < NUM_GTIMERS; i++) {
++            gt_recalc_timer(cpu, i);
++        }
++    }
++}
++
+ static void gt_timer_reset(CPUARMState *env, const ARMCPRegInfo *ri,
+                            int timeridx)
+ {
+@@ -2128,23 +2150,25 @@ static const ARMCPRegInfo generic_timer_cp_reginfo[] = {
      },
      /* The counter itself */
      { .name = "CNTPCT", .cp = 15, .crm = 14, .opc1 = 0,
@@ -112,14 +153,56 @@ index 7389f29..931aab4 100644
        .accessfn = gt_vct_access, .readfn = gt_virt_cnt_read,
      },
      /* Comparison value, indicating when the timer goes off */
+@@ -6286,6 +6310,25 @@ static const ARMCPRegInfo aie_reginfo[] = {
+       .type = ARM_CP_CONST, .resetvalue = 0 },
+ };
+ 
++static void rmr_el3_reset_work(CPUState *cs, run_on_cpu_data data)
++{
++    cpu_reset(cs);
++}
++
++static uint64_t rmr_el3_read(CPUARMState *env, const ARMCPRegInfo *ri)
++{
++    return 1;                   /* AA64: we only reset into AArch64 */
++}
++
++static void rmr_el3_write(CPUARMState *env, const ARMCPRegInfo *ri,
++                          uint64_t value)
++{
++    /* RR requests a warm reset; the guest goes on to wait for it in a WFI */
++    if (value & 2) {
++        async_run_on_cpu(env_cpu(env), rmr_el3_reset_work, RUN_ON_CPU_NULL);
++    }
++}
++
+ void register_cp_regs_for_features(ARMCPU *cpu)
+ {
+     /* Register all the coprocessor registers based on feature bits */
+@@ -6929,7 +6972,8 @@ void register_cp_regs_for_features(ARMCPU *cpu)
+               .fieldoffset = offsetof(CPUARMState, cp15.rvbar), },
+             { .name = "RMR_EL3", .state = ARM_CP_STATE_AA64,
+               .opc0 = 3, .opc1 = 6, .crn = 12, .crm = 0, .opc2 = 2,
+-              .access = PL3_RW, .type = ARM_CP_CONST, .resetvalue = 1 },
++              .access = PL3_RW, .type = ARM_CP_IO | ARM_CP_NO_RAW,
++              .readfn = rmr_el3_read, .writefn = rmr_el3_write },
+             { .name = "RMR", .state = ARM_CP_STATE_AA32,
+               .cp = 15, .opc1 = 0, .crn = 12, .crm = 0, .opc2 = 2,
+               .access = PL3_RW, .type = ARM_CP_CONST,
 diff --git a/target/arm/internals.h b/target/arm/internals.h
-index 85980f0..805685f 100644
+index 85980f0..a6916f5 100644
 --- a/target/arm/internals.h
 +++ b/target/arm/internals.h
-@@ -1020,6 +1020,16 @@ void arm_cpu_do_transaction_failed(CPUState *cs, hwaddr physaddr,
+@@ -1019,6 +1019,22 @@ void arm_cpu_do_transaction_failed(CPUState *cs, hwaddr physaddr,
+                                    MemTxResult response, uintptr_t retaddr);
  #endif
  
- /* Call any registered EL change hooks */
++/*
++ * Start the generic timers of EL2 and Secure state from their registers:
++ * the CPU's saved state has only the QEMUTimers of the other two.
++ */
++void arm_gt_post_load(ARMCPU *cpu);
++
 +/*
 + * Whether the EL change hooks must run under the BQL. The PMU's touch only
 + * this CPU's registers unless a counter is enabled, when they can raise
@@ -130,9 +213,63 @@ index 85980f0..805685f 100644
 +    return cpu->el_change_hooks_locked || cpu->env.cp15.c9_pmcnten;
 +}
 +
+ /* Call any registered EL change hooks */
  static inline void arm_call_pre_el_change_hook(ARMCPU *cpu)
  {
-     ARMELChangeHook *hook, *next;
+diff --git a/target/arm/machine.c b/target/arm/machine.c
+index b0e4995..b5086d5 100644
+--- a/target/arm/machine.c
++++ b/target/arm/machine.c
+@@ -1207,6 +1207,7 @@ static int cpu_post_load(void *opaque, int version_id)
+     }
+ 
+     if (tcg_enabled()) {
++        arm_gt_post_load(cpu);
+         arm_rebuild_hflags(env);
+     }
+ 
+diff --git a/target/arm/tcg/cpu64.c b/target/arm/tcg/cpu64.c
+index 84857fb..2f5eabd 100644
+--- a/target/arm/tcg/cpu64.c
++++ b/target/arm/tcg/cpu64.c
+@@ -200,6 +200,28 @@ static void cpu_max_get_l0gptsz(Object *obj, Visitor *v, const char *name,
+ static const Property arm_cpu_lpa2_property =
+     DEFINE_PROP_BOOL("lpa2", ARMCPU, prop_lpa2, true);
+ 
++/*
++ * Power and L3 partition controls, RAZ/WI. Only EL3 may write them until it
++ * sets the enables in ACTLR_EL3, which we don't implement.
++ */
++static const ARMCPRegInfo cortex_a55_cp_reginfo[] = {
++    { .name = "CPUPWRCTLR_EL1", .state = ARM_CP_STATE_AA64,
++      .opc0 = 3, .opc1 = 0, .crn = 15, .crm = 2, .opc2 = 7,
++      .access = PL3_RW | PL1_R, .type = ARM_CP_CONST, .resetvalue = 0 },
++    { .name = "CLUSTERPWRCTLR_EL1", .state = ARM_CP_STATE_AA64,
++      .opc0 = 3, .opc1 = 0, .crn = 15, .crm = 3, .opc2 = 5,
++      .access = PL3_RW | PL1_R, .type = ARM_CP_CONST, .resetvalue = 0 },
++    { .name = "CLUSTERTHREADSID_EL1", .state = ARM_CP_STATE_AA64,
++      .opc0 = 3, .opc1 = 0, .crn = 15, .crm = 4, .opc2 = 0,
++      .access = PL3_RW | PL1_R, .type = ARM_CP_CONST, .resetvalue = 0 },
++    { .name = "CLUSTERPARTCR_EL1", .state = ARM_CP_STATE_AA64,
++      .opc0 = 3, .opc1 = 0, .crn = 15, .crm = 4, .opc2 = 3,
++      .access = PL3_RW | PL1_R, .type = ARM_CP_CONST, .resetvalue = 0 },
++    { .name = "CLUSTERTHREADSIDOVR_EL1", .state = ARM_CP_STATE_AA64,
++      .opc0 = 3, .opc1 = 0, .crn = 15, .crm = 4, .opc2 = 7,
++      .access = PL3_RW | PL1_R, .type = ARM_CP_CONST, .resetvalue = 0 },
++};
++
+ static void aarch64_a55_initfn(Object *obj)
+ {
+     ARMCPU *cpu = ARM_CPU(obj);
+@@ -271,6 +293,8 @@ static void aarch64_a55_initfn(Object *obj)
+ 
+     /* From D5.4 AArch64 PMU register summary */
+     cpu->isar.reset_pmcr_el0 = 0x410b3000;
++
++    define_arm_cp_regs(cpu, cortex_a55_cp_reginfo);
+ }
+ 
+ static void aarch64_a72_initfn(Object *obj)
 diff --git a/target/arm/tcg/helper-a64.c b/target/arm/tcg/helper-a64.c
 index 2dec587..267186a 100644
 --- a/target/arm/tcg/helper-a64.c
