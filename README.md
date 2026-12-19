@@ -4,8 +4,8 @@
 
 # GBC CM4 AIO
 
-**A Raspberry Pi Compute Module 4 inside a Game Boy Color: a drop-in mainboard for the original shell, a Batocera
-image for it, and a QEMU machine that emulates the whole board.**
+**A Raspberry Pi or Orange Pi Compute Module 4 inside a Game Boy Color: a drop-in mainboard for the original shell,
+Batocera images for it, and QEMU machines that emulate the whole board.**
 
 [![KiCad](https://img.shields.io/badge/KiCad-8-314cb0?logo=kicad&logoColor=white)](hardware/mainboard/gbc-cm4-aio.kicad_pro)
 [![QEMU](https://img.shields.io/badge/QEMU-v11.0.0-ff6600)](qemu/)
@@ -19,8 +19,8 @@ image for it, and a QEMU machine that emulates the whole board.**
 
 - **Drop-in:** the board fits an unmodified Game Boy Color shell, with its buttons, lens, speaker grille and battery
   bay.
-- **CM4:** a Compute Module 4 Lite (BCM2711, four Cortex-A72 cores, VideoCore VI) with Wi-Fi and Bluetooth, booting
-  from microSD.
+- **CM4:** a Raspberry Pi CM4 Lite (BCM2711, four Cortex-A72 cores, VideoCore VI) or an Orange Pi CM4 (RK3566, four
+  Cortex-A55 cores, Mali-G52) with Wi-Fi and Bluetooth, booting from microSD.
 - **Display:** the 3.1" 720 × 720 IPS panel used in GBC kits, over DSI. The image is cropped to the 640 × 576 area
   the lens shows.
 - **Sound:** a PCM5102A I2S DAC into a PAM8302A speaker amplifier and a headphone jack.
@@ -37,13 +37,15 @@ image for it, and a QEMU machine that emulates the whole board.**
   </picture>
 </p>
 
+The diagram shows the Raspberry Pi CM4; the Orange Pi CM4 takes its place on the same connectors.
+
 ## Hardware
 
 <p align="center"><img src="hardware/mainboard/pcb-3d.png" alt="3D render of the GBC CM4 AIO mainboard's back, with the CM4, display connector, USB-C and audio parts" width="80%"></p>
 
 | Part    | Detail                                                                                   |
 | ------- | ---------------------------------------------------------------------------------------- |
-| Module  | Raspberry Pi CM4 Lite, 4 GB, wireless (rev 1.1)                                          |
+| Module  | Raspberry Pi CM4 Lite, 4 GB, wireless (rev 1.1), or Orange Pi CM4, 4 GB                  |
 | Storage | microSD (J4)                                                                             |
 | Display | JDI LT031MDZ4000, 720 × 720 IPS, DSI1, on its adapter board                              |
 | Input   | D-pad, A, B, Start, Select, a three-way navigation switch (SW3), extra X/Y contacts (J6) |
@@ -51,6 +53,19 @@ image for it, and a QEMU machine that emulates the whole board.**
 | Power   | MCP73871 charger (U9), TPS61022 boost, MAX17048G fuel gauge (U4), GPIO power latch (Q3)  |
 | USB     | USB-C (P1): charging and the CM4's USB 2.0                                               |
 | Radio   | The CM4's Wi-Fi and Bluetooth                                                            |
+
+Each module has its own image and its own QEMU machine:
+
+|                 | Raspberry Pi CM4 Lite | Orange Pi CM4                     |
+| --------------- | --------------------- | --------------------------------- |
+| SoC             | BCM2711               | RK3566                            |
+| CPU             | 4 × Cortex-A72        | 4 × Cortex-A55                    |
+| GPU             | VideoCore VI          | Mali-G52                          |
+| Boots from      | microSD               | SPI flash, eMMC, microSD in order |
+| Batocera target | `gbc-rpi-cm4-aio`     | `gbc-opi-cm4-aio`                 |
+| QEMU machine    | `gbc-cm4-aio`         | `gbc-aio-opi-cm4`                 |
+
+On the Orange Pi CM4, a bootloader in the module's SPI flash or eMMC runs instead of the card's.
 
 The KiCad 8 projects are in [`hardware/`](hardware/):
 
@@ -64,22 +79,32 @@ Which GPIO drives what is in the [board map](hardware/board-map.md).
 
 ## Software
 
-[`batocera/`](batocera/) is a patch series on Batocera 44 with a target for each module the board takes:
-`gbc-rpi-cm4-aio` for the Raspberry Pi CM4 and `gbc-opi-cm4-aio` for the Orange Pi CM4 (RK3566). Each configures the
+[`batocera/`](batocera/) is a patch series on Batocera 44 with a target for each module. Each configures the
 LT031MDZ4000 panel, the I2S DAC, the gamepad, the fuel gauge, and the power switch and latch.
+
+```sh
+cd batocera
+./setup.sh                         # clone Batocera 44, apply the patch series
+./build.sh gbc-rpi-cm4-aio-build   # Raspberry Pi CM4
+./build.sh gbc-opi-cm4-aio-build   # Orange Pi CM4
+```
 
 ## Emulator
 
-[`qemu/`](qemu/) is a QEMU v11.0.0 machine, `-M gbc-cm4-aio`, that runs the unmodified image: the VideoCore VPU runs
-the CM4's EEPROM bootloader and `start4.elf`, which load Linux on the A72 cores. It models the board's parts: the
-panel over DSI, the V3D GPU (drawn on the host GPU), audio, the buttons, the battery and charger, Wi-Fi and
-Bluetooth. `./run.sh --opi` runs `-M gbc-aio-opi-cm4`, the board with an Orange Pi CM4, and runs its
-Mali-G52 GPU on the CPU.
+[`qemu/`](qemu/) is a patch series on QEMU v11.0.0 with a machine for each module. Both run the unmodified image and
+model the board's parts: the panel over DSI, the GPU, audio, the buttons, the battery and charger, Wi-Fi and
+Bluetooth.
+
+- **Raspberry Pi CM4:** the VideoCore VPU runs the module's EEPROM bootloader and `start4.elf`, which load Linux on
+  the A72 cores. The V3D GPU is drawn on the host GPU.
+- **Orange Pi CM4:** the boot ROM loads U-Boot from SPI flash, eMMC or the card, which loads Linux on the A55 cores.
+  The Mali-G52 GPU runs on the host CPU.
 
 ```sh
 cd qemu
-./setup.sh   # clone QEMU v11.0.0, apply the patch series, build
-./run.sh     # boot the image; the board UI opens at http://127.0.0.1:8079
+./setup.sh                         # clone QEMU v11.0.0, apply the patch series, build
+./run.sh --ui --sd IMAGE           # Raspberry Pi CM4; the board UI opens at http://127.0.0.1:8079
+./run.sh --opi --ui --sd IMAGE     # Orange Pi CM4
 ```
 
 The UI draws the board in a clear Game Boy Color shell with the console beside it, and takes the buttons from the
@@ -108,6 +133,6 @@ every board's Gerbers and drill files and publishes them as the tag's GitHub rel
 
 GBC CM4 AIO is provided **as is, without any warranty**: you modify your device at your own risk.
 
-- It is an independent hardware and software project, not affiliated with or endorsed by Nintendo or Raspberry Pi.
-  Nintendo and Game Boy Color are trademarks of Nintendo.
+- It is an independent hardware and software project, not affiliated with or endorsed by Nintendo, Raspberry Pi or
+  Orange Pi. Nintendo and Game Boy Color are trademarks of Nintendo.
 - No games are included.
