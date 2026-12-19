@@ -1,4 +1,4 @@
-From c8bc8772754554f7b00a270de96f9933154baaa1 Mon Sep 17 00:00:00 2001
+From 3880ad95923cf7ee7ae4356d17e78208b0a384eb Mon Sep 17 00:00:00 2001
 From: will <will-tm@users.noreply.github.com>
 Date: Sat, 19 Dec 2026 10:12:20 -0500
 Subject: [PATCH 5/5] gbc-opi-cm4-aio: board target
@@ -18,8 +18,8 @@ shell's lens.
  .../linux-defconfig-fragment.config           |   6 +
  .../linux_patches/rockchip-visible-area.patch |  82 ++++
  configs/batocera-gbc-opi-cm4-aio.board        |  52 ++
- .../boot/uboot-rk356x/uboot-rk356x.mk         |   1 +
- 10 files changed, 1038 insertions(+)
+ .../boot/uboot-rk356x/uboot-rk356x.mk         |  11 +-
+ 10 files changed, 1044 insertions(+), 4 deletions(-)
  create mode 100644 board/batocera/rockchip/rk3568/gbc-opi-cm4-aio/boot/extlinux.conf
  create mode 100755 board/batocera/rockchip/rk3568/gbc-opi-cm4-aio/create-boot-script.sh
  create mode 100644 board/batocera/rockchip/rk3568/gbc-opi-cm4-aio/dts/rockchip/rk3566-gbc-opi-cm4-aio.dts
@@ -1122,10 +1122,10 @@ index 0000000..5441168
 +# GBC AIO with an Orange Pi CM4: boot files, genimage and create-boot-script
 +BR2_TARGET_BATOCERA_IMAGES="rockchip/rk3568/gbc-opi-cm4-aio"
 diff --git a/package/batocera/boot/uboot-rk356x/uboot-rk356x.mk b/package/batocera/boot/uboot-rk356x/uboot-rk356x.mk
-index 1f0a94f..6e21039 100644
+index 1f0a94f..bf24c31 100644
 --- a/package/batocera/boot/uboot-rk356x/uboot-rk356x.mk
 +++ b/package/batocera/boot/uboot-rk356x/uboot-rk356x.mk
-@@ -43,6 +43,7 @@ UBOOT_RK356X_BUILDPAIR += uboot-rk356x/quartz64-a-rk3566_defconfig/rk3568_ddr_10
+@@ -43,12 +43,15 @@ UBOOT_RK356X_BUILDPAIR += uboot-rk356x/quartz64-a-rk3566_defconfig/rk3568_ddr_10
  UBOOT_RK356X_BUILDPAIR += rock-3a/rock-3a-rk3568_defconfig/rk3568_ddr_1560MHz_v1.25.bin
  UBOOT_RK356X_BUILDPAIR += rock-3c/rock-3c-rk3566_defconfig/rk3568_ddr_1056MHz_v1.25.bin
  UBOOT_RK356X_BUILDPAIR += orangepi-3b/orangepi-3b-rk3566_defconfig/rk3568_ddr_1056MHz_v1.25.bin
@@ -1133,6 +1133,33 @@ index 1f0a94f..6e21039 100644
  UBOOT_RK356X_BUILDPAIR += powkiddy-x55/powkiddy-x55-rk3566_defconfig/rk3568_ddr_1056MHz_v1.25.bin
  UBOOT_RK356X_BUILDPAIR += radxa-zero-3/radxa-zero-3-rk3566_defconfig/rk3568_ddr_1056MHz_v1.25.bin
  UBOOT_RK356X_BUILDPAIR += anbernic-rgxx3/anbernic-rgxx3-rk3566_defconfig/rk3568_ddr_1056MHz_v1.25.bin
+ UBOOT_RK356X_BUILDPAIR += uboot-odroid-m1s/odroid-m1s-rk3566_defconfig/rk3568_ddr_1056MHz_v1.25.bin
+ UBOOT_RK356X_BUILDPAIR += uboot-odroid-m1/odroid-m1-rk3568_defconfig/rk3568_ddr_1560MHz_v1.25.bin
+ 
++# HOST_MAKE_ENV: U-Boot's host tools find their libraries with pkg-config,
++# and an aarch64 host could link the target's.
+ define UBOOT_RK356X_BUILD_BOOTLOADER
+     $(eval board_defconfig_tpl = $(subst /, ,$(pair)))
+     $(eval board = $(word 1, $(board_defconfig_tpl)))
+@@ -56,14 +59,14 @@ define UBOOT_RK356X_BUILD_BOOTLOADER
+     $(eval tpl = $(word 3, $(board_defconfig_tpl)))
+     @echo
+     @echo "---- Building Mainline U-Boot for $(board) ----"
+-    $(TARGET_MAKE_ENV) $(MAKE) -C $(@D) $(UBOOT_RK356X_MAKE_OPTS) \
++    $(HOST_MAKE_ENV) $(MAKE) -C $(@D) $(UBOOT_RK356X_MAKE_OPTS) \
+         ROCKCHIP_TPL=$(@D)/rkbin/bin/rk35/$(tpl) mrproper
+-    $(TARGET_MAKE_ENV) $(MAKE) -C $(@D) $(UBOOT_RK356X_MAKE_OPTS) \
++    $(HOST_MAKE_ENV) $(MAKE) -C $(@D) $(UBOOT_RK356X_MAKE_OPTS) \
+         ROCKCHIP_TPL=$(@D)/rkbin/bin/rk35/$(tpl) $(defconfig)
+     $(@D)/scripts/config --file $(@D)/.config --disable CONFIG_TOOLS_MKEFICAPSULE
+-    $(TARGET_MAKE_ENV) $(MAKE) -C $(@D) $(UBOOT_RK356X_MAKE_OPTS) \
++    $(HOST_MAKE_ENV) $(MAKE) -C $(@D) $(UBOOT_RK356X_MAKE_OPTS) \
+         ROCKCHIP_TPL=$(@D)/rkbin/bin/rk35/$(tpl) olddefconfig
+-    $(TARGET_MAKE_ENV) $(MAKE) -C $(@D) $(UBOOT_RK356X_MAKE_OPTS) \
++    $(HOST_MAKE_ENV) $(MAKE) -C $(@D) $(UBOOT_RK356X_MAKE_OPTS) \
+         ROCKCHIP_TPL=$(@D)/rkbin/bin/rk35/$(tpl)
+     mkdir -p $(@D)/staging/$(board)
+     cp -v $(@D)/u-boot-rockchip.bin $(@D)/staging/$(board)/
 -- 
 2.54.0 (Apple Git-157)
 
