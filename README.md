@@ -9,7 +9,7 @@ image for it, and a QEMU machine that emulates the whole board.**
 
 [![KiCad](https://img.shields.io/badge/KiCad-8-314cb0?logo=kicad&logoColor=white)](hardware/mainboard/gbc-cm4-aio.kicad_pro)
 [![QEMU](https://img.shields.io/badge/QEMU-v11.0.0-ff6600)](qemu/)
-[![Batocera](https://img.shields.io/badge/Batocera-40-3f8ad8)](qemu/image-patches/)
+[![Batocera](https://img.shields.io/badge/Batocera-44-3f8ad8)](batocera/)
 
 **[Hardware](#hardware) · [Software](#software) · [Emulator](#emulator) · [Controls](#controls)**
 
@@ -64,9 +64,9 @@ Which GPIO drives what is in the [board map](hardware/board-map.md).
 
 ## Software
 
-The image is Batocera 40 for the BCM2711, with a `gbc-aio-cm4` board target: its `config.txt` loads the
-LT031MDZ4000 panel overlay, the I2S DAC, the power switch and latch, and the button overlays. Changes to that tree
-are kept as patches in [`qemu/image-patches/`](qemu/image-patches/), with notes on what to rebuild for each.
+[`batocera/`](batocera/) is a patch series on Batocera 44 with a target for each module the board takes:
+`gbc-rpi-cm4-aio` for the Raspberry Pi CM4 and `gbc-opi-cm4-aio` for the Orange Pi CM4 (RK3566). Each configures the
+LT031MDZ4000 panel, the I2S DAC, the gamepad, the fuel gauge, and the power switch and latch.
 
 ## Emulator
 

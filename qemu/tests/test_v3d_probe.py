@@ -37,7 +37,7 @@ class V3DProbe(unittest.TestCase):
                     text = (text + data)[-65536:]
                     if b'probe of fec00000.v3d failed' in text:
                         self.fail(text[-600:])
-                    if not sent and b'[root@BATOCERA /userdata/system]#' in text:
+                    if not sent and b'[root@BATOCERA ~]#' in text:
                         vm.stdin.write(b'test -c /dev/dri/renderD128 && '
                                        b'readlink /sys/class/drm/renderD128/device/driver '
                                        b'| grep -q /v3d$; printf "probe:%s:%d\\n" v3d $?\r')

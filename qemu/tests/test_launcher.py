@@ -33,7 +33,7 @@ class Launcher(unittest.TestCase):
                 server.terminate()
                 server.wait(timeout=5)
 
-    @unittest.skipUnless(os.getenv('GBC_SESSION_SD'), 'needs the SW1 review image')
+    @unittest.skipUnless(os.getenv('GBC_SESSION_SD'), 'needs a review card')
     def test_power_cycle(self):
         card = Path(os.environ['GBC_SESSION_SD']).resolve(strict=True)
         args = [*SERVER, '--port', '0', '--launch', 'qemu-src/build/qemu-system-aarch64',
@@ -67,7 +67,7 @@ class Launcher(unittest.TestCase):
                         time.sleep(.3)
                     self.fail(f'Waiting for {marker!r}: {text[-500:]!r}')
 
-                prompt = b'[root@BATOCERA /userdata/system]#'
+                prompt = b'[root@BATOCERA ~]#'
                 wait_for(prompt, 0)
                 self.assertTrue(status()['powerSwitch'])
                 switch(False)
