@@ -791,10 +791,10 @@ index 0000000..7a15bab
 +DEFINE_TYPES(bcm2711_types)
 diff --git a/hw/arm/gbc-cm4-aio.c b/hw/arm/gbc-cm4-aio.c
 new file mode 100644
-index 0000000..6f1700b
+index 0000000..5d5d3dc
 --- /dev/null
 +++ b/hw/arm/gbc-cm4-aio.c
-@@ -0,0 +1,616 @@
+@@ -0,0 +1,617 @@
 +/*
 + * GBC CM4 AIO: a Game Boy Color replacement mainboard carrying a Compute
 + * Module 4 Lite (4 GB, wireless)
@@ -1262,7 +1262,8 @@ index 0000000..6f1700b
 +                             switch_set);
 +    qemu_init_irq_child(OBJECT(machine), "power-hold", &s->power_hold,
 +                        power_hold, s, 0);
-+    switch_set(OBJECT(machine), true, &error_abort);
++    /* Closed: the machine's first reset brings the rails up */
++    qemu_set_irq(qdev_get_gpio_in_named(DEVICE(&s->soc.gpio), "pin-in", 5), 0);
 +    qdev_connect_gpio_out_named(DEVICE(&s->soc.gpio), "pin-out", 11,
 +                                &s->power_hold);
 +

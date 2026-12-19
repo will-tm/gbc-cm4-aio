@@ -785,7 +785,7 @@ index b43d45b..a9f0b68 100644
 +system_ss.add(when: 'CONFIG_BCM2711', if_true: files('bcm2711_emmc.c'))
 +system_ss.add(when: 'CONFIG_RK3566', if_true: files('dw_mshc.c', 'rockchip_sdhci.c'))
 diff --git a/hw/sd/sd.c b/hw/sd/sd.c
-index 37f6e07..18c66b7 100644
+index 37f6e07..c12d269 100644
 --- a/hw/sd/sd.c
 +++ b/hw/sd/sd.c
 @@ -69,6 +69,8 @@ typedef enum {
@@ -805,9 +805,12 @@ index 37f6e07..18c66b7 100644
      bool wp_switch;
      unsigned long *wp_group_bmap;
      int32_t wp_group_bits;
-@@ -196,6 +199,17 @@ struct SDState {
+@@ -194,8 +197,19 @@ struct SDState {
+ 
+     uint64_t data_start;
      uint32_t data_offset;
-     size_t data_size;
+-    size_t data_size;
++    uint32_t data_size;
      uint8_t data[512];
 +    /*
 +     * Host-side read-ahead of the backing image, a cache the guest cannot
@@ -933,7 +936,49 @@ index 37f6e07..18c66b7 100644
      if (inserted) {
          trace_sdcard_inserted(readonly);
          sd_reset(dev);
-@@ -1063,6 +1136,8 @@ static int sd_vmstate_pre_load(void *opaque)
+@@ -1059,10 +1132,50 @@ static const VMStateDescription emmc_extcsd_vmstate = {
+     },
+ };
+ 
++/* The largest CMD53: 511 blocks of the largest block size. */
++#define SDIO_BLK_SIZE           (511 * 512)
++
++static bool sdio_vmstate_needed(void *opaque)
++{
++    SDState *sd = opaque;
++
++    return sd->sdio_io;
++}
++
++static int sdio_vmstate_post_load(void *opaque, int version_id)
++{
++    SDState *sd = opaque;
++
++    return sd->data_size <= SDIO_BLK_SIZE &&
++           sd->data_offset <= sd->data_size ? 0 : -EINVAL;
++}
++
++static const VMStateDescription sdio_vmstate = {
++    .name = "sd-card/sdio",
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .needed = sdio_vmstate_needed,
++    .post_load = sdio_vmstate_post_load,
++    .fields = (const VMStateField[]) {
++        VMSTATE_VBUFFER_UINT32(sdio_io, SDState, 0, NULL, sdio_io_size),
++        VMSTATE_BUFFER_POINTER_UNSAFE(sdio_blk, SDState, 0, SDIO_BLK_SIZE),
++        VMSTATE_UINT32(data_size, SDState),
++        VMSTATE_UINT8(sdio_r5_data, SDState),
++        VMSTATE_UINT32(sdio_blk_fn, SDState),
++        VMSTATE_BOOL(sdio_blk_write, SDState),
++        VMSTATE_BOOL(sdio_blk_incr, SDState),
++        VMSTATE_BOOL(sdio_powered, SDState),
++        VMSTATE_BOOL(sdio_int, SDState),
++        VMSTATE_END_OF_LIST()
++    },
++};
++
+ static int sd_vmstate_pre_load(void *opaque)
  {
      SDState *sd = opaque;
  
@@ -942,7 +987,7 @@ index 37f6e07..18c66b7 100644
      /* If the OCR state is not included (prior versions, or not
       * needed), then the OCR must be set as powered up. If the OCR state
       * is included, this will be replaced by the state restore.
-@@ -1072,11 +1147,18 @@ static int sd_vmstate_pre_load(void *opaque)
+@@ -1072,11 +1185,18 @@ static int sd_vmstate_pre_load(void *opaque)
      return 0;
  }
  
@@ -961,7 +1006,14 @@ index 37f6e07..18c66b7 100644
      .fields = (const VMStateField[]) {
          VMSTATE_UNUSED(4),
          VMSTATE_INT32(state, SDState),
-@@ -1114,20 +1196,64 @@ static const VMStateDescription sd_vmstate = {
+@@ -1108,26 +1228,71 @@ static const VMStateDescription sd_vmstate = {
+         &sd_ocr_vmstate,
+         &emmc_extcsd_vmstate,
+         &emmc_rpmb_vmstate,
++        &sdio_vmstate,
+         NULL
+     },
+ };
  
  static void sd_blk_read(SDState *sd, uint64_t addr, uint32_t len)
  {
@@ -974,7 +1026,7 @@ index 37f6e07..18c66b7 100644
 +    if (!sd->blk) {
          fprintf(stderr, "sd_blk_read: read error on host side\n");
 +        return;
-     }
++    }
 +    if (addr < sd->ra_addr || addr + len > sd->ra_addr + sd->ra_len) {
 +        end = blk_getlength(sd->blk);
 +        sd->ra_len = 0;
@@ -995,7 +1047,7 @@ index 37f6e07..18c66b7 100644
 +            }
 +            return;
 +        }
-+    }
+     }
 +    memcpy(sd->data, sd->ra_buf + (addr - sd->ra_addr), len);
  }
  
@@ -1007,7 +1059,7 @@ index 37f6e07..18c66b7 100644
 -        fprintf(stderr, "sd_blk_write: write error on host side\n");
 +    if (addr < sd->ra_addr + sd->ra_len && addr + len > sd->ra_addr) {
 +        sd_read_ahead_drop(sd);
-+    }
+     }
 +    if (sd->wb_len && (addr != sd->wb_addr + sd->wb_len ||
 +                       sd->wb_len + len > SD_WRITE_BEHIND)) {
 +        sd_write_behind_flush(sd);
@@ -1023,13 +1075,13 @@ index 37f6e07..18c66b7 100644
 +    }
 +    if (!sd->wb_len) {
 +        sd->wb_addr = addr;
-     }
++    }
 +    memcpy(sd->wb_buf + sd->wb_len, sd->data, len);
 +    sd->wb_len += len;
  }
  
  static bool rpmb_calc_hmac(SDState *sd, const RPMBDataFrame *frame,
-@@ -1365,6 +1491,7 @@ static void sd_erase(SDState *sd)
+@@ -1365,6 +1530,7 @@ static void sd_erase(SDState *sd)
          }
          sd_blk_write(sd, erase_addr, erase_len);
      }
@@ -1037,7 +1089,7 @@ index 37f6e07..18c66b7 100644
  }
  
  static uint32_t sd_wpbits(SDState *sd, uint64_t addr)
-@@ -2492,7 +2619,20 @@ static size_t sd_do_command(SDState *sd, SDRequest *req,
+@@ -2492,7 +2658,20 @@ static size_t sd_do_command(SDState *sd, SDRequest *req,
      sd_rsp_type_t rtype;
      int rsplen;
  
@@ -1059,7 +1111,7 @@ index 37f6e07..18c66b7 100644
          return 0;
      }
  
-@@ -2582,6 +2722,20 @@ send_response:
+@@ -2582,6 +2761,20 @@ send_response:
          sd_response_r7_make(sd, response);
          break;
  
@@ -1080,7 +1132,7 @@ index 37f6e07..18c66b7 100644
      case sd_r0:
          /*
           * Invalid state transition, reset implementation
-@@ -2643,7 +2797,7 @@ static void sd_write_byte(SDState *sd, uint8_t value)
+@@ -2643,7 +2836,7 @@ static void sd_write_byte(SDState *sd, uint8_t value)
      unsigned int partition_access;
      int i;
  
@@ -1089,7 +1141,7 @@ index 37f6e07..18c66b7 100644
          return;
      }
  
-@@ -2665,6 +2819,7 @@ static void sd_write_byte(SDState *sd, uint8_t value)
+@@ -2665,6 +2858,7 @@ static void sd_write_byte(SDState *sd, uint8_t value)
              /* TODO: Check CRC before committing */
              sd->state = sd_programming_state;
              sd_blk_write(sd, sd->data_start, sd->data_offset);
@@ -1097,7 +1149,7 @@ index 37f6e07..18c66b7 100644
              sd->blk_written ++;
              sd->csd[14] |= 0x40;
              /* Bzzzzzzztt .... Operation complete.  */
-@@ -2706,6 +2861,7 @@ static void sd_write_byte(SDState *sd, uint8_t value)
+@@ -2706,6 +2900,7 @@ static void sd_write_byte(SDState *sd, uint8_t value)
              if (sd->multi_blk_cnt != 0) {
                  if (--sd->multi_blk_cnt == 0) {
                      /* Stop! */
@@ -1105,7 +1157,7 @@ index 37f6e07..18c66b7 100644
                      sd->state = sd_transfer_state;
                      break;
                  }
-@@ -2783,7 +2939,7 @@ static uint8_t sd_read_byte(SDState *sd)
+@@ -2783,7 +2978,7 @@ static uint8_t sd_read_byte(SDState *sd)
      uint8_t ret;
      uint32_t io_len;
  
@@ -1114,7 +1166,7 @@ index 37f6e07..18c66b7 100644
          return dummy_byte;
      }
  
-@@ -3033,6 +3189,9 @@ static void sd_instance_finalize(Object *obj)
+@@ -3033,6 +3228,9 @@ static void sd_instance_finalize(Object *obj)
      SDState *sd = SDMMC_COMMON(obj);
  
      timer_free(sd->ocr_power_timer);
@@ -1124,7 +1176,7 @@ index 37f6e07..18c66b7 100644
  }
  
  static void sd_blk_size_error(SDState *sd, int64_t blk_size,
-@@ -3112,6 +3271,7 @@ static void sd_realize(DeviceState *dev, Error **errp)
+@@ -3112,6 +3310,7 @@ static void sd_realize(DeviceState *dev, Error **errp)
              return;
          }
          blk_set_dev_ops(sd->blk, &sd_block_ops, sd);
@@ -1132,7 +1184,7 @@ index 37f6e07..18c66b7 100644
      }
      if (!QEMU_IS_ALIGNED(sd->boot_part_size, 128 * KiB) ||
          sd->boot_part_size > 255 * 128 * KiB) {
-@@ -3226,7 +3386,449 @@ static void emmc_class_init(ObjectClass *klass, const void *data)
+@@ -3226,7 +3425,447 @@ static void emmc_class_init(ObjectClass *klass, const void *data)
      sc->set_csd = emmc_set_csd;
  }
  
@@ -1175,8 +1227,6 @@ index 37f6e07..18c66b7 100644
 +#define SDIO_CIS_FN(fn)         (0x1000 + 0x1000 * (fn))
 +#define SDIO_NUM_FUNCS          2
 +#define SDIO_IO_SIZE            0x4000
-+/* The largest CMD53: 511 blocks of the largest block size. */
-+#define SDIO_BLK_SIZE           (511 * 512)
 +
 +/* Tuples the core understands; anything else it skips. */
 +#define CISTPL_MANFID           0x20
@@ -1582,7 +1632,7 @@ index 37f6e07..18c66b7 100644
      {
          .name           = TYPE_SDMMC_COMMON,
          .parent         = TYPE_DEVICE,
-@@ -3247,6 +3849,11 @@ static const TypeInfo sd_types[] = {
+@@ -3247,6 +3886,11 @@ static const TypeInfo sd_types[] = {
          .parent         = TYPE_SD_CARD,
          .class_init     = sd_spi_class_init,
      },

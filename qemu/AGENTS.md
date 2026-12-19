@@ -73,7 +73,6 @@ Every patch must pass `perl scripts/checkpatch.pl --no-signoff -q`.
 - In the Mali-G52: YUV render targets, compressed subblocks in AFBC,
   protected mode, and the instructions only Arm's own driver emits. Where no
   public source says what the GPU does, the code says `inferred`.
-- The Wi-Fi chip's state in a saved machine: `cyw43455` saves none of it.
 - The VPU, JPEG, RGA and NPU; in the VOP2, YUV and AFBC planes.
 - SFDP on the SPI flash: U-Boot reads it, Linux's `spi-nor` does not probe.
 - A host on the USB device port: the controller registers, nothing connects.

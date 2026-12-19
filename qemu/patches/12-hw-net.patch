@@ -2700,10 +2700,10 @@ index 0000000..ef77188
 +};
 diff --git a/hw/net/cyw43455.c b/hw/net/cyw43455.c
 new file mode 100644
-index 0000000..07c76eb
+index 0000000..1722e36
 --- /dev/null
 +++ b/hw/net/cyw43455.c
-@@ -0,0 +1,2142 @@
+@@ -0,0 +1,2283 @@
 +/*
 + * CYW43455 SDIO WLAN function, as Linux's brcmfmac sees it.
 + *
@@ -2764,6 +2764,7 @@ index 0000000..07c76eb
 +#include "hw/core/irq.h"
 +#include "hw/core/qdev-properties.h"
 +#include "hw/sd/sd.h"
++#include "migration/vmstate.h"
 +#include "hw/net/cyw43455.h"
 +#include "net/net.h"
 +#include "system/reset.h"
@@ -3052,6 +3053,8 @@ index 0000000..07c76eb
 +    uint32_t rx_pos;
 +    GByteArray *rx_aborted;     /* for a NAK'd re-read */
 +    GByteArray *txbuf;
++    uint8_t *saved;             /* the above, as bcm_pre_save() packs them */
++    uint32_t saved_len;
 +
 +    /* wl */
 +    uint8_t mac[6];
@@ -4780,6 +4783,143 @@ index 0000000..07c76eb
 +    qemu_register_reset(bcm_system_reset, s);
 +}
 +
++/*
++ * The frames in flight, each as a 32-bit length and its bytes: rx_cur,
++ * rx_aborted and txbuf, with length 0 for none, then rxq.
++ */
++static void bcm_pack(gpointer data, gpointer opaque)
++{
++    GByteArray *f = data, *out = opaque;
++    uint8_t len[4];
++
++    stl_le_p(len, f ? f->len : 0);
++    g_byte_array_append(out, len, sizeof(len));
++    if (f) {
++        g_byte_array_append(out, f->data, f->len);
++    }
++}
++
++static int bcm_pre_save(void *opaque)
++{
++    CYW43455State *s = opaque;
++    GByteArray *out = g_byte_array_new();
++
++    bcm_pack(s->rx_cur, out);
++    bcm_pack(s->rx_aborted, out);
++    bcm_pack(s->txbuf, out);
++    g_queue_foreach(s->rxq, bcm_pack, out);
++    s->saved_len = out->len;
++    s->saved = g_byte_array_free(out, false);
++    return 0;
++}
++
++static int bcm_post_save(void *opaque)
++{
++    CYW43455State *s = opaque;
++
++    g_clear_pointer(&s->saved, g_free);
++    return 0;
++}
++
++static int bcm_post_load(void *opaque, int version_id)
++{
++    CYW43455State *s = opaque;
++    g_autofree uint8_t *saved = g_steal_pointer(&s->saved);
++    GByteArray *f;
++    uint32_t len;
++
++    if (s->cur >= s->num_aps || s->join_ap >= (int)s->num_aps) {
++        return -EINVAL;
++    }
++    g_clear_pointer(&s->rx_cur, g_byte_array_unref);
++    g_clear_pointer(&s->rx_aborted, g_byte_array_unref);
++    g_byte_array_set_size(s->txbuf, 0);
++    g_queue_clear_full(s->rxq, (GDestroyNotify)g_byte_array_unref);
++    for (uint32_t pos = 0, n = 0; pos < s->saved_len; pos += len, n++) {
++        if (s->saved_len - pos < 4) {
++            return -EINVAL;
++        }
++        len = ldl_le_p(saved + pos);
++        pos += 4;
++        if (len > s->saved_len - pos) {
++            return -EINVAL;
++        }
++        if (n == 2) {
++            g_byte_array_append(s->txbuf, saved + pos, len);
++        } else if (len) {
++            f = g_byte_array_sized_new(len);
++            g_byte_array_append(f, saved + pos, len);
++            if (n == 0) {
++                s->rx_cur = f;
++            } else if (n == 1) {
++                s->rx_aborted = f;
++            } else {
++                g_queue_push_tail(s->rxq, f);
++            }
++        }
++    }
++    return s->rx_cur && s->rx_pos >= s->rx_cur->len ? -EINVAL : 0;
++}
++
++/* The access points come from the properties, as on the saving side. */
++static const VMStateDescription bcm_vmstate = {
++    .name = TYPE_CYW43455,
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .pre_save = bcm_pre_save,
++    .post_save = bcm_post_save,
++    .post_load = bcm_post_load,
++    .fields = (const VMStateField[]) {
++        VMSTATE_BOOL(powered, CYW43455State),
++        VMSTATE_UINT8_ARRAY(f1, CYW43455State, F1_REG_SIZE),
++        VMSTATE_UINT8_ARRAY(cccr_brcm, CYW43455State, 3),
++        VMSTATE_2DARRAY(regs, CYW43455State, NUM_CORES, SI_CORE_SIZE / 4, 0,
++                        vmstate_info_uint32, uint32_t),
++        VMSTATE_2DARRAY(wrap, CYW43455State, NUM_CORES, SI_CORE_SIZE / 4, 0,
++                        vmstate_info_uint32, uint32_t),
++        VMSTATE_BUFFER_POINTER_UNSAFE(ram, CYW43455State, 0, BCM_RAM_SIZE),
++        VMSTATE_BOOL(ram_written, CYW43455State),
++        VMSTATE_UINT32(rstvec, CYW43455State),
++        VMSTATE_UINT32(intstatus, CYW43455State),
++        VMSTATE_UINT32(hostintmask, CYW43455State),
++        VMSTATE_UINT32(tohost_mbdata, CYW43455State),
++        VMSTATE_BOOL(fw_running, CYW43455State),
++        VMSTATE_UINT8(rx_seq, CYW43455State),
++        VMSTATE_UINT8(host_seq_next, CYW43455State),
++        VMSTATE_UINT8(window, CYW43455State),
++        VMSTATE_UINT32(rx_pos, CYW43455State),
++        VMSTATE_UINT32(saved_len, CYW43455State),
++        VMSTATE_VBUFFER_ALLOC_UINT32(saved, CYW43455State, 0, NULL, saved_len),
++        VMSTATE_UINT8_ARRAY(mac, CYW43455State, 6),
++        VMSTATE_INT32(join_ap, CYW43455State),
++        VMSTATE_UINT32(cur, CYW43455State),
++        VMSTATE_UINT8_ARRAY(eventmask, CYW43455State, WL_EVENTING_MASK_LEN),
++        VMSTATE_BOOL(up, CYW43455State),
++        VMSTATE_BOOL(associated, CYW43455State),
++        VMSTATE_BOOL(authorized, CYW43455State),
++        VMSTATE_UINT32(hs_state, CYW43455State),
++        VMSTATE_UINT32(hs_tries, CYW43455State),
++        VMSTATE_UINT64(replay, CYW43455State),
++        VMSTATE_UINT8_ARRAY(anonce, CYW43455State, 32),
++        VMSTATE_UINT8_ARRAY(ptk, CYW43455State, 48),
++        VMSTATE_UINT8_ARRAY(gtk, CYW43455State, 16),
++        VMSTATE_UINT32(infra, CYW43455State),
++        VMSTATE_UINT32(auth, CYW43455State),
++        VMSTATE_UINT32(wsec, CYW43455State),
++        VMSTATE_UINT32(wpa_auth, CYW43455State),
++        VMSTATE_UINT32(pm, CYW43455State),
++        VMSTATE_UINT8_ARRAY(country, CYW43455State, 12),
++        VMSTATE_UINT32(bw_cap_2g, CYW43455State),
++        VMSTATE_UINT16(scan_sync_id, CYW43455State),
++        VMSTATE_BOOL(scan_legacy, CYW43455State),
++        VMSTATE_UINT32(scan_named, CYW43455State),
++        VMSTATE_TIMER_PTR(scan_timer, CYW43455State),
++        VMSTATE_TIMER_PTR(join_timer, CYW43455State),
++        VMSTATE_TIMER_PTR(hs_timer, CYW43455State),
++        VMSTATE_END_OF_LIST()
++    },
++};
++
 +static const Property cyw43455_props[] = {
 +    DEFINE_PROP_STRING("ssid", CYW43455State, ssid),
 +    DEFINE_PROP_UINT8("channel", CYW43455State, channel, 6),
@@ -4822,6 +4962,7 @@ index 0000000..07c76eb
 +
 +    dc->desc = "CYW43455 SDIO WLAN function";
 +    dc->realize = cyw43455_realize;
++    dc->vmsd = &bcm_vmstate;
 +    device_class_set_props(dc, cyw43455_props);
 +    /* Plugged next to an sdio-card by the machine, not on a bus. */
 +    dc->user_creatable = false;

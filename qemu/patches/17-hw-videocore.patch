@@ -6266,10 +6266,10 @@ index 0000000..3f2feb1
 +DEFINE_TYPES(types)
 diff --git a/hw/videocore/bcm2711-vpu.c b/hw/videocore/bcm2711-vpu.c
 new file mode 100644
-index 0000000..a0302c2
+index 0000000..d93b8d0
 --- /dev/null
 +++ b/hw/videocore/bcm2711-vpu.c
-@@ -0,0 +1,657 @@
+@@ -0,0 +1,737 @@
 +/*
 + * BCM2711 VideoCore VI VPU: two VPU cores and their interrupt controllers
 + *
@@ -6305,6 +6305,7 @@ index 0000000..a0302c2
 +#include "system/runstate.h"
 +#include "hw/core/qdev-properties.h"
 +#include "hw/core/irq.h"
++#include "migration/vmstate.h"
 +#include "hw/videocore/bcm2711-vpu.h"
 +#include "vc4-vpu.h"
 +#include "trace.h"
@@ -6835,6 +6836,10 @@ index 0000000..a0302c2
 +
 +    s->vm_running = running;
 +    vpu_kick(s);
++    /* A stopped machine's RAM no longer changes */
++    while (!running && !s->parked) {
++        qemu_cond_wait_bql(&s->idle);
++    }
 +}
 +
 +static void vpu_reset_hold(Object *obj, ResetType type)
@@ -6897,6 +6902,80 @@ index 0000000..a0302c2
 +                       QEMU_THREAD_DETACHED);
 +}
 +
++static int vpu_post_load(void *opaque, int version_id)
++{
++    BCM2711VPUState *s = opaque;
++
++    for (int i = 0; i < BCM2711_VPU_NCORES; i++) {
++        vc4_vpu_invalidate_icache(s->core[i], 0, 0xffffffff);
++    }
++    vpu_kick(s);
++    return 0;
++}
++
++static const VMStateDescription vmstate_vpu_core = {
++    .name = "bcm2711-vpu/core",
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .fields = (const VMStateField[]) {
++        VMSTATE_UINT32_ARRAY(r, VC4VPUState, 32),
++        VMSTATE_UINT32(pc, VC4VPUState),
++        VMSTATE_UINT8(nzcv, VC4VPUState),
++        VMSTATE_UINT32(sp_bank, VC4VPUState),
++        VMSTATE_UINT32_ARRAY(coproc, VC4VPUState, 32),
++        VMSTATE_UINT32(vector_base, VC4VPUState),
++        VMSTATE_UINT32(exc_depth, VC4VPUState),
++        VMSTATE_UINT8_ARRAY(vrf, VC4VPUState, VC4_VRF_DIM * VC4_VRF_DIM),
++        VMSTATE_UINT16(lane_z, VC4VPUState),
++        VMSTATE_UINT16(lane_n, VC4VPUState),
++        VMSTATE_UINT16(lane_c, VC4VPUState),
++        VMSTATE_UINT32_ARRAY(acc, VC4VPUState, VC4_VRF_LANES),
++        VMSTATE_UINT8_ARRAY(lut, VC4VPUState, VC4_VRF_LUT),
++        VMSTATE_UINT32(stop, VC4VPUState),
++        VMSTATE_UINT32(fault_addr, VC4VPUState),
++        VMSTATE_UINT64(retired, VC4VPUState),
++        VMSTATE_END_OF_LIST()
++    },
++};
++
++static const VMStateDescription vmstate_vpu_intc = {
++    .name = "bcm2711-vpu/intc",
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .fields = (const VMStateField[]) {
++        VMSTATE_UINT32(gate, BCM2711VPUIntc),
++        VMSTATE_UINT32_ARRAY(prio, BCM2711VPUIntc, 8),
++        VMSTATE_UINT32_ARRAY(pending_bits, BCM2711VPUIntc, 2),
++        VMSTATE_UINT32(vbase, BCM2711VPUIntc),
++        VMSTATE_UINT32(wakeup, BCM2711VPUIntc),
++        VMSTATE_UINT32(latched, BCM2711VPUIntc),
++        VMSTATE_END_OF_LIST()
++    },
++};
++
++static const VMStateDescription vmstate_vpu = {
++    .name = TYPE_BCM2711_VPU,
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .post_load = vpu_post_load,
++    .fields = (const VMStateField[]) {
++        VMSTATE_ARRAY_OF_POINTER_TO_STRUCT(core, BCM2711VPUState,
++                                           BCM2711_VPU_NCORES, 1,
++                                           vmstate_vpu_core, VC4VPUState),
++        VMSTATE_UINT32_ARRAY(run, BCM2711VPUState, BCM2711_VPU_NCORES),
++        VMSTATE_STRUCT_ARRAY(intc, BCM2711VPUState, BCM2711_VPU_NCORES, 1,
++                             vmstate_vpu_intc, BCM2711VPUIntc),
++        VMSTATE_UINT32_ARRAY(raw, BCM2711VPUState, 2),
++        VMSTATE_BOOL(l2_active, BCM2711VPUState),
++        VMSTATE_UINT8_ARRAY(l2_held, BCM2711VPUState, BCM2711_VPU_L2_LINES),
++        VMSTATE_UINT8_ARRAY(l2_diverged, BCM2711VPUState,
++                            BCM2711_VPU_L2_LINES),
++        VMSTATE_BUFFER_POINTER_UNSAFE(l2_behind, BCM2711VPUState, 0,
++                                      BCM2711_VPU_L2_WINDOW),
++        VMSTATE_END_OF_LIST()
++    },
++};
++
 +static const Property vpu_properties[] = {
 +    DEFINE_PROP_LINK("bus", BCM2711VPUState, bus_mr, TYPE_MEMORY_REGION,
 +                     MemoryRegion *),
@@ -6912,6 +6991,7 @@ index 0000000..a0302c2
 +
 +    dc->realize = vpu_realize;
 +    rc->phases.hold = vpu_reset_hold;
++    dc->vmsd = &vmstate_vpu;
 +    device_class_set_props(dc, vpu_properties);
 +    dc->desc = "BCM2711 VideoCore VI VPU";
 +}

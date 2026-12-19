@@ -4969,10 +4969,10 @@ index 0000000..593474b
 +DEFINE_TYPES(sdram_types)
 diff --git a/hw/misc/bcm2711_stub.c b/hw/misc/bcm2711_stub.c
 new file mode 100644
-index 0000000..b7766ff
+index 0000000..1c33266
 --- /dev/null
 +++ b/hw/misc/bcm2711_stub.c
-@@ -0,0 +1,133 @@
+@@ -0,0 +1,191 @@
 +/*
 + * BCM2711 catch-all for VC peripheral offsets no model claims yet
 + *
@@ -4987,10 +4987,12 @@ index 0000000..b7766ff
 + */
 +
 +#include "qemu/osdep.h"
++#include "qemu/bswap.h"
 +#include "qemu/log.h"
 +#include "qapi/error.h"
 +#include "hw/core/qdev-properties.h"
 +#include "hw/misc/bcm2711_stub.h"
++#include "migration/vmstate.h"
 +#include "trace.h"
 +
 +static void stub_log(BCM2711StubState *s, hwaddr offset, bool write,
@@ -5078,6 +5080,61 @@ index 0000000..b7766ff
 +    g_hash_table_destroy(s->seen);
 +}
 +
++static int stub_pre_save(void *opaque)
++{
++    BCM2711StubState *s = opaque;
++    GHashTableIter iter;
++    gpointer key, value;
++    uint8_t *p;
++
++    s->saved_len = g_hash_table_size(s->values) * 8;
++    p = s->saved = g_malloc(s->saved_len);
++    g_hash_table_iter_init(&iter, s->values);
++    while (g_hash_table_iter_next(&iter, &key, &value)) {
++        stl_le_p(p, GPOINTER_TO_UINT(key));
++        stl_le_p(p + 4, GPOINTER_TO_UINT(value));
++        p += 8;
++    }
++    return 0;
++}
++
++static int stub_post_save(void *opaque)
++{
++    BCM2711StubState *s = opaque;
++
++    g_clear_pointer(&s->saved, g_free);
++    return 0;
++}
++
++static int stub_post_load(void *opaque, int version_id)
++{
++    BCM2711StubState *s = opaque;
++    g_autofree uint8_t *saved = g_steal_pointer(&s->saved);
++
++    g_hash_table_remove_all(s->values);
++    for (uint32_t i = 0; i < s->saved_len / 8; i++) {
++        g_hash_table_insert(s->values,
++                            GUINT_TO_POINTER(ldl_le_p(saved + i * 8)),
++                            GUINT_TO_POINTER(ldl_le_p(saved + i * 8 + 4)));
++    }
++    return 0;
++}
++
++static const VMStateDescription vmstate_stub = {
++    .name = TYPE_BCM2711_STUB,
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .pre_save = stub_pre_save,
++    .post_save = stub_post_save,
++    .post_load = stub_post_load,
++    .fields = (const VMStateField[]) {
++        VMSTATE_UINT32(saved_len, BCM2711StubState),
++        VMSTATE_VBUFFER_ALLOC_UINT32(saved, BCM2711StubState, 0, NULL,
++                                     saved_len),
++        VMSTATE_END_OF_LIST()
++    },
++};
++
 +static const Property stub_properties[] = {
 +    DEFINE_PROP_UINT64("base", BCM2711StubState, base, 0),
 +    DEFINE_PROP_UINT64("size", BCM2711StubState, size, 0),
@@ -5090,6 +5147,7 @@ index 0000000..b7766ff
 +
 +    dc->realize = stub_realize;
 +    rc->phases.hold = stub_reset_hold;
++    dc->vmsd = &vmstate_stub;
 +    device_class_set_props(dc, stub_properties);
 +    dc->desc = "BCM2711 unmodelled peripheral catch-all";
 +}
@@ -6827,10 +6885,10 @@ index 0000000..e8a47e1
 +#endif
 diff --git a/include/hw/misc/bcm2711_stub.h b/include/hw/misc/bcm2711_stub.h
 new file mode 100644
-index 0000000..47ee578
+index 0000000..fc5b661
 --- /dev/null
 +++ b/include/hw/misc/bcm2711_stub.h
-@@ -0,0 +1,28 @@
+@@ -0,0 +1,30 @@
 +/*
 + * BCM2711 catch-all for VC peripheral offsets no model claims yet
 + *
@@ -6854,6 +6912,8 @@ index 0000000..47ee578
 +    MemoryRegion iomem;
 +    uint64_t base;          /* bus address of offset 0, for the log */
 +    uint64_t size;
++    uint8_t *saved;             /* values, as offset and word pairs */
++    uint32_t saved_len;
 +    GHashTable *values;     /* offset -> last value written */
 +    GHashTable *seen;       /* offsets already logged */
 +};
