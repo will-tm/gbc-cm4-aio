@@ -23,7 +23,8 @@ PATCHES = os.path.join(ROOT, "patches")
 BASE = "98b060d"
 SKIP_DIRS = {".git", "build", ".cache", "__pycache__", "subprojects"}
 
-# (name, subject, paths): a path is a file or a directory prefix.
+# (name, subject, paths): a path is a file or a directory prefix. New groups
+# go at the end, so the patches before them keep their numbers.
 GROUPS = [
     ("target-arm", "target/arm: the BCM2711 54 MHz generic timer, lock-free counter reads",
      ["target/arm/"]),
@@ -62,6 +63,8 @@ GROUPS = [
       "hw/meson.build", "meson.build"]),
     ("hw-arm", "hw/arm: the BCM2711 SoC and the gbc-cm4-aio board",
      ["hw/arm/", "include/hw/arm/"]),
+    ("util", "util: microsecond main loop waits on hosts without ppoll",
+     ["util/"]),
 ]
 
 

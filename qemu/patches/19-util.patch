@@ -1,0 +1,96 @@
+util: microsecond main loop waits on hosts without ppoll
+
+diff --git a/util/qemu-timer.c b/util/qemu-timer.c
+index d93a020..703d75f 100644
+--- a/util/qemu-timer.c
++++ b/util/qemu-timer.c
+@@ -321,6 +321,73 @@ int qemu_timeout_ns_to_ms(int64_t ns)
+ }
+ 
+ 
++#if !defined(CONFIG_PPOLL) && !defined(_WIN32)
++/*
++ * poll() counts whole milliseconds: a device timer due in microseconds
++ * would wait a millisecond whenever the loop is idle. select() takes
++ * microseconds. Returns -2 when a descriptor does not fit an fd_set.
++ */
++static int qemu_poll_select(GPollFD *fds, guint nfds, int64_t timeout)
++{
++    fd_set rfds, wfds, efds;
++    int64_t us = DIV_ROUND_UP(timeout, SCALE_US);
++    struct timeval tv = {
++        .tv_sec = MIN(us / 1000000, INT32_MAX),
++        .tv_usec = us % 1000000,
++    };
++    int maxfd = -1, ret;
++
++    FD_ZERO(&rfds);
++    FD_ZERO(&wfds);
++    FD_ZERO(&efds);
++    for (guint i = 0; i < nfds; i++) {
++        int fd = fds[i].fd;
++
++        fds[i].revents = 0;
++        if (fd < 0) {
++            continue;
++        }
++        if (fd >= FD_SETSIZE) {
++            return -2;
++        }
++        if (fds[i].events & (G_IO_IN | G_IO_HUP | G_IO_ERR)) {
++            FD_SET(fd, &rfds);
++        }
++        if (fds[i].events & G_IO_OUT) {
++            FD_SET(fd, &wfds);
++        }
++        if (fds[i].events & G_IO_PRI) {
++            FD_SET(fd, &efds);
++        }
++        maxfd = MAX(maxfd, fd);
++    }
++    ret = select(maxfd + 1, &rfds, &wfds, &efds, &tv);
++    if (ret <= 0) {
++        return ret;
++    }
++    ret = 0;
++    for (guint i = 0; i < nfds; i++) {
++        int fd = fds[i].fd;
++
++        if (fd < 0) {
++            continue;
++        }
++        if (FD_ISSET(fd, &rfds)) {
++            /* select() reports hang-up and errors as readable */
++            fds[i].revents |= fds[i].events & G_IO_IN ? G_IO_IN : G_IO_HUP;
++        }
++        if (FD_ISSET(fd, &wfds)) {
++            fds[i].revents |= G_IO_OUT;
++        }
++        if (FD_ISSET(fd, &efds)) {
++            fds[i].revents |= G_IO_PRI;
++        }
++        ret += !!fds[i].revents;
++    }
++    return ret;
++}
++#endif
++
+ /* qemu implementation of g_poll which uses a nanosecond timeout but is
+  * otherwise identical to g_poll
+  */
+@@ -343,6 +410,15 @@ int qemu_poll_ns(GPollFD *fds, guint nfds, int64_t timeout)
+         return ppoll((struct pollfd *)fds, nfds, &ts, NULL);
+     }
+ #else
++#ifndef _WIN32
++    if (timeout >= 0) {
++        int ret = qemu_poll_select(fds, nfds, timeout);
++
++        if (ret != -2) {
++            return ret;
++        }
++    }
++#endif
+     return g_poll(fds, nfds, qemu_timeout_ns_to_ms(timeout));
+ #endif
+ }
