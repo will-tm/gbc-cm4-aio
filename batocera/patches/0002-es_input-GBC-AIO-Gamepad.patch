@@ -1,7 +1,7 @@
-From 2c91e3f135f72c1cda755ca5e65e06d00a4129ee Mon Sep 17 00:00:00 2001
+From 729fab191e59fb9a6c540656310a79213bd9c1aa Mon Sep 17 00:00:00 2001
 From: will <will-tm@users.noreply.github.com>
-Date: Thu, 17 Dec 2026 23:25:34 -0500
-Subject: [PATCH 2/6] es_input: GBC AIO Gamepad
+Date: Sat, 19 Dec 2026 10:12:20 -0500
+Subject: [PATCH 2/5] es_input: GBC AIO Gamepad
 
 Map the board's gpio-keys gamepad: B confirms, Select is the hotkey, so
 Select+Start quits a game.

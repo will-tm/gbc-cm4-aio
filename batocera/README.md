@@ -22,8 +22,9 @@ downloads alone (`dl/`) are about 35 GB.
 
 ## Changing the series
 
-Work on the `gbc-cm4-aio` branch in `batocera-src/`, commit there, then
-regenerate the patches:
+Work on the `gbc-cm4-aio` branch in `batocera-src/`, amend the commit that
+owns what changes (no two patches touch the same file), then regenerate the
+patches:
 
 ```sh
 rm patches/*.patch
