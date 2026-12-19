@@ -34,10 +34,10 @@ index 0000000..40b75be
 +    bool
 diff --git a/hw/videocore/bcm2711-v3d-host.inc.c b/hw/videocore/bcm2711-v3d-host.inc.c
 new file mode 100644
-index 0000000..4d2c107
+index 0000000..6e72c27
 --- /dev/null
 +++ b/hw/videocore/bcm2711-v3d-host.inc.c
-@@ -0,0 +1,1444 @@
+@@ -0,0 +1,1554 @@
 +/*
 + * BCM2711 V3D 4.2 render jobs on a host GPU.
 + * SPDX-License-Identifier: GPL-2.0-or-later
@@ -804,7 +804,8 @@ index 0000000..4d2c107
 + */
 +static bool host_shade(HostFrame *f, const uint8_t *shader, unsigned attrs,
 +                       const uint32_t *indices, unsigned count,
-+                       float (*out)[4 + MAX_VARYINGS], uint64_t viewport)
++                       float (*out)[4 + MAX_VARYINGS], uint64_t viewport,
++                       const ClipParams *clip, bool *outside)
 +{
 +    CoordBatch *b = f->batch;
 +    V3DQPUBus bus = {
@@ -849,11 +850,21 @@ index 0000000..4d2c107
 +                out[i + j][3] = NAN;    /* host_prepare drops it */
 +                continue;
 +            }
-+            if (x < -0x800000 || x >= 0x800000 ||
-+                y < -0x800000 || y >= 0x800000) {
++            if (clip) {
++                /* As shaded_outside(): host_clipped() decides */
++                float z = gpu_float(b->output[2][j]);
++
++                outside[i + j] = !(iw > 0) || !isfinite(iw) ||
++                                 x < -0x800000 || x >= 0x800000 ||
++                                 y < -0x800000 || y >= 0x800000 ||
++                                 (clip->zclip &&
++                                  !(z >= clip->zmin && z <= clip->zmax));
++            } else if (x < -0x800000 || x >= 0x800000 ||
++                       y < -0x800000 || y >= 0x800000) {
 +                return false;
 +            }
-+            if (!(iw > 0) || !isfinite(iw)) {
++            /* An outside vertex is only drawn as its clipped polygon's */
++            if (!(outside && outside[i + j]) && (!(iw > 0) || !isfinite(iw))) {
 +                if (varyings) {
 +                    return false;
 +                }
@@ -922,6 +933,55 @@ index 0000000..4d2c107
 +}
 +
 +/*
++ * A triangle (n = 3) or line (n = 2) with a vertex outside a clipping
++ * plane, as raster_clipped(): its clip-space polygon, in vertices of
++ * host_shade()'s layout; 0 when culled.
++ */
++static int host_clipped(HostFrame *f, const BinDraw *d, const uint8_t *shader,
++                        const ClipParams *clip, const uint32_t *indices,
++                        const float *const v[3], unsigned n,
++                        float (*poly_out)[4 + MAX_VARYINGS])
++{
++    g_autofree CoordBatch *cb = g_new0(CoordBatch, 1);
++    uint64_t viewport = d->state[108 - FIRST_STATE];
++    unsigned varyings = shader[3], m;
++    uint32_t shaded[4 + MAX_VARYINGS][3];
++    double c[3][4], poly[CLIP_MAX][3];
++
++    cb->mem = &f->mem;
++    if (!coord_shade(cb, shader, d->shader_ref & 31, indices, n)) {
++        return -1;
++    }
++    for (unsigned k = 0; k < n; k++) {
++        for (unsigned r = 0; r < 4; r++) {
++            c[k][r] = gpu_float(cb->output[r][k]);
++        }
++        for (unsigned j = 0; j < varyings; j++) {
++            shaded[4 + j][k] = gpu_bits(v[k][4 + j]);
++        }
++    }
++    if (clip_classify(clip, c, n) == CLIP_CULLED) {
++        return 0;
++    }
++    m = clip_polygon(clip, c, n, poly);
++    for (unsigned i = 0; i < m; i++) {
++        uint32_t out[4 + MAX_VARYINGS];
++
++        clip_vertex(clip, c, n, poly[i], shaded, varyings,
++                    d->state[98 - FIRST_STATE], d->state[100 - FIRST_STATE],
++                    out);
++        poly_out[i][0] = ((int32_t)out[0] + viewport_origin(viewport)) /
++                         256.0f;
++        poly_out[i][1] = ((int32_t)out[1] +
++                          viewport_origin(viewport >> 32)) / 256.0f;
++        for (unsigned r = 2; r < 4 + varyings; r++) {
++            poly_out[i][r] = gpu_float(out[r]);
++        }
++    }
++    return m;
++}
++
++/*
 + * One recorded draw: render_list()'s checks, the vertex shader, and its
 + * triangles appended to the frame's vertices.
 + */
@@ -931,6 +991,9 @@ index 0000000..4d2c107
 +    uint8_t shader[MAX_SHADER_RECORD];
 +    uint32_t indices[DRAW_VERTICES];
 +    float shaded[DRAW_VERTICES][4 + MAX_VARYINGS];
++    bool outside[DRAW_VERTICES] = {};
++    float poly[CLIP_MAX][4 + MAX_VARYINGS];
++    ClipParams clip;
 +    unsigned attrs = d->shader_ref & 31;
 +    uint8_t cfg0 = state_byte(d, 96, 0), cfg1 = state_byte(d, 96, 1);
 +    uint8_t cfg2 = state_byte(d, 96, 2);
@@ -965,9 +1028,14 @@ index 0000000..4d2c107
 +        f->error = "stencil faces";
 +        return false;
 +    }
-+    if (!read_shader(&f->mem, d->shader_ref, shader) ||
-+        !vertex_indices(&f->mem, d->first, d->count, d->bytes, indices) ||
-+        !host_shade(f, shader, attrs, indices, d->count, shaded, viewport)) {
++    if (!read_shader(&f->mem, d->shader_ref, shader)) {
++        f->error = "vertex shading";
++        return false;
++    }
++    clip_params(d->state, shader[0] & 2, &clip);
++    if (!vertex_indices(&f->mem, d->first, d->count, d->bytes, indices) ||
++        !host_shade(f, shader, attrs, indices, d->count, shaded, viewport,
++                    d->clipping ? &clip : NULL, outside)) {
 +        f->error = "vertex shading";
 +        return false;
 +    }
@@ -1026,7 +1094,7 @@ index 0000000..4d2c107
 +        };
 +        float half = point_half(d->state[104 - FIRST_STATE]) / 256.0f;
 +
-+        if (isnan(shaded[i][3])) {
++        if (isnan(shaded[i][3]) || outside[i]) {
 +            continue;
 +        }
 +        for (unsigned k = 0; k < 6; k++) {
@@ -1047,15 +1115,31 @@ index 0000000..4d2c107
 +         i += mode == 1 ? 2 : 1) {
 +        static const uint8_t ends[2][3] = { { 0, 1, 1 }, { 0, 0, 1 } };
 +        static const int8_t sides[2][3] = { { -1, -1, 1 }, { 1, -1, 1 } };
-+        const float *end[2] = { shaded[i], shaded[(i + 1) % d->count] };
++        unsigned j = (i + 1) % d->count;
++        const float *end[2] = { shaded[i], shaded[j] };
 +        float half = point_half(d->state[105 - FIRST_STATE]) / 256.0f;
-+        unsigned minor = fabsf(end[1][0] - end[0][0]) >=
-+                         fabsf(end[1][1] - end[0][1]);
++        unsigned minor;
 +        float corner[3][4 + MAX_VARYINGS];
 +
 +        if (isnan(end[0][3]) || isnan(end[1][3])) {
 +            continue;
 +        }
++        if (outside[i] || outside[j]) {
++            uint32_t ends[2] = { indices[i], indices[j] };
++            const float *ev[3] = { end[0], end[1], end[1] };
++            int m = host_clipped(f, d, shader, &clip, ends, ev, 2, poly);
++
++            if (m < 0) {
++                f->error = "vertex shading";
++                return false;
++            }
++            if (m != 2) {
++                continue;
++            }
++            end[0] = poly[0];
++            end[1] = poly[1];
++        }
++        minor = fabsf(end[1][0] - end[0][0]) >= fabsf(end[1][1] - end[0][1]);
 +        for (unsigned t = 0; t < 2; t++) {
 +            const float *v[3] = { corner[0], corner[1], corner[2] };
 +
@@ -1071,16 +1155,42 @@ index 0000000..4d2c107
 +        unsigned flip = mode == 5 && (i & 1);
 +        unsigned tri[3] = { mode == 6 ? 0 : i + flip, i + !flip, i + 2 };
 +        const float *v[3] = { shaded[tri[0]], shaded[tri[1]], shaded[tri[2]] };
-+        double area = ((double)v[1][0] - v[0][0]) *
-+                      ((double)v[2][1] - v[0][1]) -
-+                      ((double)v[2][0] - v[0][0]) *
-+                      ((double)v[1][1] - v[0][1]);
++        double area;
++        bool clipped = false;
++        int m = 3;
 +
-+        if (area == 0 || !face_visible(cfg0, area) ||
-+            isnan(v[0][3]) || isnan(v[1][3]) || isnan(v[2][3])) {
++        if (isnan(v[0][3]) || isnan(v[1][3]) || isnan(v[2][3])) {
 +            continue;
 +        }
-+        host_triangle(f, v, v[2], shader[3], flat, linear);
++        if (outside[tri[0]] || outside[tri[1]] || outside[tri[2]]) {
++            uint32_t idx[3] = { indices[tri[0]], indices[tri[1]],
++                                indices[tri[2]] };
++
++            m = host_clipped(f, d, shader, &clip, idx, v, 3, poly);
++            if (m < 0) {
++                f->error = "vertex shading";
++                return false;
++            }
++            clipped = true;
++        }
++        /* The triangle, or its clipped polygon's fan */
++        for (int k = 1; k + 1 < m; k++) {
++            const float *fan[3] = { v[0], v[1], v[2] };
++
++            if (clipped) {
++                fan[0] = poly[0];
++                fan[1] = poly[k];
++                fan[2] = poly[k + 1];
++            }
++            area = ((double)fan[1][0] - fan[0][0]) *
++                   ((double)fan[2][1] - fan[0][1]) -
++                   ((double)fan[2][0] - fan[0][0]) *
++                   ((double)fan[1][1] - fan[0][1]);
++            if (area == 0 || !face_visible(cfg0, area)) {
++                continue;
++            }
++            host_triangle(f, fan, fan[2], shader[3], flat, linear);
++        }
 +    }
 +    c->count = f->vertices->len - c->first;
 +    return true;
@@ -1484,10 +1594,10 @@ index 0000000..4d2c107
 +#endif
 diff --git a/hw/videocore/bcm2711-v3d.c b/hw/videocore/bcm2711-v3d.c
 new file mode 100644
-index 0000000..b1dad31
+index 0000000..c0f9b54
 --- /dev/null
 +++ b/hw/videocore/bcm2711-v3d.c
-@@ -0,0 +1,4199 @@
+@@ -0,0 +1,4632 @@
 +/*
 + * BCM2711 V3D 4.2 hub and core register interface.
 + * SPDX-License-Identifier: GPL-2.0-or-later
@@ -1608,6 +1718,7 @@ index 0000000..b1dad31
 +typedef struct BinDraw {
 +    uint32_t shader_ref, first, count;
 +    uint8_t mode, bytes;
++    bool clipping;      /* some primitives cross a clipping plane */
 +    uint64_t state[STATE_COUNT];
 +} BinDraw;
 +
@@ -1650,6 +1761,7 @@ index 0000000..b1dad31
 +    uint32_t index_base, index_size;
 +    uint8_t index_bytes;
 +    bool chain_draw, append_tiles;
++    uint32_t clip_record;   /* the draw's clipper parameters, for the RDR */
 +    uint8_t bfc, rfc;
 +    uint32_t tfu[13];
 +    uint8_t conversions;
@@ -1893,6 +2005,13 @@ index 0000000..b1dad31
 +    return true;
 +}
 +
++static float gpu_float(uint32_t word)
++{
++    union { uint32_t u; float f; } bits = { .u = word };
++
++    return bits.f;
++}
++
 +static uint32_t gpu_bits(float value)
 +{
 +    union { uint32_t u; float f; } bits = { .f = value };
@@ -1998,12 +2117,16 @@ index 0000000..b1dad31
 +    return b->inputs && !b->failed;
 +}
 +
-+static bool coord_batch(BCM2711V3D *s, uint32_t first, unsigned count,
-+                        unsigned bytes, unsigned offset)
++/*
++ * The coordinate shader of a shader record over up to 16 vertices: rows
++ * Xc, Yc, Zc, Wc, then the screen Xs and Ys in 24.8 relative to the
++ * viewport centre.
++ */
++static bool coord_shade(CoordBatch *b, const uint8_t *shader, unsigned attrs,
++                        const uint32_t *indices, unsigned count)
 +{
-+    uint32_t code = ldl_le_p(s->shader + 28);
-+    uint32_t uniforms = ldl_le_p(s->shader + 32);
-+    g_autofree CoordBatch *b = g_new0(CoordBatch, 1);
++    uint32_t code = ldl_le_p(shader + 28);
++    uint32_t uniforms = ldl_le_p(shader + 32);
 +    V3DQPUBus bus = {
 +        .opaque = b,
 +        .fetch_decoded = shader_fetch,
@@ -2014,12 +2137,13 @@ index 0000000..b1dad31
 +    V3DQPUThread *t;
 +    V3DQPUStop stop;
 +    uint64_t executed;
-+    uint32_t indices[V3D_QPU_LANES];
 +
-+    b->mem = &s->mem;
-+    if (!vertex_indices(&s->mem, first, count, bytes, indices) ||
-+        !vertex_inputs(b, s->shader, s->attr_count, indices, count, false)) {
-+        return CLE_FAIL(s);
++    b->fragment = false;
++    b->inputs = 0;
++    b->failed = false;
++    memset(b->written, 0, sizeof(b->written));
++    if (!vertex_inputs(b, shader, attrs, indices, count, false)) {
++        return false;
 +    }
 +    v3d_qpu_init(&b->qpu, &bus, 0);
 +    t = v3d_qpu_thread_start(&b->qpu, 0, code & 1 ? 4 : 2,
@@ -2027,17 +2151,211 @@ index 0000000..b1dad31
 +    stop = v3d_qpu_run(t, 256, &executed);
 +    trace_bcm2711_v3d_coord_run(t->pc, executed, stop, b->failed);
 +    if (b->failed || stop != V3D_QPU_STOP_END) {
-+        return CLE_FAIL(s);
++        return false;
 +    }
-+    for (unsigned row = 0; row < ARRAY_SIZE(s->coords); row++) {
++    for (unsigned row = 0; row < 6; row++) {
 +        if ((b->written[row] & (BIT(count) - 1)) != BIT(count) - 1) {
-+            return CLE_FAIL(s);
++            return false;
 +        }
++    }
++    return true;
++}
++
++static bool coord_batch(BCM2711V3D *s, uint32_t first, unsigned count,
++                        unsigned bytes, unsigned offset)
++{
++    g_autofree CoordBatch *b = g_new0(CoordBatch, 1);
++    uint32_t indices[V3D_QPU_LANES];
++
++    b->mem = &s->mem;
++    if (!vertex_indices(&s->mem, first, count, bytes, indices) ||
++        !coord_shade(b, s->shader, s->attr_count, indices, count)) {
++        return CLE_FAIL(s);
 +    }
 +    for (unsigned row = 0; row < ARRAY_SIZE(s->coords); row++) {
 +        memcpy(s->coords[row] + offset, b->output[row], count * 4);
 +    }
 +    return true;
++}
++
++/*
++ * The clipper. inferred, from OpenGL's clipping and the clipper packets
++ * Mesa emits: a primitive crossing a plane is cut along it in clip space,
++ * its new vertices weighted sums of the old. The planes: W above zero;
++ * the guard band, screen X and Y within the binner's 24.8 range; with
++ * clipping enabled in the shader record, window Z within the Clipper Z
++ * min/max planes (packet 109), Z mapped as packet 111 says. Packet 110
++ * scales X and Y to 1/256 pixels.
++ */
++#define CLIP_PLANES 7
++#define CLIP_MAX (3 + CLIP_PLANES)
++#define GUARD_BAND 0x7fff00
++#define CLIP_W_MIN (1 / 1e30)    /* 1/Wc stays a finite float */
++
++typedef struct ClipParams {
++    float zmin, zmax, xs, ys, zs, zo;
++    bool zclip;
++} ClipParams;
++
++typedef enum ClipCase {
++    CLIP_INSIDE,
++    CLIP_CULLED,
++    CLIP_CROSSING,
++} ClipCase;
++
++static void clip_params(const uint64_t *state, bool zclip, ClipParams *p)
++{
++    uint64_t z = state[109 - FIRST_STATE], xy = state[110 - FIRST_STATE];
++    uint64_t map = state[111 - FIRST_STATE];
++
++    p->zmin = gpu_float(z);
++    p->zmax = gpu_float(z >> 32);
++    p->xs = gpu_float(xy);
++    p->ys = gpu_float(xy >> 32);
++    p->zs = gpu_float(map);
++    p->zo = gpu_float(map >> 32);
++    p->zclip = zclip;
++}
++
++/* Inside a plane at zero or above */
++static double clip_distance(const ClipParams *p, unsigned plane,
++                            const double *c)
++{
++    switch (plane) {
++    case 0:
++        return c[3] - CLIP_W_MIN;
++    case 1:
++        return GUARD_BAND * c[3] - fabs(p->xs) * c[0];
++    case 2:
++        return GUARD_BAND * c[3] + fabs(p->xs) * c[0];
++    case 3:
++        return GUARD_BAND * c[3] - fabs(p->ys) * c[1];
++    case 4:
++        return GUARD_BAND * c[3] + fabs(p->ys) * c[1];
++    case 5:
++        return !p->zclip ? 1 : p->zs * c[2] + (p->zo - p->zmin) * c[3];
++    default:
++        return !p->zclip ? 1 : (p->zmax - p->zo) * c[3] - p->zs * c[2];
++    }
++}
++
++static ClipCase clip_classify(const ClipParams *p, const double (*c)[4],
++                              unsigned n)
++{
++    unsigned all = BIT(CLIP_PLANES) - 1, any = 0;
++
++    for (unsigned i = 0; i < n; i++) {
++        unsigned out = 0;
++
++        for (unsigned plane = 0; plane < CLIP_PLANES; plane++) {
++            if (!(clip_distance(p, plane, c[i]) >= 0)) {
++                out |= BIT(plane);
++            }
++        }
++        all &= out;
++        any |= out;
++    }
++    return all ? CLIP_CULLED : any ? CLIP_CROSSING : CLIP_INSIDE;
++}
++
++static void clip_position(const double (*c)[4], const double *w, unsigned n,
++                          double *pos)
++{
++    for (unsigned r = 0; r < 4; r++) {
++        pos[r] = 0;
++        for (unsigned k = 0; k < n; k++) {
++            pos[r] += w[k] * c[k][r];
++        }
++    }
++}
++
++/*
++ * Cut a triangle (n = 3) or line (n = 2) along every plane: the polygon's
++ * vertices, as weights of the primitive's, in its winding order.
++ */
++static unsigned clip_polygon(const ClipParams *p, const double (*c)[4],
++                             unsigned n, double (*poly)[3])
++{
++    unsigned count = n;
++
++    for (unsigned i = 0; i < n; i++) {
++        for (unsigned k = 0; k < 3; k++) {
++            poly[i][k] = i == k;
++        }
++    }
++    for (unsigned plane = 0; plane < CLIP_PLANES && count; plane++) {
++        double next[CLIP_MAX][3], d[CLIP_MAX], pos[4];
++        unsigned edges = n == 2 ? 1 : count, out = 0;
++
++        for (unsigned i = 0; i < count; i++) {
++            clip_position(c, poly[i], n, pos);
++            d[i] = clip_distance(p, plane, pos);
++        }
++        if (n == 2 && !(d[0] >= 0) && !(d[1] >= 0)) {
++            return 0;
++        }
++        for (unsigned i = 0; i < edges; i++) {
++            unsigned j = (i + 1) % count;
++            bool in_i = d[i] >= 0, in_j = d[j] >= 0;
++
++            if (in_i) {
++                memcpy(next[out++], poly[i], sizeof(next[0]));
++            }
++            if (in_i != in_j) {
++                double t = d[i] / (d[i] - d[j]);
++
++                for (unsigned k = 0; k < 3; k++) {
++                    next[out][k] = poly[i][k] + t * (poly[j][k] - poly[i][k]);
++                }
++                out++;
++            }
++            if (n == 2 && in_j) {
++                memcpy(next[out++], poly[j], sizeof(next[0]));
++            }
++        }
++        count = out;
++        memcpy(poly, next, count * sizeof(next[0]));
++    }
++    return count;
++}
++
++/*
++ * A clipped vertex in the vertex shader's rows: Xs, Ys, Zs, 1/Wc, then
++ * the varyings, weighted in clip space, in screen space without
++ * perspective, or the provoking vertex's when flat.
++ */
++static void clip_vertex(const ClipParams *p, const double (*c)[4],
++                        unsigned n, const double *w,
++                        uint32_t (*shaded)[3], unsigned varyings,
++                        uint32_t flat, uint32_t linear, uint32_t *out)
++{
++    double pos[4], sw[3], sum = 0;
++    bool screen = true;
++
++    clip_position(c, w, n, pos);
++    out[0] = (int32_t)lrint(pos[0] / pos[3] * p->xs);
++    out[1] = (int32_t)lrint(pos[1] / pos[3] * p->ys);
++    out[2] = gpu_bits(pos[2] / pos[3] * p->zs + p->zo);
++    out[3] = gpu_bits(1 / pos[3]);
++    for (unsigned k = 0; k < n; k++) {
++        screen &= c[k][3] > 0;
++        sw[k] = w[k] * c[k][3];
++        sum += sw[k];
++    }
++    for (unsigned v = 0; v < varyings; v++) {
++        bool linear_v = (linear & BIT(v)) && screen && sum > 0;
++        double value = 0;
++
++        if (flat & BIT(v)) {
++            out[4 + v] = shaded[4 + v][n - 1];
++            continue;
++        }
++        for (unsigned k = 0; k < n; k++) {
++            value += (linear_v ? sw[k] / sum : w[k]) *
++                     gpu_float(shaded[4 + v][k]);
++        }
++        out[4 + v] = gpu_bits(value);
++    }
 +}
 +
 +/* Vertices of a point, line or triangle primitive mode */
@@ -2152,6 +2470,7 @@ index 0000000..b1dad31
 +        .count = s->coord_count,
 +        .mode = s->primitive,
 +        .bytes = s->index_bytes,
++        .clipping = s->clip_record != 0,
 +    };
 +
 +    if (s->bin_job < 0) {
@@ -2243,48 +2562,24 @@ index 0000000..b1dad31
 +    return s->primitive == 2 ? (first + i) % s->coord_count : first + i;
 +}
 +
-+static bool ptb_overlap(BCM2711V3D *s, unsigned first, int32_t left,
++/* A line: the box of its ends, a line width and a pixel wider */
++static bool line_overlap(BCM2711V3D *s, const int64_t *x, const int64_t *y,
++                         int32_t left, int32_t bottom, int32_t right,
++                         int32_t top)
++{
++    int64_t half = point_half(s->state[105 - FIRST_STATE]) + 256;
++
++    return MAX(x[0], x[1]) + half > left &&
++           MIN(x[0], x[1]) - half < right &&
++           MAX(y[0], y[1]) + half > bottom &&
++           MIN(y[0], y[1]) - half < top;
++}
++
++static bool tri_overlap(const int64_t *x, const int64_t *y, int32_t left,
 +                        int32_t bottom, int32_t right, int32_t top)
 +{
-+    uint64_t vp = s->state[108 - FIRST_STATE];
-+    int64_t x[3], y[3], area;
++    int64_t area;
 +
-+    for (unsigned i = 0; i < prim_vertices(s->primitive); i++) {
-+        if (vertex_nan(s->coords[3][prim_vertex(s, first, i)])) {
-+            return false;
-+        }
-+    }
-+    if (s->primitive && s->primitive < 4) {
-+        /* A line: the box of its ends, a line width and a pixel wider */
-+        int64_t half = point_half(s->state[105 - FIRST_STATE]) + 256;
-+
-+        for (unsigned i = 0; i < 2; i++) {
-+            unsigned v = prim_vertex(s, first, i);
-+
-+            x[i] = (int32_t)s->coords[4][v] + viewport_origin(vp);
-+            y[i] = (int32_t)s->coords[5][v] + viewport_origin(vp >> 32);
-+        }
-+        return MAX(x[0], x[1]) + half > left &&
-+               MIN(x[0], x[1]) - half < right &&
-+               MAX(y[0], y[1]) + half > bottom &&
-+               MIN(y[0], y[1]) - half < top;
-+    }
-+    if (!s->primitive) {
-+        /* A point: the square of its size around the vertex */
-+        int64_t half = point_half(s->state[104 - FIRST_STATE]);
-+        int64_t px = (int32_t)s->coords[4][first] + viewport_origin(vp);
-+        int64_t py = (int32_t)s->coords[5][first] +
-+                     viewport_origin(vp >> 32);
-+
-+        return px + half > left && px - half < right &&
-+               py + half > bottom && py - half < top;
-+    }
-+    for (unsigned i = 0; i < 3; i++) {
-+        unsigned v = s->primitive == 6 && !i ? 0 : first + i;
-+
-+        x[i] = (int32_t)s->coords[4][v] + viewport_origin(vp);
-+        y[i] = (int32_t)s->coords[5][v] + viewport_origin(vp >> 32);
-+    }
 +    if (MAX(x[0], MAX(x[1], x[2])) <= left ||
 +        MIN(x[0], MIN(x[1], x[2])) >= right ||
 +        MAX(y[0], MAX(y[1], y[2])) <= bottom ||
@@ -2307,6 +2602,98 @@ index 0000000..b1dad31
 +        }
 +    }
 +    return true;
++}
++
++/* The pixels of a clipped line or of its polygon's fan */
++static bool clipped_overlap(BCM2711V3D *s, const ClipParams *cp,
++                            const double (*c)[4], unsigned n, int32_t left,
++                            int32_t bottom, int32_t right, int32_t top)
++{
++    uint64_t vp = s->state[108 - FIRST_STATE];
++    double poly[CLIP_MAX][3];
++    int64_t x[CLIP_MAX], y[CLIP_MAX];
++    unsigned m = clip_polygon(cp, c, n, poly);
++
++    for (unsigned i = 0; i < m; i++) {
++        double pos[4];
++
++        clip_position(c, poly[i], n, pos);
++        x[i] = lrint(pos[0] / pos[3] * cp->xs) + viewport_origin(vp);
++        y[i] = lrint(pos[1] / pos[3] * cp->ys) + viewport_origin(vp >> 32);
++    }
++    if (n == 2) {
++        return m == 2 && line_overlap(s, x, y, left, bottom, right, top);
++    }
++    for (unsigned k = 1; k + 1 < m; k++) {
++        int64_t fx[3] = { x[0], x[k], x[k + 1] };
++        int64_t fy[3] = { y[0], y[k], y[k + 1] };
++
++        if (tri_overlap(fx, fy, left, bottom, right, top)) {
++            return true;
++        }
++    }
++    return false;
++}
++
++static bool ptb_overlap(BCM2711V3D *s, unsigned first, int32_t left,
++                        int32_t bottom, int32_t right, int32_t top)
++{
++    uint64_t vp = s->state[108 - FIRST_STATE];
++    unsigned n = prim_vertices(s->primitive);
++    int64_t x[3], y[3];
++
++    for (unsigned i = 0; i < n; i++) {
++        if (vertex_nan(s->coords[3][prim_vertex(s, first, i)])) {
++            return false;
++        }
++    }
++    if (s->clip_record) {
++        ClipParams cp;
++        double c[3][4];
++
++        clip_params(s->state, s->shader[0] & 2, &cp);
++        for (unsigned i = 0; i < n; i++) {
++            for (unsigned r = 0; r < 4; r++) {
++                c[i][r] = gpu_float(s->coords[r][prim_vertex(s, first, i)]);
++            }
++        }
++        switch (clip_classify(&cp, c, n)) {
++        case CLIP_CULLED:
++            return false;
++        case CLIP_CROSSING:
++            /* A point crossing a plane is culled */
++            return n > 1 && clipped_overlap(s, &cp, c, n, left, bottom,
++                                            right, top);
++        default:
++            break;
++        }
++    }
++    if (s->primitive && s->primitive < 4) {
++        for (unsigned i = 0; i < 2; i++) {
++            unsigned v = prim_vertex(s, first, i);
++
++            x[i] = (int32_t)s->coords[4][v] + viewport_origin(vp);
++            y[i] = (int32_t)s->coords[5][v] + viewport_origin(vp >> 32);
++        }
++        return line_overlap(s, x, y, left, bottom, right, top);
++    }
++    if (!s->primitive) {
++        /* A point: the square of its size around the vertex */
++        int64_t half = point_half(s->state[104 - FIRST_STATE]);
++        int64_t px = (int32_t)s->coords[4][first] + viewport_origin(vp);
++        int64_t py = (int32_t)s->coords[5][first] +
++                     viewport_origin(vp >> 32);
++
++        return px + half > left && px - half < right &&
++               py + half > bottom && py - half < top;
++    }
++    for (unsigned i = 0; i < 3; i++) {
++        unsigned v = s->primitive == 6 && !i ? 0 : first + i;
++
++        x[i] = (int32_t)s->coords[4][v] + viewport_origin(vp);
++        y[i] = (int32_t)s->coords[5][v] + viewport_origin(vp >> 32);
++    }
++    return tri_overlap(x, y, left, bottom, right, top);
 +}
 +
 +/*
@@ -2407,6 +2794,15 @@ index 0000000..b1dad31
 +            stl_le_p(list + len + 3, linear);
 +            len += 6;
 +        }
++        if (s->clip_record) {
++            /* 113, model-internal: where the clipper parameters are */
++            if (len + 5 + 20 > sizeof(list)) {
++                return CLE_FAIL(s);
++            }
++            list[len++] = 113;
++            stl_le_p(list + len, s->clip_record);
++            len += 4;
++        }
 +        list[len++] = 64;
 +        stl_le_p(list + len, s->shader_ref);
 +        len += 4;
@@ -2462,65 +2858,89 @@ index 0000000..b1dad31
 +    return true;
 +}
 +
-+static float gpu_float(uint32_t word)
++/*
++ * The clipper parameters of a draw with primitives across a plane, in a
++ * pool block the tiles' lists point at (inferred layout): packets 109,
++ * 110 and 111, then whether Z is clipped.
++ */
++static bool ptb_clip_record(BCM2711V3D *s)
 +{
-+    union { uint32_t u; float f; } bits = { .u = word };
++    uint32_t block = 64u << extract64(s->bin_config, 2, 2);
++    uint8_t rec[28];
 +
-+    return bits.f;
++    if (s->bpcs < block || s->bpca > UINT32_MAX - block) {
++        if (!s->outomem) {
++            s->outomem = true;
++            s->pending[1] |= INT_OUTOMEM;
++            v3d_irq(s);
++        }
++        return false;
++    }
++    for (unsigned op = 109; op <= 111; op++) {
++        stq_le_p(rec + (op - 109) * 8, s->state[op - FIRST_STATE]);
++    }
++    stl_le_p(rec + 24, !!(s->shader[0] & 2));
++    if (!ptb_store(s, s->bpca, rec, sizeof(rec))) {
++        return false;
++    }
++    s->clip_record = s->bpca;
++    s->bpca += block;
++    s->bpcs -= block;
++    return true;
 +}
 +
 +/*
-+ * With positive W, scissoring to a rectangle wholly inside the viewport
-+ * also clips X/Y without changing the interpolation planes.
++ * Primitives across W = 0, the guard band or, with clipping enabled, the
++ * Z planes are clipped (clip_polygon()); the clip window, which Mesa keeps
++ * inside the viewport, limits the pixels of the rest.
 + */
 +static bool ptb_flush(BCM2711V3D *s)
 +{
++    bool crossing = false;
++    ClipParams cp;
++
 +    if (!s->tiles_x || !s->tiles_y || s->layers != 1 ||
 +        s->flush_tile >= (uint64_t)s->tiles_x * s->tiles_y ||
 +        s->coord_count > DRAW_VERTICES || s->tile_base % 64 || s->query_addr) {
 +        return CLE_FAIL(s);
 +    }
-+    /*
-+     * A primitive behind the eye or across the near or far plane needs
-+     * new vertices and interpolated attributes, which this binner does
-+     * not make. X and Y beyond the viewport are not clipped: within the
-+     * guard band (the fixed-point range bounded below) the clip window,
-+     * which Mesa keeps inside the viewport, limits the pixels.
-+     */
++    clip_params(s->state, s->shader[0] & 2, &cp);
 +    for (unsigned i = 0; !s->flush_tile && i < s->coord_count; i++) {
-+        uint32_t w = s->coords[3][i];
-+        uint32_t z = s->coords[2][i] & 0x7fffffff;
++        double c[1][4];
 +
 +        if (vertex_nan(s->coords[3][i])) {
 +            continue;   /* its primitives cover nothing */
 +        }
-+        if (!w || w >= 0x7f800000) {
-+            qemu_log_mask(LOG_UNIMP, "v3d: binning vertex %u of %u, mode %u: "
-+                          "clip W 0x%08x\n", i, s->coord_count, s->primitive,
-+                          w);
-+            return CLE_FAIL(s);
-+        }
-+        for (unsigned row = 0; row < 2; row++) {
-+            if ((s->coords[row][i] & 0x7fffffff) >= 0x7f800000) {
++        for (unsigned row = 0; row < 4; row++) {
++            c[0][row] = gpu_float(s->coords[row][i]);
++            if (!isfinite(c[0][row])) {
++                qemu_log_mask(LOG_UNIMP, "v3d: binning vertex %u of %u, "
++                              "mode %u: clip coordinate %u 0x%08x\n", i,
++                              s->coord_count, s->primitive, row,
++                              s->coords[row][i]);
 +                return CLE_FAIL(s);
 +            }
 +        }
-+        if (z >= 0x7f800000 || z > w) {
-+            return CLE_FAIL(s);
++        if (clip_classify(&cp, c, 1) != CLIP_INSIDE) {
++            crossing = true;
++            continue;
 +        }
-+        /* Bound the fixed-point edge products. */
++        /* Inside the guard band, the 24.8 edge products are bounded */
 +        for (unsigned row = 4; row < 6; row++) {
 +            int32_t v = s->coords[row][i];
 +
 +            if (v < -0x800000 || v >= 0x800000) {
 +                qemu_log_mask(LOG_UNIMP, "v3d: binning vertex %u of %u, "
-+                              "mode %u: screen %d, %d W 0x%08x\n", i,
++                              "mode %u: screen %d, %d W %g\n", i,
 +                              s->coord_count, s->primitive,
 +                              (int32_t)s->coords[4][i],
-+                              (int32_t)s->coords[5][i], w);
++                              (int32_t)s->coords[5][i], c[0][3]);
 +                return CLE_FAIL(s);
 +            }
 +        }
++    }
++    if (crossing && !s->clip_record && !ptb_clip_record(s)) {
++        return s->outomem ? true : CLE_FAIL(s);
 +    }
 +    /*
 +     * One draw goes into every tile in one step. Linux v3d_irq.c: with the
@@ -2545,6 +2965,7 @@ index 0000000..b1dad31
 +        }
 +    } while (++s->flush_tile < s->tiles_x * s->tiles_y);
 +    bin_record(s, !s->chain_draw);
++    s->clip_record = 0;
 +    if (s->chain_draw) {
 +        s->append_tiles = true;
 +        s->flush_tile = s->coord_count = 0;
@@ -2603,6 +3024,8 @@ index 0000000..b1dad31
 +    uint32_t vconst[MAX_VARYINGS];
 +    double w0, dwdx, dwdy;              /* the plane of 1/Wc */
 +    uint32_t flat, noperspective;
++    bool clipping;              /* the draw has a clipper record (113) */
++    ClipParams clipper;
 +    unsigned vary_index, params;
 +    unsigned result, results;   /* TMU words: next to read, end of queue */
 +    bool has_t, has_bias;
@@ -3677,7 +4100,7 @@ index 0000000..b1dad31
 +            return TILE_FAIL(tile);
 +        }
 +    }
-+    for (unsigned i = 0; i < count; i++) {
++    for (unsigned i = 0; !tile->clipping && i < count; i++) {
 +        int32_t x = b->output[0][i], y = b->output[1][i];
 +
 +        if (x < -0x800000 || x >= 0x800000 || y < -0x800000 || y >= 0x800000) {
@@ -3685,6 +4108,32 @@ index 0000000..b1dad31
 +        }
 +    }
 +    return true;
++}
++
++/*
++ * Whether a shaded primitive of a clipped draw may cross a plane: then
++ * its clip coordinates decide (raster_clipped()).
++ */
++static bool shaded_outside(RenderTile *tile, unsigned n)
++{
++    CoordBatch *b = &tile->batch;
++    const ClipParams *p = &tile->clipper;
++
++    for (unsigned i = 0; i < n; i++) {
++        int32_t x = b->output[0][i], y = b->output[1][i];
++        float z = gpu_float(b->output[2][i]);
++        float iw = gpu_float(b->output[3][i]);
++
++        if (isnan(iw)) {
++            return false;   /* covers nothing */
++        }
++        if (!(iw > 0) || !isfinite(iw) || x < -0x800000 || x >= 0x800000 ||
++            y < -0x800000 || y >= 0x800000 ||
++            (p->zclip && !(z >= p->zmin && z <= p->zmax))) {
++            return true;
++        }
++    }
++    return false;
 +}
 +
 +/*
@@ -3704,7 +4153,8 @@ index 0000000..b1dad31
 +    if (!shade_vertices(tile, &index, 1)) {
 +        return false;
 +    }
-+    if (isnan(gpu_float(b->output[3][0]))) {
++    if (isnan(gpu_float(b->output[3][0])) ||
++        (tile->clipping && shaded_outside(tile, 1))) {
 +        return true;
 +    }
 +    vx = (int32_t)b->output[0][0] + viewport_origin(tile->viewport);
@@ -3875,17 +4325,12 @@ index 0000000..b1dad31
 +    return true;
 +}
 +
-+static bool raster_triangle(RenderTile *tile, const uint32_t *indices)
-+{
-+    return shade_vertices(tile, indices, 3) && raster_shaded(tile, true);
-+}
-+
 +/*
 + * An OpenGL aliased line: the parallelogram of the line width across its
 + * minor axis, as two triangles whose third vertex is the line's last, so
 + * flat varyings take the provoking vertex's value.
 + */
-+static bool raster_line(RenderTile *tile, const uint32_t *indices)
++static bool raster_line_shaded(RenderTile *tile)
 +{
 +    static const uint8_t ends[2][3] = { { 0, 1, 1 }, { 0, 0, 1 } };
 +    static const int8_t sides[2][3] = { { -1, -1, 1 }, { 1, -1, 1 } };
@@ -3894,9 +4339,6 @@ index 0000000..b1dad31
 +    uint32_t end[4 + MAX_VARYINGS][2];
 +    int64_t half = point_half(tile->line_width);
 +
-+    if (!shade_vertices(tile, indices, 2)) {
-+        return false;
-+    }
 +    for (unsigned r = 0; r < rows; r++) {
 +        end[r][0] = b->output[r][0];
 +        end[r][1] = b->output[r][1];
@@ -3916,6 +4358,87 @@ index 0000000..b1dad31
 +        }
 +    }
 +    return true;
++}
++
++/*
++ * A triangle (n = 3) or line (n = 2) of a clipped draw that may cross a
++ * plane, the batch holding its shaded vertices: the coordinate shader's
++ * clip coordinates cull it, keep it, or cut it into a polygon whose fan
++ * is drawn.
++ */
++static bool raster_clipped(RenderTile *tile, const uint32_t *indices,
++                           unsigned n)
++{
++    CoordBatch *b = &tile->batch;
++    g_autofree CoordBatch *cb = g_new0(CoordBatch, 1);
++    unsigned rows = 4 + tile->shader[3], m;
++    uint32_t shaded[4 + MAX_VARYINGS][3];
++    double c[3][4], poly[CLIP_MAX][3];
++
++    for (unsigned r = 0; r < rows; r++) {
++        for (unsigned k = 0; k < n; k++) {
++            shaded[r][k] = b->output[r][k];
++        }
++    }
++    cb->mem = b->mem;
++    if (!coord_shade(cb, tile->shader, tile->attrs, indices, n)) {
++        return TILE_FAIL(tile);
++    }
++    for (unsigned k = 0; k < n; k++) {
++        for (unsigned r = 0; r < 4; r++) {
++            c[k][r] = gpu_float(cb->output[r][k]);
++        }
++    }
++    switch (clip_classify(&tile->clipper, c, n)) {
++    case CLIP_CULLED:
++        return true;
++    case CLIP_INSIDE:
++        return n == 3 ? raster_shaded(tile, true) : raster_line_shaded(tile);
++    default:
++        break;
++    }
++    m = clip_polygon(&tile->clipper, c, n, poly);
++    /* A line's two ends, or each triangle of the polygon's fan */
++    for (unsigned k = 1; n == 2 ? k == 1 && m == 2 : k + 1 < m; k++) {
++        unsigned corner[3] = { 0, k, k + 1 };
++
++        for (unsigned j = 0; j < n; j++) {
++            uint32_t out[4 + MAX_VARYINGS];
++
++            clip_vertex(&tile->clipper, c, n, poly[corner[j]], shaded,
++                        tile->shader[3], tile->flat, tile->noperspective,
++                        out);
++            for (unsigned r = 0; r < rows; r++) {
++                b->output[r][j] = out[r];
++            }
++        }
++        if (!(n == 2 ? raster_line_shaded(tile) : raster_shaded(tile, true))) {
++            return false;
++        }
++    }
++    return true;
++}
++
++static bool raster_triangle(RenderTile *tile, const uint32_t *indices)
++{
++    if (!shade_vertices(tile, indices, 3)) {
++        return false;
++    }
++    if (tile->clipping && shaded_outside(tile, 3)) {
++        return raster_clipped(tile, indices, 3);
++    }
++    return raster_shaded(tile, true);
++}
++
++static bool raster_line(RenderTile *tile, const uint32_t *indices)
++{
++    if (!shade_vertices(tile, indices, 2)) {
++        return false;
++    }
++    if (tile->clipping && shaded_outside(tile, 2)) {
++        return raster_clipped(tile, indices, 2);
++    }
++    return raster_line_shaded(tile);
 +}
 +
 +static bool render_list(RenderTile *tile, uint32_t addr)
@@ -3945,7 +4468,7 @@ index 0000000..b1dad31
 +        if (op == 18) {
 +            return true;
 +        }
-+        if (op == 16 || op == 64) {
++        if (op == 16 || op == 64 || op == 113) {
 +            len = 4;
 +        } else if (op == 98) {
 +            len = 6;            /* ptb_tile's flat, non-perspective flags */
@@ -4040,6 +4563,22 @@ index 0000000..b1dad31
 +                }
 +            }
 +            break;
++        case 113: {
++            uint8_t rec[28];
++            uint64_t state[STATE_COUNT] = {};
++
++            for (unsigned i = 0; i < sizeof(rec); i++) {
++                if (!cle_byte(s, ldl_le_p(arg) + i, &rec[i])) {
++                    return TILE_FAIL(tile);
++                }
++            }
++            for (unsigned k = 0; k < 3; k++) {
++                state[109 + k - FIRST_STATE] = ldq_le_p(rec + k * 8);
++            }
++            clip_params(state, ldl_le_p(rec + 24) & 1, &tile->clipper);
++            tile->clipping = true;
++            break;
++        }
 +        case 64:
 +            tile->attrs = arg[0] & 31;
 +            if (!read_shader(s, ldl_le_p(arg), tile->shader)) {
@@ -4095,6 +4634,7 @@ index 0000000..b1dad31
 +            }
 +            /* ptb_tile() leaves out these packets at their defaults */
 +            tile->flat = tile->noperspective = 0;
++            tile->clipping = false;
 +            tile->color_mask = 0;
 +            break;
 +        }
@@ -5377,6 +5917,7 @@ index 0000000..b1dad31
 +            s->bin_config = 0;
 +            s->append_tiles = s->chain_draw = false;
 +            s->draw_offset = s->flush_tile = 0;
++            s->clip_record = 0;
 +            s->coord_count = 0;
 +            s->bin_configured = false;
 +            s->tile_base = s->tiles_x = s->tiles_y = 0;
@@ -5503,6 +6044,7 @@ index 0000000..b1dad31
 +    s->primitive = 0;
 +    s->index_base = s->index_size = s->index_bytes = 0;
 +    s->draw_offset = s->shader_ref = s->flush_tile = s->bfc = 0;
++    s->clip_record = 0;
 +    s->append_tiles = s->chain_draw = false;
 +    s->stored_tiles = s->rfc = 0;
 +    memset(s->tfu, 0, sizeof(s->tfu));
@@ -5571,7 +6113,7 @@ index 0000000..b1dad31
 +static const VMStateDescription v3d_vmstate = {
 +    .pre_save = v3d_pre_save,
 +    .name = TYPE_BCM2711_V3D,
-+    .version_id = 19,
++    .version_id = 20,
 +    .minimum_version_id = 15,
 +    .fields = (const VMStateField[]) {
 +        VMSTATE_UINT32_ARRAY(mask, BCM2711V3D, 2),
@@ -5639,6 +6181,7 @@ index 0000000..b1dad31
 +        VMSTATE_BOOL_V(converting, BCM2711V3D, 18),
 +        VMSTATE_UINT32_V(bpoa, BCM2711V3D, 19),
 +        VMSTATE_BOOL_V(outomem, BCM2711V3D, 19),
++        VMSTATE_UINT32_V(clip_record, BCM2711V3D, 20),
 +        VMSTATE_END_OF_LIST()
 +    },
 +};
