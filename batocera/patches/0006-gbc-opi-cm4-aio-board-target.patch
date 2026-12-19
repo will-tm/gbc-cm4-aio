@@ -1,7 +1,7 @@
-From 5ed6119888d73119e201e2427783a911196a2eb2 Mon Sep 17 00:00:00 2001
+From ff775ef90a2cda31623a0aaff0514cbcb8c687a6 Mon Sep 17 00:00:00 2001
 From: will <will-tm@users.noreply.github.com>
 Date: Sat, 19 Dec 2026 07:08:20 -0500
-Subject: [PATCH 6/6] gbc-aio-opi-cm4: board target
+Subject: [PATCH 6/6] gbc-opi-cm4-aio: board target
 
 The GBC CM4 AIO mainboard with an Orange Pi CM4 (RK3566): the rk3568
 target with device trees for the module and the mainboard, and U-Boot's
@@ -9,42 +9,42 @@ generic RK3568 build. A kernel patch gives the Rockchip DSI host and VOP2
 the panel's visible-area, as the CM4's has for vc4: planes land inside the
 shell's lens.
 ---
- .../rk3568/gbc-aio-opi-cm4/boot/extlinux.conf |   4 +
- .../gbc-aio-opi-cm4/create-boot-script.sh     |  29 ++
- .../dts/rockchip/rk3566-gbc-aio-opi-cm4.dts   | 366 ++++++++++++++
+ .../rk3568/gbc-opi-cm4-aio/boot/extlinux.conf |   4 +
+ .../gbc-opi-cm4-aio/create-boot-script.sh     |  29 ++
+ .../dts/rockchip/rk3566-gbc-opi-cm4-aio.dts   | 366 ++++++++++++++
  .../dts/rockchip/rk3566-orangepi-cm4.dtsi     | 449 ++++++++++++++++++
- .../rk3568/gbc-aio-opi-cm4/genimage.cfg       |  42 ++
- .../rk3568/gbc-aio-opi-cm4/image.infos        |   7 +
+ .../rk3568/gbc-opi-cm4-aio/genimage.cfg       |  42 ++
+ .../rk3568/gbc-opi-cm4-aio/image.infos        |   7 +
  .../linux-defconfig-fragment.config           |   6 +
  .../linux_patches/rockchip-visible-area.patch |  82 ++++
- configs/batocera-gbc-aio-opi-cm4.board        |  51 ++
+ configs/batocera-gbc-opi-cm4-aio.board        |  51 ++
  .../boot/uboot-rk356x/uboot-rk356x.mk         |   1 +
  10 files changed, 1037 insertions(+)
- create mode 100644 board/batocera/rockchip/rk3568/gbc-aio-opi-cm4/boot/extlinux.conf
- create mode 100755 board/batocera/rockchip/rk3568/gbc-aio-opi-cm4/create-boot-script.sh
- create mode 100644 board/batocera/rockchip/rk3568/gbc-aio-opi-cm4/dts/rockchip/rk3566-gbc-aio-opi-cm4.dts
- create mode 100644 board/batocera/rockchip/rk3568/gbc-aio-opi-cm4/dts/rockchip/rk3566-orangepi-cm4.dtsi
- create mode 100644 board/batocera/rockchip/rk3568/gbc-aio-opi-cm4/genimage.cfg
- create mode 100644 board/batocera/rockchip/rk3568/gbc-aio-opi-cm4/image.infos
- create mode 100644 board/batocera/rockchip/rk3568/gbc-aio-opi-cm4/linux-defconfig-fragment.config
- create mode 100644 board/batocera/rockchip/rk3568/gbc-aio-opi-cm4/linux_patches/rockchip-visible-area.patch
- create mode 100644 configs/batocera-gbc-aio-opi-cm4.board
+ create mode 100644 board/batocera/rockchip/rk3568/gbc-opi-cm4-aio/boot/extlinux.conf
+ create mode 100755 board/batocera/rockchip/rk3568/gbc-opi-cm4-aio/create-boot-script.sh
+ create mode 100644 board/batocera/rockchip/rk3568/gbc-opi-cm4-aio/dts/rockchip/rk3566-gbc-opi-cm4-aio.dts
+ create mode 100644 board/batocera/rockchip/rk3568/gbc-opi-cm4-aio/dts/rockchip/rk3566-orangepi-cm4.dtsi
+ create mode 100644 board/batocera/rockchip/rk3568/gbc-opi-cm4-aio/genimage.cfg
+ create mode 100644 board/batocera/rockchip/rk3568/gbc-opi-cm4-aio/image.infos
+ create mode 100644 board/batocera/rockchip/rk3568/gbc-opi-cm4-aio/linux-defconfig-fragment.config
+ create mode 100644 board/batocera/rockchip/rk3568/gbc-opi-cm4-aio/linux_patches/rockchip-visible-area.patch
+ create mode 100644 configs/batocera-gbc-opi-cm4-aio.board
 
-diff --git a/board/batocera/rockchip/rk3568/gbc-aio-opi-cm4/boot/extlinux.conf b/board/batocera/rockchip/rk3568/gbc-aio-opi-cm4/boot/extlinux.conf
+diff --git a/board/batocera/rockchip/rk3568/gbc-opi-cm4-aio/boot/extlinux.conf b/board/batocera/rockchip/rk3568/gbc-opi-cm4-aio/boot/extlinux.conf
 new file mode 100644
-index 0000000..62a01e8
+index 0000000..f4b2a93
 --- /dev/null
-+++ b/board/batocera/rockchip/rk3568/gbc-aio-opi-cm4/boot/extlinux.conf
++++ b/board/batocera/rockchip/rk3568/gbc-opi-cm4-aio/boot/extlinux.conf
 @@ -0,0 +1,4 @@
 +LABEL batocera.linux
 +LINUX /boot/linux
-+FDT /boot/rk3566-gbc-aio-opi-cm4.dtb
++FDT /boot/rk3566-gbc-opi-cm4-aio.dtb
 +APPEND initrd=/boot/initrd.lz4 label=BATOCERA rootwait quiet loglevel=0 console=tty3 console=ttyS2,1500000n8 vt.global_cursor_default=0
-diff --git a/board/batocera/rockchip/rk3568/gbc-aio-opi-cm4/create-boot-script.sh b/board/batocera/rockchip/rk3568/gbc-aio-opi-cm4/create-boot-script.sh
+diff --git a/board/batocera/rockchip/rk3568/gbc-opi-cm4-aio/create-boot-script.sh b/board/batocera/rockchip/rk3568/gbc-opi-cm4-aio/create-boot-script.sh
 new file mode 100755
-index 0000000..3b94e9d
+index 0000000..e82934d
 --- /dev/null
-+++ b/board/batocera/rockchip/rk3568/gbc-aio-opi-cm4/create-boot-script.sh
++++ b/board/batocera/rockchip/rk3568/gbc-opi-cm4-aio/create-boot-script.sh
 @@ -0,0 +1,29 @@
 +#!/bin/bash
 +
@@ -72,14 +72,14 @@ index 0000000..3b94e9d
 +cp "${BOARD_DIR}/boot/extlinux.conf" "${BATOCERA_BINARIES_DIR}/boot/boot/extlinux/"           || exit 1
 +
 +# Device Tree
-+cp "${BINARIES_DIR}/rk3566-gbc-aio-opi-cm4.dtb" "${BATOCERA_BINARIES_DIR}/boot/boot/" || exit 1
++cp "${BINARIES_DIR}/rk3566-gbc-opi-cm4-aio.dtb" "${BATOCERA_BINARIES_DIR}/boot/boot/" || exit 1
 +
 +exit 0
-diff --git a/board/batocera/rockchip/rk3568/gbc-aio-opi-cm4/dts/rockchip/rk3566-gbc-aio-opi-cm4.dts b/board/batocera/rockchip/rk3568/gbc-aio-opi-cm4/dts/rockchip/rk3566-gbc-aio-opi-cm4.dts
+diff --git a/board/batocera/rockchip/rk3568/gbc-opi-cm4-aio/dts/rockchip/rk3566-gbc-opi-cm4-aio.dts b/board/batocera/rockchip/rk3568/gbc-opi-cm4-aio/dts/rockchip/rk3566-gbc-opi-cm4-aio.dts
 new file mode 100644
-index 0000000..d978681
+index 0000000..aada85a
 --- /dev/null
-+++ b/board/batocera/rockchip/rk3568/gbc-aio-opi-cm4/dts/rockchip/rk3566-gbc-aio-opi-cm4.dts
++++ b/board/batocera/rockchip/rk3568/gbc-opi-cm4-aio/dts/rockchip/rk3566-gbc-opi-cm4-aio.dts
 @@ -0,0 +1,366 @@
 +// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
 +/*
@@ -96,7 +96,7 @@ index 0000000..d978681
 +
 +/ {
 +	model = "GBC AIO (Orange Pi CM4)";
-+	compatible = "will-tm,gbc-aio-opi-cm4", "xunlong,orangepi-cm4", "rockchip,rk3566";
++	compatible = "will-tm,gbc-opi-cm4-aio", "xunlong,orangepi-cm4", "rockchip,rk3566";
 +	chassis-type = "handset";
 +
 +	chosen {
@@ -447,11 +447,11 @@ index 0000000..d978681
 +		remote-endpoint = <&dsi1_in_vp1>;
 +	};
 +};
-diff --git a/board/batocera/rockchip/rk3568/gbc-aio-opi-cm4/dts/rockchip/rk3566-orangepi-cm4.dtsi b/board/batocera/rockchip/rk3568/gbc-aio-opi-cm4/dts/rockchip/rk3566-orangepi-cm4.dtsi
+diff --git a/board/batocera/rockchip/rk3568/gbc-opi-cm4-aio/dts/rockchip/rk3566-orangepi-cm4.dtsi b/board/batocera/rockchip/rk3568/gbc-opi-cm4-aio/dts/rockchip/rk3566-orangepi-cm4.dtsi
 new file mode 100644
 index 0000000..2a69ec8
 --- /dev/null
-+++ b/board/batocera/rockchip/rk3568/gbc-aio-opi-cm4/dts/rockchip/rk3566-orangepi-cm4.dtsi
++++ b/board/batocera/rockchip/rk3568/gbc-opi-cm4-aio/dts/rockchip/rk3566-orangepi-cm4.dtsi
 @@ -0,0 +1,449 @@
 +// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
 +/*
@@ -902,11 +902,11 @@ index 0000000..2a69ec8
 +		vddio-supply = <&vcc_1v8>;
 +	};
 +};
-diff --git a/board/batocera/rockchip/rk3568/gbc-aio-opi-cm4/genimage.cfg b/board/batocera/rockchip/rk3568/gbc-aio-opi-cm4/genimage.cfg
+diff --git a/board/batocera/rockchip/rk3568/gbc-opi-cm4-aio/genimage.cfg b/board/batocera/rockchip/rk3568/gbc-opi-cm4-aio/genimage.cfg
 new file mode 100644
 index 0000000..1e6366e
 --- /dev/null
-+++ b/board/batocera/rockchip/rk3568/gbc-aio-opi-cm4/genimage.cfg
++++ b/board/batocera/rockchip/rk3568/gbc-opi-cm4-aio/genimage.cfg
 @@ -0,0 +1,42 @@
 +image boot.vfat {
 +	vfat {
@@ -950,24 +950,24 @@ index 0000000..1e6366e
 +		image = "userdata.ext4"
 +	}
 +}
-diff --git a/board/batocera/rockchip/rk3568/gbc-aio-opi-cm4/image.infos b/board/batocera/rockchip/rk3568/gbc-aio-opi-cm4/image.infos
+diff --git a/board/batocera/rockchip/rk3568/gbc-opi-cm4-aio/image.infos b/board/batocera/rockchip/rk3568/gbc-opi-cm4-aio/image.infos
 new file mode 100644
-index 0000000..6aa48cd
+index 0000000..8e44496
 --- /dev/null
-+++ b/board/batocera/rockchip/rk3568/gbc-aio-opi-cm4/image.infos
++++ b/board/batocera/rockchip/rk3568/gbc-opi-cm4-aio/image.infos
 @@ -0,0 +1,7 @@
 +images:
-+  - name:   gbc-aio-opi-cm4
++  - name:   gbc-opi-cm4-aio
 +    family: rk3568
 +    hardwares:
 +      - name:   GBC AIO (Orange Pi CM4)
 +        vendor: will-tm
 +        type:   handheld
-diff --git a/board/batocera/rockchip/rk3568/gbc-aio-opi-cm4/linux-defconfig-fragment.config b/board/batocera/rockchip/rk3568/gbc-aio-opi-cm4/linux-defconfig-fragment.config
+diff --git a/board/batocera/rockchip/rk3568/gbc-opi-cm4-aio/linux-defconfig-fragment.config b/board/batocera/rockchip/rk3568/gbc-opi-cm4-aio/linux-defconfig-fragment.config
 new file mode 100644
 index 0000000..0b8bfca
 --- /dev/null
-+++ b/board/batocera/rockchip/rk3568/gbc-aio-opi-cm4/linux-defconfig-fragment.config
++++ b/board/batocera/rockchip/rk3568/gbc-opi-cm4-aio/linux-defconfig-fragment.config
 @@ -0,0 +1,6 @@
 +# The JDI LT031MDZ4000 panel on the display adapter
 +CONFIG_DRM_PANEL_JDI_LT031MDZ4000=y
@@ -975,11 +975,11 @@ index 0000000..0b8bfca
 +CONFIG_SND_SOC_PCM5102A=y
 +# The MAX17048G fuel gauge
 +CONFIG_BATTERY_MAX17040=m
-diff --git a/board/batocera/rockchip/rk3568/gbc-aio-opi-cm4/linux_patches/rockchip-visible-area.patch b/board/batocera/rockchip/rk3568/gbc-aio-opi-cm4/linux_patches/rockchip-visible-area.patch
+diff --git a/board/batocera/rockchip/rk3568/gbc-opi-cm4-aio/linux_patches/rockchip-visible-area.patch b/board/batocera/rockchip/rk3568/gbc-opi-cm4-aio/linux_patches/rockchip-visible-area.patch
 new file mode 100644
 index 0000000..e4dafa6
 --- /dev/null
-+++ b/board/batocera/rockchip/rk3568/gbc-aio-opi-cm4/linux_patches/rockchip-visible-area.patch
++++ b/board/batocera/rockchip/rk3568/gbc-opi-cm4-aio/linux_patches/rockchip-visible-area.patch
 @@ -0,0 +1,82 @@
 +diff --git a/drivers/gpu/drm/rockchip/dw-mipi-dsi-rockchip.c b/drivers/gpu/drm/rockchip/dw-mipi-dsi-rockchip.c
 +--- a/drivers/gpu/drm/rockchip/dw-mipi-dsi-rockchip.c
@@ -1063,11 +1063,11 @@ index 0000000..e4dafa6
 + 	format = vop2_convert_format(fb->format->format);
 + 	/* We shouldn't be able to create a fb for an unsupported format */
 + 	if (WARN_ON(format < 0))
-diff --git a/configs/batocera-gbc-aio-opi-cm4.board b/configs/batocera-gbc-aio-opi-cm4.board
+diff --git a/configs/batocera-gbc-opi-cm4-aio.board b/configs/batocera-gbc-opi-cm4-aio.board
 new file mode 100644
-index 0000000..b13b341
+index 0000000..ba8936f
 --- /dev/null
-+++ b/configs/batocera-gbc-aio-opi-cm4.board
++++ b/configs/batocera-gbc-opi-cm4-aio.board
 @@ -0,0 +1,51 @@
 +include batocera-board.common
 +
@@ -1086,16 +1086,16 @@ index 0000000..b13b341
 +BR2_LINUX_KERNEL_CUSTOM_VERSION=y
 +BR2_LINUX_KERNEL_CUSTOM_VERSION_VALUE="7.2.8"
 +BR2_KERNEL_HEADERS_7_2=y
-+BR2_LINUX_KERNEL_PATCH="$(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/rockchip/rk3568/linux_patches $(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/gbc-aio/linux_patches $(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/rockchip/rk3568/gbc-aio-opi-cm4/linux_patches"
++BR2_LINUX_KERNEL_PATCH="$(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/rockchip/rk3568/linux_patches $(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/gbc-aio/linux_patches $(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/rockchip/rk3568/gbc-opi-cm4-aio/linux_patches"
 +BR2_LINUX_KERNEL_USE_CUSTOM_CONFIG=y
 +BR2_LINUX_KERNEL_CUSTOM_CONFIG_FILE="$(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/rockchip/rk3568/linux-defconfig.config"
-+BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES="$(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/linux-defconfig-fragment.config $(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/rockchip/rk3568/gbc-aio-opi-cm4/linux-defconfig-fragment.config"
++BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES="$(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/linux-defconfig-fragment.config $(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/rockchip/rk3568/gbc-opi-cm4-aio/linux-defconfig-fragment.config"
 +BR2_LINUX_KERNEL_NEEDS_HOST_OPENSSL=y
 +
 +# Build the DTB from the kernel sources
 +BR2_LINUX_KERNEL_DTS_SUPPORT=y
-+BR2_LINUX_KERNEL_INTREE_DTS_NAME="rockchip/rk3566-gbc-aio-opi-cm4"
-+BR2_LINUX_KERNEL_CUSTOM_DTS_PATH="$(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/rockchip/rk3568/gbc-aio-opi-cm4/dts/rockchip"
++BR2_LINUX_KERNEL_INTREE_DTS_NAME="rockchip/rk3566-gbc-opi-cm4-aio"
++BR2_LINUX_KERNEL_CUSTOM_DTS_PATH="$(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/rockchip/rk3568/gbc-opi-cm4-aio/dts/rockchip"
 +
 +# Bootloader
 +BR2_PACKAGE_HOST_DOSFSTOOLS=y
@@ -1119,7 +1119,7 @@ index 0000000..b13b341
 +BR2_PACKAGE_BATOCERA_SPLASH_MPV=y
 +
 +# GBC AIO with an Orange Pi CM4: boot files, genimage and create-boot-script
-+BR2_TARGET_BATOCERA_IMAGES="rockchip/rk3568/gbc-aio-opi-cm4"
++BR2_TARGET_BATOCERA_IMAGES="rockchip/rk3568/gbc-opi-cm4-aio"
 diff --git a/package/batocera/boot/uboot-rk356x/uboot-rk356x.mk b/package/batocera/boot/uboot-rk356x/uboot-rk356x.mk
 index 1f0a94f..6e21039 100644
 --- a/package/batocera/boot/uboot-rk356x/uboot-rk356x.mk

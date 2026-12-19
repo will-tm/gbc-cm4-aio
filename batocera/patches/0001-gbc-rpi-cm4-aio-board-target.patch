@@ -1,7 +1,7 @@
-From 012111caaf97f0752e3d2a013b25b17bf1d6c414 Mon Sep 17 00:00:00 2001
+From e376ae928759d9820a815f07128a77f0fff818b0 Mon Sep 17 00:00:00 2001
 From: will <will-tm@users.noreply.github.com>
 Date: Thu, 17 Dec 2026 23:25:34 -0500
-Subject: [PATCH 1/6] gbc-aio-cm4: board target
+Subject: [PATCH 1/6] gbc-rpi-cm4-aio: board target
 
 A BCM2711 target for the GBC CM4 AIO mainboard (CM4 Lite in a Game Boy
 Color shell). It builds on bcm2711: same kernel, defconfig, patches and
@@ -32,42 +32,42 @@ overlay, plus
   keys, and no boot delay or display and camera probes;
 - the serial console getty as xterm-256color.
 ---
- .../broadcom/gbc-aio-cm4/boot/cmdline.txt     |   1 +
- .../broadcom/gbc-aio-cm4/boot/config.txt      | 183 +++++
- .../gbc-aio-cm4/create-boot-script.sh         |  35 +
- .../broadcom/gbc-aio-cm4/fsoverlay/.gitkeep   |   0
- .../broadcom/gbc-aio-cm4/genimage.cfg         |  53 ++
- .../batocera/broadcom/gbc-aio-cm4/image.infos |   7 +
+ .../broadcom/gbc-rpi-cm4-aio/boot/cmdline.txt |   1 +
+ .../broadcom/gbc-rpi-cm4-aio/boot/config.txt  | 183 +++++
+ .../gbc-rpi-cm4-aio/create-boot-script.sh     |  35 +
+ .../gbc-rpi-cm4-aio/fsoverlay/.gitkeep        |   0
+ .../broadcom/gbc-rpi-cm4-aio/genimage.cfg     |  53 ++
+ .../broadcom/gbc-rpi-cm4-aio/image.infos      |   7 +
  .../linux-defconfig-fragment.config           |  12 +
- .../linux_patches/linux-gbc-aio-cm4.patch     | 691 ++++++++++++++++++
+ .../linux_patches/linux-gbc-rpi-cm4-aio.patch | 691 ++++++++++++++++++
  .../linux_patches/linux-max17040.patch        | 114 +++
  .../linux-vc4-visible-area.patch              | 120 +++
- configs/batocera-gbc-aio-cm4.board            |  53 ++
+ configs/batocera-gbc-rpi-cm4-aio.board        |  53 ++
  11 files changed, 1269 insertions(+)
- create mode 100644 board/batocera/broadcom/gbc-aio-cm4/boot/cmdline.txt
- create mode 100644 board/batocera/broadcom/gbc-aio-cm4/boot/config.txt
- create mode 100755 board/batocera/broadcom/gbc-aio-cm4/create-boot-script.sh
- create mode 100644 board/batocera/broadcom/gbc-aio-cm4/fsoverlay/.gitkeep
- create mode 100644 board/batocera/broadcom/gbc-aio-cm4/genimage.cfg
- create mode 100644 board/batocera/broadcom/gbc-aio-cm4/image.infos
- create mode 100644 board/batocera/broadcom/gbc-aio-cm4/linux-defconfig-fragment.config
- create mode 100644 board/batocera/broadcom/gbc-aio-cm4/linux_patches/linux-gbc-aio-cm4.patch
- create mode 100644 board/batocera/broadcom/gbc-aio-cm4/linux_patches/linux-max17040.patch
- create mode 100644 board/batocera/broadcom/gbc-aio-cm4/linux_patches/linux-vc4-visible-area.patch
- create mode 100644 configs/batocera-gbc-aio-cm4.board
+ create mode 100644 board/batocera/broadcom/gbc-rpi-cm4-aio/boot/cmdline.txt
+ create mode 100644 board/batocera/broadcom/gbc-rpi-cm4-aio/boot/config.txt
+ create mode 100755 board/batocera/broadcom/gbc-rpi-cm4-aio/create-boot-script.sh
+ create mode 100644 board/batocera/broadcom/gbc-rpi-cm4-aio/fsoverlay/.gitkeep
+ create mode 100644 board/batocera/broadcom/gbc-rpi-cm4-aio/genimage.cfg
+ create mode 100644 board/batocera/broadcom/gbc-rpi-cm4-aio/image.infos
+ create mode 100644 board/batocera/broadcom/gbc-rpi-cm4-aio/linux-defconfig-fragment.config
+ create mode 100644 board/batocera/broadcom/gbc-rpi-cm4-aio/linux_patches/linux-gbc-rpi-cm4-aio.patch
+ create mode 100644 board/batocera/broadcom/gbc-rpi-cm4-aio/linux_patches/linux-max17040.patch
+ create mode 100644 board/batocera/broadcom/gbc-rpi-cm4-aio/linux_patches/linux-vc4-visible-area.patch
+ create mode 100644 configs/batocera-gbc-rpi-cm4-aio.board
 
-diff --git a/board/batocera/broadcom/gbc-aio-cm4/boot/cmdline.txt b/board/batocera/broadcom/gbc-aio-cm4/boot/cmdline.txt
+diff --git a/board/batocera/broadcom/gbc-rpi-cm4-aio/boot/cmdline.txt b/board/batocera/broadcom/gbc-rpi-cm4-aio/boot/cmdline.txt
 new file mode 100644
 index 0000000..d64adb1
 --- /dev/null
-+++ b/board/batocera/broadcom/gbc-aio-cm4/boot/cmdline.txt
++++ b/board/batocera/broadcom/gbc-rpi-cm4-aio/boot/cmdline.txt
 @@ -0,0 +1 @@
 +console=tty3 loglevel=3 vt.global_cursor_default=0 logo.nologo dev=LABEL=BATOCERA rootwait fastboot noswap usbcore.autosuspend=-1 usbhid.mousepoll=8
-diff --git a/board/batocera/broadcom/gbc-aio-cm4/boot/config.txt b/board/batocera/broadcom/gbc-aio-cm4/boot/config.txt
+diff --git a/board/batocera/broadcom/gbc-rpi-cm4-aio/boot/config.txt b/board/batocera/broadcom/gbc-rpi-cm4-aio/boot/config.txt
 new file mode 100644
 index 0000000..3435dd4
 --- /dev/null
-+++ b/board/batocera/broadcom/gbc-aio-cm4/boot/config.txt
++++ b/board/batocera/broadcom/gbc-rpi-cm4-aio/boot/config.txt
 @@ -0,0 +1,183 @@
 +# For more options and information see
 +# http://rpf.io/configtxt
@@ -252,11 +252,11 @@ index 0000000..3435dd4
 +
 +# MAX17048G fuel gauge on I2C1: the battery level in EmulationStation
 +dtoverlay=gbc-aio-fuel-gauge
-diff --git a/board/batocera/broadcom/gbc-aio-cm4/create-boot-script.sh b/board/batocera/broadcom/gbc-aio-cm4/create-boot-script.sh
+diff --git a/board/batocera/broadcom/gbc-rpi-cm4-aio/create-boot-script.sh b/board/batocera/broadcom/gbc-rpi-cm4-aio/create-boot-script.sh
 new file mode 100755
 index 0000000..5059569
 --- /dev/null
-+++ b/board/batocera/broadcom/gbc-aio-cm4/create-boot-script.sh
++++ b/board/batocera/broadcom/gbc-rpi-cm4-aio/create-boot-script.sh
 @@ -0,0 +1,35 @@
 +#!/bin/bash
 +
@@ -293,14 +293,14 @@ index 0000000..5059569
 +cp "${BINARIES_DIR}/rufomaculata"    "${BATOCERA_BINARIES_DIR}/boot/boot/rufomaculata.update" || exit 1
 +
 +exit 0
-diff --git a/board/batocera/broadcom/gbc-aio-cm4/fsoverlay/.gitkeep b/board/batocera/broadcom/gbc-aio-cm4/fsoverlay/.gitkeep
+diff --git a/board/batocera/broadcom/gbc-rpi-cm4-aio/fsoverlay/.gitkeep b/board/batocera/broadcom/gbc-rpi-cm4-aio/fsoverlay/.gitkeep
 new file mode 100644
 index 0000000..e69de29
-diff --git a/board/batocera/broadcom/gbc-aio-cm4/genimage.cfg b/board/batocera/broadcom/gbc-aio-cm4/genimage.cfg
+diff --git a/board/batocera/broadcom/gbc-rpi-cm4-aio/genimage.cfg b/board/batocera/broadcom/gbc-rpi-cm4-aio/genimage.cfg
 new file mode 100644
 index 0000000..99cecaa
 --- /dev/null
-+++ b/board/batocera/broadcom/gbc-aio-cm4/genimage.cfg
++++ b/board/batocera/broadcom/gbc-rpi-cm4-aio/genimage.cfg
 @@ -0,0 +1,53 @@
 +image boot.vfat {
 +        vfat {
@@ -355,24 +355,24 @@ index 0000000..99cecaa
 +		image = "userdata.ext4"
 +	}
 +}
-diff --git a/board/batocera/broadcom/gbc-aio-cm4/image.infos b/board/batocera/broadcom/gbc-aio-cm4/image.infos
+diff --git a/board/batocera/broadcom/gbc-rpi-cm4-aio/image.infos b/board/batocera/broadcom/gbc-rpi-cm4-aio/image.infos
 new file mode 100644
-index 0000000..0c129bc
+index 0000000..cd0110f
 --- /dev/null
-+++ b/board/batocera/broadcom/gbc-aio-cm4/image.infos
++++ b/board/batocera/broadcom/gbc-rpi-cm4-aio/image.infos
 @@ -0,0 +1,7 @@
 +images:
-+  - name:   gbc-aio-cm4
++  - name:   gbc-rpi-cm4-aio
 +    family: bcm2711
 +    hardwares:
 +      - name:   GBC CM4 AIO
 +        vendor: will-tm
 +        type:   handheld
-diff --git a/board/batocera/broadcom/gbc-aio-cm4/linux-defconfig-fragment.config b/board/batocera/broadcom/gbc-aio-cm4/linux-defconfig-fragment.config
+diff --git a/board/batocera/broadcom/gbc-rpi-cm4-aio/linux-defconfig-fragment.config b/board/batocera/broadcom/gbc-rpi-cm4-aio/linux-defconfig-fragment.config
 new file mode 100644
 index 0000000..26de0a0
 --- /dev/null
-+++ b/board/batocera/broadcom/gbc-aio-cm4/linux-defconfig-fragment.config
++++ b/board/batocera/broadcom/gbc-rpi-cm4-aio/linux-defconfig-fragment.config
 @@ -0,0 +1,12 @@
 +# The JDI LT031MDZ4000 panel on the display adapter
 +CONFIG_DRM_PANEL_JDI_LT031MDZ4000=y
@@ -386,11 +386,11 @@ index 0000000..26de0a0
 +CONFIG_I2C_BRCMSTB=y
 +CONFIG_CEC_CORE=y
 +CONFIG_BACKLIGHT_CLASS_DEVICE=y
-diff --git a/board/batocera/broadcom/gbc-aio-cm4/linux_patches/linux-gbc-aio-cm4.patch b/board/batocera/broadcom/gbc-aio-cm4/linux_patches/linux-gbc-aio-cm4.patch
+diff --git a/board/batocera/broadcom/gbc-rpi-cm4-aio/linux_patches/linux-gbc-rpi-cm4-aio.patch b/board/batocera/broadcom/gbc-rpi-cm4-aio/linux_patches/linux-gbc-rpi-cm4-aio.patch
 new file mode 100644
 index 0000000..e656b1b
 --- /dev/null
-+++ b/board/batocera/broadcom/gbc-aio-cm4/linux_patches/linux-gbc-aio-cm4.patch
++++ b/board/batocera/broadcom/gbc-rpi-cm4-aio/linux_patches/linux-gbc-rpi-cm4-aio.patch
 @@ -0,0 +1,691 @@
 +diff --git a/arch/arm/boot/dts/overlays/Makefile b/arch/arm/boot/dts/overlays/Makefile
 +index 688e3f7..5bb8ddb 100644
@@ -1083,11 +1083,11 @@ index 0000000..e656b1b
 ++MODULE_AUTHOR("JamWu <312023299@qq.com>");
 ++MODULE_DESCRIPTION("JDI LT031MDZ4000 XGA");
 ++MODULE_LICENSE("GPL v2");
-diff --git a/board/batocera/broadcom/gbc-aio-cm4/linux_patches/linux-max17040.patch b/board/batocera/broadcom/gbc-aio-cm4/linux_patches/linux-max17040.patch
+diff --git a/board/batocera/broadcom/gbc-rpi-cm4-aio/linux_patches/linux-max17040.patch b/board/batocera/broadcom/gbc-rpi-cm4-aio/linux_patches/linux-max17040.patch
 new file mode 100644
 index 0000000..677b567
 --- /dev/null
-+++ b/board/batocera/broadcom/gbc-aio-cm4/linux_patches/linux-max17040.patch
++++ b/board/batocera/broadcom/gbc-rpi-cm4-aio/linux_patches/linux-max17040.patch
 @@ -0,0 +1,114 @@
 +power: supply: max17040: report a temperature only with its channel, and
 +the MAX17048/9's charge status from CRATE
@@ -1203,11 +1203,11 @@ index 0000000..677b567
 + 	if (IS_ERR(chip->battery)) {
 + 		dev_err(&client->dev, "failed: power supply register\n");
 + 		return PTR_ERR(chip->battery);
-diff --git a/board/batocera/broadcom/gbc-aio-cm4/linux_patches/linux-vc4-visible-area.patch b/board/batocera/broadcom/gbc-aio-cm4/linux_patches/linux-vc4-visible-area.patch
+diff --git a/board/batocera/broadcom/gbc-rpi-cm4-aio/linux_patches/linux-vc4-visible-area.patch b/board/batocera/broadcom/gbc-rpi-cm4-aio/linux_patches/linux-vc4-visible-area.patch
 new file mode 100644
 index 0000000..77d3297
 --- /dev/null
-+++ b/board/batocera/broadcom/gbc-aio-cm4/linux_patches/linux-vc4-visible-area.patch
++++ b/board/batocera/broadcom/gbc-rpi-cm4-aio/linux_patches/linux-vc4-visible-area.patch
 @@ -0,0 +1,120 @@
 +diff --git a/drivers/gpu/drm/vc4/vc4_crtc.c b/drivers/gpu/drm/vc4/vc4_crtc.c
 +--- a/drivers/gpu/drm/vc4/vc4_crtc.c
@@ -1329,11 +1329,11 @@ index 0000000..77d3297
 + 	vc4_crtc_get_margins(crtc_state, &left, &right, &top, &bottom);
 + 	if (!left && !right && !top && !bottom)
 + 		return 0;
-diff --git a/configs/batocera-gbc-aio-cm4.board b/configs/batocera-gbc-aio-cm4.board
+diff --git a/configs/batocera-gbc-rpi-cm4-aio.board b/configs/batocera-gbc-rpi-cm4-aio.board
 new file mode 100644
-index 0000000..138de04
+index 0000000..a7e96bc
 --- /dev/null
-+++ b/configs/batocera-gbc-aio-cm4.board
++++ b/configs/batocera-gbc-rpi-cm4-aio.board
 @@ -0,0 +1,53 @@
 +include batocera-board.common
 +
@@ -1347,7 +1347,7 @@ index 0000000..138de04
 +BR2_TARGET_GENERIC_GETTY_BAUDRATE_115200=y
 +BR2_TARGET_GENERIC_GETTY_TERM="xterm-256color"
 +BR2_GLOBAL_PATCH_DIR="$(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/patches $(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/broadcom/patches $(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/broadcom/bcm2711/patches"
-+BR2_ROOTFS_OVERLAY="$(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/fsoverlay $(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/broadcom/bcm2711/fsoverlay $(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/broadcom/gbc-aio-cm4/fsoverlay"
++BR2_ROOTFS_OVERLAY="$(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/fsoverlay $(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/broadcom/bcm2711/fsoverlay $(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/broadcom/gbc-rpi-cm4-aio/fsoverlay"
 +BR2_TARGET_ROOTFS_SQUASHFS4_ZSTD=y
 +
 +# Linux headers same as kernel, a 6.18 series
@@ -1360,8 +1360,8 @@ index 0000000..138de04
 +BR2_LINUX_KERNEL_CUSTOM_TARBALL_LOCATION="$(call github,raspberrypi,linux,8946ad8626ecacee8a8a9cffa433a23f0b118dcd)/8946ad8626ecacee8a8a9cffa433a23f0b118dcd.tar.gz"
 +BR2_LINUX_KERNEL_USE_CUSTOM_CONFIG=y
 +BR2_LINUX_KERNEL_CUSTOM_CONFIG_FILE="$(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/broadcom/bcm2711/linux-defconfig.config"
-+BR2_LINUX_KERNEL_PATCH="$(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/broadcom/linux_patches $(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/broadcom/gbc-aio-cm4/linux_patches"
-+BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES="$(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/linux-defconfig-fragment.config $(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/broadcom/gbc-aio-cm4/linux-defconfig-fragment.config"
++BR2_LINUX_KERNEL_PATCH="$(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/broadcom/linux_patches $(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/broadcom/gbc-rpi-cm4-aio/linux_patches"
++BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES="$(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/linux-defconfig-fragment.config $(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/broadcom/gbc-rpi-cm4-aio/linux-defconfig-fragment.config"
 +BR2_LINUX_KERNEL_NEEDS_HOST_OPENSSL=y
 +
 +# Build the DTB from the kernel sources
@@ -1387,7 +1387,7 @@ index 0000000..138de04
 +BR2_PACKAGE_RPI_HEVC=y
 +
 +# GBC CM4 AIO: boot files, genimage and create-boot-script
-+BR2_TARGET_BATOCERA_IMAGES="broadcom/gbc-aio-cm4"
++BR2_TARGET_BATOCERA_IMAGES="broadcom/gbc-rpi-cm4-aio"
 -- 
 2.54.0 (Apple Git-157)
 

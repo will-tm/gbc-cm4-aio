@@ -2,14 +2,14 @@
 
 A patch series on [Batocera](https://github.com/batocera-linux/batocera.linux)
 `batocera-44` that adds a target for each compute module the GBC CM4 AIO
-mainboard takes: `gbc-aio-cm4` for the Raspberry Pi CM4 (BCM2711) and
-`gbc-aio-opi-cm4` for the Orange Pi CM4 (RK3566). `batocera-src/` is a
+mainboard takes: `gbc-rpi-cm4-aio` for the Raspberry Pi CM4 (BCM2711) and
+`gbc-opi-cm4-aio` for the Orange Pi CM4 (RK3566). `batocera-src/` is a
 gitignored clone; `patches/` is the source of truth.
 
 ```sh
 ./setup.sh      # clone batocera-44 into batocera-src/ and apply patches/
-./build.sh      # make gbc-aio-cm4-build in Batocera's Docker image
-./build.sh gbc-aio-opi-cm4-build
+./build.sh      # make gbc-rpi-cm4-aio-build in Batocera's Docker image
+./build.sh gbc-opi-cm4-aio-build
 ```
 
 The image is copied to `images/`. `build.sh` runs Batocera's build
@@ -22,7 +22,7 @@ downloads alone (`dl/`) are about 35 GB.
 
 ## Changing the series
 
-Work on the `gbc-aio-cm4` branch in `batocera-src/`, commit there, then
+Work on the `gbc-cm4-aio` branch in `batocera-src/`, commit there, then
 regenerate the patches:
 
 ```sh
@@ -52,12 +52,12 @@ Escape keys, and opening the SW1 power switch (GPIO5) shuts down, then
 releases the power latch (GPIO11).
 
 Outside the board directories the series adds the serial getty using
-`BR2_TARGET_GENERIC_GETTY_TERM` (`gbc-aio-cm4` sets `xterm-256color`).
+`BR2_TARGET_GENERIC_GETTY_TERM` (`gbc-rpi-cm4-aio` sets `xterm-256color`).
 
-## `gbc-aio-cm4`
+## `gbc-rpi-cm4-aio`
 
 The target builds on `bcm2711`: the same kernel, defconfig, package
-patches and root overlay, plus `board/batocera/broadcom/gbc-aio-cm4/`:
+patches and root overlay, plus `board/batocera/broadcom/gbc-rpi-cm4-aio/`:
 
 - `linux_patches/`: the panel, `gbc-aio-buttons` gamepad and MAX17048 fuel
   gauge overlays, and the `visible-area` patch for vc4.
@@ -65,14 +65,14 @@ patches and root overlay, plus `board/batocera/broadcom/gbc-aio-cm4/`:
   I2S, the power switch and latch and the navigation switch, and no boot
   delay, display or camera probes.
 
-## `gbc-aio-opi-cm4`
+## `gbc-opi-cm4-aio`
 
 The target builds on `rk3568`: the same kernel, defconfig and patches, plus
-`board/batocera/rockchip/rk3568/gbc-aio-opi-cm4/`:
+`board/batocera/rockchip/rk3568/gbc-opi-cm4-aio/`:
 
 - `dts/rockchip/rk3566-orangepi-cm4.dtsi`: the module, with its PMIC, eMMC,
   SPI flash, Wi-Fi and Bluetooth.
-- `dts/rockchip/rk3566-gbc-aio-opi-cm4.dts`: the mainboard, pin by pin
+- `dts/rockchip/rk3566-gbc-opi-cm4-aio.dts`: the mainboard, pin by pin
   (`hardware/board-map.md`).
 - `linux_patches/`: the `visible-area` patch for the Rockchip DSI host and
   VOP2.

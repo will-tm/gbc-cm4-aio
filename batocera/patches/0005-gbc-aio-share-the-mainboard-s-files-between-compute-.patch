@@ -1,4 +1,4 @@
-From 642739cbf13fbf7836a2f7bbe177e515504ab9a2 Mon Sep 17 00:00:00 2001
+From 9cd83fa66fcb996b18bbccc0a920bc55b186e462 Mon Sep 17 00:00:00 2001
 From: will <will-tm@users.noreply.github.com>
 Date: Fri, 18 Dec 2026 18:27:29 -0500
 Subject: [PATCH 5/6] gbc-aio: share the mainboard's files between compute
@@ -9,18 +9,18 @@ CM4: move them to board/batocera/gbc-aio. The panel driver allocates its
 panel with devm_drm_panel_alloc(), which 6.18 has and which replaces
 drm_panel_init() in later kernels.
 ---
- .../linux_patches/linux-gbc-aio-cm4.patch     | 474 ------------------
+ .../linux_patches/linux-gbc-rpi-cm4-aio.patch | 474 ------------------
  .../linux_patches/max17040.patch}             |   0
  .../panel-jdi-lt031mdz4000.patch              | 473 +++++++++++++++++
- configs/batocera-gbc-aio-cm4.board            |   2 +-
+ configs/batocera-gbc-rpi-cm4-aio.board        |   2 +-
  4 files changed, 474 insertions(+), 475 deletions(-)
- rename board/batocera/{broadcom/gbc-aio-cm4/linux_patches/linux-max17040.patch => gbc-aio/linux_patches/max17040.patch} (100%)
+ rename board/batocera/{broadcom/gbc-rpi-cm4-aio/linux_patches/linux-max17040.patch => gbc-aio/linux_patches/max17040.patch} (100%)
  create mode 100644 board/batocera/gbc-aio/linux_patches/panel-jdi-lt031mdz4000.patch
 
-diff --git a/board/batocera/broadcom/gbc-aio-cm4/linux_patches/linux-gbc-aio-cm4.patch b/board/batocera/broadcom/gbc-aio-cm4/linux_patches/linux-gbc-aio-cm4.patch
+diff --git a/board/batocera/broadcom/gbc-rpi-cm4-aio/linux_patches/linux-gbc-rpi-cm4-aio.patch b/board/batocera/broadcom/gbc-rpi-cm4-aio/linux_patches/linux-gbc-rpi-cm4-aio.patch
 index e656b1b..3e4119b 100644
---- a/board/batocera/broadcom/gbc-aio-cm4/linux_patches/linux-gbc-aio-cm4.patch
-+++ b/board/batocera/broadcom/gbc-aio-cm4/linux_patches/linux-gbc-aio-cm4.patch
+--- a/board/batocera/broadcom/gbc-rpi-cm4-aio/linux_patches/linux-gbc-rpi-cm4-aio.patch
++++ b/board/batocera/broadcom/gbc-rpi-cm4-aio/linux_patches/linux-gbc-rpi-cm4-aio.patch
 @@ -215,477 +215,3 @@ index 0000000..18f31e4
  +
  +	};
@@ -499,9 +499,9 @@ index e656b1b..3e4119b 100644
 -+MODULE_AUTHOR("JamWu <312023299@qq.com>");
 -+MODULE_DESCRIPTION("JDI LT031MDZ4000 XGA");
 -+MODULE_LICENSE("GPL v2");
-diff --git a/board/batocera/broadcom/gbc-aio-cm4/linux_patches/linux-max17040.patch b/board/batocera/gbc-aio/linux_patches/max17040.patch
+diff --git a/board/batocera/broadcom/gbc-rpi-cm4-aio/linux_patches/linux-max17040.patch b/board/batocera/gbc-aio/linux_patches/max17040.patch
 similarity index 100%
-rename from board/batocera/broadcom/gbc-aio-cm4/linux_patches/linux-max17040.patch
+rename from board/batocera/broadcom/gbc-rpi-cm4-aio/linux_patches/linux-max17040.patch
 rename to board/batocera/gbc-aio/linux_patches/max17040.patch
 diff --git a/board/batocera/gbc-aio/linux_patches/panel-jdi-lt031mdz4000.patch b/board/batocera/gbc-aio/linux_patches/panel-jdi-lt031mdz4000.patch
 new file mode 100644
@@ -982,17 +982,17 @@ index 0000000..6b65247
 ++MODULE_AUTHOR("JamWu <312023299@qq.com>");
 ++MODULE_DESCRIPTION("JDI LT031MDZ4000 XGA");
 ++MODULE_LICENSE("GPL v2");
-diff --git a/configs/batocera-gbc-aio-cm4.board b/configs/batocera-gbc-aio-cm4.board
-index 138de04..866fc26 100644
---- a/configs/batocera-gbc-aio-cm4.board
-+++ b/configs/batocera-gbc-aio-cm4.board
+diff --git a/configs/batocera-gbc-rpi-cm4-aio.board b/configs/batocera-gbc-rpi-cm4-aio.board
+index a7e96bc..8e41836 100644
+--- a/configs/batocera-gbc-rpi-cm4-aio.board
++++ b/configs/batocera-gbc-rpi-cm4-aio.board
 @@ -23,7 +23,7 @@ BR2_LINUX_KERNEL_CUSTOM_TARBALL=y
  BR2_LINUX_KERNEL_CUSTOM_TARBALL_LOCATION="$(call github,raspberrypi,linux,8946ad8626ecacee8a8a9cffa433a23f0b118dcd)/8946ad8626ecacee8a8a9cffa433a23f0b118dcd.tar.gz"
  BR2_LINUX_KERNEL_USE_CUSTOM_CONFIG=y
  BR2_LINUX_KERNEL_CUSTOM_CONFIG_FILE="$(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/broadcom/bcm2711/linux-defconfig.config"
--BR2_LINUX_KERNEL_PATCH="$(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/broadcom/linux_patches $(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/broadcom/gbc-aio-cm4/linux_patches"
-+BR2_LINUX_KERNEL_PATCH="$(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/broadcom/linux_patches $(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/gbc-aio/linux_patches $(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/broadcom/gbc-aio-cm4/linux_patches"
- BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES="$(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/linux-defconfig-fragment.config $(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/broadcom/gbc-aio-cm4/linux-defconfig-fragment.config"
+-BR2_LINUX_KERNEL_PATCH="$(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/broadcom/linux_patches $(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/broadcom/gbc-rpi-cm4-aio/linux_patches"
++BR2_LINUX_KERNEL_PATCH="$(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/broadcom/linux_patches $(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/gbc-aio/linux_patches $(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/broadcom/gbc-rpi-cm4-aio/linux_patches"
+ BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES="$(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/linux-defconfig-fragment.config $(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/broadcom/gbc-rpi-cm4-aio/linux-defconfig-fragment.config"
  BR2_LINUX_KERNEL_NEEDS_HOST_OPENSSL=y
  
 -- 
