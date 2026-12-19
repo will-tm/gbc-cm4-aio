@@ -34,10 +34,10 @@ index 0000000..40b75be
 +    bool
 diff --git a/hw/videocore/bcm2711-v3d-host.inc.c b/hw/videocore/bcm2711-v3d-host.inc.c
 new file mode 100644
-index 0000000..6e72c27
+index 0000000..d8b27f7
 --- /dev/null
 +++ b/hw/videocore/bcm2711-v3d-host.inc.c
-@@ -0,0 +1,1554 @@
+@@ -0,0 +1,1555 @@
 +/*
 + * BCM2711 V3D 4.2 render jobs on a host GPU.
 + * SPDX-License-Identifier: GPL-2.0-or-later
@@ -837,7 +837,8 @@ index 0000000..6e72c27
 +        v3d_qpu_init(&b->qpu, &bus, 0);
 +        t = v3d_qpu_thread_start(&b->qpu, 0, code & 1 ? 4 : 2,
 +                                 code & ~7u, uniforms, code & 2);
-+        if (v3d_qpu_run(t, 256, NULL) != V3D_QPU_STOP_END || b->failed ||
++        if (qpu_run(b, t, QPU_BUDGET, NULL) != V3D_QPU_STOP_END ||
++            b->failed ||
 +            (b->written[0] & b->written[1] & lanes) != lanes) {
 +            return false;
 +        }
@@ -1594,10 +1595,10 @@ index 0000000..6e72c27
 +#endif
 diff --git a/hw/videocore/bcm2711-v3d.c b/hw/videocore/bcm2711-v3d.c
 new file mode 100644
-index 0000000..c0f9b54
+index 0000000..3f2feb1
 --- /dev/null
 +++ b/hw/videocore/bcm2711-v3d.c
-@@ -0,0 +1,4632 @@
+@@ -0,0 +1,4665 @@
 +/*
 + * BCM2711 V3D 4.2 hub and core register interface.
 + * SPDX-License-Identifier: GPL-2.0-or-later
@@ -1690,6 +1691,13 @@ index 0000000..c0f9b54
 +};
 +
 +#define DRAW_VERTICES 256
++/*
++ * QPU instructions one shader invocation may run. The QPUs have no such
++ * limit; this only ends a shader that never does, which then stops its
++ * job as a GPU hang would.
++ */
++#define QPU_BUDGET (1u << 24)
++#define QPU_SLICE 65536
 +#define MAX_VARYINGS 24   /* the first block of varying flags */
 +#define SHADER_BYTES 36
 +#define ATTR_BYTES 16
@@ -1702,6 +1710,7 @@ index 0000000..c0f9b54
 +    uint64_t ram_size;
 +    uint32_t mmu, pt, fault_addr, fault_id;
 +    bool fault;
++    bool *aborting;     /* the device's, shared by the workers' copies */
 +} V3DMemory;
 +
 +#define TILE_BATCH 24
@@ -1783,6 +1792,7 @@ index 0000000..c0f9b54
 +    uint64_t host_frames, render_frames;
 +    const char *why;
 +    int why_line;
++    bool aborting;      /* a reset discards the tiles in flight */
 +};
 +
 +/* Record where a control list stopped, for the stop trace. */
@@ -1892,6 +1902,27 @@ index 0000000..c0f9b54
 +        V3DQPUInsn insn;
 +    } decoded[128];
 +} CoordBatch;
++
++/*
++ * Run a QPU thread for up to budget instructions, in slices: a reset
++ * that discards the work stops it (V3D_QPU_STOP_BUDGET) between them.
++ */
++static V3DQPUStop qpu_run(CoordBatch *b, V3DQPUThread *t, uint64_t budget,
++                          uint64_t *executed)
++{
++    uint64_t done = 0, steps;
++    V3DQPUStop stop;
++
++    do {
++        stop = v3d_qpu_run(t, MIN(budget - done, QPU_SLICE), &steps);
++        done += steps;
++    } while (stop == V3D_QPU_STOP_BUDGET && done < budget &&
++             !qatomic_read(b->mem->aborting));
++    if (executed) {
++        *executed = done;
++    }
++    return stop;
++}
 +
 +/* Translate once per page, including unaligned vertex attributes. */
 +static uint64_t shader_read(CoordBatch *b, uint32_t addr, unsigned size)
@@ -2148,7 +2179,7 @@ index 0000000..c0f9b54
 +    v3d_qpu_init(&b->qpu, &bus, 0);
 +    t = v3d_qpu_thread_start(&b->qpu, 0, code & 1 ? 4 : 2,
 +                             code & ~7u, uniforms, code & 2);
-+    stop = v3d_qpu_run(t, 256, &executed);
++    stop = qpu_run(b, t, QPU_BUDGET, &executed);
 +    trace_bcm2711_v3d_coord_run(t->pc, executed, stop, b->failed);
 +    if (b->failed || stop != V3D_QPU_STOP_END) {
 +        return false;
@@ -3958,7 +3989,7 @@ index 0000000..c0f9b54
 +    uint32_t uniforms = ldl_le_p(tile->shader + 16);
 +    V3DQPUThread *t;
 +    V3DQPUStop stop;
-+    uint64_t steps, budget = 256;
++    uint64_t steps, budget = QPU_BUDGET;
 +    uint32_t depth[16];
 +
 +    tile->invariant_z = tile->frag_z = false;
@@ -3984,7 +4015,7 @@ index 0000000..c0f9b54
 +        v3d_qpu_reg(t, 2)[i] = depth[i];
 +    }
 +    do {
-+        stop = v3d_qpu_run(t, budget, &steps);
++        stop = qpu_run(b, t, budget, &steps);
 +        budget -= steps;
 +    } while (!b->failed && budget && stop == V3D_QPU_STOP_THRSW);
 +    if (b->failed || stop != V3D_QPU_STOP_END ||
@@ -4086,7 +4117,7 @@ index 0000000..c0f9b54
 +    v3d_qpu_init(&b->qpu, &bus, 0);
 +    t = v3d_qpu_thread_start(&b->qpu, 0, code & 1 ? 4 : 2,
 +                             code & ~7u, uniforms, code & 2);
-+    stop = v3d_qpu_run(t, 256, &executed);
++    stop = qpu_run(b, t, QPU_BUDGET, &executed);
 +    if (stop != V3D_QPU_STOP_END || b->failed ||
 +        (b->written[0] & b->written[1] & lanes) != lanes) {
 +        qemu_log_mask(LOG_UNIMP, "v3d: vertex shader 0x%08x stop %u at pc "
@@ -5044,9 +5075,11 @@ index 0000000..c0f9b54
 +static void discard_tiles(BCM2711V3D *s)
 +{
 +    if (s->batch_size) {
++        qatomic_set(&s->aborting, true);
 +        if (s->pool) {
 +            thread_pool_wait(s->pool);
 +        }
++        qatomic_set(&s->aborting, false);
 +        host_drop(s);
 +        qemu_bh_cancel(s->ready);
 +        g_clear_pointer(&s->tiles, g_free);
@@ -6206,6 +6239,7 @@ index 0000000..c0f9b54
 +     * its host base, never translations or contents of guest pages.
 +     */
 +    s->mem.owner = s;
++    s->mem.aborting = &s->aborting;
 +    s->mem.sdram = memory_region_get_ram_ptr(s->ram);
 +    s->mem.ram_size = memory_region_size(s->ram);
 +}
