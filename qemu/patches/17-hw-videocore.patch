@@ -5689,10 +5689,10 @@ index 0000000..b1dad31
 +DEFINE_TYPES(types)
 diff --git a/hw/videocore/bcm2711-vpu.c b/hw/videocore/bcm2711-vpu.c
 new file mode 100644
-index 0000000..6426a6e
+index 0000000..a0302c2
 --- /dev/null
 +++ b/hw/videocore/bcm2711-vpu.c
-@@ -0,0 +1,617 @@
+@@ -0,0 +1,657 @@
 +/*
 + * BCM2711 VideoCore VI VPU: two VPU cores and their interrupt controllers
 + *
@@ -5721,6 +5721,10 @@ index 0000000..6426a6e
 +#include "qapi/error.h"
 +#include "system/address-spaces.h"
 +#include "system/memory.h"
++#include "system/physmem.h"
++#include "system/ramblock.h"
++#include "system/tcg.h"
++#include "exec/translation-block.h"
 +#include "system/runstate.h"
 +#include "hw/core/qdev-properties.h"
 +#include "hw/core/irq.h"
@@ -6003,17 +6007,20 @@ index 0000000..6426a6e
 +    MemoryRegion *mr;
 +    hwaddr xlat, plen = *len;
 +
-+    if (write) {
-+        /* Stores take the slow path, which keeps ARM code coherent */
++    if (vpu_is_mmio(addr)) {
 +        return NULL;
 +    }
-+    if (vpu_l2_covers(s, addr) && (addr >> 30) == 3) {
-+        /* Diverged lines live outside RAM; keep this alias on the slow path */
++    if (vpu_l2_covers(s, addr) && (write || (addr >> 30) == 3)) {
++        /*
++         * Stores mark held lines and diverged lines live outside RAM: keep
++         * these on the slow path
++         */
 +        return NULL;
 +    }
-+    mr = address_space_translate(&s->bus_as, addr, &xlat, &plen, false,
++    mr = address_space_translate(&s->bus_as, addr, &xlat, &plen, write,
 +                                 MEMTXATTRS_UNSPECIFIED);
-+    if (!memory_region_is_ram(mr) && !memory_region_is_romd(mr)) {
++    if (write ? !memory_access_is_direct(mr, true, MEMTXATTRS_UNSPECIFIED)
++              : !memory_region_is_ram(mr) && !memory_region_is_romd(mr)) {
 +        return NULL;
 +    }
 +    *len = MIN(*len, plen);
@@ -6021,6 +6028,38 @@ index 0000000..6426a6e
 +        *len = MIN(*len, BCM2711_VPU_L2_WINDOW - (addr & 0x3fffffff));
 +    }
 +    return (uint8_t *)memory_region_get_ram_ptr(mr) + xlat;
++}
++
++/*
++ * A store through a host pointer: dirty the bytes and drop ARM code
++ * translated from them, as address_space_write() does
++ */
++static void vpu_bus_stored(void *opaque, uint8_t *host, unsigned size)
++{
++    BCM2711VPUState *s = opaque;
++    RAMBlock *rb = s->stored_rb;
++    ram_addr_t off, addr;
++    uint8_t mask;
++
++    if (rb && host >= rb->host && host - rb->host < rb->used_length) {
++        off = host - rb->host;
++    } else {
++        rb = s->stored_rb = qemu_ram_block_from_host(host, false, &off);
++    }
++    addr = rb->offset + off;
++    mask = memory_region_get_dirty_log_mask(rb->mr);
++
++    if (mask) {
++        mask = physical_memory_range_includes_clean(addr, size, mask);
++    }
++    if (mask & (1 << DIRTY_MEMORY_CODE)) {
++        assert(tcg_enabled());
++        tb_invalidate_phys_range(NULL, addr, addr + size - 1);
++        mask &= ~(1 << DIRTY_MEMORY_CODE);
++    }
++    if (mask) {
++        physical_memory_set_dirty_range(addr, size, mask);
++    }
 +}
 +
 +static bool vpu_bus_read(void *opaque, uint32_t addr, void *buf,
@@ -6260,6 +6299,7 @@ index 0000000..6426a6e
 +        .host_ptr = vpu_bus_host_ptr,
 +        .read = vpu_bus_read,
 +        .write = vpu_bus_write,
++        .stored = vpu_bus_stored,
 +    };
 +
 +    if (!s->bus_mr) {
@@ -10703,10 +10743,10 @@ index 0000000..c098281
 +}
 diff --git a/hw/videocore/vc4-vpu-internal.h b/hw/videocore/vc4-vpu-internal.h
 new file mode 100644
-index 0000000..34e6627
+index 0000000..1e59dd7
 --- /dev/null
 +++ b/hw/videocore/vc4-vpu-internal.h
-@@ -0,0 +1,381 @@
+@@ -0,0 +1,384 @@
 +/*
 + * VideoCore IV/VI VPU core: definitions shared by the core's sources
 + *
@@ -11049,6 +11089,9 @@ index 0000000..34e6627
 +
 +    if (VC4_LIKELY(off < w->span && w->span - off >= size)) {
 +        vc4_st_le(w->host + off, size, val);
++        if (s->bus.stored) {
++            s->bus.stored(s->bus.opaque, w->host + off, size);
++        }
 +        return true;
 +    }
 +    return vc4_vpu_store_slow(s, addr, size, val);
@@ -12943,10 +12986,10 @@ index 0000000..c6d98f1
 +}
 diff --git a/hw/videocore/vc4-vpu.c b/hw/videocore/vc4-vpu.c
 new file mode 100644
-index 0000000..e23fcd2
+index 0000000..25f67be
 --- /dev/null
 +++ b/hw/videocore/vc4-vpu.c
-@@ -0,0 +1,1557 @@
+@@ -0,0 +1,1589 @@
 +/*
 + * VideoCore IV/VI VPU core: decode, scalar execution, exceptions
 + *
@@ -13578,10 +13621,33 @@ index 0000000..e23fcd2
 +    return NULL;
 +}
 +
++/*
++ * Map addr into w, swapping in alt when it covers addr: code that
++ * alternates between two buffers (a FIFO and the stack) keeps both mapped.
++ */
++static uint8_t *map_two(VC4VPUState *s, VC4VPUWindow *w, VC4VPUWindow *alt,
++                        uint32_t addr, unsigned size, bool write)
++{
++    VC4VPUWindow old = *w;
++    uint32_t off = addr - alt->lo;
++    uint8_t *p;
++
++    if (off < alt->span && alt->span - off >= size) {
++        *w = *alt;
++        *alt = old;
++        return w->host + off;
++    }
++    p = vc4_vpu_map(s, w, addr, size, write);
++    if (p) {
++        *alt = old;
++    }
++    return p;
++}
++
 +bool vc4_vpu_load_slow(VC4VPUState *s, uint32_t addr, unsigned size,
 +                       uint32_t *val)
 +{
-+    uint8_t *p = vc4_vpu_map(s, &s->load_win, addr, size, false);
++    uint8_t *p = map_two(s, &s->load_win, &s->load_alt, addr, size, false);
 +    uint8_t buf[4];
 +
 +    if (p) {
@@ -13599,11 +13665,14 @@ index 0000000..e23fcd2
 +bool vc4_vpu_store_slow(VC4VPUState *s, uint32_t addr, unsigned size,
 +                        uint32_t val)
 +{
-+    uint8_t *p = vc4_vpu_map(s, &s->store_win, addr, size, true);
++    uint8_t *p = map_two(s, &s->store_win, &s->store_alt, addr, size, true);
 +    uint8_t buf[4];
 +
 +    if (p) {
 +        vc4_st_le(p, size, val);
++        if (s->bus.stored) {
++            s->bus.stored(s->bus.opaque, p, size);
++        }
 +        return true;
 +    }
 +    vc4_st_le(buf, size, val);
@@ -14396,6 +14465,8 @@ index 0000000..e23fcd2
 +    s->fetch_win.span = 0;
 +    s->load_win.span = 0;
 +    s->store_win.span = 0;
++    s->load_alt.span = 0;
++    s->store_alt.span = 0;
 +    while (n < max_insns && s->stop == VC4_VPU_RUNNING) {
 +        uint32_t pc = s->pc;
 +        VC4VPUCacheEntry *e = &s->icache[(pc >> 1) &
@@ -14440,6 +14511,8 @@ index 0000000..e23fcd2
 +    s->fetch_win.span = 0;
 +    s->load_win.span = 0;
 +    s->store_win.span = 0;
++    s->load_alt.span = 0;
++    s->store_alt.span = 0;
 +    s->retired += n;
 +    return n;
 +}
@@ -14492,6 +14565,8 @@ index 0000000..e23fcd2
 +    s->fetch_win.span = 0;
 +    s->load_win.span = 0;
 +    s->store_win.span = 0;
++    s->load_alt.span = 0;
++    s->store_alt.span = 0;
 +    for (unsigned i = 0; i < VC4_VPU_ICACHE_ENTRIES; i++) {
 +        s->icache[i].insn.len = 0;
 +    }
@@ -14506,10 +14581,10 @@ index 0000000..e23fcd2
 +}
 diff --git a/hw/videocore/vc4-vpu.h b/hw/videocore/vc4-vpu.h
 new file mode 100644
-index 0000000..6f4c5ba
+index 0000000..af74599
 --- /dev/null
 +++ b/hw/videocore/vc4-vpu.h
-@@ -0,0 +1,239 @@
+@@ -0,0 +1,247 @@
 +/*
 + * VideoCore IV/VI VPU instruction-set core
 + *
@@ -14549,6 +14624,11 @@ index 0000000..6f4c5ba
 +    bool (*read)(void *opaque, uint32_t addr, void *buf, unsigned size);
 +    bool (*write)(void *opaque, uint32_t addr, const void *buf,
 +                  unsigned size);
++    /*
++     * Called after each store through a host_ptr pointer, for the bus to
++     * track the written bytes. May be NULL.
++     */
++    void (*stored)(void *opaque, uint8_t *host, unsigned size);
 +} VC4VPUBus;
 +
 +typedef enum VC4VPUStop {
@@ -14701,6 +14781,9 @@ index 0000000..6f4c5ba
 +    VC4VPUWindow fetch_win;
 +    VC4VPUWindow load_win;
 +    VC4VPUWindow store_win;
++    /* The windows load_win and store_win last replaced */
++    VC4VPUWindow load_alt;
++    VC4VPUWindow store_alt;
 +    VC4VPUCacheEntry icache[VC4_VPU_ICACHE_ENTRIES];
 +};
 +
@@ -14751,10 +14834,10 @@ index 0000000..6f4c5ba
 +#endif
 diff --git a/include/hw/videocore/bcm2711-vpu.h b/include/hw/videocore/bcm2711-vpu.h
 new file mode 100644
-index 0000000..666b91d
+index 0000000..829943d
 --- /dev/null
 +++ b/include/hw/videocore/bcm2711-vpu.h
-@@ -0,0 +1,94 @@
+@@ -0,0 +1,95 @@
 +/*
 + * BCM2711 VideoCore VI VPU: two VPU cores and their interrupt controllers
 + *
@@ -14825,6 +14908,7 @@ index 0000000..666b91d
 +    uint32_t version;
 +    uint32_t batch;
 +    int current;            /* the core executing, -1 outside a batch */
++    RAMBlock *stored_rb;    /* the block of the last host-pointer store */
 +
 +    /* L2 as RAM: held lines, and the SDRAM behind the diverged ones */
 +    bool l2_active;
