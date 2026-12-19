@@ -22,7 +22,8 @@ jobs:
           environment:
             BASE_REVISION: << pipeline.git.base_revision >>
           command: |
-            pcb=false release=false
+            # qemu stays false: set it for qemu/* to run the QEMU workflow
+            pcb=false qemu=false release=false
             if [ -n "${CIRCLE_TAG:-}" ]; then
               case "$CIRCLE_TAG" in v*) release=true ;; esac
               changed=""
@@ -46,7 +47,8 @@ jobs:
                 hardware/*|.circleci/*) pcb=true ;;
               esac
             done
-            printf '{"pcb":%s,"release":%s}\n' "$pcb" "$release" | tee /tmp/parameters.json
+            printf '{"pcb":%s,"qemu":%s,"release":%s}\n' "$pcb" "$qemu" "$release" |
+              tee /tmp/parameters.json
       - continuation/continue:
           configuration_path: .circleci/continue.yml
           parameters: /tmp/parameters.json

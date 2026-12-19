@@ -11,13 +11,20 @@ import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
+EEPROM = ROOT / '.state/pieeprom.bin'
+# A firmware-only card (tools/firmware_card.py) boots no kernel
+FIRMWARE_ONLY = bool(os.environ.get('GBC_FIRMWARE_SD'))
+SD = Path(os.environ.get('GBC_FIRMWARE_SD') or ROOT / '.state/sd.img')
 
 
+@unittest.skipUnless(EEPROM.exists() and SD.exists(),
+                     'needs .state/pieeprom.bin (run.sh fetches it) and a card: '
+                     '.state/sd.img, or GBC_FIRMWARE_SD')
 class FirmwareBoot(unittest.TestCase):
     machine = ['qemu-src/build/qemu-system-aarch64', '-M', 'gbc-cm4-aio',
                 '-snapshot', '-display', 'none', '-serial', 'none',
-                '-drive', 'if=mtd,format=raw,file=.state/pieeprom.bin',
-                '-drive', 'if=sd,format=raw,file=.state/sd.img']
+                '-drive', f'if=mtd,format=raw,file={EEPROM}',
+                '-drive', f'if=sd,format=raw,file={SD}']
 
     def test_start4(self):
         args = self.machine + ['-monitor', 'none',
@@ -55,6 +62,7 @@ class FirmwareBoot(unittest.TestCase):
                 except subprocess.TimeoutExpired:
                     proc.kill()
 
+    @unittest.skipIf(FIRMWARE_ONLY, 'the card has no kernel')
     def test_linux(self):
         args = self.machine + ['-qmp', 'stdio', '-monitor', 'none']
         with subprocess.Popen(args, cwd=ROOT, stdin=subprocess.PIPE,

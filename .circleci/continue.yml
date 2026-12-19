@@ -11,6 +11,10 @@ parameters:
     description: The boards changed; render the mainboard again.
     type: boolean
     default: false
+  qemu:
+    description: The QEMU machine changed; build and test it on Linux.
+    type: boolean
+    default: false
   release:
     description: A v* tag; publish the boards' fabrication files.
     type: boolean
@@ -61,6 +65,48 @@ jobs:
           root: .
           paths: [out]
 
+  # The QEMU machine on Linux: the patch series on a fresh QEMU v11.0.0
+  # clone, checkpatch, the unit tests, the VPU instruction tests and a cold
+  # boot of the pinned CM4 EEPROM bootloader into start4 from a firmware-only
+  # card. Booting Batocera needs a card image CI does not have.
+  qemu:
+    docker:
+      - image: ubuntu:24.04
+    resource_class: large
+    steps:
+      - run:
+          name: Packages
+          command: |
+            apt-get -qq update
+            DEBIAN_FRONTEND=noninteractive apt-get -qq install -y \
+              git openssh-client ca-certificates curl build-essential ninja-build \
+              pkg-config libglib2.0-dev libpixman-1-dev libslirp-dev python3 \
+              python3-venv libepoxy-dev libgbm-dev flex bison mtools
+      - checkout
+      - run:
+          name: Build
+          command: qemu/setup.sh
+      - run:
+          name: checkpatch
+          command: |
+            cd qemu
+            for p in patches/*.patch; do
+              perl qemu-src/scripts/checkpatch.pl --no-signoff -q "$p"
+            done
+      - run:
+          name: Tests
+          command: |
+            cd qemu
+            mkdir -p .state
+            eval "$(grep -E '^EEPROM_(COMMIT|FILE|SHA256)=' run.sh)"
+            curl -fsSL -o .state/pieeprom.bin \
+              "https://raw.githubusercontent.com/raspberrypi/rpi-eeprom/$EEPROM_COMMIT/$EEPROM_FILE"
+            echo "$EEPROM_SHA256  .state/pieeprom.bin" | sha256sum -c -
+            python3 -I tools/firmware_card.py .state/firmware.img
+            export GBC_FIRMWARE_SD=$PWD/.state/firmware.img
+            python3 -m unittest -v $(ls tests/test_*.py | sed 's|/|.|; s|\.py$||')
+            make -C tests/vpu test
+
   # The tag's GitHub release. A re-pushed tag replaces the release's files.
   release:
     docker:
@@ -75,6 +121,10 @@ jobs:
           command: utils/ci/release.sh "$CIRCLE_TAG" out/*.zip
 
 workflows:
+  qemu:
+    when: << pipeline.parameters.qemu >>
+    jobs:
+      - qemu
   pcb:
     when: << pipeline.parameters.pcb >>
     jobs:
