@@ -34,10 +34,10 @@ index 0000000..40b75be
 +    bool
 diff --git a/hw/videocore/bcm2711-v3d-host.inc.c b/hw/videocore/bcm2711-v3d-host.inc.c
 new file mode 100644
-index 0000000..d8b27f7
+index 0000000..de9043a
 --- /dev/null
 +++ b/hw/videocore/bcm2711-v3d-host.inc.c
-@@ -0,0 +1,1555 @@
+@@ -0,0 +1,1561 @@
 +/*
 + * BCM2711 V3D 4.2 render jobs on a host GPU.
 + * SPDX-License-Identifier: GPL-2.0-or-later
@@ -805,7 +805,8 @@ index 0000000..d8b27f7
 +static bool host_shade(HostFrame *f, const uint8_t *shader, unsigned attrs,
 +                       const uint32_t *indices, unsigned count,
 +                       float (*out)[4 + MAX_VARYINGS], uint64_t viewport,
-+                       const ClipParams *clip, bool *outside)
++                       const ClipParams *clip, bool *outside,
++                       uint32_t *point_sizes)
 +{
 +    CoordBatch *b = f->batch;
 +    V3DQPUBus bus = {
@@ -819,7 +820,7 @@ index 0000000..d8b27f7
 +    uint32_t uniforms = ldl_le_p(shader + 24);
 +    unsigned varyings = shader[3];
 +
-+    if (varyings > MAX_VARYINGS || (shader[0] & 0xe1)) {
++    if (varyings > MAX_VARYINGS) {
 +        return false;
 +    }
 +    for (unsigned i = 0; i < count; i += V3D_QPU_LANES) {
@@ -842,6 +843,7 @@ index 0000000..d8b27f7
 +            (b->written[0] & b->written[1] & lanes) != lanes) {
 +            return false;
 +        }
++        take_point_sizes(b, shader, 4, n, point_sizes + i);
 +        for (unsigned j = 0; j < n; j++) {
 +            int32_t x = b->output[0][j], y = b->output[1][j];
 +
@@ -950,6 +952,7 @@ index 0000000..d8b27f7
 +    double c[3][4], poly[CLIP_MAX][3];
 +
 +    cb->mem = &f->mem;
++    cb->base = d->base;
 +    if (!coord_shade(cb, shader, d->shader_ref & 31, indices, n)) {
 +        return -1;
 +    }
@@ -990,7 +993,7 @@ index 0000000..d8b27f7
 +                         HostCmd *c)
 +{
 +    uint8_t shader[MAX_SHADER_RECORD];
-+    uint32_t indices[DRAW_VERTICES];
++    uint32_t indices[DRAW_VERTICES], point_sizes[DRAW_VERTICES];
 +    float shaded[DRAW_VERTICES][4 + MAX_VARYINGS];
 +    bool outside[DRAW_VERTICES] = {};
 +    float poly[CLIP_MAX][4 + MAX_VARYINGS];
@@ -1034,9 +1037,11 @@ index 0000000..d8b27f7
 +        return false;
 +    }
 +    clip_params(d->state, shader[0] & 2, &clip);
-+    if (!vertex_indices(&f->mem, d->first, d->count, d->bytes, indices) ||
++    f->batch->base = d->base;
++    if (!vertex_indices(&f->mem, d->first, d->count, d->bytes, d->base.vertex,
++                        indices) ||
 +        !host_shade(f, shader, attrs, indices, d->count, shaded, viewport,
-+                    d->clipping ? &clip : NULL, outside)) {
++                    d->clipping ? &clip : NULL, outside, point_sizes)) {
 +        f->error = "vertex shading";
 +        return false;
 +    }
@@ -1093,7 +1098,8 @@ index 0000000..d8b27f7
 +        static const int8_t corner[6][2] = {
 +            { -1, -1 }, { 1, -1 }, { -1, 1 }, { 1, -1 }, { 1, 1 }, { -1, 1 },
 +        };
-+        float half = point_half(d->state[104 - FIRST_STATE]) / 256.0f;
++        float half = point_half(shader[0] & 1 ? point_sizes[i] :
++                                d->state[104 - FIRST_STATE]) / 256.0f;
 +
 +        if (isnan(shaded[i][3]) || outside[i]) {
 +            continue;
@@ -1595,10 +1601,10 @@ index 0000000..d8b27f7
 +#endif
 diff --git a/hw/videocore/bcm2711-v3d.c b/hw/videocore/bcm2711-v3d.c
 new file mode 100644
-index 0000000..3f2feb1
+index 0000000..e3f7fc1
 --- /dev/null
 +++ b/hw/videocore/bcm2711-v3d.c
-@@ -0,0 +1,4665 @@
+@@ -0,0 +1,4770 @@
 +/*
 + * BCM2711 V3D 4.2 hub and core register interface.
 + * SPDX-License-Identifier: GPL-2.0-or-later
@@ -1718,7 +1724,13 @@ index 0000000..3f2feb1
 +#define TMU_WORDS 16
 +/* Growth blocks render_list() follows in one tile's list */
 +#define PTB_MAX_BLOCKS 65536
++#define CLIP_RECORD_BYTES 40
 +typedef struct RenderTile RenderTile;
++
++/* What a draw's vertex and instance numbers start from, and its instance */
++typedef struct DrawBase {
++    uint32_t vertex, first_instance, instance;
++} DrawBase;
 +
 +/*
 + * A draw as the binner put it into the tile lists, kept per bin job so a
@@ -1728,6 +1740,7 @@ index 0000000..3f2feb1
 +    uint32_t shader_ref, first, count;
 +    uint8_t mode, bytes;
 +    bool clipping;      /* some primitives cross a clipping plane */
++    DrawBase base;
 +    uint64_t state[STATE_COUNT];
 +} BinDraw;
 +
@@ -1758,6 +1771,8 @@ index 0000000..3f2feb1
 +    uint32_t coord_count, draw_offset;
 +    uint8_t primitive;
 +    uint32_t coords[6][DRAW_VERTICES];
++    uint32_t point_sizes[DRAW_VERTICES];
++    DrawBase base, next_base;   /* of the shaded batch, of the next one */
 +    uint8_t attr_count;
 +    uint8_t shader[MAX_SHADER_RECORD];
 +    uint64_t state[STATE_COUNT];
@@ -1770,7 +1785,7 @@ index 0000000..3f2feb1
 +    uint32_t index_base, index_size;
 +    uint8_t index_bytes;
 +    bool chain_draw, append_tiles;
-+    uint32_t clip_record;   /* the draw's clipper parameters, for the RDR */
++    uint32_t clip_record;   /* clipper parameters and DrawBase, for the RDR */
 +    uint8_t bfc, rfc;
 +    uint32_t tfu[13];
 +    uint8_t conversions;
@@ -1891,9 +1906,10 @@ index 0000000..3f2feb1
 +typedef struct CoordBatch {
 +    V3DMemory *mem;
 +    V3DQPU qpu;
-+    uint32_t input[64][V3D_QPU_LANES];      /* 16 attributes of 4 */
-+    uint32_t output[4 + MAX_VARYINGS][V3D_QPU_LANES];
-+    uint16_t written[4 + MAX_VARYINGS];
++    uint32_t input[67][V3D_QPU_LANES];  /* 3 ids, 16 attributes of 4 */
++    uint32_t output[5 + MAX_VARYINGS][V3D_QPU_LANES];
++    uint16_t written[5 + MAX_VARYINGS];
++    DrawBase base;
 +    unsigned inputs;
 +    bool failed, fragment;
 +    /* Scratch decode cache. Compare the fetched word even on a PC hit. */
@@ -2015,9 +2031,12 @@ index 0000000..3f2feb1
 +    }
 +}
 +
-+/* In expanded lists first is an absolute GPU pointer for indexed draws. */
++/*
++ * In expanded lists first is an absolute GPU pointer for indexed draws,
++ * whose indices the base vertex is added to.
++ */
 +static bool vertex_indices(V3DMemory *s, uint32_t first, unsigned count,
-+                           unsigned bytes, uint32_t *indices)
++                           unsigned bytes, uint32_t base, uint32_t *indices)
 +{
 +    if ((uint64_t)first + count * MAX(bytes, 1u) > (1ULL << 32)) {
 +        return false;
@@ -2032,6 +2051,7 @@ index 0000000..3f2feb1
 +            }
 +            indices[i] |= (uint32_t)v << (8 * j);
 +        }
++        indices[i] += bytes ? base : 0;
 +    }
 +    return true;
 +}
@@ -2088,14 +2108,33 @@ index 0000000..3f2feb1
 +                                (1ull << bits) - 1));
 +}
 +
++/*
++ * The VPM rows a shader reads. Mesa ntq_setup_vs_inputs(): first the
++ * instance, base instance and vertex numbers, those the shader record's
++ * bits 4:2 (coordinate shader) or 7:5 (vertex shader) ask for, then the
++ * attributes. inferred: an attribute with a divisor advances by instance,
++ * from the base instance, as OpenGL has it, and an index beyond an
++ * attribute's maximum reads the last element: the placeholder Mesa emits
++ * for a shader without attributes has a maximum of 0.
++ */
 +static bool vertex_inputs(CoordBatch *b, const uint8_t *shader, unsigned attrs,
 +                          const uint32_t *indices, unsigned count, bool render)
 +{
-+    /* No system value rows, divisors or default attribute values. */
-+    if (!attrs || attrs > 31 || (shader[0] & 0x1d)) {
-+        qemu_log_mask(LOG_UNIMP, "v3d: shader record flags 0x%02x with %u "
-+                      "attributes\n", shader[0], attrs);
-+        return false;
++    unsigned ids = extract32(shader[0], render ? 5 : 2, 3);
++
++    for (unsigned i = 0; i < count; i++) {
++        unsigned row = 0;
++
++        if (ids & 2) {
++            b->input[row++][i] = b->base.instance;
++        }
++        if (ids & 4) {
++            b->input[row++][i] = b->base.first_instance;
++        }
++        if (ids & 1) {
++            b->input[row++][i] = indices[i];
++        }
++        b->inputs = row;
 +    }
 +    for (unsigned n = 0; n < attrs; n++) {
 +        const uint8_t *a = shader + SHADER_BYTES + n * ATTR_BYTES;
@@ -2104,22 +2143,24 @@ index 0000000..3f2feb1
 +        unsigned rows = render ? a[5] >> 4 : a[5] & 15;
 +        uint32_t stride = ldl_le_p(a + 8);
 +        unsigned bytes = attr_bytes[type];
++        unsigned divisor = lduw_le_p(a + 6);
 +
 +        if (!rows) {
 +            continue;
 +        }
-+        if (!bytes || rows > 4 || b->inputs + rows > ARRAY_SIZE(b->input) ||
-+            lduw_le_p(a + 6)) {
++        if (!bytes || rows > 4 || b->inputs + rows > ARRAY_SIZE(b->input)) {
 +            qemu_log_mask(LOG_UNIMP, "v3d: attribute %u format 0x%02x, %u "
-+                          "rows, divisor %u\n", n, a[4], rows,
-+                          lduw_le_p(a + 6));
++                          "rows\n", n, a[4], rows);
 +            return false;
 +        }
 +        for (unsigned i = 0; i < count; i++) {
-+            uint64_t addr = ldl_le_p(a) + (uint64_t)indices[i] * stride;
++            uint32_t index = !divisor ? indices[i] : b->base.first_instance +
++                             b->base.instance / divisor;
++            uint64_t addr = ldl_le_p(a) +
++                            (uint64_t)MIN(index, ldl_le_p(a + 12)) * stride;
 +            unsigned span = type == 7 ? 4 : bytes * MIN(rows, size);
 +
-+            if (indices[i] > ldl_le_p(a + 12) || addr > (1ULL << 32) - span) {
++            if (addr > (1ULL << 32) - span) {
 +                return false;
 +            }
 +            for (unsigned j = 0; j < rows; j++) {
@@ -2146,6 +2187,27 @@ index 0000000..3f2feb1
 +        b->inputs += rows;
 +    }
 +    return b->inputs && !b->failed;
++}
++
++/*
++ * Mesa v3d_nir_setup_vpm_layout_vs(): with bit 0 of the shader record, a
++ * point's size follows the position rows, before any varying. Take it out,
++ * so that the varyings start at row 4.
++ */
++static void take_point_sizes(CoordBatch *b, const uint8_t *shader,
++                             unsigned row, unsigned count, uint32_t *sizes)
++{
++    if (!(shader[0] & 1)) {
++        return;
++    }
++    for (unsigned i = 0; i < count; i++) {
++        sizes[i] = b->written[row] & BIT(i) ? b->output[row][i] :
++                   0x3f800000;
++    }
++    memmove(b->output[row], b->output[row + 1],
++            (ARRAY_SIZE(b->output) - row - 1) * sizeof(b->output[0]));
++    memmove(&b->written[row], &b->written[row + 1],
++            (ARRAY_SIZE(b->written) - row - 1) * sizeof(b->written[0]));
 +}
 +
 +/*
@@ -2199,13 +2261,17 @@ index 0000000..3f2feb1
 +    uint32_t indices[V3D_QPU_LANES];
 +
 +    b->mem = &s->mem;
-+    if (!vertex_indices(&s->mem, first, count, bytes, indices) ||
++    b->base = s->base;
++    if (!vertex_indices(&s->mem, first, count, bytes, b->base.vertex,
++                        indices) ||
 +        !coord_shade(b, s->shader, s->attr_count, indices, count)) {
 +        return CLE_FAIL(s);
 +    }
 +    for (unsigned row = 0; row < ARRAY_SIZE(s->coords); row++) {
 +        memcpy(s->coords[row] + offset, b->output[row], count * 4);
 +    }
++    take_point_sizes(b, s->shader, ARRAY_SIZE(s->coords), count,
++                     s->point_sizes + offset);
 +    return true;
 +}
 +
@@ -2404,6 +2470,7 @@ index 0000000..3f2feb1
 +        (uint64_t)first + count * MAX(bytes, 1u) > (1ULL << 32)) {
 +        return CLE_FAIL(s);
 +    }
++    s->base = s->next_base;
 +    for (unsigned i = 0; i < count; i += V3D_QPU_LANES) {
 +        unsigned n = MIN(count - i, V3D_QPU_LANES);
 +
@@ -2502,6 +2569,7 @@ index 0000000..3f2feb1
 +        .mode = s->primitive,
 +        .bytes = s->index_bytes,
 +        .clipping = s->clip_record != 0,
++        .base = s->base,
 +    };
 +
 +    if (s->bin_job < 0) {
@@ -2710,7 +2778,8 @@ index 0000000..3f2feb1
 +    }
 +    if (!s->primitive) {
 +        /* A point: the square of its size around the vertex */
-+        int64_t half = point_half(s->state[104 - FIRST_STATE]);
++        int64_t half = point_half(s->shader[0] & 1 ? s->point_sizes[first] :
++                                  s->state[104 - FIRST_STATE]);
 +        int64_t px = (int32_t)s->coords[4][first] + viewport_origin(vp);
 +        int64_t py = (int32_t)s->coords[5][first] +
 +                     viewport_origin(vp >> 32);
@@ -2890,14 +2959,14 @@ index 0000000..3f2feb1
 +}
 +
 +/*
-+ * The clipper parameters of a draw with primitives across a plane, in a
-+ * pool block the tiles' lists point at (inferred layout): packets 109,
-+ * 110 and 111, then whether Z is clipped.
++ * The clipper parameters of a draw with primitives across a plane or with
++ * a DrawBase, in a pool block the tiles' lists point at (inferred layout):
++ * packets 109, 110 and 111, whether Z is clipped, then the DrawBase.
 + */
 +static bool ptb_clip_record(BCM2711V3D *s)
 +{
 +    uint32_t block = 64u << extract64(s->bin_config, 2, 2);
-+    uint8_t rec[28];
++    uint8_t rec[CLIP_RECORD_BYTES];
 +
 +    if (s->bpcs < block || s->bpca > UINT32_MAX - block) {
 +        if (!s->outomem) {
@@ -2911,6 +2980,9 @@ index 0000000..3f2feb1
 +        stq_le_p(rec + (op - 109) * 8, s->state[op - FIRST_STATE]);
 +    }
 +    stl_le_p(rec + 24, !!(s->shader[0] & 2));
++    stl_le_p(rec + 28, s->base.vertex);
++    stl_le_p(rec + 32, s->base.first_instance);
++    stl_le_p(rec + 36, s->base.instance);
 +    if (!ptb_store(s, s->bpca, rec, sizeof(rec))) {
 +        return false;
 +    }
@@ -2927,7 +2999,8 @@ index 0000000..3f2feb1
 + */
 +static bool ptb_flush(BCM2711V3D *s)
 +{
-+    bool crossing = false;
++    bool crossing = s->base.vertex || s->base.first_instance ||
++                    s->base.instance;
 +    ClipParams cp;
 +
 +    if (!s->tiles_x || !s->tiles_y || s->layers != 1 ||
@@ -4083,7 +4156,7 @@ index 0000000..3f2feb1
 + * viewport-relative), Zs, 1/Wc, then the varyings.
 + */
 +static bool shade_vertices(RenderTile *tile, const uint32_t *indices,
-+                           unsigned count)
++                           unsigned count, uint32_t *point_sizes)
 +{
 +    CoordBatch *b = &tile->batch;
 +    V3DQPUBus bus = {
@@ -4100,11 +4173,11 @@ index 0000000..3f2feb1
 +    V3DQPUStop stop;
 +    uint64_t executed;
 +
-+    /* No system values */
 +    b->fragment = false;
 +    b->inputs = 0;
 +    memset(b->written, 0, sizeof(b->written));
-+    if (tile->shader[3] > MAX_VARYINGS || (tile->shader[0] & 0xe1)) {
++    if (tile->shader[3] > MAX_VARYINGS ||
++        ((tile->shader[0] & 1) && !point_sizes)) {
 +        qemu_log_mask(LOG_UNIMP, "v3d: shader record flags 0x%02x, %u "
 +                      "varyings\n", tile->shader[0], tile->shader[3]);
 +        return TILE_FAIL(tile);
@@ -4126,6 +4199,7 @@ index 0000000..3f2feb1
 +                      b->failed ? ", failed" : "", b->inputs, tile->shader[3]);
 +        return TILE_FAIL(tile);
 +    }
++    take_point_sizes(b, tile->shader, 4, count, point_sizes);
 +    for (unsigned n = 0; n < tile->shader[3]; n++) {
 +        if ((b->written[4 + n] & lanes) != lanes) {
 +            return TILE_FAIL(tile);
@@ -4178,12 +4252,14 @@ index 0000000..3f2feb1
 +    unsigned bottom = extract64(tile->clip, 16, 16);
 +    unsigned right = left + extract64(tile->clip, 32, 16);
 +    unsigned top = bottom + extract64(tile->clip, 48, 16);
-+    int64_t half = point_half(tile->point_size), vx, vy;
++    uint32_t size = tile->point_size;
++    int64_t half, vx, vy;
 +    double iw;
 +
-+    if (!shade_vertices(tile, &index, 1)) {
++    if (!shade_vertices(tile, &index, 1, &size)) {
 +        return false;
 +    }
++    half = point_half(size);
 +    if (isnan(gpu_float(b->output[3][0])) ||
 +        (tile->clipping && shaded_outside(tile, 1))) {
 +        return true;
@@ -4412,6 +4488,7 @@ index 0000000..3f2feb1
 +        }
 +    }
 +    cb->mem = b->mem;
++    cb->base = b->base;
 +    if (!coord_shade(cb, tile->shader, tile->attrs, indices, n)) {
 +        return TILE_FAIL(tile);
 +    }
@@ -4452,7 +4529,7 @@ index 0000000..3f2feb1
 +
 +static bool raster_triangle(RenderTile *tile, const uint32_t *indices)
 +{
-+    if (!shade_vertices(tile, indices, 3)) {
++    if (!shade_vertices(tile, indices, 3, NULL)) {
 +        return false;
 +    }
 +    if (tile->clipping && shaded_outside(tile, 3)) {
@@ -4463,7 +4540,7 @@ index 0000000..3f2feb1
 +
 +static bool raster_line(RenderTile *tile, const uint32_t *indices)
 +{
-+    if (!shade_vertices(tile, indices, 2)) {
++    if (!shade_vertices(tile, indices, 2, NULL)) {
 +        return false;
 +    }
 +    if (tile->clipping && shaded_outside(tile, 2)) {
@@ -4595,7 +4672,7 @@ index 0000000..3f2feb1
 +            }
 +            break;
 +        case 113: {
-+            uint8_t rec[28];
++            uint8_t rec[CLIP_RECORD_BYTES];
 +            uint64_t state[STATE_COUNT] = {};
 +
 +            for (unsigned i = 0; i < sizeof(rec); i++) {
@@ -4607,6 +4684,11 @@ index 0000000..3f2feb1
 +                state[109 + k - FIRST_STATE] = ldq_le_p(rec + k * 8);
 +            }
 +            clip_params(state, ldl_le_p(rec + 24) & 1, &tile->clipper);
++            tile->batch.base = (DrawBase) {
++                .vertex = ldl_le_p(rec + 28),
++                .first_instance = ldl_le_p(rec + 32),
++                .instance = ldl_le_p(rec + 36),
++            };
 +            tile->clipping = true;
 +            break;
 +        }
@@ -4628,7 +4710,8 @@ index 0000000..3f2feb1
 +                (mode == 4 && count % 3) || count > DRAW_VERTICES ||
 +                (tile->blend && tile->blend_enabled &&
 +                 !blend_supported(tile->blend_cfg)) ||
-+                !vertex_indices(s, first, count, bytes, indices)) {
++                !vertex_indices(s, first, count, bytes,
++                                tile->batch.base.vertex, indices)) {
 +                return TILE_FAIL(tile);
 +            }
 +            for (unsigned i = 0; !mode && i < count; i++) {
@@ -4666,6 +4749,7 @@ index 0000000..3f2feb1
 +            /* ptb_tile() leaves out these packets at their defaults */
 +            tile->flat = tile->noperspective = 0;
 +            tile->clipping = false;
++            tile->batch.base = (DrawBase) {};
 +            tile->color_mask = 0;
 +            break;
 +        }
@@ -5421,7 +5505,7 @@ index 0000000..3f2feb1
 +static bool cle_step(BCM2711V3D *s, unsigned q)
 +{
 +    uint32_t pc = s->pc[q];
-+    uint8_t op, bytes[9] = {};
++    uint8_t op, bytes[13] = {};
 +
 +    if (!q && s->flush_tile) {
 +        return ptb_flush(s);
@@ -5506,12 +5590,24 @@ index 0000000..3f2feb1
 +        s->index_size = ldl_le_p(bytes + 4);
 +        s->pc[q] += 9;
 +        return true;
++    case 43: /* BASE VERTEX BASE INSTANCE, for the next draw only */
++        if (q || !cle_operand(s, q, bytes, 8)) {
++            return CLE_FAIL(s);
++        }
++        s->next_base.vertex = ldl_le_p(bytes);
++        s->next_base.first_instance = ldl_le_p(bytes + 4);
++        s->pc[q] += 9;
++        return true;
 +    case 32: /* INDEXED PRIM LIST */
-+    case 36: { /* VERTEX ARRAY PRIMS */
++    case 34: /* INDEXED INSTANCED PRIM LIST */
++    case 36: /* VERTEX ARRAY PRIMS */
++    case 38: { /* VERTEX ARRAY INSTANCED PRIMS */
++        bool instanced = op == 34 || op == 38;
++        unsigned len = instanced ? 13 : 9;
 +        uint32_t count, first;
 +        unsigned width = 0, mode, batch;
 +
-+        if (q || !cle_operand(s, q, bytes, 9)) {
++        if (q || !cle_operand(s, q, bytes, len)) {
 +            return CLE_FAIL(s);
 +        }
 +        /* Points (0), lines, loops, strips (1-3), triangles (4-6) */
@@ -5520,9 +5616,9 @@ index 0000000..3f2feb1
 +                          bytes[0] & 63, ldl_le_p(bytes + 1));
 +            return CLE_FAIL(s);
 +        }
-+        first = ldl_le_p(bytes + 5);
++        first = ldl_le_p(bytes + len - 4);
 +        count = ldl_le_p(bytes + 1);
-+        if (op == 32) {
++        if (op == 32 || op == 34) {
 +            width = 1u << (bytes[0] >> 6);
 +            if (width > 4 || first > s->index_size ||
 +                count > (s->index_size - first) / width ||
@@ -5556,7 +5652,12 @@ index 0000000..3f2feb1
 +            return true;
 +        }
 +        s->draw_offset = 0;
-+        s->pc[q] += 10;
++        /* Each instance is a batch of its own: reissue for the next one */
++        if (instanced && ++s->next_base.instance < ldl_le_p(bytes + 5)) {
++            return true;
++        }
++        s->next_base = (DrawBase) {};
++        s->pc[q] += len + 1;
 +        return true;
 +    }
 +    case 64: /* GL SHADER STATE */
@@ -5950,6 +6051,7 @@ index 0000000..3f2feb1
 +            s->bin_config = 0;
 +            s->append_tiles = s->chain_draw = false;
 +            s->draw_offset = s->flush_tile = 0;
++            s->next_base = (DrawBase) {};
 +            s->clip_record = 0;
 +            s->coord_count = 0;
 +            s->bin_configured = false;
@@ -6077,6 +6179,7 @@ index 0000000..3f2feb1
 +    s->primitive = 0;
 +    s->index_base = s->index_size = s->index_bytes = 0;
 +    s->draw_offset = s->shader_ref = s->flush_tile = s->bfc = 0;
++    s->base = s->next_base = (DrawBase) {};
 +    s->clip_record = 0;
 +    s->append_tiles = s->chain_draw = false;
 +    s->stored_tiles = s->rfc = 0;
@@ -6087,6 +6190,7 @@ index 0000000..3f2feb1
 +    s->supertile = s->list_base = s->list_block = 0;
 +    s->generic_start = s->generic_end = s->clear_color = 0;
 +    memset(s->coords, 0, sizeof(s->coords));
++    memset(s->point_sizes, 0, sizeof(s->point_sizes));
 +    s->attr_count = 0;
 +    memset(s->shader, 0, sizeof(s->shader));
 +    s->query_addr = 0;
@@ -6146,7 +6250,7 @@ index 0000000..3f2feb1
 +static const VMStateDescription v3d_vmstate = {
 +    .pre_save = v3d_pre_save,
 +    .name = TYPE_BCM2711_V3D,
-+    .version_id = 20,
++    .version_id = 21,
 +    .minimum_version_id = 15,
 +    .fields = (const VMStateField[]) {
 +        VMSTATE_UINT32_ARRAY(mask, BCM2711V3D, 2),
@@ -6215,6 +6319,13 @@ index 0000000..3f2feb1
 +        VMSTATE_UINT32_V(bpoa, BCM2711V3D, 19),
 +        VMSTATE_BOOL_V(outomem, BCM2711V3D, 19),
 +        VMSTATE_UINT32_V(clip_record, BCM2711V3D, 20),
++        VMSTATE_UINT32_ARRAY_V(point_sizes, BCM2711V3D, DRAW_VERTICES, 21),
++        VMSTATE_UINT32_V(base.vertex, BCM2711V3D, 21),
++        VMSTATE_UINT32_V(base.first_instance, BCM2711V3D, 21),
++        VMSTATE_UINT32_V(base.instance, BCM2711V3D, 21),
++        VMSTATE_UINT32_V(next_base.vertex, BCM2711V3D, 21),
++        VMSTATE_UINT32_V(next_base.first_instance, BCM2711V3D, 21),
++        VMSTATE_UINT32_V(next_base.instance, BCM2711V3D, 21),
 +        VMSTATE_END_OF_LIST()
 +    },
 +};
