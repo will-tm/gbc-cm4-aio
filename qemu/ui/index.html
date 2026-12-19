@@ -107,7 +107,9 @@
   #term .xterm { padding: 6px 4px 6px 10px; }
   .controls { display:flex; gap:10px; align-items:center; }
   .controls button { padding: 4px 11px; }
-  #panel-status { color: #c9c2b7; font-size: 12px; }
+  #panel-status, .link, .top-fps { color: #c9c2b7; font-size: 12px; }
+  .link::before { content: "\25CF"; margin-right: 5px; }
+  .link.on { color: #5fd068; }
   @media (max-width: 900px), (max-height: 540px) {
     .panels { flex-wrap:nowrap; overflow:auto; flex:none; max-height:116px; }
     .card { flex: 1 0 195px; }
@@ -129,6 +131,8 @@
   <header>
     <h1>GBC CM4 AIO <span>&middot; QEMU</span></h1>
     <div class="controls">
+      <span id="top-link" class="link" title="The guest's serial console">disconnected</span>
+      <span id="top-fps" class="top-fps" title="Distinct frames the panel showed in the last second">&mdash; fps</span>
       <span id="panel-status">DSI1 · No panel output</span>
       <button id="sound" aria-pressed="false">Sound off</button>
       <button id="reset" title="Reset QEMU without replacing the SD card">Soft reset</button>
@@ -710,6 +714,9 @@ function buildLeds() {
   }
 }
 
+/* The event stream is up: the UI hears from the machine */
+let linkUp = false;
+
 function render() {
   set("power-glow", { opacity: state.leds.led_3v3 ? 1 : 0 });
   set("power-dot", { fill: state.leds.led_3v3 ? "#ef1018" : "url(#light-pipe)" });
@@ -725,6 +732,11 @@ function render() {
   pressables.usb_plug.setAttribute("opacity", state.usb ? 1 : 0);
   pressables.jack_plug.setAttribute("opacity", state.jack ? 1 : 0);
   document.getElementById("st-power").textContent = state.serialConnected ? "connected" : "disconnected";
+  const linked = linkUp && state.serialConnected;
+  document.getElementById("top-link").textContent = linked ? "connected" : "disconnected";
+  document.getElementById("top-link").classList.toggle("on", linked);
+  document.getElementById("top-fps").textContent =
+    (linked && state.fps !== null && state.fps !== undefined ? state.fps : "\u2014") + " fps";
   document.getElementById("st-wifi").textContent = state.wifi ?
     state.wifi.ssid + (state.wifi.secured ? " \u00b7 WPA2" : "") :
     state.power ? "not connected" : "\u2014";
@@ -852,6 +864,7 @@ function watchState() {
   const es = new EventSource("/api/events");
   es.addEventListener("audio", playPCM);
   es.addEventListener("state", (ev) => {
+    linkUp = true;
     Object.assign(state, JSON.parse(ev.data));
     render();
   });
@@ -876,6 +889,8 @@ function watchState() {
     term.write(JSON.parse(ev.data), autoSync);
   });
   es.addEventListener("error", () => {
+    linkUp = false;
+    render();
     document.getElementById("logState").textContent = "waiting for the machine\u2026";
   });
 }
