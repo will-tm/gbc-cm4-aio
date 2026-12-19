@@ -77,10 +77,17 @@ The target builds on `rk3568`: the same kernel, defconfig and patches, plus
   (`hardware/board-map.md`).
 - `linux_patches/`: the `visible-area` patch for the Rockchip DSI host and
   VOP2.
+- `fsoverlay/etc/init.d/S07usbgadget`: USB-C as a serial console, a network
+  port and a read-only drive with the boot partition.
 - `boot/extlinux.conf` and `genimage.cfg`: an SD card image with U-Boot's
   generic RK3568 build.
 
-The serial console on the GPIO14/15 test points runs at 1500000 baud.
+The serial console on the GPIO14/15 test points runs at 1500000 baud. Over
+USB-C the module is at `root@169.254.77.1` and `BATOCERA.local`, and its
+serial console logs in as root without a password.
+
+The device tree has the fuel gauge on both I2C buses it can be on: pins 80/82
+on the mainboard v1.1, GPIO2/3 on v1.2.
 
 The RK3566 boot ROM tries the module's SPI flash and eMMC before the card,
 so a bootloader on either runs instead of the card's.

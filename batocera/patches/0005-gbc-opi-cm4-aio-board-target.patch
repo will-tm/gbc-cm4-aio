@@ -1,4 +1,4 @@
-From 3880ad95923cf7ee7ae4356d17e78208b0a384eb Mon Sep 17 00:00:00 2001
+From ce09d9237f399f8b28a0033990744c7e99ccc6f0 Mon Sep 17 00:00:00 2001
 From: will <will-tm@users.noreply.github.com>
 Date: Sat, 19 Dec 2026 10:12:20 -0500
 Subject: [PATCH 5/5] gbc-opi-cm4-aio: board target
@@ -8,22 +8,27 @@ target with device trees for the module and the mainboard, and U-Boot's
 generic RK3568 build. A kernel patch gives the Rockchip DSI host and VOP2
 the panel's visible-area, as the CM4's has for vc4: planes land inside the
 shell's lens.
+
+USB-C is a serial console, a network port and a read-only drive with the boot
+partition.
 ---
  .../rk3568/gbc-opi-cm4-aio/boot/extlinux.conf |   4 +
  .../gbc-opi-cm4-aio/create-boot-script.sh     |  29 ++
- .../dts/rockchip/rk3566-gbc-opi-cm4-aio.dts   | 366 ++++++++++++++
+ .../dts/rockchip/rk3566-gbc-opi-cm4-aio.dts   | 388 +++++++++++++++
  .../dts/rockchip/rk3566-orangepi-cm4.dtsi     | 449 ++++++++++++++++++
+ .../fsoverlay/etc/init.d/S07usbgadget         |  35 ++
  .../rk3568/gbc-opi-cm4-aio/genimage.cfg       |  42 ++
  .../rk3568/gbc-opi-cm4-aio/image.infos        |   7 +
  .../linux-defconfig-fragment.config           |   6 +
  .../linux_patches/rockchip-visible-area.patch |  82 ++++
  configs/batocera-gbc-opi-cm4-aio.board        |  52 ++
  .../boot/uboot-rk356x/uboot-rk356x.mk         |  11 +-
- 10 files changed, 1044 insertions(+), 4 deletions(-)
+ 11 files changed, 1101 insertions(+), 4 deletions(-)
  create mode 100644 board/batocera/rockchip/rk3568/gbc-opi-cm4-aio/boot/extlinux.conf
  create mode 100755 board/batocera/rockchip/rk3568/gbc-opi-cm4-aio/create-boot-script.sh
  create mode 100644 board/batocera/rockchip/rk3568/gbc-opi-cm4-aio/dts/rockchip/rk3566-gbc-opi-cm4-aio.dts
  create mode 100644 board/batocera/rockchip/rk3568/gbc-opi-cm4-aio/dts/rockchip/rk3566-orangepi-cm4.dtsi
+ create mode 100755 board/batocera/rockchip/rk3568/gbc-opi-cm4-aio/fsoverlay/etc/init.d/S07usbgadget
  create mode 100644 board/batocera/rockchip/rk3568/gbc-opi-cm4-aio/genimage.cfg
  create mode 100644 board/batocera/rockchip/rk3568/gbc-opi-cm4-aio/image.infos
  create mode 100644 board/batocera/rockchip/rk3568/gbc-opi-cm4-aio/linux-defconfig-fragment.config
@@ -77,10 +82,10 @@ index 0000000..e82934d
 +exit 0
 diff --git a/board/batocera/rockchip/rk3568/gbc-opi-cm4-aio/dts/rockchip/rk3566-gbc-opi-cm4-aio.dts b/board/batocera/rockchip/rk3568/gbc-opi-cm4-aio/dts/rockchip/rk3566-gbc-opi-cm4-aio.dts
 new file mode 100644
-index 0000000..aada85a
+index 0000000..8ca4f14
 --- /dev/null
 +++ b/board/batocera/rockchip/rk3568/gbc-opi-cm4-aio/dts/rockchip/rk3566-gbc-opi-cm4-aio.dts
-@@ -0,0 +1,366 @@
+@@ -0,0 +1,388 @@
 +// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
 +/*
 + * GBC CM4 AIO mainboard v1.2 with an Orange Pi CM4. Comments name the
@@ -282,6 +287,12 @@ index 0000000..aada85a
 +	panel@0 {
 +		compatible = "jdi,lt031mdz4000";
 +		reg = <0>;
++		/*
++		 * The DSI PHY's supply: the panel's init commands need it, so
++		 * the panel waits for the PMIC. Not a phy-supply, as the DSI
++		 * host can't bind a panel that probes along with it.
++		 */
++		power-supply = <&vcca1v8_image>;
 +		reset-gpios = <&gpio3 RK_PD3 GPIO_ACTIVE_HIGH>; /* GPIO26 */
 +		bl-en-gpios = <&gpio3 RK_PD7 GPIO_ACTIVE_HIGH>; /* GPIO13 */
 +		pinctrl-names = "default";
@@ -316,7 +327,23 @@ index 0000000..aada85a
 +	status = "okay";
 +};
 +
-+/* GPIO2/3 */
++/* Pins 80/82, which carry the fuel gauge on the mainboard v1.1 */
++&i2c1 {
++	status = "okay";
++
++	battery@36 {
++		compatible = "maxim,max17048";
++		reg = <0x36>;
++		interrupt-parent = <&gpio3>;
++		interrupts = <RK_PD4 IRQ_TYPE_LEVEL_LOW>; /* GPIO6 */
++		maxim,alert-low-soc-level = <10>;
++		pinctrl-names = "default";
++		pinctrl-0 = <&fuel_gauge_alert_l>;
++		wakeup-source;
++	};
++};
++
++/* GPIO2/3, which carry the fuel gauge on the mainboard v1.2 */
 +&i2c2 {
 +	pinctrl-0 = <&i2c2m1_xfer>;
 +	status = "okay";
@@ -902,6 +929,47 @@ index 0000000..2a69ec8
 +		vddio-supply = <&vcc_1v8>;
 +	};
 +};
+diff --git a/board/batocera/rockchip/rk3568/gbc-opi-cm4-aio/fsoverlay/etc/init.d/S07usbgadget b/board/batocera/rockchip/rk3568/gbc-opi-cm4-aio/fsoverlay/etc/init.d/S07usbgadget
+new file mode 100755
+index 0000000..254335e
+--- /dev/null
++++ b/board/batocera/rockchip/rk3568/gbc-opi-cm4-aio/fsoverlay/etc/init.d/S07usbgadget
+@@ -0,0 +1,35 @@
++#!/bin/bash
++# USB-C as a serial console (ACM), a network port (ECM: BATOCERA.local, or
++# root@169.254.77.1) and a read-only drive with the boot partition: Batocera
++# has it mounted, and two writers would corrupt it
++
++G=/sys/kernel/config/usb_gadget/gbc
++
++[ "$1" = "start" ] || exit 0
++
++mount -t configfs none /sys/kernel/config 2>/dev/null
++mkdir "$G" && cd "$G" || exit 1
++echo 0x1d6b > idVendor          # Linux Foundation
++echo 0x0104 > idProduct         # multifunction composite gadget
++echo 0xef > bDeviceClass
++echo 2 > bDeviceSubClass
++echo 1 > bDeviceProtocol
++mkdir strings/0x409
++echo "GBC CM4 AIO" > strings/0x409/product
++echo "Batocera" > strings/0x409/manufacturer
++echo "gbc-cm4-aio" > strings/0x409/serialnumber
++mkdir -p configs/c.1 functions/acm.GS0 functions/ecm.usb0 functions/mass_storage.0
++echo 02:47:42:43:aa:01 > functions/ecm.usb0/dev_addr
++echo 02:47:42:43:aa:02 > functions/ecm.usb0/host_addr
++echo 1 > functions/mass_storage.0/lun.0/ro
++echo 1 > functions/mass_storage.0/lun.0/removable
++findmnt -no SOURCE /boot > functions/mass_storage.0/lun.0/file
++ln -s functions/acm.GS0 functions/ecm.usb0 functions/mass_storage.0 configs/c.1/
++ls /sys/class/udc | head -1 > UDC
++
++# ConnMan drops Wi-Fi when an Ethernet port is up: it leaves this one alone
++sed -i 's/^NetworkInterfaceBlacklist=/&usb,/' /etc/connman/main.conf
++ip addr add 169.254.77.1/16 dev usb0
++ip link set usb0 up
++
++setsid bash -c 'while :; do /sbin/getty -n -L -l /usr/bin/batocera-autologin 115200 ttyGS0 vt100; sleep 1; done' </dev/null >/dev/null 2>&1 &
 diff --git a/board/batocera/rockchip/rk3568/gbc-opi-cm4-aio/genimage.cfg b/board/batocera/rockchip/rk3568/gbc-opi-cm4-aio/genimage.cfg
 new file mode 100644
 index 0000000..1e6366e
@@ -1065,7 +1133,7 @@ index 0000000..e4dafa6
 + 	if (WARN_ON(format < 0))
 diff --git a/configs/batocera-gbc-opi-cm4-aio.board b/configs/batocera-gbc-opi-cm4-aio.board
 new file mode 100644
-index 0000000..5441168
+index 0000000..01afc2c
 --- /dev/null
 +++ b/configs/batocera-gbc-opi-cm4-aio.board
 @@ -0,0 +1,52 @@
@@ -1079,7 +1147,7 @@ index 0000000..5441168
 +BR2_TARGET_OPTIMIZATION="-pipe -fsigned-char"
 +BR2_TARGET_GENERIC_GETTY_BAUDRATE_115200=y
 +BR2_GLOBAL_PATCH_DIR="$(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/patches $(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/rockchip/patches $(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/rockchip/rk3568/patches"
-+BR2_ROOTFS_OVERLAY="$(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/fsoverlay $(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/rockchip/fsoverlay $(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/rockchip/rk3568/fsoverlay"
++BR2_ROOTFS_OVERLAY="$(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/fsoverlay $(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/rockchip/fsoverlay $(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/rockchip/rk3568/fsoverlay $(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/rockchip/rk3568/gbc-opi-cm4-aio/fsoverlay"
 +
 +# Kernel
 +BR2_LINUX_KERNEL=y
