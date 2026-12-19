@@ -63,7 +63,7 @@ Each module has its own image and its own QEMU machine:
 | GPU             | VideoCore VI          | Mali-G52                          |
 | Boots from      | microSD               | SPI flash, eMMC, microSD in order |
 | Batocera target | `gbc-rpi-cm4-aio`     | `gbc-opi-cm4-aio`                 |
-| QEMU machine    | `gbc-cm4-aio`         | `gbc-aio-opi-cm4`                 |
+| QEMU machine    | `gbc-rpi-cm4-aio`     | `gbc-opi-cm4-aio`                 |
 
 On the Orange Pi CM4, a bootloader in the module's SPI flash or eMMC runs instead of the card's.
 

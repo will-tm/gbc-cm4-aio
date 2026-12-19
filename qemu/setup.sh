@@ -23,7 +23,7 @@ fi
 
 # Patches apply once, onto a fresh clone. After pulling new patches:
 #   rm -rf qemu-src && ./setup.sh
-if [ ! -f "$src/hw/arm/gbc-cm4-aio.c" ]; then
+if [ ! -f "$src/hw/arm/gbc-rpi-cm4-aio.c" ]; then
     echo "--- Applying patches ---"
     for p in "$here"/patches/*/*.patch; do
         [ -e "$p" ] || continue

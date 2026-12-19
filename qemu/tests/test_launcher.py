@@ -37,7 +37,7 @@ class Launcher(unittest.TestCase):
     def test_power_cycle(self):
         card = Path(os.environ['GBC_SESSION_SD']).resolve(strict=True)
         args = [*SERVER, '--port', '0', '--launch', 'qemu-src/build/qemu-system-aarch64',
-                '-M', 'gbc-cm4-aio', '-snapshot',
+                '-M', 'gbc-rpi-cm4-aio', '-snapshot',
                 '-drive', 'if=mtd,format=raw,file=.state/pieeprom.bin',
                 '-drive', f'if=sd,format=raw,file={card}']
         with tempfile.TemporaryFile() as log, subprocess.Popen(args, cwd=ROOT, stdout=log) as server:
@@ -104,7 +104,7 @@ class Launcher(unittest.TestCase):
             with tempfile.TemporaryDirectory(dir=ROOT / '.state') as tmp:
                 pidfile = Path(tmp) / 'pid'
                 args = [*SERVER, '--port', port, '--launch',
-                        'qemu-src/build/qemu-system-aarch64', '-M', 'gbc-cm4-aio',
+                        'qemu-src/build/qemu-system-aarch64', '-M', 'gbc-rpi-cm4-aio',
                         '-S', '-snapshot', '-pidfile', str(pidfile)]
                 with subprocess.Popen(args, cwd=ROOT, stdout=subprocess.PIPE,
                                       text=True) as server:

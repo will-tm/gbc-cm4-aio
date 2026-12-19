@@ -20,7 +20,7 @@ PROT = 3 << 8  # Linux bcm2835-dma.c: BCM2711_DMA40_PROT
 class DMAEngine(unittest.TestCase):
     def setUp(self):
         self.vm = self.enterContext(subprocess.Popen([
-            ROOT / 'qemu-src/build/qemu-system-aarch64', '-M', 'gbc-cm4-aio',
+            ROOT / 'qemu-src/build/qemu-system-aarch64', '-M', 'gbc-rpi-cm4-aio',
             '-display', 'none', '-monitor', 'none', '-serial', 'none',
             '-accel', 'qtest', '-qtest', 'stdio', '-qtest-log', '/dev/null'],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True))

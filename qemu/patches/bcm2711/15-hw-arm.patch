@@ -1,4 +1,4 @@
-hw/arm: the BCM2711 SoC and the gbc-cm4-aio board
+hw/arm: the BCM2711 SoC and the gbc-rpi-cm4-aio board
 
 diff --git a/hw/arm/bcm2711.c b/hw/arm/bcm2711.c
 new file mode 100644
@@ -696,11 +696,11 @@ index 0000000..7a15bab
 +};
 +
 +DEFINE_TYPES(bcm2711_types)
-diff --git a/hw/arm/gbc-cm4-aio.c b/hw/arm/gbc-cm4-aio.c
+diff --git a/hw/arm/gbc-rpi-cm4-aio.c b/hw/arm/gbc-rpi-cm4-aio.c
 new file mode 100644
-index 0000000..5d5d3dc
+index 0000000..d9070bf
 --- /dev/null
-+++ b/hw/arm/gbc-cm4-aio.c
++++ b/hw/arm/gbc-rpi-cm4-aio.c
 @@ -0,0 +1,617 @@
 +/*
 + * GBC CM4 AIO: a Game Boy Color replacement mainboard carrying a Compute
@@ -747,13 +747,13 @@ index 0000000..5d5d3dc
 +#include "system/system.h"
 +#include "qemu/main-loop.h"
 +
-+#define TYPE_GBC_CM4_AIO_MACHINE MACHINE_TYPE_NAME("gbc-cm4-aio")
-+OBJECT_DECLARE_SIMPLE_TYPE(GBCCM4AIOMachineState, GBC_CM4_AIO_MACHINE)
++#define TYPE_GBC_RPI_CM4_AIO_MACHINE MACHINE_TYPE_NAME("gbc-rpi-cm4-aio")
++OBJECT_DECLARE_SIMPLE_TYPE(GBCRPiCM4AIOState, GBC_RPI_CM4_AIO_MACHINE)
 +
 +/* CM4 rev 1.1, 4 GB, Sony UK; the firmware reads it from OTP */
 +#define GBC_CM4_BOARD_REV   0xc03141
 +
-+struct GBCCM4AIOMachineState {
++struct GBCRPiCM4AIOState {
 +    MachineState parent_obj;
 +
 +    BCM2711State soc;
@@ -879,7 +879,7 @@ index 0000000..5d5d3dc
 +/* A pad changed function: input held back for it may flow now */
 +static void uart0_pins_changed(Notifier *n, void *data)
 +{
-+    GBCCM4AIOMachineState *s = container_of(n, GBCCM4AIOMachineState,
++    GBCRPiCM4AIOState *s = container_of(n, GBCRPiCM4AIOState,
 +                                            uart0_pins);
 +    Chardev *chr = qemu_chr_fe_get_driver(&s->soc.uart0.chr);
 +    GBCUart0Chardev *u = CHARDEV_GBC_UART0(chr);
@@ -893,7 +893,7 @@ index 0000000..5d5d3dc
 + * functions are the chip, both powered by WL_REG_ON. -nic
 + * user,model=cyw43455 is the network behind the access point.
 + */
-+static DeviceState *wlan_init(GBCCM4AIOMachineState *s)
++static DeviceState *wlan_init(GBCRPiCM4AIOState *s)
 +{
 +    DeviceState *card = qdev_new(TYPE_SDIO_CARD);
 +    DeviceState *chip = qdev_new(TYPE_CYW43455);
@@ -924,7 +924,7 @@ index 0000000..5d5d3dc
 +    return reg_on;
 +}
 +
-+static Chardev *uart0_pads_new(GBCCM4AIOMachineState *s)
++static Chardev *uart0_pads_new(GBCRPiCM4AIOState *s)
 +{
 +    ChardevCommon common = {};
 +    ChardevBackend backend = {
@@ -972,7 +972,7 @@ index 0000000..5d5d3dc
 +static void key_set(Object *obj, Visitor *v, const char *name,
 +                    void *opaque, Error **errp)
 +{
-+    BCM2711GPIOState *gpio = &GBC_CM4_AIO_MACHINE(obj)->soc.gpio;
++    BCM2711GPIOState *gpio = &GBC_RPI_CM4_AIO_MACHINE(obj)->soc.gpio;
 +    unsigned pin = GPOINTER_TO_UINT(opaque);
 +    bool down;
 +
@@ -985,7 +985,7 @@ index 0000000..5d5d3dc
 +static void key_get(Object *obj, Visitor *v, const char *name,
 +                    void *opaque, Error **errp)
 +{
-+    BCM2711GPIOState *gpio = &GBC_CM4_AIO_MACHINE(obj)->soc.gpio;
++    BCM2711GPIOState *gpio = &GBC_RPI_CM4_AIO_MACHINE(obj)->soc.gpio;
 +    unsigned pin = GPOINTER_TO_UINT(opaque);
 +    bool down = gpio->ext_driven[pin] && !gpio->ext_level[pin];
 +
@@ -996,7 +996,7 @@ index 0000000..5d5d3dc
 + * SW1 grounds D8/D9. R34 pulls PWR_SW high when the switch opens.
 + * Q3 can hold Q1 on independently until Linux releases PWR_ON.
 + */
-+static void rails_down(GBCCM4AIOMachineState *s)
++static void rails_down(GBCRPiCM4AIOState *s)
 +{
 +    s->rails_up = false;
 +    gbc_power_set_system(s->power, false);
@@ -1005,7 +1005,7 @@ index 0000000..5d5d3dc
 +
 +static void power_hold(void *opaque, int n, int level)
 +{
-+    GBCCM4AIOMachineState *s = opaque;
++    GBCRPiCM4AIOState *s = opaque;
 +
 +    if (!level && s->soc.gpio.ext_level[5]) {
 +        rails_down(s);
@@ -1023,7 +1023,7 @@ index 0000000..5d5d3dc
 +    }
 +}
 +
-+static void try_power_up(GBCCM4AIOMachineState *s)
++static void try_power_up(GBCRPiCM4AIOState *s)
 +{
 +    if (!s->rails_up && !s->soc.gpio.ext_level[5] &&
 +        gbc_power_can_run(s->power)) {
@@ -1042,7 +1042,7 @@ index 0000000..5d5d3dc
 +/* The cell or VBUS can no longer hold the boost converter up */
 +static void brownout(void *opaque, int n, int level)
 +{
-+    GBCCM4AIOMachineState *s = opaque;
++    GBCRPiCM4AIOState *s = opaque;
 +
 +    if (level && s->rails_up) {
 +        rails_down(s);
@@ -1052,7 +1052,7 @@ index 0000000..5d5d3dc
 +/* MAX17048 ALRT is open drain onto GPIO6 */
 +static void gauge_alrt(void *opaque, int n, int level)
 +{
-+    GBCCM4AIOMachineState *s = opaque;
++    GBCRPiCM4AIOState *s = opaque;
 +
 +    qemu_set_irq(qdev_get_gpio_in_named(DEVICE(&s->soc.gpio), "pin-in", 6),
 +                 level ? BCM2711_GPIO_FLOAT : 0);
@@ -1060,13 +1060,13 @@ index 0000000..5d5d3dc
 +
 +static void pwr_led_off(void *opaque, int n, int level)
 +{
-+    GBC_CM4_AIO_MACHINE(opaque)->pwr_led_off_level = level;
++    GBC_RPI_CM4_AIO_MACHINE(opaque)->pwr_led_off_level = level;
 +}
 +
 +static void leds_get(Object *obj, Visitor *v, const char *name,
 +                     void *opaque, Error **errp)
 +{
-+    GBCCM4AIOMachineState *s = GBC_CM4_AIO_MACHINE(obj);
++    GBCRPiCM4AIOState *s = GBC_RPI_CM4_AIO_MACHINE(obj);
 +    bool on = s->rails_up && runstate_is_running();
 +    uint32_t leds = 0;
 +
@@ -1090,17 +1090,17 @@ index 0000000..5d5d3dc
 +
 +static bool switch_get(Object *obj, Error **errp)
 +{
-+    return !GBC_CM4_AIO_MACHINE(obj)->soc.gpio.ext_level[5];
++    return !GBC_RPI_CM4_AIO_MACHINE(obj)->soc.gpio.ext_level[5];
 +}
 +
 +static void switch_set(Object *obj, bool on, Error **errp)
 +{
-+    BCM2711GPIOState *gpio = &GBC_CM4_AIO_MACHINE(obj)->soc.gpio;
++    BCM2711GPIOState *gpio = &GBC_RPI_CM4_AIO_MACHINE(obj)->soc.gpio;
 +
 +    qemu_set_irq(qdev_get_gpio_in_named(DEVICE(gpio), "pin-in", 5), !on);
 +    power_hold(obj, 0, bcm2711_gpio_level(gpio, 11));
-+    if (on && GBC_CM4_AIO_MACHINE(obj)->power) {
-+        try_power_up(GBC_CM4_AIO_MACHINE(obj));
++    if (on && GBC_RPI_CM4_AIO_MACHINE(obj)->power) {
++        try_power_up(GBC_RPI_CM4_AIO_MACHINE(obj));
 +    }
 +}
 +
@@ -1109,9 +1109,9 @@ index 0000000..5d5d3dc
 +    "usb-vbus", "battery-soc", "battery-uv", "battery-ua",
 +};
 +
-+static void gbc_cm4_aio_init(MachineState *machine)
++static void gbc_rpi_cm4_aio_init(MachineState *machine)
 +{
-+    GBCCM4AIOMachineState *s = GBC_CM4_AIO_MACHINE(machine);
++    GBCRPiCM4AIOState *s = GBC_RPI_CM4_AIO_MACHINE(machine);
 +    DriveInfo *dinfo;
 +    I2CSlave *core, *rails;
 +    DeviceState *lcd, *pcm, *expander;
@@ -1260,9 +1260,9 @@ index 0000000..5d5d3dc
 +    }
 +}
 +
-+static void gbc_cm4_aio_reset(MachineState *machine, ResetType type)
++static void gbc_rpi_cm4_aio_reset(MachineState *machine, ResetType type)
 +{
-+    GBCCM4AIOMachineState *s = GBC_CM4_AIO_MACHINE(machine);
++    GBCRPiCM4AIOState *s = GBC_RPI_CM4_AIO_MACHINE(machine);
 +
 +    qemu_devices_reset(type);
 +    if (!gbc_power_can_run(s->power)) {
@@ -1284,13 +1284,13 @@ index 0000000..5d5d3dc
 +    }
 +}
 +
-+static void gbc_cm4_aio_class_init(ObjectClass *oc, const void *data)
++static void gbc_rpi_cm4_aio_class_init(ObjectClass *oc, const void *data)
 +{
 +    MachineClass *mc = MACHINE_CLASS(oc);
 +
 +    mc->desc = "GBC CM4 AIO (Compute Module 4 Lite, 4 GB, BCM2711)";
-+    mc->init = gbc_cm4_aio_init;
-+    mc->reset = gbc_cm4_aio_reset;
++    mc->init = gbc_rpi_cm4_aio_init;
++    mc->reset = gbc_rpi_cm4_aio_reset;
 +    mc->default_ram_size = 4 * GiB;
 +    mc->default_ram_id = "ram";
 +    mc->min_cpus = BCM2711_NCPUS;
@@ -1301,7 +1301,7 @@ index 0000000..5d5d3dc
 +    mc->no_cdrom = 1;
 +}
 +
-+static const TypeInfo gbc_cm4_aio_types[] = {
++static const TypeInfo gbc_rpi_cm4_aio_types[] = {
 +    {
 +        .name = TYPE_CHARDEV_GBC_UART0,
 +        .parent = TYPE_CHARDEV,
@@ -1310,15 +1310,15 @@ index 0000000..5d5d3dc
 +        .class_init = uart0_class_init,
 +    },
 +    {
-+        .name = TYPE_GBC_CM4_AIO_MACHINE,
++        .name = TYPE_GBC_RPI_CM4_AIO_MACHINE,
 +        .parent = TYPE_MACHINE,
-+        .instance_size = sizeof(GBCCM4AIOMachineState),
-+        .class_init = gbc_cm4_aio_class_init,
++        .instance_size = sizeof(GBCRPiCM4AIOState),
++        .class_init = gbc_rpi_cm4_aio_class_init,
 +        .interfaces = aarch64_machine_interfaces,
 +    },
 +};
 +
-+DEFINE_TYPES(gbc_cm4_aio_types)
++DEFINE_TYPES(gbc_rpi_cm4_aio_types)
 diff --git a/include/hw/arm/bcm2711.h b/include/hw/arm/bcm2711.h
 new file mode 100644
 index 0000000..540cbda

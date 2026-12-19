@@ -1,10 +1,10 @@
-hw/arm: the RK3566 SoC and the gbc-aio-opi-cm4 board
+hw/arm: the RK3566 SoC and the gbc-opi-cm4-aio board
 
-diff --git a/hw/arm/gbc-aio-opi-cm4.c b/hw/arm/gbc-aio-opi-cm4.c
+diff --git a/hw/arm/gbc-opi-cm4-aio.c b/hw/arm/gbc-opi-cm4-aio.c
 new file mode 100644
-index 0000000..1b1b331
+index 0000000..629f387
 --- /dev/null
-+++ b/hw/arm/gbc-aio-opi-cm4.c
++++ b/hw/arm/gbc-opi-cm4-aio.c
 @@ -0,0 +1,575 @@
 +/*
 + * GBC CM4 AIO: a Game Boy Color replacement mainboard carrying an Orange Pi
@@ -48,10 +48,10 @@ index 0000000..1b1b331
 +#include "system/system.h"
 +#include "net/net.h"
 +
-+#define TYPE_GBC_AIO_OPI_CM4_MACHINE MACHINE_TYPE_NAME("gbc-aio-opi-cm4")
-+OBJECT_DECLARE_SIMPLE_TYPE(GBCAIOOPiCM4State, GBC_AIO_OPI_CM4_MACHINE)
++#define TYPE_GBC_OPI_CM4_AIO_MACHINE MACHINE_TYPE_NAME("gbc-opi-cm4-aio")
++OBJECT_DECLARE_SIMPLE_TYPE(GBCOPiCM4AIOState, GBC_OPI_CM4_AIO_MACHINE)
 +
-+struct GBCAIOOPiCM4State {
++struct GBCOPiCM4AIOState {
 +    MachineState parent_obj;
 +
 +    RK3566State soc;
@@ -112,29 +112,29 @@ index 0000000..1b1b331
 +    LED_FULL,       /* D4: STAT2, charge complete */
 +};
 +
-+static RockchipGPIOState *pin_bank(GBCAIOOPiCM4State *s, unsigned pin)
++static RockchipGPIOState *pin_bank(GBCOPiCM4AIOState *s, unsigned pin)
 +{
 +    return &s->soc.gpio[pin / 32];
 +}
 +
-+static void drive_pin(GBCAIOOPiCM4State *s, unsigned pin, int level)
++static void drive_pin(GBCOPiCM4AIOState *s, unsigned pin, int level)
 +{
 +    qemu_set_irq(qdev_get_gpio_in_named(DEVICE(pin_bank(s, pin)), "pin-in",
 +                                        pin % 32), level);
 +}
 +
-+static bool pin_level(GBCAIOOPiCM4State *s, unsigned pin)
++static bool pin_level(GBCOPiCM4AIOState *s, unsigned pin)
 +{
 +    return rockchip_gpio_level(pin_bank(s, pin), pin % 32);
 +}
 +
-+static void connect_pin(GBCAIOOPiCM4State *s, unsigned pin, qemu_irq to)
++static void connect_pin(GBCOPiCM4AIOState *s, unsigned pin, qemu_irq to)
 +{
 +    qdev_connect_gpio_out_named(DEVICE(pin_bank(s, pin)), "pin-out", pin % 32,
 +                                to);
 +}
 +
-+static bool pin_grounded(GBCAIOOPiCM4State *s, unsigned pin)
++static bool pin_grounded(GBCOPiCM4AIOState *s, unsigned pin)
 +{
 +    RockchipGPIOState *gpio = pin_bank(s, pin);
 +
@@ -147,7 +147,7 @@ index 0000000..1b1b331
 +    bool down;
 +
 +    if (visit_type_bool(v, name, &down, errp)) {
-+        drive_pin(GBC_AIO_OPI_CM4_MACHINE(obj), GPOINTER_TO_UINT(opaque),
++        drive_pin(GBC_OPI_CM4_AIO_MACHINE(obj), GPOINTER_TO_UINT(opaque),
 +                  down ? 0 : ROCKCHIP_GPIO_FLOAT);
 +    }
 +}
@@ -155,13 +155,13 @@ index 0000000..1b1b331
 +static void key_get(Object *obj, Visitor *v, const char *name, void *opaque,
 +                    Error **errp)
 +{
-+    bool down = pin_grounded(GBC_AIO_OPI_CM4_MACHINE(obj),
++    bool down = pin_grounded(GBC_OPI_CM4_AIO_MACHINE(obj),
 +                             GPOINTER_TO_UINT(opaque));
 +
 +    visit_type_bool(v, name, &down, errp);
 +}
 +
-+static bool switch_closed(GBCAIOOPiCM4State *s)
++static bool switch_closed(GBCOPiCM4AIOState *s)
 +{
 +    return pin_grounded(s, PIN_PWR_SW);
 +}
@@ -170,7 +170,7 @@ index 0000000..1b1b331
 + * SW1 grounds D8/D9. R34 pulls PWR_SW high when the switch opens.
 + * Q3 can hold Q1 on independently until Linux releases PWR_ON.
 + */
-+static void rails_down(GBCAIOOPiCM4State *s)
++static void rails_down(GBCOPiCM4AIOState *s)
 +{
 +    s->rails_up = false;
 +    gbc_power_set_system(s->power, false);
@@ -179,7 +179,7 @@ index 0000000..1b1b331
 +
 +static void power_hold(void *opaque, int n, int level)
 +{
-+    GBCAIOOPiCM4State *s = opaque;
++    GBCOPiCM4AIOState *s = opaque;
 +
 +    if (!level && !switch_closed(s)) {
 +        rails_down(s);
@@ -197,7 +197,7 @@ index 0000000..1b1b331
 +    }
 +}
 +
-+static void try_power_up(GBCAIOOPiCM4State *s)
++static void try_power_up(GBCOPiCM4AIOState *s)
 +{
 +    if (!s->rails_up && switch_closed(s) && gbc_power_can_run(s->power)) {
 +        s->autostart = true;
@@ -215,7 +215,7 @@ index 0000000..1b1b331
 +/* The cell or VBUS can no longer hold the boost converter up */
 +static void brownout(void *opaque, int n, int level)
 +{
-+    GBCAIOOPiCM4State *s = opaque;
++    GBCOPiCM4AIOState *s = opaque;
 +
 +    if (level && s->rails_up) {
 +        rails_down(s);
@@ -231,7 +231,7 @@ index 0000000..1b1b331
 +static void leds_get(Object *obj, Visitor *v, const char *name, void *opaque,
 +                     Error **errp)
 +{
-+    GBCAIOOPiCM4State *s = GBC_AIO_OPI_CM4_MACHINE(obj);
++    GBCOPiCM4AIOState *s = GBC_OPI_CM4_AIO_MACHINE(obj);
 +    uint32_t leds = 0;
 +
 +    if (s->rails_up && runstate_is_running()) {
@@ -248,12 +248,12 @@ index 0000000..1b1b331
 +
 +static bool switch_get(Object *obj, Error **errp)
 +{
-+    return switch_closed(GBC_AIO_OPI_CM4_MACHINE(obj));
++    return switch_closed(GBC_OPI_CM4_AIO_MACHINE(obj));
 +}
 +
 +static void switch_set(Object *obj, bool on, Error **errp)
 +{
-+    GBCAIOOPiCM4State *s = GBC_AIO_OPI_CM4_MACHINE(obj);
++    GBCOPiCM4AIOState *s = GBC_OPI_CM4_AIO_MACHINE(obj);
 +
 +    drive_pin(s, PIN_PWR_SW, !on);
 +    power_hold(s, 0, pin_level(s, PIN_PWR_ON));
@@ -262,7 +262,7 @@ index 0000000..1b1b331
 +    }
 +}
 +
-+static void init_power(GBCAIOOPiCM4State *s)
++static void init_power(GBCOPiCM4AIOState *s)
 +{
 +    static const char *const power_props[] = {
 +        "usb-vbus", "battery-soc", "battery-uv", "battery-ua",
@@ -315,7 +315,7 @@ index 0000000..1b1b331
 + * by WL_REG_ON. -nic user,model=cyw43455 is the network behind the access
 + * point.
 + */
-+static void init_wlan(GBCAIOOPiCM4State *s)
++static void init_wlan(GBCOPiCM4AIOState *s)
 +{
 +    DeviceState *card = qdev_new(TYPE_SDIO_CARD);
 +    DeviceState *chip = qdev_new(TYPE_CYW43455);
@@ -399,7 +399,7 @@ index 0000000..1b1b331
 +}
 +
 +/* Before the SoC is realized: UART1 takes its chardev then */
-+static void init_bt(GBCAIOOPiCM4State *s)
++static void init_bt(GBCOPiCM4AIOState *s)
 +{
 +    ChardevCommon common = {};
 +    ChardevBackend backend = {
@@ -421,7 +421,7 @@ index 0000000..1b1b331
 +}
 +
 +/* The LT031 panel on DSI1 */
-+static void init_lcd(GBCAIOOPiCM4State *s)
++static void init_lcd(GBCOPiCM4AIOState *s)
 +{
 +    DeviceState *lcd = qdev_new(TYPE_LT031MDZ4000);
 +
@@ -433,7 +433,7 @@ index 0000000..1b1b331
 +    connect_pin(s, PIN_LCD_BL, qdev_get_gpio_in(lcd, 1));
 +}
 +
-+static void init_storage(GBCAIOOPiCM4State *s)
++static void init_storage(GBCOPiCM4AIOState *s)
 +{
 +    DriveInfo *dinfo = drive_get(IF_MTD, 0, 0);
 +    DeviceState *dev;
@@ -471,9 +471,9 @@ index 0000000..1b1b331
 +    }
 +}
 +
-+static void gbc_aio_opi_cm4_init(MachineState *machine)
++static void gbc_opi_cm4_aio_init(MachineState *machine)
 +{
-+    GBCAIOOPiCM4State *s = GBC_AIO_OPI_CM4_MACHINE(machine);
++    GBCOPiCM4AIOState *s = GBC_OPI_CM4_AIO_MACHINE(machine);
 +    I2CSlave *pmic;
 +
 +    object_initialize_child(OBJECT(machine), "soc", &s->soc, TYPE_RK3566);
@@ -523,9 +523,9 @@ index 0000000..1b1b331
 +    }
 +}
 +
-+static void gbc_aio_opi_cm4_reset(MachineState *machine, ResetType type)
++static void gbc_opi_cm4_aio_reset(MachineState *machine, ResetType type)
 +{
-+    GBCAIOOPiCM4State *s = GBC_AIO_OPI_CM4_MACHINE(machine);
++    GBCOPiCM4AIOState *s = GBC_OPI_CM4_AIO_MACHINE(machine);
 +
 +    qemu_devices_reset(type);
 +    if (!gbc_power_can_run(s->power)) {
@@ -546,13 +546,13 @@ index 0000000..1b1b331
 +    }
 +}
 +
-+static void gbc_aio_opi_cm4_class_init(ObjectClass *oc, const void *data)
++static void gbc_opi_cm4_aio_class_init(ObjectClass *oc, const void *data)
 +{
 +    MachineClass *mc = MACHINE_CLASS(oc);
 +
 +    mc->desc = "GBC CM4 AIO (Orange Pi Compute Module 4, RK3566)";
-+    mc->init = gbc_aio_opi_cm4_init;
-+    mc->reset = gbc_aio_opi_cm4_reset;
++    mc->init = gbc_opi_cm4_aio_init;
++    mc->reset = gbc_opi_cm4_aio_reset;
 +    mc->default_ram_size = 4 * GiB;
 +    mc->default_ram_id = "ram";
 +    mc->min_cpus = RK3566_NCPUS;
@@ -563,7 +563,7 @@ index 0000000..1b1b331
 +    mc->no_cdrom = 1;
 +}
 +
-+static const TypeInfo gbc_aio_opi_cm4_types[] = {
++static const TypeInfo gbc_opi_cm4_aio_types[] = {
 +    {
 +        .name = TYPE_CHARDEV_GBC_OPI_BT,
 +        .parent = TYPE_CHARDEV,
@@ -572,15 +572,15 @@ index 0000000..1b1b331
 +        .class_init = bt_uart_class_init,
 +    },
 +    {
-+        .name = TYPE_GBC_AIO_OPI_CM4_MACHINE,
++        .name = TYPE_GBC_OPI_CM4_AIO_MACHINE,
 +        .parent = TYPE_MACHINE,
-+        .instance_size = sizeof(GBCAIOOPiCM4State),
-+        .class_init = gbc_aio_opi_cm4_class_init,
++        .instance_size = sizeof(GBCOPiCM4AIOState),
++        .class_init = gbc_opi_cm4_aio_class_init,
 +        .interfaces = aarch64_machine_interfaces,
 +    },
 +};
 +
-+DEFINE_TYPES(gbc_aio_opi_cm4_types)
++DEFINE_TYPES(gbc_opi_cm4_aio_types)
 diff --git a/hw/arm/rk3566.c b/hw/arm/rk3566.c
 new file mode 100644
 index 0000000..fcd71a3

@@ -21,7 +21,7 @@ SD = Path(os.environ.get('GBC_FIRMWARE_SD') or ROOT / '.state/sd.img')
                      'needs .state/pieeprom.bin (run.sh fetches it) and a card: '
                      '.state/sd.img, or GBC_FIRMWARE_SD')
 class FirmwareBoot(unittest.TestCase):
-    machine = ['qemu-src/build/qemu-system-aarch64', '-M', 'gbc-cm4-aio',
+    machine = ['qemu-src/build/qemu-system-aarch64', '-M', 'gbc-rpi-cm4-aio',
                 '-snapshot', '-display', 'none', '-serial', 'none',
                 '-drive', f'if=mtd,format=raw,file={EEPROM}',
                 '-drive', f'if=sd,format=raw,file={SD}']

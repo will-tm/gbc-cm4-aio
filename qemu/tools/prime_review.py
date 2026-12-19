@@ -22,7 +22,7 @@ def prime(state):
         disk = Path(tmp) / 'first-boot.img'
         subprocess.run(['cp', *flags, source, disk], check=True)
         disk.chmod(0o600)
-        args = [ROOT / 'qemu-src/build/qemu-system-aarch64', '-M', 'gbc-cm4-aio',
+        args = [ROOT / 'qemu-src/build/qemu-system-aarch64', '-M', 'gbc-rpi-cm4-aio',
                 '-display', 'none', '-monitor', 'none', '-no-shutdown',
                 '-serial', 'null', '-serial', 'stdio',
                 '-drive', f'if=mtd,format=raw,snapshot=on,file={state}/diagnostic.bin',

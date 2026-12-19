@@ -16,7 +16,7 @@ class VBlank(unittest.TestCase):
         with panel.open('x+b') as f:
             f.truncate(4 * 1024 * 1024)
             mirror = self.enterContext(mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ))
-        args = ['qemu-src/build/qemu-system-aarch64', '-M', 'gbc-cm4-aio',
+        args = ['qemu-src/build/qemu-system-aarch64', '-M', 'gbc-rpi-cm4-aio',
                 '-display', 'none', '-serial', 'none', '-monitor', 'none',
                 '-object', f'memory-backend-file,id=panel,mem-path={panel},size=4M,share=on',
                 '-global', 'bcm2711-dsi1.mirror=panel',

@@ -25,7 +25,7 @@ VERSION = bytes.fromhex('040e0c010110' '00' '09' '0000' '09' '0f00' '1961')
 class Bluetooth(unittest.TestCase):
     def test_hci_over_uart0(self):
         args = [str(ROOT / 'qemu-src/build/qemu-system-aarch64'),
-                '-M', 'gbc-cm4-aio', '-display', 'none', '-serial', 'none',
+                '-M', 'gbc-rpi-cm4-aio', '-display', 'none', '-serial', 'none',
                 '-accel', 'qtest', '-qtest', 'stdio', '-qtest-log', '/dev/null']
         with subprocess.Popen(args, cwd=ROOT, stdin=subprocess.PIPE,
                               stdout=subprocess.PIPE, text=True) as proc:
@@ -92,7 +92,7 @@ class Bluetooth(unittest.TestCase):
     def test_gamepad(self):
         with tempfile.TemporaryDirectory(dir=ROOT / '.state') as tmp:
             args = [str(ROOT / 'qemu-src/build/qemu-system-aarch64'),
-                    '-M', 'gbc-cm4-aio', '-display', 'none', '-serial', 'none',
+                    '-M', 'gbc-rpi-cm4-aio', '-display', 'none', '-serial', 'none',
                     '-accel', 'qtest', '-qtest', 'stdio', '-qtest-log', '/dev/null',
                     '-qmp', 'unix:monitor,server=on,wait=off']
             with subprocess.Popen(args, cwd=tmp, stdin=subprocess.PIPE,

@@ -15,7 +15,7 @@ class Power(unittest.TestCase):
     def setUp(self):
         tmp = self.enterContext(tempfile.TemporaryDirectory(dir=ROOT / '.state'))
         vm = self.enterContext(subprocess.Popen([
-            ROOT / 'qemu-src/build/qemu-system-aarch64', '-M', 'gbc-cm4-aio',
+            ROOT / 'qemu-src/build/qemu-system-aarch64', '-M', 'gbc-rpi-cm4-aio',
             '-display', 'none', '-monitor', 'none', '-serial', 'none',
             '-accel', 'qtest', '-qtest', 'stdio', '-qtest-log', '/dev/null',
             '-qmp', 'unix:monitor,server=on,wait=off'], cwd=tmp, stdin=subprocess.PIPE,

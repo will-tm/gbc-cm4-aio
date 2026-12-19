@@ -18,7 +18,7 @@ class V3DProbe(unittest.TestCase):
     @unittest.skipUnless(os.getenv('GBC_SESSION_SD'), 'needs a review card')
     def test_render_node(self):
         card = Path(os.environ['GBC_SESSION_SD']).resolve(strict=True)
-        args = ['qemu-src/build/qemu-system-aarch64', '-M', 'gbc-cm4-aio',
+        args = ['qemu-src/build/qemu-system-aarch64', '-M', 'gbc-rpi-cm4-aio',
                 '-display', 'none', '-monitor', 'none', '-snapshot',
                 '-serial', 'null', '-serial', 'stdio',
                 '-drive', 'if=mtd,format=raw,file=.state/pieeprom.bin',
@@ -52,7 +52,7 @@ class V3DProbe(unittest.TestCase):
                 vm.kill()
 
     def run_qtest(self, check, trace=None):
-        args = ['qemu-src/build/qemu-system-aarch64', '-M', 'gbc-cm4-aio',
+        args = ['qemu-src/build/qemu-system-aarch64', '-M', 'gbc-rpi-cm4-aio',
                 '-display', 'none', '-serial', 'none', '-monitor', 'none',
                 '-accel', 'qtest', '-qtest', 'stdio', '-qtest-log', '/dev/null',
                 *self.extra]

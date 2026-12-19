@@ -489,7 +489,7 @@ def launch(server, args):
             f.truncate(4 * 1024 * 1024)
             Handler.board.mirror = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
         # The Orange Pi CM4 has one console, UART2, from boot loader to login
-        opi = 'gbc-aio-opi-cm4' in args.launch
+        opi = 'gbc-opi-cm4-aio' in args.launch
         serials = ['-chardev', f'socket,id=mini,path={args.serial},server=on,wait=on']
         if opi:
             args.boot_serial = None

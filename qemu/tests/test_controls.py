@@ -15,7 +15,7 @@ class Controls(unittest.TestCase):
     def test_controls(self):
         with tempfile.TemporaryDirectory(dir=ROOT / '.state') as tmp:
             args = [str(ROOT / 'qemu-src/build/qemu-system-aarch64'),
-                    '-M', 'gbc-cm4-aio', '-display', 'none', '-serial', 'none',
+                    '-M', 'gbc-rpi-cm4-aio', '-display', 'none', '-serial', 'none',
                     '-no-shutdown', '-accel', 'qtest', '-qtest', 'stdio', '-qtest-log', '/dev/null',
                     '-qmp', 'unix:monitor,server=on,wait=off',
                     '-chardev', 'socket,id=pcm-out,path=audio,server=on,wait=off']

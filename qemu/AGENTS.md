@@ -2,7 +2,7 @@
 
 Guidance for coding agents working in this directory.
 
-`-M gbc-cm4-aio` is a QEMU machine for the GBC CM4 AIO mainboard (v1.2) with
+`-M gbc-rpi-cm4-aio` is a QEMU machine for the GBC CM4 AIO mainboard (v1.2) with
 a Compute Module 4 Lite (4 GB, wireless) and the LT031MDZ4000 display
 adapter. The goal is an unmodified Batocera boot: the BCM2711's VideoCore VI VPU runs the CM4's EEPROM bootloader and
 `start4.elf`, which release the four Cortex-A72 cores into Linux. Nothing on
@@ -10,7 +10,7 @@ the boot path is replaced by a host-side shortcut except the mask ROM, whose
 hand-off state is reproduced (`bcm2711_boot_rom`). Roadmap: `TODO.md`
 (local, not in git); board map: `../hardware/board-map.md`.
 
-`-M gbc-aio-opi-cm4` is the same board with an Orange Pi Compute Module 4
+`-M gbc-opi-cm4-aio` is the same board with an Orange Pi Compute Module 4
 (RK3566, 4 GB). Its boot ROM loads the DRAM blob and U-Boot SPL from SPI
 flash, eMMC or the microSD card, in that order; they start BL31, U-Boot and
 Linux.
@@ -53,7 +53,7 @@ Every patch must pass `perl scripts/checkpatch.pl --no-signoff -q`.
   the VC peripheral window (VC bus `0x7c000000`-`0x7fffffff`), its ARM view
   at `0xfc000000`, the VPU's view (four 1 GiB SDRAM aliases plus the
   window), the VC interrupt fan-out, and the boot ROM hand-off.
-- `hw/arm/gbc-cm4-aio.c` — the board: RAM, EEPROM, SD card, the parts on the
+- `hw/arm/gbc-rpi-cm4-aio.c` — the board: RAM, EEPROM, SD card, the parts on the
   mainboard and how they connect to CM4 pins.
 - `hw/videocore/` — the VPU: `vc4-vpu*.c` is the instruction-set core
   (no QEMU dependencies, also built by `tests/vpu/`); `bcm2711-vpu.c` is the
@@ -65,7 +65,7 @@ Every patch must pass `perl scripts/checkpatch.pl --no-signoff -q`.
 
 - `hw/arm/rk3566.c`, `include/hw/arm/rk3566.h` — the RK3566: CPUs, GICv3,
   PL330s, USB, the boot ROM, and where every block sits.
-- `hw/arm/gbc-aio-opi-cm4.c` — the board with the Orange Pi CM4: the same
+- `hw/arm/gbc-opi-cm4-aio.c` — the board with the Orange Pi CM4: the same
   parts on the module's pins, the RK809 PMIC, Wi-Fi and Bluetooth.
 - `hw/display/mali/` — the Mali-G52: shader core, tiler, texture units and
   tile buffer, without QEMU dependencies, also built by `tests/mali/`.

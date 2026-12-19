@@ -23,7 +23,7 @@ class OrangePi(unittest.TestCase):
     def test_controls(self):
         with tempfile.TemporaryDirectory(dir=ROOT / '.state') as tmp:
             args = [str(ROOT / 'qemu-src/build/qemu-system-aarch64'),
-                    '-M', 'gbc-aio-opi-cm4', '-display', 'none', '-serial', 'none',
+                    '-M', 'gbc-opi-cm4-aio', '-display', 'none', '-serial', 'none',
                     '-no-shutdown', '-accel', 'qtest', '-qtest', 'stdio', '-qtest-log', '/dev/null',
                     '-qmp', 'unix:monitor,server=on,wait=off']
             with subprocess.Popen(args, cwd=tmp, stdin=subprocess.PIPE,
@@ -97,7 +97,7 @@ class OrangePi(unittest.TestCase):
     def clock(self, date):
         """The PMIC's registers at date, and its alarm two seconds later"""
         args = [str(ROOT / 'qemu-src/build/qemu-system-aarch64'),
-                '-M', 'gbc-aio-opi-cm4', '-display', 'none', '-serial', 'none',
+                '-M', 'gbc-opi-cm4-aio', '-display', 'none', '-serial', 'none',
                 '-monitor', 'none', '-rtc', f'base={date}T12:34:56,clock=vm',
                 '-accel', 'qtest', '-qtest', 'stdio', '-qtest-log', '/dev/null']
         with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,

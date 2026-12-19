@@ -112,9 +112,9 @@ if [ -f "$sd" ]; then
                                                      sed 's/,/,,/g')" "$@"
 fi
 if [ -n "$opi" ]; then
-    set -- -M gbc-aio-opi-cm4 "$@"
+    set -- -M gbc-opi-cm4-aio "$@"
 else
-    set -- -M gbc-cm4-aio \
+    set -- -M gbc-rpi-cm4-aio \
         -global bcm2711-v3d.host-gpu=$host_gpu \
         -drive if=mtd,format=raw,file="$eeprom" "$@"
 fi

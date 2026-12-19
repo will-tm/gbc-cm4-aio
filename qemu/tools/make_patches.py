@@ -80,8 +80,8 @@ GROUPS = {
          ["hw/display/bcm2711_"]),
         ("hw-videocore", "hw/videocore: the VPU and the V3D GPU",
          ["hw/videocore/", "hw/Kconfig", "hw/meson.build", "meson.build"]),
-        ("hw-arm", "hw/arm: the BCM2711 SoC and the gbc-cm4-aio board",
-         ["hw/arm/bcm2711", "hw/arm/gbc-cm4-aio"]),
+        ("hw-arm", "hw/arm: the BCM2711 SoC and the gbc-rpi-cm4-aio board",
+         ["hw/arm/bcm2711", "hw/arm/gbc-rpi-cm4-aio"]),
     ],
     "rk3566": [
         ("hw-char", "hw/char: the RK3566's DesignWare UART",
@@ -106,8 +106,8 @@ GROUPS = {
          ["hw/display/rk3566_", "hw/display/dw_", "hw/display/lt031mdz4000"]),
         ("mali-g52", "hw/display: the Mali-G52 GPU",
          ["hw/display/mali", "hw/display/Kconfig"]),
-        ("hw-arm", "hw/arm: the RK3566 SoC and the gbc-aio-opi-cm4 board",
-         ["hw/arm/rk3566", "hw/arm/gbc-aio-opi-cm4"]),
+        ("hw-arm", "hw/arm: the RK3566 SoC and the gbc-opi-cm4-aio board",
+         ["hw/arm/rk3566", "hw/arm/gbc-opi-cm4-aio"]),
     ],
 }
 

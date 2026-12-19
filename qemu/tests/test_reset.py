@@ -11,7 +11,7 @@ import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-QEMU = [str(ROOT / 'qemu-src/build/qemu-system-aarch64'), '-M', 'gbc-cm4-aio',
+QEMU = [str(ROOT / 'qemu-src/build/qemu-system-aarch64'), '-M', 'gbc-rpi-cm4-aio',
         '-snapshot', '-display', 'none', '-monitor', 'none',
         '-qmp', 'unix:qmp,server=on,wait=off']
 
