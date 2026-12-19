@@ -413,6 +413,9 @@ def audio_relay(board, path):
     while True:
         try:
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+                # QEMU drops a packet the socket cannot take at once: room
+                # for a second of audio (macOS gives 8 KiB, 46 ms).
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1 << 20)
                 sock.connect(path)
                 data = bytearray()
                 while chunk := sock.recv(8192):
