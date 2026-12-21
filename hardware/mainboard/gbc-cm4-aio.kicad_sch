@@ -35,16 +35,6 @@
 	)
 	(wire
 		(pts
-			(xy 91.44 60.96) (xy 121.92 60.96)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "036ddd34-e42b-5ef7-bd7b-2d2e6650a6c0")
-	)
-	(wire
-		(pts
 			(xy 175.26 81.28) (xy 205.74 81.28)
 		)
 		(stroke
@@ -122,6 +112,16 @@
 			(type default)
 		)
 		(uuid "2c5b5e2a-67cb-5b20-9115-bae88c4aa59a")
+	)
+	(wire
+		(pts
+			(xy 91.44 60.96) (xy 121.92 60.96)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "33e0260b-9223-57b9-8d80-5ad758379be6")
 	)
 	(wire
 		(pts
@@ -593,6 +593,16 @@
 		)
 		(uuid "6306837c-3534-5ee4-b077-f95cf2116665")
 	)
+	(label "BTN_DOWN"
+		(at 93.98 60.96 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "696fddda-cdbd-52a3-b810-9dfbef967367")
+	)
 	(label "DSI1_D1_N"
 		(at 177.8 71.12 0)
 		(effects
@@ -703,16 +713,6 @@
 		)
 		(uuid "bd18c25f-d6b1-54ed-8788-89dee0fee30b")
 	)
-	(label "BTN_BOTTOM"
-		(at 93.98 60.96 0)
-		(effects
-			(font
-				(size 1.27 1.27)
-			)
-			(justify left bottom)
-		)
-		(uuid "d82ac0e6-44df-522d-b7a0-6469fd1c9415")
-	)
 	(label "NAV_DOWN"
 		(at 93.98 86.36 0)
 		(effects
@@ -781,9 +781,9 @@
 				(justify left)
 			)
 		)
-		(pin "BTN_BOTTOM" input
+		(pin "BTN_DOWN" input
 			(at 121.92 60.96 180)
-			(uuid "409a7e87-74ab-5e23-ae8b-576535de5a44")
+			(uuid "e1d31503-1f9b-50aa-b7fa-ec9e403d9cab")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -1293,9 +1293,9 @@
 				(justify right)
 			)
 		)
-		(pin "BTN_BOTTOM" output
+		(pin "BTN_DOWN" output
 			(at 91.44 60.96 0)
-			(uuid "118ebee6-b362-5061-9862-76ca0e97c356")
+			(uuid "8170d0b0-c8ef-54d5-a87e-30dc47a4f005")
 			(effects
 				(font
 					(size 1.27 1.27)

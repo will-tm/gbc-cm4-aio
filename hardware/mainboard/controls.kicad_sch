@@ -1685,7 +1685,7 @@
 		)
 		(uuid "ca9c1e8b-f50b-490a-82de-8391321b1931")
 	)
-	(hierarchical_label "BTN_BOTTOM"
+	(hierarchical_label "BTN_DOWN"
 		(shape output)
 		(at 35.56 59.69 180)
 		(effects
@@ -1696,7 +1696,7 @@
 		)
 		(uuid "d46278ac-1955-4622-be25-038c14f185ae")
 	)
-	(hierarchical_label "BTN_BOTTOM"
+	(hierarchical_label "BTN_DOWN"
 		(shape output)
 		(at 123.19 35.56 180)
 		(effects
@@ -2099,7 +2099,7 @@
 				)
 			)
 		)
-		(property "Value" "BTN_BOTTOM"
+		(property "Value" "BTN_DOWN"
 			(at 76.454 58.166 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -2248,7 +2248,7 @@
 		(dnp no)
 		(fields_autoplaced yes)
 		(uuid "1e89e416-943d-4aa6-9ce8-0ea951f7d86e")
-		(property "Reference" "#PWR110"
+		(property "Reference" "#PWR118"
 			(at 154.94 116.84 0)
 			(hide yes)
 			(show_name no)
@@ -2308,7 +2308,7 @@
 		(instances
 			(project "gbc-cm4-aio"
 				(path "/4dda0f32-68f6-467e-9c4a-af7e2b8a8793/cffce438-ddf5-56fa-a81f-815ce1a6a56a"
-					(reference "#PWR110")
+					(reference "#PWR118")
 					(unit 1)
 				)
 			)
@@ -2326,7 +2326,7 @@
 		(dnp no)
 		(fields_autoplaced yes)
 		(uuid "3b2981c6-2710-4daf-8373-f3875eea1c4c")
-		(property "Reference" "#PWR109"
+		(property "Reference" "#PWR117"
 			(at 123.19 66.04 0)
 			(hide yes)
 			(show_name no)
@@ -2386,7 +2386,7 @@
 		(instances
 			(project "gbc-cm4-aio"
 				(path "/4dda0f32-68f6-467e-9c4a-af7e2b8a8793/cffce438-ddf5-56fa-a81f-815ce1a6a56a"
-					(reference "#PWR109")
+					(reference "#PWR117")
 					(unit 1)
 				)
 			)
@@ -2483,7 +2483,7 @@
 		(dnp no)
 		(fields_autoplaced yes)
 		(uuid "97796675-9830-4e16-89d7-0806639eb1a3")
-		(property "Reference" "#PWR108"
+		(property "Reference" "#PWR116"
 			(at 88.9 95.25 0)
 			(hide yes)
 			(show_name no)
@@ -2543,7 +2543,7 @@
 		(instances
 			(project "gbc-cm4-aio"
 				(path "/4dda0f32-68f6-467e-9c4a-af7e2b8a8793/cffce438-ddf5-56fa-a81f-815ce1a6a56a"
-					(reference "#PWR108")
+					(reference "#PWR116")
 					(unit 1)
 				)
 			)

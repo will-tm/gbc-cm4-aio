@@ -2715,6 +2715,12 @@
 		(uuid "23a47f44-7e15-4bf7-aba9-f7f97f9aba52")
 	)
 	(junction
+		(at 43.18 57.15)
+		(diameter 0)
+		(color 0 0 0 0)
+		(uuid "27e8871f-0395-5e9c-b6df-f6a492862241")
+	)
+	(junction
 		(at 105.41 46.99)
 		(diameter 0)
 		(color 0 0 0 0)
@@ -2828,10 +2834,6 @@
 		(color 0 0 0 0)
 		(uuid "ff0bca37-7a21-491d-99d2-17fe6fa588ff")
 	)
-	(no_connect
-		(at 45.72 52.07)
-		(uuid "9c69e2ec-861a-5829-8173-0a74cabd8cfb")
-	)
 	(wire
 		(pts
 			(xy 50.8 130.81) (xy 54.61 130.81)
@@ -2901,6 +2903,16 @@
 			(type default)
 		)
 		(uuid "097b16ca-baac-417e-9a41-31b3086f713f")
+	)
+	(wire
+		(pts
+			(xy 43.18 52.07) (xy 43.18 57.15)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "0d08a573-1cb4-52a5-a717-251984973294")
 	)
 	(wire
 		(pts
@@ -3661,6 +3673,16 @@
 			(type default)
 		)
 		(uuid "b8d9a613-0c0f-4894-80ef-5ef1c6e46f9d")
+	)
+	(wire
+		(pts
+			(xy 45.72 52.07) (xy 43.18 52.07)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "b9822ed3-594e-52c5-b18f-be1b09279e1e")
 	)
 	(wire
 		(pts
@@ -4464,7 +4486,7 @@
 		(dnp no)
 		(fields_autoplaced yes)
 		(uuid "0cda1d6a-1c23-4d65-8827-f67bbde00f17")
-		(property "Reference" "#PWR93"
+		(property "Reference" "#PWR101"
 			(at 73.66 88.9 0)
 			(hide yes)
 			(show_name no)
@@ -4524,7 +4546,7 @@
 		(instances
 			(project "gbc-cm4-aio"
 				(path "/4dda0f32-68f6-467e-9c4a-af7e2b8a8793/ea65d9bc-57ff-56f9-8e8f-50fb47759136"
-					(reference "#PWR93")
+					(reference "#PWR101")
 					(unit 1)
 				)
 			)
@@ -4542,7 +4564,7 @@
 		(dnp no)
 		(fields_autoplaced yes)
 		(uuid "194e87ad-9a6d-42a2-99bd-ac4c50e8c504")
-		(property "Reference" "#PWR98"
+		(property "Reference" "#PWR106"
 			(at 105.41 26.67 0)
 			(hide yes)
 			(show_name no)
@@ -4603,7 +4625,7 @@
 		(instances
 			(project "gbc-cm4-aio"
 				(path "/4dda0f32-68f6-467e-9c4a-af7e2b8a8793/ea65d9bc-57ff-56f9-8e8f-50fb47759136"
-					(reference "#PWR98")
+					(reference "#PWR106")
 					(unit 1)
 				)
 			)
@@ -4698,7 +4720,7 @@
 		(dnp no)
 		(fields_autoplaced yes)
 		(uuid "1e6934b1-729d-495d-9f04-acac49e32663")
-		(property "Reference" "#PWR91"
+		(property "Reference" "#PWR99"
 			(at 58.42 176.53 0)
 			(hide yes)
 			(show_name no)
@@ -4758,7 +4780,7 @@
 		(instances
 			(project "gbc-cm4-aio"
 				(path "/4dda0f32-68f6-467e-9c4a-af7e2b8a8793/ea65d9bc-57ff-56f9-8e8f-50fb47759136"
-					(reference "#PWR91")
+					(reference "#PWR99")
 					(unit 1)
 				)
 			)
@@ -4776,7 +4798,7 @@
 		(dnp no)
 		(fields_autoplaced yes)
 		(uuid "21626d6c-2ac9-4dfb-9e21-af345eef0bb3")
-		(property "Reference" "#PWR88"
+		(property "Reference" "#PWR96"
 			(at 57.15 121.92 0)
 			(hide yes)
 			(show_name no)
@@ -4836,7 +4858,7 @@
 		(instances
 			(project "gbc-cm4-aio"
 				(path "/4dda0f32-68f6-467e-9c4a-af7e2b8a8793/ea65d9bc-57ff-56f9-8e8f-50fb47759136"
-					(reference "#PWR88")
+					(reference "#PWR96")
 					(unit 1)
 				)
 			)
@@ -4854,7 +4876,7 @@
 		(dnp no)
 		(fields_autoplaced yes)
 		(uuid "2be94af2-1055-46d1-be3e-c1859f21d3fc")
-		(property "Reference" "#PWR105"
+		(property "Reference" "#PWR113"
 			(at 173.99 77.47 0)
 			(hide yes)
 			(show_name no)
@@ -4914,7 +4936,7 @@
 		(instances
 			(project "gbc-cm4-aio"
 				(path "/4dda0f32-68f6-467e-9c4a-af7e2b8a8793/ea65d9bc-57ff-56f9-8e8f-50fb47759136"
-					(reference "#PWR105")
+					(reference "#PWR113")
 					(unit 1)
 				)
 			)
@@ -4932,7 +4954,7 @@
 		(dnp no)
 		(fields_autoplaced yes)
 		(uuid "33257034-c33f-42bd-a01c-36c5f88e5cff")
-		(property "Reference" "#PWR97"
+		(property "Reference" "#PWR105"
 			(at 95.25 154.94 0)
 			(hide yes)
 			(show_name no)
@@ -4992,7 +5014,7 @@
 		(instances
 			(project "gbc-cm4-aio"
 				(path "/4dda0f32-68f6-467e-9c4a-af7e2b8a8793/ea65d9bc-57ff-56f9-8e8f-50fb47759136"
-					(reference "#PWR97")
+					(reference "#PWR105")
 					(unit 1)
 				)
 			)
@@ -5009,7 +5031,7 @@
 		(in_pos_files yes)
 		(dnp no)
 		(uuid "3532f460-fe6b-44e6-a5b4-a4d47a6ff030")
-		(property "Reference" "#PWR104"
+		(property "Reference" "#PWR112"
 			(at 173.99 49.53 0)
 			(hide yes)
 			(show_name no)
@@ -5070,7 +5092,7 @@
 		(instances
 			(project "gbc-cm4-aio"
 				(path "/4dda0f32-68f6-467e-9c4a-af7e2b8a8793/ea65d9bc-57ff-56f9-8e8f-50fb47759136"
-					(reference "#PWR104")
+					(reference "#PWR112")
 					(unit 1)
 				)
 			)
@@ -5088,7 +5110,7 @@
 		(dnp no)
 		(fields_autoplaced yes)
 		(uuid "35fe9dcd-3692-49cc-b7fd-44c78d644549")
-		(property "Reference" "#PWR94"
+		(property "Reference" "#PWR102"
 			(at 73.66 176.53 0)
 			(hide yes)
 			(show_name no)
@@ -5148,7 +5170,7 @@
 		(instances
 			(project "gbc-cm4-aio"
 				(path "/4dda0f32-68f6-467e-9c4a-af7e2b8a8793/ea65d9bc-57ff-56f9-8e8f-50fb47759136"
-					(reference "#PWR94")
+					(reference "#PWR102")
 					(unit 1)
 				)
 			)
@@ -5176,7 +5198,7 @@
 				)
 			)
 		)
-		(property "Value" "300mR"
+		(property "Value" "Ferrite"
 			(at 83.82 128.27 90)
 			(show_name no)
 			(do_not_autoplace no)
@@ -5210,6 +5232,17 @@
 		)
 		(property "Description" "Inductor with ferrite core, small symbol"
 			(at 83.82 130.81 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "DCR" "0.3R"
+			(at 83.82 128.27 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -5360,7 +5393,7 @@
 		(dnp no)
 		(fields_autoplaced yes)
 		(uuid "42cc41d4-546b-4b68-a95d-4048a626bb79")
-		(property "Reference" "#PWR95"
+		(property "Reference" "#PWR103"
 			(at 92.71 88.9 0)
 			(hide yes)
 			(show_name no)
@@ -5420,7 +5453,7 @@
 		(instances
 			(project "gbc-cm4-aio"
 				(path "/4dda0f32-68f6-467e-9c4a-af7e2b8a8793/ea65d9bc-57ff-56f9-8e8f-50fb47759136"
-					(reference "#PWR95")
+					(reference "#PWR103")
 					(unit 1)
 				)
 			)
@@ -5438,7 +5471,7 @@
 		(dnp no)
 		(fields_autoplaced yes)
 		(uuid "43ee32bb-6d27-41c2-b725-b98927987514")
-		(property "Reference" "#PWR101"
+		(property "Reference" "#PWR109"
 			(at 120.65 176.53 0)
 			(hide yes)
 			(show_name no)
@@ -5498,7 +5531,7 @@
 		(instances
 			(project "gbc-cm4-aio"
 				(path "/4dda0f32-68f6-467e-9c4a-af7e2b8a8793/ea65d9bc-57ff-56f9-8e8f-50fb47759136"
-					(reference "#PWR101")
+					(reference "#PWR109")
 					(unit 1)
 				)
 			)
@@ -5776,7 +5809,7 @@
 				(justify left)
 			)
 		)
-		(property "Value" "150R"
+		(property "Value" "100k"
 			(at 48.8951 139.319 90)
 			(show_name no)
 			(do_not_autoplace no)
@@ -6377,7 +6410,7 @@
 		(in_pos_files yes)
 		(dnp no)
 		(uuid "6fbecbc0-9017-4c47-872e-0a77ae30e82d")
-		(property "Reference" "#PWR102"
+		(property "Reference" "#PWR110"
 			(at 153.67 49.53 0)
 			(hide yes)
 			(show_name no)
@@ -6438,7 +6471,7 @@
 		(instances
 			(project "gbc-cm4-aio"
 				(path "/4dda0f32-68f6-467e-9c4a-af7e2b8a8793/ea65d9bc-57ff-56f9-8e8f-50fb47759136"
-					(reference "#PWR102")
+					(reference "#PWR110")
 					(unit 1)
 				)
 			)
@@ -6456,7 +6489,7 @@
 		(dnp no)
 		(fields_autoplaced yes)
 		(uuid "6fd74089-d1cd-4676-bccd-ef6da98c4ce9")
-		(property "Reference" "#PWR107"
+		(property "Reference" "#PWR115"
 			(at 194.31 77.47 0)
 			(hide yes)
 			(show_name no)
@@ -6516,7 +6549,7 @@
 		(instances
 			(project "gbc-cm4-aio"
 				(path "/4dda0f32-68f6-467e-9c4a-af7e2b8a8793/ea65d9bc-57ff-56f9-8e8f-50fb47759136"
-					(reference "#PWR107")
+					(reference "#PWR115")
 					(unit 1)
 				)
 			)
@@ -6534,7 +6567,7 @@
 		(dnp no)
 		(fields_autoplaced yes)
 		(uuid "6ff32c18-0a5b-476f-aa7d-6e6df8fd9626")
-		(property "Reference" "#PWR96"
+		(property "Reference" "#PWR104"
 			(at 95.25 111.76 0)
 			(hide yes)
 			(show_name no)
@@ -6595,7 +6628,7 @@
 		(instances
 			(project "gbc-cm4-aio"
 				(path "/4dda0f32-68f6-467e-9c4a-af7e2b8a8793/ea65d9bc-57ff-56f9-8e8f-50fb47759136"
-					(reference "#PWR96")
+					(reference "#PWR104")
 					(unit 1)
 				)
 			)
@@ -6727,7 +6760,7 @@
 		(dnp no)
 		(fields_autoplaced yes)
 		(uuid "771461e9-2e40-4262-b542-efc0c1444875")
-		(property "Reference" "#PWR87"
+		(property "Reference" "#PWR95"
 			(at 44.45 176.53 0)
 			(hide yes)
 			(show_name no)
@@ -6787,7 +6820,7 @@
 		(instances
 			(project "gbc-cm4-aio"
 				(path "/4dda0f32-68f6-467e-9c4a-af7e2b8a8793/ea65d9bc-57ff-56f9-8e8f-50fb47759136"
-					(reference "#PWR87")
+					(reference "#PWR95")
 					(unit 1)
 				)
 			)
@@ -6908,7 +6941,7 @@
 		(dnp no)
 		(fields_autoplaced yes)
 		(uuid "8310d6f0-d9aa-4232-b1e9-6ef574e2992e")
-		(property "Reference" "#PWR92"
+		(property "Reference" "#PWR100"
 			(at 68.58 154.94 0)
 			(hide yes)
 			(show_name no)
@@ -6968,7 +7001,7 @@
 		(instances
 			(project "gbc-cm4-aio"
 				(path "/4dda0f32-68f6-467e-9c4a-af7e2b8a8793/ea65d9bc-57ff-56f9-8e8f-50fb47759136"
-					(reference "#PWR92")
+					(reference "#PWR100")
 					(unit 1)
 				)
 			)
@@ -6995,7 +7028,7 @@
 				)
 			)
 		)
-		(property "Value" "10nF"
+		(property "Value" "22nF"
 			(at 29.21 134.62 90)
 			(show_name no)
 			(do_not_autoplace no)
@@ -7372,7 +7405,7 @@
 		(dnp no)
 		(fields_autoplaced yes)
 		(uuid "91d8e453-6b13-44e1-8587-a1dc42e38b6d")
-		(property "Reference" "#PWR84"
+		(property "Reference" "#PWR92"
 			(at 26.67 154.94 0)
 			(hide yes)
 			(show_name no)
@@ -7432,7 +7465,7 @@
 		(instances
 			(project "gbc-cm4-aio"
 				(path "/4dda0f32-68f6-467e-9c4a-af7e2b8a8793/ea65d9bc-57ff-56f9-8e8f-50fb47759136"
-					(reference "#PWR84")
+					(reference "#PWR92")
 					(unit 1)
 				)
 			)
@@ -7449,7 +7482,7 @@
 		(in_pos_files yes)
 		(dnp no)
 		(uuid "996a6ca8-f49a-4ed2-831c-30841c2745c5")
-		(property "Reference" "#PWR86"
+		(property "Reference" "#PWR94"
 			(at 43.18 88.9 0)
 			(hide yes)
 			(show_name no)
@@ -7509,7 +7542,7 @@
 		(instances
 			(project "gbc-cm4-aio"
 				(path "/4dda0f32-68f6-467e-9c4a-af7e2b8a8793/ea65d9bc-57ff-56f9-8e8f-50fb47759136"
-					(reference "#PWR86")
+					(reference "#PWR94")
 					(unit 1)
 				)
 			)
@@ -8001,7 +8034,7 @@
 		(in_pos_files yes)
 		(dnp no)
 		(uuid "c96d4bb1-1aab-4874-b2b0-93d479aaa968")
-		(property "Reference" "#PWR106"
+		(property "Reference" "#PWR114"
 			(at 194.31 49.53 0)
 			(hide yes)
 			(show_name no)
@@ -8062,7 +8095,7 @@
 		(instances
 			(project "gbc-cm4-aio"
 				(path "/4dda0f32-68f6-467e-9c4a-af7e2b8a8793/ea65d9bc-57ff-56f9-8e8f-50fb47759136"
-					(reference "#PWR106")
+					(reference "#PWR114")
 					(unit 1)
 				)
 			)
@@ -8169,7 +8202,7 @@
 				(justify left)
 			)
 		)
-		(property "Value" "150R"
+		(property "Value" "200k"
 			(at 48.8951 126.619 90)
 			(show_name no)
 			(do_not_autoplace no)
@@ -8479,7 +8512,7 @@
 		(in_pos_files yes)
 		(dnp no)
 		(uuid "daa3c6ce-bce6-4ad3-b331-ec607bec9f2f")
-		(property "Reference" "#PWR85"
+		(property "Reference" "#PWR93"
 			(at 45.72 62.23 0)
 			(hide yes)
 			(show_name no)
@@ -8540,7 +8573,7 @@
 		(instances
 			(project "gbc-cm4-aio"
 				(path "/4dda0f32-68f6-467e-9c4a-af7e2b8a8793/ea65d9bc-57ff-56f9-8e8f-50fb47759136"
-					(reference "#PWR85")
+					(reference "#PWR93")
 					(unit 1)
 				)
 			)
@@ -8672,7 +8705,7 @@
 		(dnp no)
 		(fields_autoplaced yes)
 		(uuid "e3bc140b-4539-4d88-80b3-b331208f7781")
-		(property "Reference" "#PWR100"
+		(property "Reference" "#PWR108"
 			(at 120.65 148.59 0)
 			(hide yes)
 			(show_name no)
@@ -8732,7 +8765,7 @@
 		(instances
 			(project "gbc-cm4-aio"
 				(path "/4dda0f32-68f6-467e-9c4a-af7e2b8a8793/ea65d9bc-57ff-56f9-8e8f-50fb47759136"
-					(reference "#PWR100")
+					(reference "#PWR108")
 					(unit 1)
 				)
 			)
@@ -8750,7 +8783,7 @@
 		(dnp no)
 		(fields_autoplaced yes)
 		(uuid "e3e72983-1ffa-4f0b-a689-ccb6c0a41a91")
-		(property "Reference" "#PWR103"
+		(property "Reference" "#PWR111"
 			(at 153.67 77.47 0)
 			(hide yes)
 			(show_name no)
@@ -8810,7 +8843,7 @@
 		(instances
 			(project "gbc-cm4-aio"
 				(path "/4dda0f32-68f6-467e-9c4a-af7e2b8a8793/ea65d9bc-57ff-56f9-8e8f-50fb47759136"
-					(reference "#PWR103")
+					(reference "#PWR111")
 					(unit 1)
 				)
 			)
@@ -8941,7 +8974,7 @@
 		(in_pos_files yes)
 		(dnp no)
 		(uuid "ea7c5d5d-91b4-4b2f-af52-261b9638c5b1")
-		(property "Reference" "#PWR90"
+		(property "Reference" "#PWR98"
 			(at 58.42 88.9 0)
 			(hide yes)
 			(show_name no)
@@ -9001,7 +9034,7 @@
 		(instances
 			(project "gbc-cm4-aio"
 				(path "/4dda0f32-68f6-467e-9c4a-af7e2b8a8793/ea65d9bc-57ff-56f9-8e8f-50fb47759136"
-					(reference "#PWR90")
+					(reference "#PWR98")
 					(unit 1)
 				)
 			)
@@ -9028,7 +9061,7 @@
 				)
 			)
 		)
-		(property "Value" "300mR"
+		(property "Value" "Ferrite"
 			(at 83.82 138.43 90)
 			(show_name no)
 			(do_not_autoplace no)
@@ -9071,6 +9104,17 @@
 				)
 			)
 		)
+		(property "DCR" "0.3R"
+			(at 83.82 138.43 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
 		(pin "1"
 			(uuid "22d81371-a552-4445-8888-c71dea1ef188")
 		)
@@ -9098,7 +9142,7 @@
 		(dnp no)
 		(fields_autoplaced yes)
 		(uuid "fae677c3-22a1-4949-9d5b-5c06d5b351be")
-		(property "Reference" "#PWR89"
+		(property "Reference" "#PWR97"
 			(at 58.42 38.1 0)
 			(hide yes)
 			(show_name no)
@@ -9158,7 +9202,7 @@
 		(instances
 			(project "gbc-cm4-aio"
 				(path "/4dda0f32-68f6-467e-9c4a-af7e2b8a8793/ea65d9bc-57ff-56f9-8e8f-50fb47759136"
-					(reference "#PWR89")
+					(reference "#PWR97")
 					(unit 1)
 				)
 			)
@@ -9176,7 +9220,7 @@
 		(dnp no)
 		(fields_autoplaced yes)
 		(uuid "fb637ea2-7040-43b7-b29c-3f4486869515")
-		(property "Reference" "#PWR99"
+		(property "Reference" "#PWR107"
 			(at 105.41 64.77 0)
 			(hide yes)
 			(show_name no)
@@ -9236,7 +9280,7 @@
 		(instances
 			(project "gbc-cm4-aio"
 				(path "/4dda0f32-68f6-467e-9c4a-af7e2b8a8793/ea65d9bc-57ff-56f9-8e8f-50fb47759136"
-					(reference "#PWR99")
+					(reference "#PWR107")
 					(unit 1)
 				)
 			)
@@ -9264,7 +9308,7 @@
 				(justify left)
 			)
 		)
-		(property "Value" "150R"
+		(property "Value" "200k"
 			(at 48.8951 132.969 90)
 			(show_name no)
 			(do_not_autoplace no)
