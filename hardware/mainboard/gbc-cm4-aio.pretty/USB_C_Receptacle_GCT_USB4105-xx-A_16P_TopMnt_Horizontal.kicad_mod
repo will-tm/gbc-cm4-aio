@@ -9,7 +9,7 @@
 		(at 0 -5.5 0)
 		(unlocked yes)
 		(layer "F.SilkS")
-		(uuid "f3715ad3-c429-4048-bdd2-cd1519a576f6")
+		(uuid "73114d9e-10d2-4caa-a350-bc7f7fbd6b7d")
 		(effects
 			(font
 				(size 1 1)
@@ -21,7 +21,7 @@
 		(at 0 5 0)
 		(unlocked yes)
 		(layer "F.Fab")
-		(uuid "2472b2f4-2b4b-4d5b-bc69-e8e9bfcd71ea")
+		(uuid "a2920d32-e888-45d7-b5a4-ccd18520c390")
 		(effects
 			(font
 				(size 1 1)
@@ -34,7 +34,7 @@
 		(unlocked yes)
 		(layer "F.Fab")
 		(hide yes)
-		(uuid "e715266a-ef08-4d5b-82ad-097a573de312")
+		(uuid "e8ab7f83-ffff-45c7-9630-dbdd3f6a1aea")
 		(effects
 			(font
 				(size 1.27 1.27)
@@ -46,7 +46,7 @@
 		(unlocked yes)
 		(layer "F.Fab")
 		(hide yes)
-		(uuid "355aac45-75e6-41f1-a17f-7dbf7fc918a9")
+		(uuid "f2357fa3-3a45-4163-945c-0cb43c4f69ab")
 		(effects
 			(font
 				(size 1.27 1.27)
@@ -262,7 +262,8 @@
 		(at -4.32 -3.105)
 		(size 1 2.1)
 		(drill oval 0.6 1.7)
-		(layers "*.Mask" "F.Cu" "B.Cu" "In1.Cu" "In2.Cu" "F.Paste")
+		(property pad_prop_mechanical)
+		(layers "*.Cu" "*.Mask" "F.Paste")
 		(remove_unused_layers no)
 		(uuid "5d4430d4-a226-40c5-9290-85b0ef587e6d")
 	)
@@ -270,7 +271,8 @@
 		(at -4.32 1.075)
 		(size 1 1.8)
 		(drill oval 0.6 1.4)
-		(layers "*.Mask" "F.Cu" "B.Cu" "In1.Cu" "In2.Cu" "F.Paste")
+		(property pad_prop_mechanical)
+		(layers "*.Cu" "*.Mask" "F.Paste")
 		(remove_unused_layers no)
 		(uuid "0d1d5b06-69de-4d8d-bbea-12880c9f6d1f")
 	)
@@ -278,7 +280,8 @@
 		(at 4.32 -3.105)
 		(size 1 2.1)
 		(drill oval 0.6 1.7)
-		(layers "*.Mask" "F.Cu" "B.Cu" "In1.Cu" "In2.Cu" "F.Paste")
+		(property pad_prop_mechanical)
+		(layers "*.Cu" "*.Mask" "F.Paste")
 		(remove_unused_layers no)
 		(uuid "792c12e4-7d17-4fcf-8961-d917f5f5056e")
 	)
@@ -286,7 +289,8 @@
 		(at 4.32 1.075)
 		(size 1 1.8)
 		(drill oval 0.6 1.4)
-		(layers "*.Mask" "F.Cu" "B.Cu" "In1.Cu" "In2.Cu" "F.Paste")
+		(property pad_prop_mechanical)
+		(layers "*.Cu" "*.Mask" "F.Paste")
 		(remove_unused_layers no)
 		(uuid "4a74df1a-c050-4b26-8505-2fbe9e3bc229")
 	)

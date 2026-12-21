@@ -1,29 +1,58 @@
 (version 1)
-#Kicad 7
 
-# 2-layer, 1oz copper
-(rule "Minimum Trace Width (outer layer)"
-	(constraint track_width (min 5mil))
-	(layer outer)
-	(condition "A.Type == 'track'"))
+# JLCPCB's limits for a 4-layer board with 1 oz outer and 0.5 oz inner copper:
+# https://jlcpcb.com/capabilities/pcb-capabilities
+#
+# The limits that hold for every item are board setup constraints: copper
+# spacing and track width 3.5 mil, via 0.15 mm hole in 0.25 mm, via ring
+# 0.05 mm, hole to copper 0.2 mm, hole to hole 0.2 mm, copper to board edge
+# 0.2 mm. The rules here are the limits that depend on what the item is.
+# A later rule overrides an earlier one.
 
-(rule "Minimum Trace Spacing (outer layer)"
-	(constraint clearance (min 5mil))
-	(layer outer)
-	(condition "A.Type == 'track' && B.Type == A.Type"))
+# Holes
+(rule "Hole size"
+	(constraint hole_size (min 0.15mm) (max 6.3mm)))
 
-# 4-layer
-(rule "Minimum Trace Width and Spacing (inner layer)"
-	(constraint track_width (min 3.5mil))
+(rule "Non-plated hole size"
+	(constraint hole_size (min 0.5mm))
+	(condition "A.Pad_Type == 'NPTH, mechanical'"))
+
+(rule "Castellated hole size"
+	(constraint hole_size (min 0.5mm))
+	(condition "A.Type == 'pad' && A.Fabrication_Property == 'Castellated pad'"))
+
+(rule "Plated hole ring"
+	(constraint annular_width (min 0.15mm))
+	(condition "A.Pad_Type == 'Through-hole'"))
+
+(rule "Pad hole to pad hole"
+	(constraint hole_to_hole (min 0.45mm))
+	(condition "A.Type == 'pad' && B.Type == 'pad'"))
+
+# Copper around holes
+(rule "Plated hole to track"
+	(constraint hole_clearance (min 0.28mm))
+	(condition "A.Pad_Type == 'Through-hole' && B.Type == 'track'"))
+
+(rule "Plated hole to copper, inner layers"
 	(layer inner)
-	(condition "A.Type == 'track'"))
+	(constraint hole_clearance (min 0.3mm))
+	(condition "A.Pad_Type == 'Through-hole'"))
 
-(rule "Minimum Trace Spacing (inner layer)"
+# Copper to copper. Without these the net class clearance of 0.127 mm applies.
+(rule "Track width"
+	(constraint track_width (min 3.5mil)))
+
+(rule "Track spacing"
 	(constraint clearance (min 3.5mil))
-	(layer inner)
-	(condition "A.Type == 'track' && B.Type == A.Type"))
+	(condition "A.Type == 'track' && B.Type == 'track'"))
 
-# silkscreen (Kicad 7 only)
+(rule "Pad to pad"
+	(constraint clearance (min 0.15mm))
+	(condition "A.Type == 'pad' && B.Type == 'pad' && A.Pad_Type == 'SMD' && B.Pad_Type == 'SMD'"))
+
+# Legend. The project ignores silk_overlap and silk_over_copper, the checks
+# that report the second rule: JLCPCB removes legend from pads.
 (rule "Minimum Text"
 	(constraint text_thickness (min 0.15mm))
 	(constraint text_height (min 1mm))
@@ -34,73 +63,23 @@
 	(layer outer)
 	(condition "A.Type == 'pad' && (B.Type == 'text' || B.Type == 'graphic')"))
 
-# edge clearance
-(rule "Trace to Outline"
-	(constraint edge_clearance (min 0.3mm))
-	(condition "A.Type == 'track'"))
+# The USB receptacle's land pattern fixes two distances that are under the
+# limits above: its shell stakes are 0.1 mm from the board edge, and its
+# ground pads 0.19 mm from its own locating holes.
+(rule "USB receptacle shell stakes to board edge"
+	(constraint edge_clearance (min 0.09mm))
+	(condition "A.memberOfFootprint('P1') && A.Pad_Type == 'Through-hole'"))
 
-# This would override board outline and milled areas
-#(rule "Trace to V-Cut"
-#	(constraint clearance (min 0.4mm))
-#	(condition "A.Type == 'track' && B.Layer == 'Edge.Cuts'"))
+(rule "USB receptacle pads to its locating holes"
+	(constraint hole_clearance (min 0.19mm))
+	(condition "A.memberOfFootprint('P1') && B.memberOfFootprint('P1')"))
 
-# drill/hole size
-(rule "drill hole size (mechanical)"
-	(constraint hole_size (min 0.2mm) (max 6.3mm)))
+# Not JLCPCB limits, the design's own: pours stay 0.5 mm inside the board
+# edge and clear of the differential pairs.
+(rule "Pour to board edge"
+	(constraint edge_clearance (min 0.5mm))
+	(condition "A.Type == 'zone'"))
 
-(rule "Minimum Via Hole Size"
-	(constraint hole_size (min 0.2mm))
-	(condition "A.Type == 'via'"))
-
-(rule "Minimum Via Diameter"
-	(constraint via_diameter (min 0.45mm))
-	(condition "A.Type == 'via'"))
-
-(rule "PTH Hole Size"
-	(constraint hole_size (min 0.2mm) (max 6.35mm))
-	(condition "A.isPlated()"))
-
-(rule "Minimum Non-plated Hole Size"
-	(constraint hole_size (min 0.5mm))
-	(condition "A.Type == 'pad' && !A.isPlated()"))
-	
-(rule "Minimum Castellated Hole Size"
-	(constraint hole_size (min 0.6mm))
-	(condition "A.Type == 'pad' && A.Fabrication_Property == 'Castellated pad'"))
-
-# clearance
-(rule "hole to hole clearance (different nets)"
-	(constraint hole_to_hole (min 0.5mm))
-	(condition "A.Net != B.Net"))
-
-(rule "via to track clearance"
-	(constraint hole_clearance (min 0.254mm))
-	(condition "A.Type == 'via' && B.Type == 'track'"))
-
-(rule "via to via clearance (same nets)"
-	(constraint hole_to_hole (min 0.254mm))
-	(condition "A.Type == 'via' && B.Type == A.Type && A.Net == B.Net"))
-
-(rule "pad to pad clearance (with hole, different nets)"
-	(constraint hole_to_hole (min 0.5mm))
-	(condition "A.Type == 'pad' && B.Type == A.Type && A.Net != B.Net"))
-
-(rule "pad to pad clearance (without hole, different nets)"
-	(constraint clearance (min 0.127mm))
-	(condition "A.Type == 'pad' && B.Type == A.Type && A.Net != B.Net"))
-
-(rule "NPTH to Track clearance)"
-	(constraint hole_clearance (min 0.254mm))
-	(condition "A.Pad_Type == 'NPTH, mechanical' && B.Type == 'track'"))
-
-(rule "PTH to Track clearance)"
-	(constraint hole_clearance (min 0.33mm))
-	(condition "A.isPlated() && B.Type == 'track'"))
-
-(rule "Pad to Track clearance)"
-	(constraint clearance (min 0.2mm))
-	(condition "A.isPlated() && B.Type == 'track'"))
-
-(rule HighSpeedGndClearance 
+(rule HighSpeedGndClearance
 	(constraint clearance (min 0.6mm))
 	(condition "A.inDiffPair('*') && B.Type =='Zone'"))

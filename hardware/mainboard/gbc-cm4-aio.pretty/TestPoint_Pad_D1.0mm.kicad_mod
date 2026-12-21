@@ -6,12 +6,12 @@
 	(descr "SMD pad as test Point, diameter 1.0mm")
 	(tags "test point SMD pad")
 	(property "Reference" "REF**"
-		(at -1.98 0.01 0)
+		(at -2.63 0.01 0)
 		(layer "F.SilkS")
-		(uuid "ac654747-3588-410b-8773-81af0df5e8c4")
+		(uuid "c997bb4f-f658-42b0-874d-0ed4e9a57130")
 		(effects
 			(font
-				(size 0.6 0.6)
+				(size 1 0.8)
 				(thickness 0.15)
 			)
 		)
@@ -19,7 +19,7 @@
 	(property "Value" "TestPoint_Pad_D1.0mm"
 		(at 0 1.55 0)
 		(layer "F.Fab")
-		(uuid "bb141671-8017-42cc-85eb-eab54c093297")
+		(uuid "b3b6b8ad-4faa-47e4-b4c5-3d1a5734e213")
 		(effects
 			(font
 				(size 1 1)
@@ -32,7 +32,7 @@
 		(unlocked yes)
 		(layer "F.Fab")
 		(hide yes)
-		(uuid "580ce6d4-dd7e-43aa-841f-0467b87b2a43")
+		(uuid "ad258692-c060-4701-b114-f2fbf54639b5")
 		(effects
 			(font
 				(size 1.27 1.27)
@@ -44,7 +44,7 @@
 		(unlocked yes)
 		(layer "F.Fab")
 		(hide yes)
-		(uuid "48dfd20f-6d6b-442c-beb5-3dfc4f9dc3c5")
+		(uuid "0de90fc9-540c-456f-aaea-d8cdf63d757b")
 		(effects
 			(font
 				(size 1.27 1.27)

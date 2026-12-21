@@ -26,15 +26,31 @@ Every symbol and footprint the board uses is in the project library
 parts included, as they are on the board; project 3D models are in `3d/`.
 A new part goes into that library first.
 
-After a schematic change, both of these report nothing new:
+The DRC rules are JLCPCB's limits for a 4-layer board with 1 oz outer and
+0.5 oz inner copper (jlcpcb.com/capabilities/pcb-capabilities): the board
+setup constraints for the limits every item shares, `gbc-cm4-aio.kicad_dru`
+for the rest. The rule file also holds two exceptions for P1, whose land
+pattern puts its shell stakes 0.1 mm from the board edge and its ground
+pads 0.19 mm from its locating holes, and the design's own rules: pours
+stay 0.5 mm inside the board edge and 0.6 mm from the differential pairs.
+Eleven checks that are not fabrication limits stay ignored (courtyards,
+legend overlaps, thermal spokes).
+
+After a change, ERC and DRC report nothing, and DRC still reports nothing
+with `--refill-zones`:
 
 ```sh
 kicad-cli sch erc hardware/mainboard/gbc-cm4-aio.kicad_sch
 kicad-cli pcb drc --schematic-parity hardware/mainboard/gbc-cm4-aio.kicad_pcb
 ```
 
-ERC is clean. DRC has no parity or library findings; its 90 findings are
-in the layout, mostly dangling vias, track stubs and silkscreen text.
+The zone fills stored in the board are not a fresh KiCad 10 fill. A
+refill passes DRC but changes 20 to 40 mm² of copper a layer, most of it
+gaps in the stored fill that close, and it redraws the small pours at J1;
+look at the result before saving it.
+
+KiCad writes the project file from memory when it closes: edit
+`gbc-cm4-aio.kicad_pro` by hand only while KiCad is closed.
 
 ## After changing a board
 

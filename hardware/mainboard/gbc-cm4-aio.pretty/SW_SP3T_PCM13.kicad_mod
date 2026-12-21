@@ -7,7 +7,7 @@
 	(property "Reference" "REF**"
 		(at 0 -3.2 0)
 		(layer "F.SilkS")
-		(uuid "d06c225b-1689-46d2-8fb3-8960e15700d6")
+		(uuid "0d147767-8102-4af1-94b9-52eb8d62e318")
 		(effects
 			(font
 				(size 1 1)
@@ -18,7 +18,7 @@
 	(property "Value" "SW_SP3T_PCM13"
 		(at 0 4.25 0)
 		(layer "F.Fab")
-		(uuid "42520861-73a1-498f-b6f5-176041cca7e9")
+		(uuid "dcd4c76d-9f13-40ad-b7c8-b3167e07dd69")
 		(effects
 			(font
 				(size 1 1)
@@ -31,7 +31,7 @@
 		(unlocked yes)
 		(layer "F.Fab")
 		(hide yes)
-		(uuid "b0d4a6f2-967c-48a5-894b-a93415b7ad1e")
+		(uuid "4f0067c9-1e28-4da8-ab98-b22eb3a3f2ab")
 		(effects
 			(font
 				(size 1.27 1.27)
@@ -43,7 +43,7 @@
 		(unlocked yes)
 		(layer "F.Fab")
 		(hide yes)
-		(uuid "66ccb9da-0a8e-49a5-b107-ccf75f0df75b")
+		(uuid "201714ec-729e-4fb0-bab7-b60a82506f8b")
 		(effects
 			(font
 				(size 1.27 1.27)
@@ -73,16 +73,6 @@
 		(uuid "cbea1cd3-2052-4469-82d5-ecf185ebadab")
 	)
 	(fp_line
-		(start -4.35 1.72)
-		(end 4.35 1.72)
-		(stroke
-			(width 0.12)
-			(type solid)
-		)
-		(layer "F.SilkS")
-		(uuid "e5c663a2-808f-47e6-8efe-6e3f3fe1ef0a")
-	)
-	(fp_line
 		(start -1.7 -1.07)
 		(end -1.5 -1.07)
 		(stroke
@@ -93,26 +83,6 @@
 		(uuid "99fa4576-8e50-435a-a1a2-44d2d7ea9f07")
 	)
 	(fp_line
-		(start -0.65 1.72)
-		(end -0.65 3.02)
-		(stroke
-			(width 0.12)
-			(type solid)
-		)
-		(layer "F.SilkS")
-		(uuid "70268066-e88b-4f6b-bdef-9799ffbd3a85")
-	)
-	(fp_line
-		(start -0.65 3.02)
-		(end -0.45 3.22)
-		(stroke
-			(width 0.12)
-			(type solid)
-		)
-		(layer "F.SilkS")
-		(uuid "8f93fd41-28c1-4a2a-819e-385a24b4a76b")
-	)
-	(fp_line
 		(start -0.5 -1.07)
 		(end 0.5 -1.07)
 		(stroke
@@ -121,36 +91,6 @@
 		)
 		(layer "F.SilkS")
 		(uuid "2fb81c8a-fa5f-43e6-a219-cd14df15a29a")
-	)
-	(fp_line
-		(start 0.45 3.22)
-		(end -0.45 3.22)
-		(stroke
-			(width 0.12)
-			(type solid)
-		)
-		(layer "F.SilkS")
-		(uuid "af9bfc00-f7ac-410d-a217-8b17a81849fe")
-	)
-	(fp_line
-		(start 0.65 3.02)
-		(end 0.45 3.22)
-		(stroke
-			(width 0.12)
-			(type solid)
-		)
-		(layer "F.SilkS")
-		(uuid "3249e352-4364-4d39-98e9-bfc907eebbdc")
-	)
-	(fp_line
-		(start 0.65 3.02)
-		(end 0.65 1.72)
-		(stroke
-			(width 0.12)
-			(type solid)
-		)
-		(layer "F.SilkS")
-		(uuid "78f7ef51-dd29-4854-a72d-bf999fe2be72")
 	)
 	(fp_line
 		(start 1.75 -1.07)
@@ -383,14 +323,14 @@
 		(at -3 0.5)
 		(size 0.9 0.9)
 		(drill 0.9)
-		(layers "*.Mask" "F.Cu" "B.Cu" "In1.Cu" "In2.Cu")
+		(layers "*.Cu" "*.Mask")
 		(uuid "15f9a250-5ba8-482f-b20c-123385c3e0e2")
 	)
 	(pad "" np_thru_hole circle
 		(at 3 0.5)
 		(size 0.9 0.9)
 		(drill 0.9)
-		(layers "*.Mask" "F.Cu" "B.Cu" "In1.Cu" "In2.Cu")
+		(layers "*.Cu" "*.Mask")
 		(uuid "c0197ae0-b1cd-4879-8fcb-17cb31d52d20")
 	)
 	(pad "" smd rect
