@@ -7,7 +7,7 @@
 **A Raspberry Pi or Orange Pi Compute Module 4 inside a Game Boy Color: a drop-in mainboard for the original shell,
 Batocera images for it, and QEMU machines that emulate the whole board.**
 
-[![KiCad](https://img.shields.io/badge/KiCad-8-314cb0?logo=kicad&logoColor=white)](hardware/mainboard/gbc-cm4-aio.kicad_pro)
+[![KiCad](https://img.shields.io/badge/KiCad-10-314cb0?logo=kicad&logoColor=white)](hardware/mainboard/gbc-cm4-aio.kicad_pro)
 [![QEMU](https://img.shields.io/badge/QEMU-v11.0.0-ff6600)](qemu/)
 [![Batocera](https://img.shields.io/badge/Batocera-44-3f8ad8)](batocera/)
 
@@ -67,9 +67,10 @@ Each module has its own image and its own QEMU machine:
 
 On the Orange Pi CM4, a bootloader in the module's SPI flash or eMMC runs instead of the card's.
 
-The KiCad 8 projects are in [`hardware/`](hardware/):
+The KiCad projects are in [`hardware/`](hardware/), the mainboard in KiCad 10 and the adapters in KiCad 8:
 
-- [`mainboard`](hardware/mainboard/gbc-cm4-aio.kicad_pro): the GBC mainboard, v1.2.
+- [`mainboard`](hardware/mainboard/gbc-cm4-aio.kicad_pro): the GBC mainboard, v1.2. Its schematic is a block
+  diagram over five sheets: power, compute module, display, audio and controls.
 - [`lt031mdz4000-adapter`](hardware/lt031mdz4000-adapter/gbc-cm4-aio-flex.kicad_pro): the DSI adapter for the
   LT031MDZ4000 panel.
 - [`ls029b3sx02-adapter`](hardware/ls029b3sx02-adapter/gbc-cm4-aio-flex.kicad_pro): an evaluation adapter for the Sharp

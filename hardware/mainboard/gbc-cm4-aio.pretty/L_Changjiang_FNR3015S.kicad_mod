@@ -1,0 +1,242 @@
+(footprint "L_Changjiang_FNR3015S"
+	(version 20260206)
+	(generator "pcbnew")
+	(generator_version "10.0")
+	(layer "F.Cu")
+	(descr "Inductor, Changjiang, FNR3015S, 3.0x3.0x1.5mm, https://datasheet.lcsc.com/lcsc/1806131217_cjiang-Changjiang-Microelectronics-Tech-FNR5040S3R3NT_C167960.pdf")
+	(tags "Inductor wirewound power shielded")
+	(property "Reference" "REF**"
+		(at 2.7 0.00125 0)
+		(layer "F.SilkS")
+		(uuid "1533d08f-e898-4829-a133-d86a5ec86e62")
+		(effects
+			(font
+				(size 1 1)
+				(thickness 0.15)
+			)
+		)
+	)
+	(property "Value" "L_Changjiang_FNR3015S"
+		(at 0 2.5 0)
+		(layer "F.Fab")
+		(uuid "eebb7bbb-62b2-4755-9c23-b03b54f47ca4")
+		(effects
+			(font
+				(size 1 1)
+				(thickness 0.15)
+			)
+		)
+	)
+	(property "Datasheet" ""
+		(at 0 0 0)
+		(unlocked yes)
+		(layer "F.Fab")
+		(hide yes)
+		(uuid "ab29c457-3187-4042-813e-a8fb587c0729")
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+		)
+	)
+	(property "Description" ""
+		(at 0 0 0)
+		(unlocked yes)
+		(layer "F.Fab")
+		(hide yes)
+		(uuid "d96fa67a-8b1b-4cc2-95b4-6c1d0eb204fa")
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+		)
+	)
+	(attr smd)
+	(duplicate_pad_numbers_are_jumpers no)
+	(fp_line
+		(start -1.76 -1.61)
+		(end -1.76 -1.76)
+		(stroke
+			(width 0.12)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "8af81ebb-4fe8-4b02-8dd9-3e86a31e44f3")
+	)
+	(fp_line
+		(start -1.76 1.61)
+		(end -1.76 1.76)
+		(stroke
+			(width 0.12)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "75347546-5f09-457c-9caf-8f4e1a37cf36")
+	)
+	(fp_line
+		(start 1.76 -1.76)
+		(end -1.76 -1.76)
+		(stroke
+			(width 0.12)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "1d7bbc86-a377-44d7-85c0-61546c512c3f")
+	)
+	(fp_line
+		(start 1.76 -1.61)
+		(end 1.76 -1.76)
+		(stroke
+			(width 0.12)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "66948777-36db-4c21-9133-535b7df9bc18")
+	)
+	(fp_line
+		(start 1.76 1.61)
+		(end 1.76 1.76)
+		(stroke
+			(width 0.12)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "1a085dda-7f12-4b21-a4e8-969d563d3846")
+	)
+	(fp_line
+		(start 1.76 1.76)
+		(end -1.76 1.76)
+		(stroke
+			(width 0.12)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "4eca271d-bf6b-4dc7-a836-5a8be2fd1052")
+	)
+	(fp_line
+		(start -1.8 -1.75)
+		(end 1.8 -1.75)
+		(stroke
+			(width 0.05)
+			(type solid)
+		)
+		(layer "F.CrtYd")
+		(uuid "63fba0a1-3173-4af8-96ca-3d8499335649")
+	)
+	(fp_line
+		(start -1.8 1.75)
+		(end -1.8 -1.75)
+		(stroke
+			(width 0.05)
+			(type solid)
+		)
+		(layer "F.CrtYd")
+		(uuid "2af24f1f-0079-4091-829a-ac58499ebc3f")
+	)
+	(fp_line
+		(start 1.8 -1.75)
+		(end 1.8 1.75)
+		(stroke
+			(width 0.05)
+			(type solid)
+		)
+		(layer "F.CrtYd")
+		(uuid "764068fd-1a71-435d-916d-4444cf3acbf5")
+	)
+	(fp_line
+		(start 1.8 1.75)
+		(end -1.8 1.75)
+		(stroke
+			(width 0.05)
+			(type solid)
+		)
+		(layer "F.CrtYd")
+		(uuid "1964dd5d-7954-468b-b5c4-99fafe423a9f")
+	)
+	(fp_line
+		(start -1.5 -1.5)
+		(end 1.5 -1.5)
+		(stroke
+			(width 0.1)
+			(type solid)
+		)
+		(layer "F.Fab")
+		(uuid "5dab62ef-5380-4aba-bd87-7cd7c661c746")
+	)
+	(fp_line
+		(start -1.5 1.5)
+		(end -1.5 -1.5)
+		(stroke
+			(width 0.1)
+			(type solid)
+		)
+		(layer "F.Fab")
+		(uuid "446a12b0-be34-43da-b95a-9cfc8eec981a")
+	)
+	(fp_line
+		(start 1.5 -1.5)
+		(end 1.5 1.5)
+		(stroke
+			(width 0.1)
+			(type solid)
+		)
+		(layer "F.Fab")
+		(uuid "65a9c296-f783-44c6-8829-c93e78ff2029")
+	)
+	(fp_line
+		(start 1.5 1.5)
+		(end -1.5 1.5)
+		(stroke
+			(width 0.1)
+			(type solid)
+		)
+		(layer "F.Fab")
+		(uuid "3acb8a62-5449-4a0b-9a8b-3fa56338a67e")
+	)
+	(fp_text user "${REFERENCE}"
+		(at 0 0 180)
+		(layer "F.Fab")
+		(uuid "7f915fad-70a3-44e5-9f98-0d84c4adce5e")
+		(effects
+			(font
+				(size 0.5 0.5)
+				(thickness 0.075)
+			)
+		)
+	)
+	(pad "1" smd rect
+		(at -1.15 0)
+		(size 0.8 2.7)
+		(layers "F.Cu" "F.Mask" "F.Paste")
+		(uuid "de03c5be-5dda-455a-a428-9920c4ee1997")
+	)
+	(pad "2" smd rect
+		(at 1.15 0)
+		(size 0.8 2.7)
+		(layers "F.Cu" "F.Mask" "F.Paste")
+		(uuid "998ac31f-0686-4298-9747-d48068157c59")
+	)
+	(embedded_fonts no)
+	(model "${KICAD10_3DMODEL_DIR}/Inductor_SMD.3dshapes/L_Changjiang_FNR3015S.step"
+		(offset
+			(xyz 0 0 0)
+		)
+		(scale
+			(xyz 1 1 1)
+		)
+		(rotate
+			(xyz 0 0 0)
+		)
+	)
+	(model "${KIPRJMOD}/3d/PSMT3012.STEP"
+		(offset
+			(xyz 0 0 1)
+		)
+		(scale
+			(xyz 0.9 1 1)
+		)
+		(rotate
+			(xyz 90 0 0)
+		)
+	)
+)

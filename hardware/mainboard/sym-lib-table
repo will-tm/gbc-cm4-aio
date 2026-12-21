@@ -1,0 +1,4 @@
+(sym_lib_table
+	(version 7)
+	(lib (name "gbc-cm4-aio")(type "KiCad")(uri "${KIPRJMOD}/gbc-cm4-aio.kicad_sym")(options "")(descr "Every symbol on the mainboard"))
+)

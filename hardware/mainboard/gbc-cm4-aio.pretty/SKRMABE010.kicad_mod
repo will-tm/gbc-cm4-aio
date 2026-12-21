@@ -1,0 +1,96 @@
+(footprint "SKRMABE010"
+	(version 20260206)
+	(generator "pcbnew")
+	(generator_version "10.0")
+	(layer "F.Cu")
+	(descr "<b>SKRMABE010-2</b><br>")
+	(property "Reference" "REF**"
+		(at 1.92 1.1 0)
+		(layer "F.SilkS")
+		(hide yes)
+		(uuid "d34955ab-9744-40fe-9a27-4bf2c2ffe84b")
+		(effects
+			(font
+				(size 1 1)
+				(thickness 0.15)
+			)
+		)
+	)
+	(property "Value" "SKRMABE010"
+		(at 1.74 1.14 0)
+		(layer "F.Fab")
+		(uuid "342cf39e-c906-45e9-aa69-38fcea9764f9")
+		(effects
+			(font
+				(size 1 1)
+				(thickness 0.15)
+			)
+		)
+	)
+	(property "Datasheet" ""
+		(at 0 0 0)
+		(unlocked yes)
+		(layer "F.Fab")
+		(hide yes)
+		(uuid "520d7cdc-0c5e-4626-9fe8-109dd2356bf8")
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+		)
+	)
+	(property "Description" ""
+		(at 0 0 0)
+		(unlocked yes)
+		(layer "F.Fab")
+		(hide yes)
+		(uuid "bcebd7aa-1803-437c-bd44-5068d5c4e79e")
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+		)
+	)
+	(attr smd)
+	(duplicate_pad_numbers_are_jumpers no)
+	(fp_rect
+		(start -2.26 -2.26)
+		(end 5.24 4.74)
+		(stroke
+			(width 0.1)
+			(type default)
+		)
+		(fill no)
+		(layer "F.Fab")
+		(uuid "90e5a5cc-0176-489c-9ad3-df47bda634cb")
+	)
+	(pad "1" smd rect
+		(at -1.45 -1.2)
+		(size 1.4 1.1)
+		(layers "F.Cu" "F.Mask")
+		(solder_mask_margin 0.102)
+		(uuid "9831e708-4fb5-440c-9e0d-020ea90d54fa")
+	)
+	(pad "1" smd rect
+		(at 4.45 -1.2)
+		(size 1.4 1.1)
+		(layers "F.Cu" "F.Mask")
+		(solder_mask_margin 0.102)
+		(uuid "b0d4c803-fd26-4525-8e62-a2dc80d6b589")
+	)
+	(pad "2" smd rect
+		(at -1.45 3.7)
+		(size 1.4 1.1)
+		(layers "F.Cu" "F.Mask")
+		(solder_mask_margin 0.102)
+		(uuid "64bb899c-1108-488c-a37d-4263954e6dbb")
+	)
+	(pad "2" smd rect
+		(at 4.45 3.7)
+		(size 1.4 1.1)
+		(layers "F.Cu" "F.Mask")
+		(solder_mask_margin 0.102)
+		(uuid "6e9576b8-fc56-4274-b515-ca76edcfc06f")
+	)
+	(embedded_fonts no)
+)
