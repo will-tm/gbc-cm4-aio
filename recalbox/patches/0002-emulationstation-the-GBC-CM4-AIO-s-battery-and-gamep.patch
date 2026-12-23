@@ -1,0 +1,187 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: will <will-tm@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 20:36:16 -0500
+Subject: [PATCH] emulationstation: the GBC CM4 AIO's battery and gamepad
+
+---
+ .../system/.emulationstation/es_input.cfg     | 14 ++++
+ .../recalbox-emulationstation2.mk             |  4 ++
+ projects/frontend/es-app/src/Upgrade.cpp      | 10 +++
+ .../frontend/es-core/src/hardware/Board.cpp   |  6 ++
+ .../src/hardware/boards/gbcaio/GbcAioBoard.h  | 72 +++++++++++++++++++
+ 5 files changed, 106 insertions(+)
+ create mode 100644 projects/frontend/es-core/src/hardware/boards/gbcaio/GbcAioBoard.h
+
+diff --git a/board/recalbox/fsoverlay/recalbox/share_init/system/.emulationstation/es_input.cfg b/board/recalbox/fsoverlay/recalbox/share_init/system/.emulationstation/es_input.cfg
+index b3ccb721..25673b22 100644
+--- a/board/recalbox/fsoverlay/recalbox/share_init/system/.emulationstation/es_input.cfg
++++ b/board/recalbox/fsoverlay/recalbox/share_init/system/.emulationstation/es_input.cfg
+@@ -145,6 +145,20 @@
+     <input name="select" type="button" id="8" value="1" code="314" />
+     <input name="start" type="button" id="9" value="1" code="315" />
+   </inputConfig>
++  <!-- GBC CM4 AIO -->
++  <inputConfig type="joystick" deviceName="GBC AIO Gamepad" deviceGUID="19006bf1010000000100000000010000" deviceNbAxes="0" deviceNbHats="0" deviceNbButtons="10" version="2">
++    <input name="up" type="button" id="6" value="1" code="544" />
++    <input name="down" type="button" id="7" value="1" code="545" />
++    <input name="left" type="button" id="8" value="1" code="546" />
++    <input name="right" type="button" id="9" value="1" code="547" />
++    <input name="a" type="button" id="1" value="1" code="305" />
++    <input name="b" type="button" id="0" value="1" code="304" />
++    <input name="x" type="button" id="2" value="1" code="307" />
++    <input name="y" type="button" id="3" value="1" code="308" />
++    <input name="start" type="button" id="5" value="1" code="315" />
++    <input name="select" type="button" id="4" value="1" code="314" />
++    <input name="hotkey" type="button" id="4" value="1" code="314" />
++  </inputConfig>
+   <!-- Steamdeck LCD -->
+   <inputConfig type="joystick" deviceName="Steam Deck" deviceGUID="0300f617de2800000512000010010000" deviceNbAxes="10" deviceNbHats="0" deviceNbButtons="22" version="2">
+     <input name="joystick2up" type="axis" id="4" value="-1" code="4" />
+diff --git a/package/recalbox-emulationstation2/recalbox-emulationstation2.mk b/package/recalbox-emulationstation2/recalbox-emulationstation2.mk
+index 33f8fa08..b34a1a5f 100644
+--- a/package/recalbox-emulationstation2/recalbox-emulationstation2.mk
++++ b/package/recalbox-emulationstation2/recalbox-emulationstation2.mk
+@@ -64,6 +64,10 @@ endif
+ endif
+ endif
+ 
++ifeq ($(BR2_PACKAGE_RECALBOX_GBC_AIO),y)
++RECALBOX_EMULATIONSTATION2_CONF_BETA += -DRECALBOX_GBC_AIO
++endif
++
+ ifeq ($(BR2_ENABLE_DEBUG),y)
+ RECALBOX_EMULATIONSTATION2_CONF_OPTS += -DCMAKE_BUILD_TYPE=Debug
+ endif
+diff --git a/projects/frontend/es-app/src/Upgrade.cpp b/projects/frontend/es-app/src/Upgrade.cpp
+index c4fd3bd8..d98b2aca 100755
+--- a/projects/frontend/es-app/src/Upgrade.cpp
++++ b/projects/frontend/es-app/src/Upgrade.cpp
+@@ -187,6 +187,11 @@ String Upgrade::GetDomainName()
+ 
+ String Upgrade::GetRemoteVersion()
+ {
++  #ifdef RECALBOX_GBC_AIO
++  // The servers only have the images of other boards
++  return String::Empty;
++  #endif
++
+   // Get version
+   String url = ReplaceMachineParameters(sVersionPatternUrl, String::Empty);
+ 
+@@ -279,6 +284,11 @@ bool Upgrade::ValidateVersion(const String& version)
+ 
+ String Upgrade::GetRemoteReleaseVersion()
+ {
++  #ifdef RECALBOX_GBC_AIO
++  // The servers only have the images of other boards
++  return String::Empty;
++  #endif
++
+   // Get version
+   String url = ReplaceMachineParameters(sReleasenotePatternUrl, String::Empty);
+ 
+diff --git a/projects/frontend/es-core/src/hardware/Board.cpp b/projects/frontend/es-core/src/hardware/Board.cpp
+index ddb46369..ad0ef49f 100644
+--- a/projects/frontend/es-core/src/hardware/Board.cpp
++++ b/projects/frontend/es-core/src/hardware/Board.cpp
+@@ -2,6 +2,7 @@
+ #include <hardware/boards/odroidadvancego2/OdroidAdvanceGo2Board.h>
+ #include <hardware/boards/anbernic/RG351VBoard.h>
+ #include <hardware/boards/anbernic/RG353XBoard.h>
++#include <hardware/boards/gbcaio/GbcAioBoard.h>
+ #include <sys/utsname.h>
+ #include <hardware/boards/NullBoard.h>
+ #include <hardware/boards/pc/PcComputers.h>
+@@ -30,6 +31,11 @@ Board::Board(IHardwareNotifications& notificationInterface, const Options& optio
+ 
+ IBoardInterface* Board::GetBoardInterface(HardwareMessageSender& messageSender)
+ {
++  #ifdef RECALBOX_GBC_AIO
++  { LOG(LogInfo) << "[Hardware] GBC CM4 AIO."; }
++  return new GbcAioBoard(messageSender);
++  #endif
++
+   BoardType model = GetBoardType();
+   switch(model)
+   {
+diff --git a/projects/frontend/es-core/src/hardware/boards/gbcaio/GbcAioBoard.h b/projects/frontend/es-core/src/hardware/boards/gbcaio/GbcAioBoard.h
+new file mode 100644
+index 00000000..aea040af
+--- /dev/null
++++ b/projects/frontend/es-core/src/hardware/boards/gbcaio/GbcAioBoard.h
+@@ -0,0 +1,72 @@
++#pragma once
++
++#include <hardware/IBoardInterface.h>
++#include <utils/Files.h>
++
++//! GBC CM4 AIO, with either compute module: a battery behind a MAX17048 fuel gauge
++class GbcAioBoard: public IBoardInterface
++{
++  public:
++    explicit GbcAioBoard(HardwareMessageSender& messageSender)
++      : IBoardInterface(messageSender)
++    {
++    }
++
++  private:
++    static constexpr const char* sBatteryCapacityPath = "/sys/class/power_supply/battery/capacity";
++    static constexpr const char* sBatteryStatusPath   = "/sys/class/power_supply/battery/status";
++
++    void StartGlobalBackgroundProcesses() final {}
++
++    void StopGlobalBackgroundProcesses() final {}
++
++    void StartInGameBackgroundProcesses(Sdl2Runner&) final {}
++
++    void StopInGameBackgroundProcesses(Sdl2Runner&) final {}
++
++    bool HasBattery() final { return true; }
++
++    bool HasPerformanceGovernance() final { return false; }
++
++    bool HasMappableVolumeButtons() final { return false; }
++
++    bool HasMappableBrightnessButtons() final { return false; }
++
++    bool HasBrightnessSupport() final { return false; }
++
++    bool HasSuspendResume() final { return false; }
++
++    void SetPerformanceGovernance(PerformanceGovernance) final {}
++
++    void SetLowestBrightness() final {}
++
++    void SetBrightness(int) final {}
++
++    int BatteryChargePercent() final
++    {
++      int charge = -1;
++      (void)Files::LoadFile(Path(sBatteryCapacityPath)).Trim('\n').TryAsInt(charge);
++      return charge > 100 ? 100 : charge;
++    }
++
++    bool IsBatteryCharging() final
++    {
++      return Files::LoadFile(Path(sBatteryStatusPath)).Trim('\n') == "Charging";
++    }
++
++    bool ProcessSpecialInputs(InputCompactEvent&, ISpecialGlobalAction*) final { return false; }
++
++    void Suspend() final {}
++
++    bool OnRebootOrShutdown() final { return false; }
++
++    void HeadphonePlugged() final {}
++
++    void HeadphoneUnplugged() final {}
++
++    void SetFrontendPerformanceGovernor() final {}
++
++    void PostResumeActions() final {}
++
++    bool HasVulkanSupport() final { return false; }
++};
+-- 
+2.54.0 (Apple Git-157)
+

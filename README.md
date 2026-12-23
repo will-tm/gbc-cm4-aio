@@ -5,11 +5,12 @@
 # GBC CM4 AIO
 
 **A Raspberry Pi or Orange Pi Compute Module 4 inside a Game Boy Color: a drop-in mainboard for the original shell,
-Batocera images for it, and QEMU machines that emulate the whole board.**
+Batocera and Recalbox images for it, and QEMU machines that emulate the whole board.**
 
 [![KiCad](https://img.shields.io/badge/KiCad-10-314cb0?logo=kicad&logoColor=white)](hardware/mainboard/gbc-cm4-aio.kicad_pro)
 [![QEMU](https://img.shields.io/badge/QEMU-v11.0.0-ff6600)](qemu/)
 [![Batocera](https://img.shields.io/badge/Batocera-44-3f8ad8)](batocera/)
+[![Recalbox](https://img.shields.io/badge/Recalbox-10.1.2-3f8ad8)](recalbox/)
 
 **[Hardware](#hardware) · [Software](#software) · [Emulator](#emulator) · [Controls](#controls)**
 
@@ -26,7 +27,7 @@ Batocera images for it, and QEMU machines that emulate the whole board.**
 - **Sound:** a PCM5102A I2S DAC into a PAM8302A speaker amplifier and a headphone jack.
 - **Power:** an 1800 mAh cell with an MCP73871 charger on USB-C, a MAX17048 fuel gauge, and a latching power switch
   that shuts Linux down cleanly.
-- **Software:** Batocera, with the board's display, buttons, audio and power switch configured.
+- **Software:** Batocera or Recalbox, with the board's display, buttons, audio and power switch configured.
 
 ## How it works
 
@@ -62,7 +63,7 @@ Each module has its own image and its own QEMU machine:
 | CPU             | 4 × Cortex-A72        | 4 × Cortex-A55                    |
 | GPU             | VideoCore VI          | Mali-G52                          |
 | Boots from      | microSD               | SPI flash, eMMC, microSD in order |
-| Batocera target | `gbc-rpi-cm4-aio`     | `gbc-opi-cm4-aio`                 |
+| Image target    | `gbc-rpi-cm4-aio`     | `gbc-opi-cm4-aio`                 |
 | QEMU machine    | `gbc-rpi-cm4-aio`     | `gbc-opi-cm4-aio`                 |
 
 On the Orange Pi CM4, a bootloader in the module's SPI flash or eMMC runs instead of the card's.
@@ -80,14 +81,22 @@ Which GPIO drives what is in the [board map](hardware/board-map.md).
 
 ## Software
 
-[`batocera/`](batocera/) is a patch series on Batocera 44 with a target for each module. Each configures the
-LT031MDZ4000 panel, the I2S DAC, the gamepad, the fuel gauge, and the power switch and latch.
+[`batocera/`](batocera/) is a patch series on Batocera 44 and [`recalbox/`](recalbox/) one on Recalbox 10.1.2, both
+with a target for each module. Each configures the LT031MDZ4000 panel, the I2S DAC, the gamepad, the fuel gauge, and
+the power switch and latch.
 
 ```sh
 cd batocera
 ./setup.sh                         # clone Batocera 44, apply the patch series
 ./build.sh gbc-rpi-cm4-aio-build   # Raspberry Pi CM4
 ./build.sh gbc-opi-cm4-aio-build   # Orange Pi CM4
+```
+
+```sh
+cd recalbox
+./setup.sh                         # clone Recalbox 10.1.2, apply the patch series
+./build.sh gbc-rpi-cm4-aio         # Raspberry Pi CM4
+./build.sh gbc-opi-cm4-aio         # Orange Pi CM4
 ```
 
 ## Emulator
@@ -120,7 +129,8 @@ mouse or keyboard. [`qemu/AGENTS.md`](qemu/AGENTS.md) covers the layout and conv
 | Navigation switch click   | Escape                         |
 | Power switch              | Power on; off shuts Linux down |
 
-The D-pad and face buttons form one gamepad, so Batocera's usual hotkeys apply, with SELECT as the hotkey.
+The D-pad and face buttons form one gamepad, so the usual hotkeys of Batocera and Recalbox apply, with SELECT as the
+hotkey.
 
 ## Development
 

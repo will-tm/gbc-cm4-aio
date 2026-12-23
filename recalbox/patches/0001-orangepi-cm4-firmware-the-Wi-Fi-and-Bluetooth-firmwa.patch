@@ -1,0 +1,86 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: will <will-tm@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 20:36:15 -0500
+Subject: [PATCH] orangepi-cm4-firmware: the Wi-Fi and Bluetooth firmware of
+ the Orange Pi CM4
+
+---
+ Config.in                                     |  1 +
+ package/orangepi-cm4-firmware/Config.in       |  7 ++++++
+ .../orangepi-cm4-firmware.hash                |  5 ++++
+ .../orangepi-cm4-firmware.mk                  | 25 +++++++++++++++++++
+ 4 files changed, 38 insertions(+)
+ create mode 100644 package/orangepi-cm4-firmware/Config.in
+ create mode 100644 package/orangepi-cm4-firmware/orangepi-cm4-firmware.hash
+ create mode 100644 package/orangepi-cm4-firmware/orangepi-cm4-firmware.mk
+
+diff --git a/Config.in b/Config.in
+index 7e8e70c9..d0a8c654 100644
+--- a/Config.in
++++ b/Config.in
+@@ -409,6 +409,7 @@ menu "Utils"
+          source "$BR2_EXTERNAL_RECALBOX_PATH/package/jstest2/Config.in"
+          source "$BR2_EXTERNAL_RECALBOX_PATH/package/kernelfirmwares/Config.in"
+          source "$BR2_EXTERNAL_RECALBOX_PATH/package/brcm-bt-firmware/Config.in"
++        source "$BR2_EXTERNAL_RECALBOX_PATH/package/orangepi-cm4-firmware/Config.in"
+          source "$BR2_EXTERNAL_RECALBOX_PATH/package/rtl8812au/Config.in"
+          source "$BR2_EXTERNAL_RECALBOX_PATH/package/rtl88x2bu/Config.in"
+          source "$BR2_EXTERNAL_RECALBOX_PATH/package/rtw89/Config.in"
+diff --git a/package/orangepi-cm4-firmware/Config.in b/package/orangepi-cm4-firmware/Config.in
+new file mode 100644
+index 00000000..ac8669c9
+--- /dev/null
++++ b/package/orangepi-cm4-firmware/Config.in
+@@ -0,0 +1,7 @@
++config BR2_PACKAGE_ORANGEPI_CM4_FIRMWARE
++	bool "orangepi-cm4-firmware"
++	help
++	  Firmware of the Orange Pi CM4's Wi-Fi and Bluetooth chip, a
++	  BCM43456 (AP6256 module), from Armbian.
++
++	  https://github.com/armbian/firmware
+diff --git a/package/orangepi-cm4-firmware/orangepi-cm4-firmware.hash b/package/orangepi-cm4-firmware/orangepi-cm4-firmware.hash
+new file mode 100644
+index 00000000..c80fdb0f
+--- /dev/null
++++ b/package/orangepi-cm4-firmware/orangepi-cm4-firmware.hash
+@@ -0,0 +1,5 @@
++# Locally calculated
++sha256  3167956a7b2cffc4cfcaf6a282b95728c529eebef18a5d9e6d9ff32de32cc67c  brcmfmac43456-sdio.bin
++sha256  66c71eb53b47c49d42386b66735134578640b0946f3f46e44f384fef5aacfd9e  brcmfmac43456-sdio.txt
++sha256  2dbd7d22fc9af0eb560ceab45b19646d211bc7b34a1dd00c6bfac5dd6ba25e8a  brcmfmac43456-sdio.clm_blob
++sha256  f67164f0eda8d4ca96305e177a61542bf8b470f2f1c456b66fe8c660650f1c7a  BCM4345C5.hcd
+diff --git a/package/orangepi-cm4-firmware/orangepi-cm4-firmware.mk b/package/orangepi-cm4-firmware/orangepi-cm4-firmware.mk
+new file mode 100644
+index 00000000..90dcbfe4
+--- /dev/null
++++ b/package/orangepi-cm4-firmware/orangepi-cm4-firmware.mk
+@@ -0,0 +1,25 @@
++################################################################################
++#
++# orangepi-cm4-firmware
++#
++################################################################################
++
++ORANGEPI_CM4_FIRMWARE_VERSION = 5d4dd2fc8dd4e28ac4c85696b8ab86775babc7c7
++ORANGEPI_CM4_FIRMWARE_SITE = https://raw.githubusercontent.com/armbian/firmware/$(ORANGEPI_CM4_FIRMWARE_VERSION)/brcm
++ORANGEPI_CM4_FIRMWARE_SOURCE = brcmfmac43456-sdio.bin
++ORANGEPI_CM4_FIRMWARE_EXTRA_DOWNLOADS = brcmfmac43456-sdio.txt \
++	brcmfmac43456-sdio.clm_blob BCM4345C5.hcd
++ORANGEPI_CM4_FIRMWARE_LICENSE = PROPRIETARY
++
++define ORANGEPI_CM4_FIRMWARE_EXTRACT_CMDS
++	cp $(foreach f,$(ORANGEPI_CM4_FIRMWARE_SOURCE) $(ORANGEPI_CM4_FIRMWARE_EXTRA_DOWNLOADS),\
++		$(ORANGEPI_CM4_FIRMWARE_DL_DIR)/$(f)) $(@D)
++endef
++
++define ORANGEPI_CM4_FIRMWARE_INSTALL_TARGET_CMDS
++	$(foreach f,$(ORANGEPI_CM4_FIRMWARE_SOURCE) $(ORANGEPI_CM4_FIRMWARE_EXTRA_DOWNLOADS),\
++		$(INSTALL) -D -m 0644 $(@D)/$(f) $(TARGET_DIR)/lib/firmware/brcm/$(f)
++	)
++endef
++
++$(eval $(generic-package))
+-- 
+2.54.0 (Apple Git-157)
+

@@ -1,0 +1,33 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: will <will-tm@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 20:36:16 -0500
+Subject: [PATCH] libretro-mupen64plus-nx: OpenGL ES 3 on the boards that have
+ it
+
+---
+ package/libretro-mupen64plus-nx/libretro-mupen64plus-nx.mk | 7 +++----
+ 1 file changed, 3 insertions(+), 4 deletions(-)
+
+diff --git a/package/libretro-mupen64plus-nx/libretro-mupen64plus-nx.mk b/package/libretro-mupen64plus-nx/libretro-mupen64plus-nx.mk
+index e0f98b25..b7be24f5 100644
+--- a/package/libretro-mupen64plus-nx/libretro-mupen64plus-nx.mk
++++ b/package/libretro-mupen64plus-nx/libretro-mupen64plus-nx.mk
+@@ -50,12 +50,11 @@ LIBRETRO_MUPEN64PLUS_NX_PLATFORM=$(RETROARCH_LIBRETRO_BOARD)
+ LIBRETRO_MUPEN64PLUS_NX_SUPP_OPT=
+ endif
+ 
+-ifeq ($(BR2_PACKAGE_RECALBOX_HAS_LIBGLES),y)
+-LIBRETRO_MUPEN64PLUS_NX_SUPP_OPT += FORCE_GLES=1
+-endif
+-
++# The Makefile's unix platform takes FORCE_GLES over FORCE_GLES3
+ ifeq ($(BR2_PACKAGE_RECALBOX_HAS_LIBGLES3),y)
+ LIBRETRO_MUPEN64PLUS_NX_SUPP_OPT += FORCE_GLES3=1
++else ifeq ($(BR2_PACKAGE_RECALBOX_HAS_LIBGLES),y)
++LIBRETRO_MUPEN64PLUS_NX_SUPP_OPT += FORCE_GLES=1
+ endif
+ 
+ ifeq ($(BR2_PACKAGE_RECALBOX_HAS_LIBMALI),y)
+-- 
+2.54.0 (Apple Git-157)
+

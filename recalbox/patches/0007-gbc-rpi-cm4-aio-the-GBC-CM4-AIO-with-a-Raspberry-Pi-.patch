@@ -1,0 +1,626 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: will <will-tm@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 20:36:16 -0500
+Subject: [PATCH] gbc-rpi-cm4-aio: the GBC CM4 AIO with a Raspberry Pi CM4
+
+---
+ board/recalbox/gbc-rpi-cm4-aio/cmdline.txt    |   1 +
+ board/recalbox/gbc-rpi-cm4-aio/config.txt     |  47 ++++
+ board/recalbox/gbc-rpi-cm4-aio/genimage.cfg   |  20 ++
+ .../gbc-rpi-cm4-aio/kernel-fragment.config    |  12 +
+ .../linux-gbc-rpi-cm4-aio.patch               | 217 ++++++++++++++++++
+ .../linux-vc4-visible-area.patch              | 124 ++++++++++
+ configs/recalbox-gbc-rpi-cm4-aio_defconfig    | 138 +++++++++++
+ 7 files changed, 559 insertions(+)
+ create mode 100644 board/recalbox/gbc-rpi-cm4-aio/cmdline.txt
+ create mode 100644 board/recalbox/gbc-rpi-cm4-aio/config.txt
+ create mode 100644 board/recalbox/gbc-rpi-cm4-aio/genimage.cfg
+ create mode 100644 board/recalbox/gbc-rpi-cm4-aio/kernel-fragment.config
+ create mode 100644 board/recalbox/gbc-rpi-cm4-aio/kernel_patches/linux-gbc-rpi-cm4-aio.patch
+ create mode 100644 board/recalbox/gbc-rpi-cm4-aio/kernel_patches/linux-vc4-visible-area.patch
+ create mode 100644 configs/recalbox-gbc-rpi-cm4-aio_defconfig
+
+diff --git a/board/recalbox/gbc-rpi-cm4-aio/cmdline.txt b/board/recalbox/gbc-rpi-cm4-aio/cmdline.txt
+new file mode 100644
+index 00000000..a3320c71
+--- /dev/null
++++ b/board/recalbox/gbc-rpi-cm4-aio/cmdline.txt
+@@ -0,0 +1 @@
++console=tty3 loglevel=3 consoleblank=0 vt.global_cursor_default=0 logo.nologo label=RECALBOX rootwait fastboot noswap
+diff --git a/board/recalbox/gbc-rpi-cm4-aio/config.txt b/board/recalbox/gbc-rpi-cm4-aio/config.txt
+new file mode 100644
+index 00000000..95a670f2
+--- /dev/null
++++ b/board/recalbox/gbc-rpi-cm4-aio/config.txt
+@@ -0,0 +1,47 @@
++arm_64bit=1
++arm_boost=1
++
++kernel=boot/linux
++initramfs boot/initrd.gz
++
++# microSD only: no USB boot drive to wait for
++boot_delay=0
++disable_splash=1
++disable_overscan=1
++cec_osd_name=recalbox
++
++# The device tree overlays below describe the display: nothing to detect
++display_auto_detect=0
++camera_auto_detect=0
++
++dtoverlay=vc4-kms-v3d,cma-512
++max_framebuffers=2
++
++# JDI LT031MDZ4000 on DSI1
++dtoverlay=vc4-kms-dsi-lt031mdz4000
++
++# PCM5102A DAC on I2S
++dtoverlay=hifiberry-dac
++
++# SW1 senses on GPIO5; GPIO11 holds the power latch. SW1 holds the rails
++# while it is closed: halt until it opens.
++dtoverlay=gpio-poweroff,gpiopin=11,active_low,timeout_ms=4294967295
++dtoverlay=gpio-shutdown,gpio_pin=5,active_low=0
++
++# Navigation switch SW3
++dtoverlay=gpio-key,gpio=10,active_low=1,gpio_pull=up,keycode=115 # UP    -> Volume Up
++dtoverlay=gpio-key,gpio=27,active_low=1,gpio_pull=up,keycode=114 # DOWN  -> Volume Down
++dtoverlay=gpio-key,gpio=22,active_low=1,gpio_pull=up,keycode=1   # CLICK -> Escape
++
++# Gamepad: D-pad, A, B, X, Y, Start, Select
++dtoverlay=gbc-aio-buttons
++
++# MAX17048G fuel gauge on I2C1: the battery level in EmulationStation
++dtoverlay=gbc-aio-fuel-gauge
++
++# EmulationStation writes the overclocking choice here
++include recalbox-oc-config.txt
++
++# Your own settings, applied last
++# (enable_uart=1: serial console on the GPIO14/15 test points)
++include recalbox-user-config.txt
+diff --git a/board/recalbox/gbc-rpi-cm4-aio/genimage.cfg b/board/recalbox/gbc-rpi-cm4-aio/genimage.cfg
+new file mode 100644
+index 00000000..06bd0b24
+--- /dev/null
++++ b/board/recalbox/gbc-rpi-cm4-aio/genimage.cfg
+@@ -0,0 +1,20 @@
++image boot.vfat {
++	vfat {
++		extraargs = "-F 32 -n RECALBOX"
++@files
++	}
++	# A multiple of 63 sectors, as the C/H/S geometry mtools checks wants
++	size = 2257920000
++}
++
++image recalbox.img {
++	hdimage {
++		align = "1M"
++	}
++
++	partition vfat {
++		partition-type = 0xC
++		image = "boot.vfat"
++		offset = 1M
++	}
++}
+diff --git a/board/recalbox/gbc-rpi-cm4-aio/kernel-fragment.config b/board/recalbox/gbc-rpi-cm4-aio/kernel-fragment.config
+new file mode 100644
+index 00000000..26de0a01
+--- /dev/null
++++ b/board/recalbox/gbc-rpi-cm4-aio/kernel-fragment.config
+@@ -0,0 +1,12 @@
++# The JDI LT031MDZ4000 panel on the display adapter
++CONFIG_DRM_PANEL_JDI_LT031MDZ4000=y
++# Built in, the panel lights up during kernel init: the firmware cannot
++# drive it, and modules wait for udev. vc4 binds once all its components
++# probe, HDMI's DDC and CEC included, and needs sound built in.
++CONFIG_DRM=y
++CONFIG_DRM_VC4=y
++CONFIG_SND=y
++CONFIG_SND_SOC=y
++CONFIG_I2C_BRCMSTB=y
++CONFIG_CEC_CORE=y
++CONFIG_BACKLIGHT_CLASS_DEVICE=y
+diff --git a/board/recalbox/gbc-rpi-cm4-aio/kernel_patches/linux-gbc-rpi-cm4-aio.patch b/board/recalbox/gbc-rpi-cm4-aio/kernel_patches/linux-gbc-rpi-cm4-aio.patch
+new file mode 100644
+index 00000000..e61ad2b3
+--- /dev/null
++++ b/board/recalbox/gbc-rpi-cm4-aio/kernel_patches/linux-gbc-rpi-cm4-aio.patch
+@@ -0,0 +1,217 @@
++diff --git a/arch/arm/boot/dts/overlays/Makefile b/arch/arm/boot/dts/overlays/Makefile
++index e142a7d..4fd92ad 100644
++--- a/arch/arm/boot/dts/overlays/Makefile
+++++ b/arch/arm/boot/dts/overlays/Makefile
++@@ -70,6 +70,8 @@ dtbo-$(CONFIG_ARCH_BCM2835) += \
++ 	fbtft.dtbo \
++ 	fe-pi-audio.dtbo \
++ 	fsm-demo.dtbo \
+++	gbc-aio-buttons.dtbo \
+++	gbc-aio-fuel-gauge.dtbo \
++ 	gc9a01.dtbo \
++ 	ghost-amp.dtbo \
++ 	goodix.dtbo \
++@@ -332,6 +334,7 @@ dtbo-$(CONFIG_ARCH_BCM2835) += \
++ 	vc4-kms-dsi-generic.dtbo \
++ 	vc4-kms-dsi-ili9881-5inch.dtbo \
++ 	vc4-kms-dsi-ili9881-7inch.dtbo \
+++	vc4-kms-dsi-lt031mdz4000.dtbo \
++ 	vc4-kms-dsi-lt070me05000.dtbo \
++ 	vc4-kms-dsi-lt070me05000-v2.dtbo \
++ 	vc4-kms-dsi-waveshare-800x480.dtbo \
++diff --git a/arch/arm/boot/dts/overlays/gbc-aio-buttons-overlay.dts b/arch/arm/boot/dts/overlays/gbc-aio-buttons-overlay.dts
++new file mode 100644
++index 0000000..320a740
++--- /dev/null
+++++ b/arch/arm/boot/dts/overlays/gbc-aio-buttons-overlay.dts
++@@ -0,0 +1,82 @@
+++// GBC CM4 AIO mainboard: the D-pad, A, B, X, Y, Start and Select contacts
+++// as one gamepad. Contacts short to ground; the SoC pulls them up.
+++/dts-v1/;
+++/plugin/;
+++
+++/ {
+++	compatible = "brcm,bcm2835";
+++
+++	fragment@0 {
+++		target = <&gpio>;
+++		__overlay__ {
+++			gbc_buttons_pins: gbc_buttons_pins {
+++				brcm,pins = <23 25 24 8 16 12 9 7 17 4>;
+++				brcm,function = <0>;
+++				brcm,pull = <2>;
+++			};
+++		};
+++	};
+++
+++	fragment@1 {
+++		target-path = "/";
+++		__overlay__ {
+++			gbc_buttons {
+++				compatible = "gpio-keys";
+++				label = "GBC AIO Gamepad";
+++				pinctrl-names = "default";
+++				pinctrl-0 = <&gbc_buttons_pins>;
+++
+++				up {
+++					label = "UP";
+++					linux,code = <0x220>; /* BTN_DPAD_UP */
+++					gpios = <&gpio 23 1>;
+++				};
+++				down {
+++					label = "DOWN";
+++					linux,code = <0x221>; /* BTN_DPAD_DOWN */
+++					gpios = <&gpio 25 1>;
+++				};
+++				left {
+++					label = "LEFT";
+++					linux,code = <0x222>; /* BTN_DPAD_LEFT */
+++					gpios = <&gpio 24 1>;
+++				};
+++				right {
+++					label = "RIGHT";
+++					linux,code = <0x223>; /* BTN_DPAD_RIGHT */
+++					gpios = <&gpio 8 1>;
+++				};
+++				a {
+++					label = "A";
+++					linux,code = <0x131>; /* BTN_EAST */
+++					gpios = <&gpio 16 1>;
+++				};
+++				b {
+++					label = "B";
+++					linux,code = <0x130>; /* BTN_SOUTH */
+++					gpios = <&gpio 12 1>;
+++				};
+++				x {
+++					label = "X";
+++					linux,code = <0x133>; /* BTN_NORTH */
+++					gpios = <&gpio 9 1>;
+++				};
+++				y {
+++					label = "Y";
+++					linux,code = <0x134>; /* BTN_WEST */
+++					gpios = <&gpio 7 1>;
+++				};
+++				start {
+++					label = "START";
+++					linux,code = <0x13b>; /* BTN_START */
+++					gpios = <&gpio 17 1>;
+++				};
+++				select {
+++					label = "SELECT";
+++					linux,code = <0x13a>; /* BTN_SELECT */
+++					gpios = <&gpio 4 1>;
+++				};
+++			};
+++		};
+++	};
+++};
++diff --git a/arch/arm/boot/dts/overlays/gbc-aio-fuel-gauge-overlay.dts b/arch/arm/boot/dts/overlays/gbc-aio-fuel-gauge-overlay.dts
++new file mode 100644
++index 0000000..100cb82
++--- /dev/null
+++++ b/arch/arm/boot/dts/overlays/gbc-aio-fuel-gauge-overlay.dts
++@@ -0,0 +1,37 @@
+++// GBC CM4 AIO mainboard: the MAX17048G fuel gauge (U4) on I2C1, GPIO2/3,
+++// at 0x36. Its open-drain ALRT line goes to GPIO6.
+++/dts-v1/;
+++/plugin/;
+++
+++/ {
+++	compatible = "brcm,bcm2835";
+++
+++	fragment@0 {
+++		target = <&i2c_arm>;
+++		__overlay__ {
+++			#address-cells = <1>;
+++			#size-cells = <0>;
+++			status = "okay";
+++
+++			fuel_gauge: battery@36 {
+++				compatible = "maxim,max17048";
+++				reg = <0x36>;
+++				maxim,alert-low-soc-level = <10>;
+++				interrupt-parent = <&gpio>;
+++				interrupts = <6 8>; /* IRQ_TYPE_LEVEL_LOW */
+++				wakeup-source;
+++			};
+++		};
+++	};
+++
+++	fragment@1 {
+++		target = <&gpio>;
+++		__overlay__ {
+++			gbc_battery_pins: gbc_battery_pins {
+++				brcm,pins = <6>;
+++				brcm,function = <0>; /* input */
+++				brcm,pull = <2>; /* up */
+++			};
+++		};
+++	};
+++};
++diff --git a/arch/arm/boot/dts/overlays/vc4-kms-dsi-lt031mdz4000-overlay.dts b/arch/arm/boot/dts/overlays/vc4-kms-dsi-lt031mdz4000-overlay.dts
++new file mode 100644
++index 0000000..2129d48
++--- /dev/null
+++++ b/arch/arm/boot/dts/overlays/vc4-kms-dsi-lt031mdz4000-overlay.dts
++@@ -0,0 +1,59 @@
+++/dts-v1/;
+++/plugin/;
+++
+++/ {
+++	compatible = "brcm,bcm2835";
+++
+++	fragment@0 {
+++		target = <&dsi1>;
+++		__overlay__{
+++			status = "okay";
+++			#address-cells = <1>;
+++			#size-cells = <0>;
+++			port {
+++				dsi_out_port:endpoint {
+++					remote-endpoint = <&panel_dsi_port>;
+++				};
+++			};
+++
+++			lt031mdz4000:lt031mdz4000@0 {
+++				compatible    = "jdi,lt031mdz4000";
+++				status        = "okay";
+++				reg           = <0>;
+++				reset-gpios   = <&gpio 26 0>;   // LCD RST
+++				bl-en-gpios  = <&gpio 13 0>;    // LCD backlight enable
+++				/*
+++				 * The 720x720 panel's part the shell's lens
+++				 * shows: 640x576 at (37, 54)
+++				 */
+++				visible-area = <720 720 37 54 640 576>;
+++				port {
+++					panel_dsi_port: endpoint {
+++						remote-endpoint = <&dsi_out_port>;
+++					};
+++				};
+++			};
+++		};
+++	};
+++
+++	fragment@1 {
+++		target = <&gpio>;
+++		__overlay__ {
+++			lt031mdz4000_pins: lt031mdz4000_pins {
+++				brcm,pins = <13 26>;
+++				brcm,function = <1 1>; // out
+++				brcm,pull = <0 0>; // off
+++			};
+++		};
+++
+++	};
+++
+++	__overrides__ {
+++		reset = <&lt031mdz4000_pins>,"brcm,pins:8",
+++			<&lt031mdz4000>,"reset-gpios:4";
+++
+++		bl-en = <&lt031mdz4000_pins>,"brcm,pins:0",
+++			<&lt031mdz4000>,"bl-en-gpios:4";
+++
+++	};
+++};
+diff --git a/board/recalbox/gbc-rpi-cm4-aio/kernel_patches/linux-vc4-visible-area.patch b/board/recalbox/gbc-rpi-cm4-aio/kernel_patches/linux-vc4-visible-area.patch
+new file mode 100644
+index 00000000..f8a8c025
+--- /dev/null
++++ b/board/recalbox/gbc-rpi-cm4-aio/kernel_patches/linux-vc4-visible-area.patch
+@@ -0,0 +1,124 @@
++diff --git a/drivers/gpu/drm/vc4/vc4_crtc.c b/drivers/gpu/drm/vc4/vc4_crtc.c
++index 307a533..259c569 100644
++--- a/drivers/gpu/drm/vc4/vc4_crtc.c
+++++ b/drivers/gpu/drm/vc4/vc4_crtc.c
++@@ -1131,6 +1131,8 @@ struct drm_crtc_state *vc4_crtc_duplicate_state(struct drm_crtc *crtc)
++ 
++ 	old_vc4_state = to_vc4_crtc_state(crtc->state);
++ 	vc4_state->margins = old_vc4_state->margins;
+++	vc4_state->visible_x = old_vc4_state->visible_x;
+++	vc4_state->visible_y = old_vc4_state->visible_y;
++ 	vc4_state->assigned_channel = old_vc4_state->assigned_channel;
++ 
++ 	__drm_atomic_helper_crtc_duplicate_state(crtc, &vc4_state->base);
++diff --git a/drivers/gpu/drm/vc4/vc4_drv.h b/drivers/gpu/drm/vc4/vc4_drv.h
++index a5f9f3d..f3dcc8e 100644
++--- a/drivers/gpu/drm/vc4/vc4_drv.h
+++++ b/drivers/gpu/drm/vc4/vc4_drv.h
++@@ -691,6 +691,12 @@ struct vc4_crtc_state {
++ 
++ 	struct drm_connector_tv_margins margins;
++ 
+++	/*
+++	 * Where the mode's picture sits on a panel larger than it
+++	 * (vc4_dsi.c, visible-area): planes move by this offset.
+++	 */
+++	unsigned int visible_x, visible_y;
+++
++ 	unsigned long hvs_load;
++ 
++ 	/* Transitional state below, only valid during atomic commits */
++diff --git a/drivers/gpu/drm/vc4/vc4_dsi.c b/drivers/gpu/drm/vc4/vc4_dsi.c
++index 6c239ab..049602d 100644
++--- a/drivers/gpu/drm/vc4/vc4_dsi.c
+++++ b/drivers/gpu/drm/vc4/vc4_dsi.c
++@@ -592,6 +592,12 @@ struct vc4_dsi {
++ 	u32 divider;
++ 	u32 mode_flags;
++ 
+++	/*
+++	 * The panel's visible-area: its full width and height, then the part
+++	 * of it its modes show (x, y, width, height). Zero when absent.
+++	 */
+++	u32 visible[6];
+++
++ 	/* Input clock from CPRMAN to the digital PHY, for the DSI
++ 	 * escape clock.
++ 	 */
++@@ -914,6 +920,39 @@ static bool vc4_dsi_bridge_mode_fixup(struct drm_bridge *bridge,
++ 	return true;
++ }
++ 
+++/*
+++ * A panel with a visible-area reports modes of that part only, with the
+++ * full panel's sync and totals. The pixel valve and HVS run the full
+++ * panel, and the HVS places the planes at the area's offset over its
+++ * background.
+++ */
+++static int vc4_dsi_bridge_atomic_check(struct drm_bridge *bridge,
+++				       struct drm_bridge_state *bridge_state,
+++				       struct drm_crtc_state *crtc_state,
+++				       struct drm_connector_state *conn_state)
+++{
+++	struct vc4_dsi *dsi = bridge_to_vc4_dsi(bridge);
+++	struct vc4_crtc_state *vc4_crtc_state = to_vc4_crtc_state(crtc_state);
+++	struct drm_display_mode *adjusted_mode = &crtc_state->adjusted_mode;
+++	const u32 *v = dsi->visible;
+++
+++	if (!vc4_dsi_bridge_mode_fixup(bridge, &crtc_state->mode, adjusted_mode))
+++		return -EINVAL;
+++
+++	vc4_crtc_state->visible_x = 0;
+++	vc4_crtc_state->visible_y = 0;
+++	if (v[0] && crtc_state->mode.hdisplay == v[4] &&
+++	    crtc_state->mode.vdisplay == v[5]) {
+++		adjusted_mode->hdisplay = v[0];
+++		adjusted_mode->vdisplay = v[1];
+++		drm_mode_set_crtcinfo(adjusted_mode, 0);
+++		vc4_crtc_state->visible_x = v[2];
+++		vc4_crtc_state->visible_y = v[3];
+++	}
+++
+++	return 0;
+++}
+++
++ static void vc4_dsi_bridge_pre_enable(struct drm_bridge *bridge,
++ 				      struct drm_bridge_state *old_state)
++ {
++@@ -1447,6 +1486,12 @@ static int vc4_dsi_host_attach(struct mipi_dsi_host *host,
++ 	dsi->channel = device->channel;
++ 	dsi->mode_flags = device->mode_flags;
++ 
+++	if (of_property_read_u32_array(device->dev.of_node, "visible-area",
+++				       dsi->visible, ARRAY_SIZE(dsi->visible)) ||
+++	    dsi->visible[2] + dsi->visible[4] > dsi->visible[0] ||
+++	    dsi->visible[3] + dsi->visible[5] > dsi->visible[1])
+++		memset(dsi->visible, 0, sizeof(dsi->visible));
+++
++ 	switch (device->format) {
++ 	case MIPI_DSI_FMT_RGB888:
++ 		dsi->format = DSI_PFORMAT_RGB888;
++@@ -1512,7 +1557,7 @@ static const struct drm_bridge_funcs vc4_dsi_bridge_funcs = {
++ 	.atomic_disable = vc4_dsi_bridge_disable,
++ 	.atomic_post_disable = vc4_dsi_bridge_post_disable,
++ 	.attach = vc4_dsi_bridge_attach,
++-	.mode_fixup = vc4_dsi_bridge_mode_fixup,
+++	.atomic_check = vc4_dsi_bridge_atomic_check,
++ };
++ 
++ static void vc4_dsi_reset_fifo(struct drm_encoder *encoder)
++diff --git a/drivers/gpu/drm/vc4/vc4_plane.c b/drivers/gpu/drm/vc4/vc4_plane.c
++index 675082a..ef1d10e 100644
++--- a/drivers/gpu/drm/vc4/vc4_plane.c
+++++ b/drivers/gpu/drm/vc4/vc4_plane.c
++@@ -468,6 +468,10 @@ static int vc4_plane_margins_adj(struct drm_plane_state *pstate)
++ 	crtc_state = drm_atomic_get_new_crtc_state(pstate->state,
++ 						   pstate->crtc);
++ 
+++	/* The mode's picture on a larger panel; the rest shows the background */
+++	vc4_pstate->crtc_x += to_vc4_crtc_state(crtc_state)->visible_x;
+++	vc4_pstate->crtc_y += to_vc4_crtc_state(crtc_state)->visible_y;
+++
++ 	vc4_crtc_get_margins(crtc_state, &left, &right, &top, &bottom);
++ 	if (!left && !right && !top && !bottom)
++ 		return 0;
+diff --git a/configs/recalbox-gbc-rpi-cm4-aio_defconfig b/configs/recalbox-gbc-rpi-cm4-aio_defconfig
+new file mode 100644
+index 00000000..abb886f8
+--- /dev/null
++++ b/configs/recalbox-gbc-rpi-cm4-aio_defconfig
+@@ -0,0 +1,138 @@
++BR2_aarch64=y
++BR2_PER_PACKAGE_DIRECTORIES=y
++BR2_cortex_a72=y
++BR2_OPTIMIZE_3=y
++BR2_SHARED_STATIC_LIBS=y
++BR2_GLOBAL_PATCH_DIR="$(BR2_EXTERNAL_RECALBOX_PATH)/board/recalbox/patches $(BR2_EXTERNAL_RECALBOX_PATH)/board/recalbox/rpi/patches $(BR2_EXTERNAL_RECALBOX_PATH)/board/recalbox/patches/arm $(BR2_EXTERNAL_RECALBOX_PATH)/board/recalbox/rpi4/patches"
++BR2_TOOLCHAIN_BUILDROOT_GLIBC=y
++BR2_PACKAGE_HOST_LINUX_HEADERS_CUSTOM_6_8=y
++BR2_GCC_ENABLE_OPENMP=y
++BR2_ENABLE_LTO=y
++BR2_GCC_VERSION_14_X=y
++BR2_TOOLCHAIN_BUILDROOT_CXX=y
++BR2_GCC_ENABLE_GRAPHITE=y
++BR2_TARGET_OPTIMIZATION="-pipe -fsigned-char"
++BR2_TARGET_GENERIC_HOSTNAME="RECALBOX"
++BR2_TARGET_GENERIC_ISSUE="PLAY AGAIN"
++BR2_INIT_SYSV=y
++BR2_ROOTFS_DEVICE_CREATION_DYNAMIC_EUDEV=y
++BR2_TARGET_GENERIC_ROOT_PASSWD="recalboxroot"
++BR2_SYSTEM_BIN_SH_BASH=y
++BR2_TARGET_GENERIC_GETTY_PORT="ttyS0"
++BR2_TARGET_GENERIC_GETTY_BAUDRATE_115200=y
++# BR2_TARGET_GENERIC_REMOUNT_ROOTFS_RW is not set
++BR2_ENABLE_LOCALE_WHITELIST="C ar ca cs de el en en_GB en_US es eu_ES fr gl_ES hu it ja_JP ko lb_LU lt_LT lv_LV nb nn_NO nl no pl pt pt_BR ro ru_RU sk_SK sv_SE tr uk_UA zh_CN zh_TW"
++BR2_GENERATE_LOCALE="en_US.UTF-8 en_GB.UTF-8 ar_YE.UTF-8 ca_ES.UTF-8 cs_CZ.UTF-8 de_DE.UTF-8 de_CH.UTF-8 el_GR.UTF-8 es_ES.UTF-8 eu_ES.UTF-8 fr_FR.UTF-8 hu_HU.UTF-8 it_IT.UTF-8 ja_JP.UTF-8 ko_KR.UTF-8 lb_LU.UTF-8 lv_LV.UTF-8 nb_NO.UTF-8 nn_NO.UTF-8 nl_NL.UTF-8 pl_PL.UTF-8 pt_BR.UTF-8 ru_RU.UTF-8 sk_SK.UTF-8 sv_SE.UTF-8 tr_TR.UTF-8 uk_UA.UTF-8 zh_CN.UTF-8 zh_TW.UTF-8"
++BR2_TARGET_TZ_INFO=y
++BR2_TARGET_LOCALTIME="Europe/Paris"
++BR2_ROOTFS_OVERLAY="$(BR2_EXTERNAL_RECALBOX_PATH)/board/recalbox/fsoverlay $(BR2_EXTERNAL_RECALBOX_PATH)/board/recalbox/rpi/fsoverlay $(BR2_EXTERNAL_RECALBOX_PATH)/board/recalbox/gbc-aio/fsoverlay"
++BR2_ROOTFS_POST_BUILD_SCRIPT="$(BR2_EXTERNAL_RECALBOX_PATH)/board/recalbox/recalbox-patch-target.sh $(BR2_EXTERNAL_RECALBOX_PATH)/board/recalbox/gbc-aio/post-build.sh"
++BR2_ROOTFS_POST_IMAGE_SCRIPT="$(BR2_EXTERNAL_RECALBOX_PATH)/board/recalbox/copy-recalbox-archives.sh"
++BR2_LINUX_KERNEL=y
++BR2_LINUX_KERNEL_CUSTOM_TARBALL=y
++BR2_LINUX_KERNEL_CUSTOM_TARBALL_LOCATION="$(call github,raspberrypi,linux,3dd2c2c507c271d411fab2e82a2b3b7e0b6d3f16)/linux-3dd2c2c507c271d411fab2e82a2b3b7e0b6d3f16.tar.gz"
++BR2_LINUX_KERNEL_PATCH="$(BR2_EXTERNAL_RECALBOX_PATH)/board/recalbox/kernel_patches $(BR2_EXTERNAL_RECALBOX_PATH)/board/recalbox/kernel_patches/6.12 $(BR2_EXTERNAL_RECALBOX_PATH)/board/recalbox/rpi/kernel_patches/6.12 $(BR2_EXTERNAL_RECALBOX_PATH)/board/recalbox/gbc-aio/kernel_patches $(BR2_EXTERNAL_RECALBOX_PATH)/board/recalbox/gbc-rpi-cm4-aio/kernel_patches"
++BR2_LINUX_KERNEL_DEFCONFIG="bcm2711"
++BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES="$(BR2_EXTERNAL_RECALBOX_PATH)/board/recalbox/rpi/kernel-6.12-defconfig-fragment.config $(BR2_EXTERNAL_RECALBOX_PATH)/board/recalbox/gbc-rpi-cm4-aio/kernel-fragment.config"
++BR2_LINUX_KERNEL_DTS_SUPPORT=y
++BR2_LINUX_KERNEL_INTREE_DTS_NAME="broadcom/bcm2711-rpi-cm4"
++BR2_LINUX_KERNEL_DTB_OVERLAY_SUPPORT=y
++BR2_LINUX_KERNEL_DTS_INSTALL_OVERLAYS=y
++BR2_PACKAGE_BUSYBOX_CONFIG_FRAGMENT_FILES="$(BR2_EXTERNAL_RECALBOX_PATH)/board/recalbox/busybox.custom.config"
++BR2_PACKAGE_ALSA_UTILS=y
++BR2_PACKAGE_ALSA_UTILS_AMIXER=y
++BR2_PACKAGE_P7ZIP=y
++BR2_PACKAGE_UNZIP=y
++BR2_PACKAGE_ZIP=y
++BR2_PACKAGE_CIFS_UTILS=y
++BR2_PACKAGE_DOSFSTOOLS=y
++BR2_PACKAGE_DOSFSTOOLS_FSCK_FAT=y
++BR2_PACKAGE_DOSFSTOOLS_MKFS_FAT=y
++BR2_PACKAGE_EXFAT=y
++BR2_PACKAGE_EXFAT_UTILS=y
++BR2_PACKAGE_NTFS_3G=y
++BR2_PACKAGE_NTFS_3G_NTFSPROGS=y
++BR2_PACKAGE_SDL2_OPENGLES=y
++BR2_PACKAGE_SDL2_IMAGE=y
++BR2_PACKAGE_SDL2_TTF=y
++BR2_PACKAGE_BRCMFMAC_SDIO_FIRMWARE_RPI=y
++BR2_PACKAGE_BRCMFMAC_SDIO_FIRMWARE_RPI_BT=y
++BR2_PACKAGE_BRCMFMAC_SDIO_FIRMWARE_RPI_WIFI=y
++BR2_PACKAGE_RPI_FIRMWARE_VARIANT_PI4_X=y
++BR2_PACKAGE_DBUS_TRIGGERD=y
++BR2_PACKAGE_EUDEV_RULES_GEN=y
++BR2_PACKAGE_EVTEST=y
++BR2_PACKAGE_I2C_TOOLS=y
++BR2_PACKAGE_KBD=y
++BR2_PACKAGE_PARTED=y
++BR2_PACKAGE_RECALBOX_3MOUNTS=y
++BR2_PACKAGE_USBUTILS=y
++BR2_PACKAGE_PYTHON3_PY_PYC=y
++BR2_PACKAGE_PYTHON_PAHO_MQTT=y
++BR2_PACKAGE_PYTHON_PSUTIL=y
++BR2_PACKAGE_CA_CERTIFICATES=y
++BR2_PACKAGE_LIBOPENSSL_BIN=y
++BR2_PACKAGE_LIBCURL_CURL=y
++BR2_PACKAGE_LIBIDN=y
++BR2_PACKAGE_NCURSES_WCHAR=y
++BR2_PACKAGE_NCURSES_TARGET_PROGS=y
++# BR2_PACKAGE_AVAHI_AUTOIPD is not set
++BR2_PACKAGE_BLUEZ5_UTILS_CLIENT=y
++BR2_PACKAGE_BLUEZ5_UTILS_DEPRECATED=y
++BR2_PACKAGE_BLUEZ5_UTILS_TOOLS_HID2HCI=y
++BR2_PACKAGE_CRDA=y
++BR2_PACKAGE_DHCPCD=y
++BR2_PACKAGE_DROPBEAR=y
++BR2_PACKAGE_GESFTPSERVER=y
++BR2_PACKAGE_IW=y
++BR2_PACKAGE_LIBWEBSOCKETS=y
++BR2_PACKAGE_MOSQUITTO=y
++BR2_PACKAGE_NTP=y
++BR2_PACKAGE_RSYNC=y
++BR2_PACKAGE_WGET=y
++BR2_PACKAGE_WPA_SUPPLICANT_DBUS_INTROSPECTION=y
++BR2_PACKAGE_WPA_SUPPLICANT_WPA3=y
++BR2_PACKAGE_WPA_SUPPLICANT_WPS=y
++BR2_PACKAGE_PROCPS_NG=y
++BR2_PACKAGE_TAR=y
++BR2_PACKAGE_UTIL_LINUX_LIBMOUNT=y
++BR2_PACKAGE_NANO=y
++# BR2_TARGET_ROOTFS_TAR is not set
++BR2_PACKAGE_HOST_GENIMAGE=y
++BR2_PACKAGE_RECALBOX_CONFIGGEN=y
++BR2_PACKAGE_RECALBOX_ROMFS2=y
++BR2_PACKAGE_RECALBOX_SYSTEM=y
++BR2_PACKAGE_RECALBOX_TARGET_RPI4_64=y
++BR2_PACKAGE_RECALBOX_GBC_AIO=y
++BR2_PACKAGE_RECALBOX_THEMES=y
++BR2_PACKAGE_RECALBOX_SETTINGS=y
++BR2_PACKAGE_RECALBOX_VIDEOMODE=y
++BR2_PACKAGE_RECALBOX_EMULATIONSTATION2=y
++BR2_PACKAGE_MUPEN64PLUS_AUDIO_SDL=y
++BR2_PACKAGE_MUPEN64PLUS_CORE=y
++BR2_PACKAGE_MUPEN64PLUS_INPUT_SDL=y
++BR2_PACKAGE_MUPEN64PLUS_VIDEO_GLIDE64MK2=y
++BR2_PACKAGE_MUPEN64PLUS_RSPHLE=y
++BR2_PACKAGE_MUPEN64PLUS_UICONSOLE=y
++BR2_PACKAGE_RETROARCH=y
++BR2_PACKAGE_LIBRETRO_FCEUMM=y
++BR2_PACKAGE_LIBRETRO_GAMBATTE=y
++BR2_PACKAGE_LIBRETRO_GENESISPLUSGX=y
++BR2_PACKAGE_LIBRETRO_MGBA=y
++BR2_PACKAGE_LIBRETRO_MUPEN64PLUS_NX=y
++BR2_PACKAGE_LIBRETRO_NESTOPIA=y
++BR2_PACKAGE_LIBRETRO_PICODRIVE=y
++BR2_PACKAGE_LIBRETRO_SNES9X=y
++BR2_PACKAGE_WSD=y
++BR2_PACKAGE_LIBRETRO_CHEATS=y
++BR2_PACKAGE_UTIL_LINUX_RFKILL=y
++BR2_PACKAGE_RECALBOX_INITRAMFS=y
++BR2_TARGET_ROOTFS_SQUASHFS=y
++BR2_TARGET_ROOTFS_SQUASHFS4_XZ=y
++BR2_TARGET_ROOTFS_SQUASHFS_EXTREME_COMP=y
++BR2_PACKAGE_UTIL_LINUX_LOSETUP=y
++BR2_PACKAGE_MPV=y
++BR2_PACKAGE_RECALBOX_VOLUMED=y
++BR2_PACKAGE_KMSGRAB=y
++BR2_PACKAGE_RPI_FIRMWARE_CMDLINE_FILE="$(BR2_EXTERNAL_RECALBOX_PATH)/board/recalbox/rpi/cmdline.txt"
++BR2_PACKAGE_TRIGGERHAPPY=y
+-- 
+2.54.0 (Apple Git-157)
+

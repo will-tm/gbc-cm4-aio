@@ -782,10 +782,10 @@ index 0000000..ef77188
 +};
 diff --git a/hw/net/cyw43455.c b/hw/net/cyw43455.c
 new file mode 100644
-index 0000000..1722e36
+index 0000000..d722f9e
 --- /dev/null
 +++ b/hw/net/cyw43455.c
-@@ -0,0 +1,2283 @@
+@@ -0,0 +1,2285 @@
 +/*
 + * CYW43455 SDIO WLAN function, as Linux's brcmfmac sees it.
 + *
@@ -868,7 +868,7 @@ index 0000000..1722e36
 +/* sdpcm_shared_t, near the end of RAM, past the firmware image */
 +#define BCM_SHARED_ADDR         (BCM_RAM_SIZE - 64)
 +
-+/* brcmfmac names chip 0x4345 from revision 6 the 43455 */
++/* brcmfmac names chip 0x4345 revision 6 the 43455, revision 9 the 43456 */
 +#define BCM_CHIP_ID             0x4345
 +#define BCM_CHIP_REV            6
 +
@@ -1106,6 +1106,7 @@ index 0000000..1722e36
 +    char *ssid;
 +    uint8_t channel;
 +    char *aps_prop;
++    uint8_t chip_rev;
 +    bool trace;
 +
 +    bool powered;
@@ -2386,7 +2387,7 @@ index 0000000..1722e36
 +    case CORE_CC:
 +        switch (off) {
 +        case CC_CHIPID:
-+            return BCM_CHIP_ID | BCM_CHIP_REV << 16 | NUM_CORES << 24 |
++            return BCM_CHIP_ID | s->chip_rev << 16 | NUM_CORES << 24 |
 +                   1u << 28;                    /* SOCI_AI */
 +        case CC_CAPABILITIES:
 +            return CC_CAP_PMU;
@@ -3006,6 +3007,7 @@ index 0000000..1722e36
 +    DEFINE_PROP_STRING("ssid", CYW43455State, ssid),
 +    DEFINE_PROP_UINT8("channel", CYW43455State, channel, 6),
 +    DEFINE_PROP_STRING("aps", CYW43455State, aps_prop),
++    DEFINE_PROP_UINT8("chip-rev", CYW43455State, chip_rev, BCM_CHIP_REV),
 +    DEFINE_PROP_BOOL("trace", CYW43455State, trace, false),
 +    DEFINE_NIC_PROPERTIES(CYW43455State, conf),
 +};
@@ -3071,10 +3073,10 @@ index 0000000..1722e36
 +DEFINE_TYPES(cyw43455_types)
 diff --git a/hw/net/cyw43455_bt.c b/hw/net/cyw43455_bt.c
 new file mode 100644
-index 0000000..45b864f
+index 0000000..46c4d6c
 --- /dev/null
 +++ b/hw/net/cyw43455_bt.c
-@@ -0,0 +1,1063 @@
+@@ -0,0 +1,1075 @@
 +/*
 + * CYW43455 Bluetooth controller: HCI over the H4 UART transport
 + *
@@ -3103,6 +3105,7 @@ index 0000000..45b864f
 +#include "qemu/cutils.h"
 +#include "qemu/log.h"
 +#include "hw/core/irq.h"
++#include "hw/core/qdev-properties.h"
 +#include "qapi/visitor.h"
 +#include "hw/net/cyw43455_bt.h"
 +#include "migration/vmstate.h"
@@ -3154,17 +3157,19 @@ index 0000000..45b864f
 +
 +/*
 + * Version: HCI and LMP 5.0 (9), Broadcom (15). btbcm names subversion
-+ * 0x6119 BCM4345C0, the patch file Raspberry Pi ships for this module.
++ * 0x6119 BCM4345C0, the patch file Raspberry Pi ships for this module, and
++ * 0x6606 BCM4345C5, the BCM43456's.
 + * inferred: the ROM build (revision) and verbose config identifiers.
 + */
 +#define HCI_VERSION         9
 +#define HCI_REVISION        0x0000
 +#define MANUFACTURER        0x000f
 +#define LMP_SUBVERSION      0x6119
++#define LMP_SUBVERSION_C5   0x6606
 +#define CHIP_ID             0x6f
 +#define TARGET_ID           0x01
 +
-+/* btbcm's default BCM4345C0 address, replaced through 0xfc01 */
++/* btbcm's default BCM4345C0 address (0xc5: C5), replaced through 0xfc01 */
 +static const uint8_t default_bdaddr[6] = { 0xac, 0x1f, 0x00, 0xc0, 0x45, 0x43 };
 +
 +/*
@@ -3269,7 +3274,8 @@ index 0000000..45b864f
 +    s->scan_enable = s->inquiry_mode = s->ssp_mode = s->le_host = 0;
 +    memset(s->class_of_device, 0, sizeof(s->class_of_device));
 +    memset(s->name, 0, sizeof(s->name));
-+    pstrcpy((char *)s->name, sizeof(s->name), "BCM4345C0");
++    pstrcpy((char *)s->name, sizeof(s->name),
++            s->bcm43456 ? "BCM4345C5" : "BCM4345C0");
 +    s->page_timeout = 0x2000;
 +    s->accept_timeout = 0x7d00;
 +    timer_del(&s->inquiry);
@@ -3287,6 +3293,9 @@ index 0000000..45b864f
 +    fifo8_reset(&s->txq);
 +    timer_del(&s->timer);
 +    memcpy(s->bdaddr, default_bdaddr, sizeof(s->bdaddr));
++    if (s->bcm43456) {
++        s->bdaddr[3] = 0xc5;
++    }
 +    bt_reset_state(s);
 +}
 +
@@ -3789,7 +3798,7 @@ index 0000000..45b864f
 +        stw_le_p(r + 2, HCI_REVISION);
 +        r[4] = HCI_VERSION;
 +        stw_le_p(r + 5, MANUFACTURER);
-+        stw_le_p(r + 7, LMP_SUBVERSION);
++        stw_le_p(r + 7, s->bcm43456 ? LMP_SUBVERSION_C5 : LMP_SUBVERSION);
 +        n = 9;
 +        break;
 +    case 0x1002: /* Read Local Supported Commands */
@@ -4116,6 +4125,10 @@ index 0000000..45b864f
 +    },
 +};
 +
++static const Property bt_props[] = {
++    DEFINE_PROP_BOOL("bcm43456", CYW43455BTState, bcm43456, false),
++};
++
 +static void bt_class_init(ObjectClass *klass, const void *data)
 +{
 +    DeviceClass *dc = DEVICE_CLASS(klass);
@@ -4123,6 +4136,7 @@ index 0000000..45b864f
 +    dc->vmsd = &bt_vmstate;
 +    dc->desc = "CYW43455 Bluetooth controller (HCI over H4 UART)";
 +    dc->user_creatable = false;
++    device_class_set_props(dc, bt_props);
 +    RESETTABLE_CLASS(klass)->phases.hold = bt_reset_hold;
 +}
 +
@@ -4234,10 +4248,10 @@ index 0000000..c974902
 +#endif /* HW_NET_CYW43455_H */
 diff --git a/include/hw/net/cyw43455_bt.h b/include/hw/net/cyw43455_bt.h
 new file mode 100644
-index 0000000..0b4d725
+index 0000000..f45aefa
 --- /dev/null
 +++ b/include/hw/net/cyw43455_bt.h
-@@ -0,0 +1,65 @@
+@@ -0,0 +1,66 @@
 +/*
 + * CYW43455 Bluetooth controller: HCI over the H4 UART transport
 + *
@@ -4267,6 +4281,7 @@ index 0000000..0b4d725
 +struct CYW43455BTState {
 +    DeviceState parent_obj;
 +
++    bool bcm43456;              /* the BCM43456's controller, BCM4345C5 */
 +    CYW43455BTTx *tx;
 +    void *tx_opaque;
 +    QEMUTimer timer;            /* events leave after the UART's byte time */
