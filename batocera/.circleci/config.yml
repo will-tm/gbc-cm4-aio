@@ -38,15 +38,14 @@ jobs:
       - store_artifacts:
           path: /tmp/checksums
 
-# The targets build side by side; a target's next build waits for its last.
+# The targets build side by side; a target's next build waits for its last
+# (batocera/ci.sh).
 workflows:
   batocera:
     jobs:
       - batocera:
           name: gbc-rpi-cm4-aio
           target: gbc-rpi-cm4-aio
-          serial-group: << pipeline.project.slug >>/gbc-rpi-cm4-aio
       - batocera:
           name: gbc-opi-cm4-aio
           target: gbc-opi-cm4-aio
-          serial-group: << pipeline.project.slug >>/gbc-opi-cm4-aio

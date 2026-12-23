@@ -23,7 +23,8 @@ out=$cache/output/$target
 if [ "$(id -u)" = 0 ]; then
     mkdir -p "$cache"
     chown 1000:1000 "$cache" "$batocera"
-    exec flock --nonblock --close --verbose "$cache/$target.lock" \
+    # One build of a target at a time: the next waits here for the last.
+    exec flock --close --verbose "$cache/$target.lock" \
         gosu 1000:1000 env HOME=/tmp "$0" "$target" "$cache"
 fi
 
