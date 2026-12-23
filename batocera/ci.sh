@@ -114,7 +114,8 @@ for try in 1 2 3; do
     sleep 60
 done
 
-if ! buildroot -j"$jobs" -l"$(nproc)" 2>&1 | tee "$log" |
+# -k: one failed package does not hold back those that do without it.
+if ! buildroot -k -j"$jobs" -l"$(nproc)" 2>&1 | tee "$log" |
     { grep --line-buffered '>>>' || true; }; then
     grep -nE '\*\*\*|error:|Killed' "$log" | tail -40 || true
     tail -50 "$log"

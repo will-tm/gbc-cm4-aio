@@ -1,4 +1,4 @@
-From 8d3380dc23240c6e01e601450a6990852a58760e Mon Sep 17 00:00:00 2001
+From 582ff1d91b1bbca73d065f4efc84755c7dc5bc3c Mon Sep 17 00:00:00 2001
 From: will <will-tm@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 12:47:46 -0500
 Subject: [PATCH] batocera: the emulators and tools the GBC CM4 AIO uses
@@ -8,14 +8,14 @@ Game Boy Advance and Nintendo 64. Left out: Kodi, X11, the drivers for
 external gamepads, light guns, wheels, arcade displays, Raspberry Pi cases
 and HATs, the VPN clients, Syncthing, pacman and the torrent updates.
 ---
- configs/batocera-board.common                 |  25 ++++-
+ configs/batocera-board.common                 |  30 ++++-
  configs/batocera-gbc-opi-cm4-aio.board        |   4 +-
  configs/batocera-gbc-rpi-cm4-aio.board        |   4 -
  .../batocera/core/batocera-system/Config.in   | 103 ------------------
- 4 files changed, 21 insertions(+), 115 deletions(-)
+ 4 files changed, 26 insertions(+), 115 deletions(-)
 
 diff --git a/configs/batocera-board.common b/configs/batocera-board.common
-index 5152033..6036fee 100644
+index 5152033..6290cb6 100644
 --- a/configs/batocera-board.common
 +++ b/configs/batocera-board.common
 @@ -85,14 +85,10 @@ BR2_PACKAGE_GLIBC_UTILS=y
@@ -33,7 +33,7 @@ index 5152033..6036fee 100644
  BR2_PACKAGE_BATOCERA_LINUX_FIRMWARES=y
  BR2_SYSTEM_BIN_SH_DASH=y # /bin/sh implementation; set here because a `choice` cannot be `select`ed, e.g. from batocera-system/Config.in
  BR2_PACKAGE_DROPBEAR_LOCALOPTIONS_FILE="$(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/dropbear_localoptions.h"
-@@ -108,7 +104,26 @@ BR2_ROOTFS_POST_IMAGE_SCRIPT="$(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/scrip
+@@ -108,7 +104,31 @@ BR2_ROOTFS_POST_IMAGE_SCRIPT="$(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/scrip
  #BR2_PACKAGE_BATOCERA_DEV=y
  #BR2_PACKAGE_BATOCERA_DEBUG=y
  #BR2_PACKAGE_BATOCERA_CORES_EXPERIMENTAL=y
@@ -58,6 +58,11 @@ index 5152033..6036fee 100644
 +# Nintendo 64
 +BR2_PACKAGE_BATOCERA_MUPEN64=y
 +BR2_PACKAGE_LIBRETRO_MUPEN64PLUS_NEXT=y
++
++# Boost builds these two for its process library, which has no option here:
++# its package fails when they are installed without being selected
++BR2_PACKAGE_BOOST_CONTEXT=y
++BR2_PACKAGE_BOOST_DATE_TIME=y
  
  # Enables ccache
  BR2_CCACHE=y
