@@ -41,7 +41,7 @@ The diagram shows the Raspberry Pi CM4; the Orange Pi CM4 takes its place on the
 
 ## Hardware
 
-<p align="center"><img src="hardware/mainboard/pcb-3d.png" alt="3D render of the GBC CM4 AIO mainboard's back, with the CM4, display connector, USB-C and audio parts" width="80%"></p>
+<p align="center"><img src="https://github.com/will-tm/gbc-cm4-aio/releases/download/render/pcb-3d.png" alt="3D render of the GBC CM4 AIO mainboard's back, with the CM4, display connector, USB-C and audio parts" width="80%"></p>
 
 | Part    | Detail                                                                                   |
 | ------- | ---------------------------------------------------------------------------------------- |

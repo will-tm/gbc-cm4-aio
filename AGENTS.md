@@ -56,12 +56,13 @@ KiCad writes the project file from memory when it closes: edit
 
 ## After changing a board
 
-Render the mainboard again and commit the picture with the change:
+Render the mainboard again and look at it:
 
 ```sh
 hardware/render.sh    # writes hardware/mainboard/pcb-3d.png
 ```
 
-CI renders it again on `main` and commits the result if it differs. A `v*`
-tag exports every board's Gerbers and drill files
-(`utils/ci/gerbers.sh`) and publishes them as the tag's GitHub release.
+CI renders it on `main` and publishes it as the only file of the pre-release
+`render`, where the README shows it from. A `v*` tag exports every board's
+Gerbers and drill files (`utils/ci/gerbers.sh`) and publishes them as the
+tag's GitHub release.

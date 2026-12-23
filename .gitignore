@@ -7,5 +7,8 @@
 ehthumbs.db
 Thumbs.db
 
+# Rendered by hardware/render.sh
+hardware/mainboard/pcb-3d.png
+
 # Local roadmap, kept out of git
 qemu/TODO.md

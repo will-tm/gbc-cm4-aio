@@ -1,6 +1,7 @@
 #!/bin/sh
 # Create or update the GitHub release of TAG and upload FILES to it,
-# replacing assets of the same name. Needs GITHUB_TOKEN, curl and jq.
+# replacing assets of the same name. A TAG other than v* makes a pre-release.
+# Needs GITHUB_TOKEN, curl and jq.
 #
 #   utils/ci/release.sh TAG FILE...
 set -eu
@@ -13,14 +14,16 @@ auth="Authorization: Bearer $GITHUB_TOKEN"
 
 release=$(curl -fsS -H "$auth" "$api/releases/tags/$tag" 2>/dev/null ||
     curl -fsS -H "$auth" -X POST "$api/releases" \
-        -d "$(jq -n --arg t "$tag" '{tag_name: $t, name: $t, generate_release_notes: true}')")
+        -d "$(jq -n --arg t "$tag" '($t | startswith("v")) as $v |
+            {tag_name: $t, name: $t, prerelease: ($v | not), generate_release_notes: $v}')")
 id=$(printf '%s' "$release" | jq -r .id)
 
 for file in "$@"; do
     name=$(basename "$file")
+    case $name in *.png) type=image/png ;; *) type=application/zip ;; esac
     old=$(printf '%s' "$release" | jq -r --arg n "$name" '.assets[] | select(.name == $n) | .id')
     [ -z "$old" ] || curl -fsS -H "$auth" -X DELETE "$api/releases/assets/$old"
-    curl -fsS -H "$auth" -H "Content-Type: application/zip" --data-binary "@$file" \
+    curl -fsS -H "$auth" -H "Content-Type: $type" --data-binary "@$file" \
         "https://uploads.github.com/repos/$repo/releases/$id/assets?name=$name" > /dev/null
     echo "uploaded $name"
 done

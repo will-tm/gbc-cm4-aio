@@ -3,8 +3,8 @@ version: 2.1
 # The setup half of every pipeline. Each module has its jobs and workflows in
 # its own <module>/.circleci/config.yml; the pipeline continues with the
 # configs of the modules the push changed, merged. On main the push is compared
-# with the commit before it, elsewhere with main. A tag takes every module:
-# only the jobs with a tag filter run.
+# with the commit before it, elsewhere with main. A v* tag takes every
+# module: only the jobs with a tag filter run.
 
 setup: true
 
@@ -39,9 +39,9 @@ jobs:
             configs=()
             for config in $(git ls-files '*/.circleci/config.yml'); do
               module=${config%/.circleci/config.yml}
-              # Neither the docs nor the render CI commits need a build.
+              # The docs need no build.
               if [ -n "${CIRCLE_TAG:-}" ] || ! git diff --quiet "$base" HEAD -- \
-                   "$module" ':!*.md' ':!hardware/mainboard/pcb-3d.png'; then
+                   "$module" ':!*.md'; then
                 echo "  $module"
                 configs+=("$config")
               fi
@@ -61,4 +61,4 @@ workflows:
       - setup:
           filters:
             tags:
-              only: /.*/
+              only: /^v.*/
