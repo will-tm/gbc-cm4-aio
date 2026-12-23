@@ -5,8 +5,8 @@ version: 2.1
 # the pipelines that change hardware/ (.circleci/config.yml).
 #
 # Context (will-tm organization):
-#   github  GITHUB_TOKEN (contents: write on this repository): publish
-#           the render, and the release on a v* tag
+#   github  GITHUB_TOKEN (contents: write on this repository): have the
+#           render published, and publish the release on a v* tag
 
 executors:
   kicad:
@@ -26,23 +26,28 @@ jobs:
           command: KICAD_CLI=kicad-cli hardware/render.sh
       - store_artifacts:
           path: hardware/mainboard/pcb-3d.png
+      - run:
+          name: Note the job that holds the render
+          command: echo "$CIRCLE_BUILD_NUM" > render-job
       - persist_to_workspace:
           root: .
-          paths: [hardware/mainboard/pcb-3d.png]
+          paths: [render-job]
 
-  # The render as the only file of the pre-release "render", where the README
-  # shows it from.
+  # Has GitHub put the render on GitHub Pages (.github/workflows/pages.yml),
+  # where the README shows it from.
   pcb-publish:
     docker:
       - image: cimg/base:current
     resource_class: will-tm/artemis
     steps:
-      - checkout
       - attach_workspace:
           at: .
       - run:
           name: Publish the render
-          command: utils/ci/release.sh render hardware/mainboard/pcb-3d.png
+          command: |
+            curl -fsS -H "Authorization: Bearer $GITHUB_TOKEN" \
+              "https://api.github.com/repos/$CIRCLE_PROJECT_USERNAME/$CIRCLE_PROJECT_REPONAME/dispatches" \
+              -d "{\"event_type\": \"pcb-render\", \"client_payload\": {\"job\": $(cat render-job)}}"
 
   # Gerbers and drill files of every board, one zip per board.
   gerbers:
@@ -81,7 +86,7 @@ workflows:
           context: github
           filters:
             branches:
-              only: [main, circleci]
+              only: main
   release:
     jobs:
       - gerbers:

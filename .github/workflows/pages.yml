@@ -1,0 +1,36 @@
+# The README's picture of the mainboard on GitHub Pages, as pcb-3d.png.
+# CircleCI renders it and sends the number of the job that holds it
+# (pcb-publish in hardware/.circleci/config.yml).
+name: pages
+
+on:
+  repository_dispatch:
+    types: [pcb-render]
+
+permissions:
+  pages: write
+  id-token: write
+
+concurrency: pages
+
+jobs:
+  pages:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}pcb-3d.png
+    steps:
+      - name: Fetch the render
+        env:
+          JOB: ${{ github.event.client_payload.job }}
+        run: |
+          mkdir site
+          url=$(curl -fsS "https://circleci.com/api/v2/project/gh/$GITHUB_REPOSITORY/$JOB/artifacts" |
+              jq -er '.items[] | select(.path | endswith("/pcb-3d.png")) | .url')
+          curl -fsSL -o site/pcb-3d.png "$url"
+          file site/pcb-3d.png | grep 'PNG image'
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+      - id: deploy
+        uses: actions/deploy-pages@v5
