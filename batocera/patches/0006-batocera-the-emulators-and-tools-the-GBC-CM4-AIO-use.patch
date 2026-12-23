@@ -1,0 +1,313 @@
+From 8d3380dc23240c6e01e601450a6990852a58760e Mon Sep 17 00:00:00 2001
+From: will <will-tm@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 12:47:46 -0500
+Subject: [PATCH] batocera: the emulators and tools the GBC CM4 AIO uses
+
+Emulators for NES, Super Nintendo, Mega Drive, Game Boy, Game Boy Color,
+Game Boy Advance and Nintendo 64. Left out: Kodi, X11, the drivers for
+external gamepads, light guns, wheels, arcade displays, Raspberry Pi cases
+and HATs, the VPN clients, Syncthing, pacman and the torrent updates.
+---
+ configs/batocera-board.common                 |  25 ++++-
+ configs/batocera-gbc-opi-cm4-aio.board        |   4 +-
+ configs/batocera-gbc-rpi-cm4-aio.board        |   4 -
+ .../batocera/core/batocera-system/Config.in   | 103 ------------------
+ 4 files changed, 21 insertions(+), 115 deletions(-)
+
+diff --git a/configs/batocera-board.common b/configs/batocera-board.common
+index 5152033..6036fee 100644
+--- a/configs/batocera-board.common
++++ b/configs/batocera-board.common
+@@ -85,14 +85,10 @@ BR2_PACKAGE_GLIBC_UTILS=y
+ # disable the mosquitto broker which is on by default
+ BR2_PACKAGE_MOSQUITTO_BROKER=n
+ 
+-# dmd
+-BR2_PACKAGE_DMD_PLAY_RUST_DMD_PLAY_BIN=y
+-
+ # System
+ BR2_PACKAGE_BATOCERA_SYSTEM=y
+ BR2_PACKAGE_BATOCERA_EXTRAS=y
+ BR2_PACKAGE_BATOCERA_TOOLS=y
+-BR2_PACKAGE_BATOCERA_ALL_SYSTEMS=y
+ BR2_PACKAGE_BATOCERA_LINUX_FIRMWARES=y
+ BR2_SYSTEM_BIN_SH_DASH=y # /bin/sh implementation; set here because a `choice` cannot be `select`ed, e.g. from batocera-system/Config.in
+ BR2_PACKAGE_DROPBEAR_LOCALOPTIONS_FILE="$(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/dropbear_localoptions.h"
+@@ -108,7 +104,26 @@ BR2_ROOTFS_POST_IMAGE_SCRIPT="$(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/scrip
+ #BR2_PACKAGE_BATOCERA_DEV=y
+ #BR2_PACKAGE_BATOCERA_DEBUG=y
+ #BR2_PACKAGE_BATOCERA_CORES_EXPERIMENTAL=y
+-BR2_PACKAGE_BATOCERA_VIDEO_CODECS=y
++
++# Emulators: Batocera's default for each system, and a second for NES, Mega
++# Drive and Nintendo 64
++BR2_PACKAGE_BATOCERA_RETROARCH=y
++BR2_PACKAGE_BATOCERA_RETROACHIEVEMENTS_SOUNDS=y
++# NES
++BR2_PACKAGE_LIBRETRO_FCEUMM=y
++BR2_PACKAGE_LIBRETRO_NESTOPIA=y
++# Super Nintendo
++BR2_PACKAGE_LIBRETRO_SNES9X=y
++# Mega Drive
++BR2_PACKAGE_LIBRETRO_GENESISPLUSGX=y
++BR2_PACKAGE_LIBRETRO_PICODRIVE=y
++# Game Boy and Game Boy Color
++BR2_PACKAGE_LIBRETRO_GAMBATTE=y
++# Game Boy Advance
++BR2_PACKAGE_LIBRETRO_MGBA=y
++# Nintendo 64
++BR2_PACKAGE_BATOCERA_MUPEN64=y
++BR2_PACKAGE_LIBRETRO_MUPEN64PLUS_NEXT=y
+ 
+ # Enables ccache
+ BR2_CCACHE=y
+diff --git a/configs/batocera-gbc-opi-cm4-aio.board b/configs/batocera-gbc-opi-cm4-aio.board
+index 1c8725f..b1568b8 100644
+--- a/configs/batocera-gbc-opi-cm4-aio.board
++++ b/configs/batocera-gbc-opi-cm4-aio.board
+@@ -32,15 +32,13 @@ BR2_PACKAGE_HOST_DOSFSTOOLS=y
+ BR2_PACKAGE_UBOOT_RK356X=y
+ 
+ # System
+-BR2_PACKAGE_BATOCERA_KODI21=y
+ BR2_TARGET_ROOTFS_SQUASHFS4_ZSTD=y
+ 
+ # GPU
+ BR2_PACKAGE_BATOCERA_PANFROST_MESA3D=y
+ 
+-# Enable Wayland & XWayland
++# Enable Wayland
+ BR2_PACKAGE_BATOCERA_WAYLAND_LABWC=y
+-BR2_PACKAGE_BATOCERA_XWAYLAND=y
+ 
+ # Firmware
+ BR2_PACKAGE_FIRMWARE_ARMBIAN=y
+diff --git a/configs/batocera-gbc-rpi-cm4-aio.board b/configs/batocera-gbc-rpi-cm4-aio.board
+index 8e41836..cd04e35 100644
+--- a/configs/batocera-gbc-rpi-cm4-aio.board
++++ b/configs/batocera-gbc-rpi-cm4-aio.board
+@@ -38,14 +38,10 @@ BR2_PACKAGE_RPI_FIRMWARE_VARIANT_PI4=y
+ # gpu
+ BR2_PACKAGE_BATOCERA_RPI_MESA3D=y
+ BR2_PACKAGE_BATOCERA_WAYLAND_LABWC=y
+-BR2_PACKAGE_BATOCERA_XWAYLAND=y
+ 
+ # batocera splash screen
+ BR2_PACKAGE_BATOCERA_SPLASH_MPV=y
+ 
+-# Batocera system
+-BR2_PACKAGE_BATOCERA_KODI21=y
+-
+ # FFMPEG HW Accelation
+ BR2_PACKAGE_RPI_HEVC=y
+ 
+diff --git a/package/batocera/core/batocera-system/Config.in b/package/batocera/core/batocera-system/Config.in
+index d6973ae..8f523d6 100644
+--- a/package/batocera/core/batocera-system/Config.in
++++ b/package/batocera/core/batocera-system/Config.in
+@@ -257,7 +257,6 @@ config BR2_PACKAGE_BATOCERA_SYSTEM
+ 	select BR2_PACKAGE_WIRELESS_TOOLS_LIB		# wireless tools
+ 	select BR2_PACKAGE_DROPBEAR			# ssh server
+ 	select BR2_PACKAGE_PM_UTILS			# suspend
+-	select BR2_PACKAGE_QTSIXA_SHANWAN		# ps3 pad
+ 	select BR2_PACKAGE_EVSIEVE			# linux tool to manipulate events (like joining them) ; armv8 in 32 bits seems not supported
+ 	select BR2_PACKAGE_UTIL_LINUX_LIBMOUNT		# for util-linux compilation to work (so, may be removed in the future)
+ 	select BR2_PACKAGE_FBDUMP			# tool to capture snapshots from the Linux kernel framebuffer device and write them out as a PPM file
+@@ -268,33 +267,20 @@ config BR2_PACKAGE_BATOCERA_SYSTEM
+ 	select BR2_PACKAGE_BOOST_REGEX
+ 	select BR2_PACKAGE_UTIL_LINUX_LIBSMARTCOLS	# library is used for smart adaptive formatting of tabular data
+ 	select BR2_PACKAGE_UTIL_LINUX_SETTERM		# Set terminal attributes
+-	select BR2_PACKAGE_OPENVPN			         # OpenVPN support
+ 	select BR2_PACKAGE_WIREGUARD_LINUX_COMPAT    if !BR2_TOOLCHAIN_HEADERS_AT_LEAST_5_6 && \
+ 	                                                !BR2_PACKAGE_BATOCERA_TARGET_A3GEN2 && \
+ 	                                                !BR2_PACKAGE_BATOCERA_TARGET_RK3326 && \
+ 	                                                !BR2_PACKAGE_BATOCERA_TARGET_RK3128
+ 													# Kernel < 5.6 backwards compatibility and not boards which already had it backported
+-	select BR2_PACKAGE_WIREGUARD_TOOLS           if BR2_TOOLCHAIN_HEADERS_AT_LEAST_5_6 || ( \
+-	                                                 !BR2_PACKAGE_BATOCERA_TARGET_A3GEN2 && \
+-	                                                 !BR2_PACKAGE_BATOCERA_TARGET_RK3128    \
+-                                                     )
+ 													# WireGuard VPN support (match kernel compatibility)
+-	select BR2_PACKAGE_WIREGUARD_SERVICE    if BR2_TOOLCHAIN_HEADERS_AT_LEAST_5_6 || ( \
+-	                                                 !BR2_PACKAGE_BATOCERA_TARGET_A3GEN2 && \
+-	                                                 !BR2_PACKAGE_BATOCERA_TARGET_RK3128    \
+-                                                     ) # Batocera service
+ 	select BR2_PACKAGE_OPENRESOLV                # DNS resolver
+ 	select BR2_PACKAGE_USB_MODESWITCH		# USB modeswitch support
+-	select BR2_PACKAGE_UMTOOL			# command line tool for configuring Ultimarc arcade hardware
+ 	select BR2_PACKAGE_PYTHON_HIDAPI		# Communication with USB HID devices via Python
+-	select BR2_PACKAGE_LEDSPICER			if !BR2_PACKAGE_BATOCERA_TARGET_BCM2835 # LED Manager for Linux
+-	select BR2_PACKAGE_INNOEXTRACT			# Extract InnoSetup files (useful for Wine and GOG games)
+ 	select BR2_PACKAGE_TREE				# recursive directory listing (useful for generating documentation on rom directory structure)
+ 	select BR2_PACKAGE_FAKE_HWCLOCK			# Save/restore system clock on machines without working RTC hardware
+ 	select BR2_PACKAGE_MERGERFS			# Use FUSE to merge multiple directories into a single one
+ 	select BR2_PACKAGE_BATOCERA_ONSCREEN_KEYBOARD   if BR2_PACKAGE_BATOCERA_WAYLAND
+ 	select BR2_PACKAGE_WLRCTL			if BR2_PACKAGE_BATOCERA_WAYLAND
+-	select BR2_PACKAGE_BOX64			if BR2_aarch64 || BR2_RISCV_64 # Userspace x86_64 Emulator
+ 
+ 	# Python and SSL
+ 	select BR2_PACKAGE_HOST_PYTHON3
+@@ -333,17 +319,6 @@ config BR2_PACKAGE_BATOCERA_SYSTEM
+ 	select BR2_PACKAGE_LIBDRM
+ 	select BR2_PACKAGE_BATOCERA_DRMINFO			if BR2_PACKAGE_LIBDRM
+ 
+-	# remote controls
+-	select BR2_PACKAGE_LIRC_TOOLS			if !BR2_PACKAGE_BATOCERA_TARGET_SM8550 && \
+-	                                           !BR2_PACKAGE_BATOCERA_TARGET_SM8650 && \
+-	                                           !BR2_PACKAGE_BATOCERA_TARGET_SM8250 && \
+-											   !BR2_PACKAGE_BATOCERA_TARGET_SM8750 && \
+-											   !BR2_PACKAGE_BATOCERA_TARGET_SM6115 && \
+-											   !BR2_PACKAGE_BATOCERA_TARGET_SM4450 && \
+-											   !BR2_PACKAGE_BATOCERA_TARGET_H700
+-
+-	select BR2_PACKAGE_LIBCEC				# libcec
+-	select BR2_PACKAGE_LIBCEC_LINUX_API			# libcec linux api
+ 	select BR2_PACKAGE_EDID_DECODE				# edid monitor/tv support
+ 	select BR2_PACKAGE_READ_EDID				# edid monitor/tv support
+ 	select BR2_SYSTEM_ENABLE_NLS				# locales
+@@ -364,12 +339,10 @@ config BR2_PACKAGE_BATOCERA_SYSTEM
+ 	select BR2_PACKAGE_GPTFDISK_SGDISK			# fs resize
+ 	select BR2_PACKAGE_E2FSPROGS				# fs resize
+ 	select BR2_PACKAGE_E2FSPROGS_RESIZE2FS			# fs resize
+-	select BR2_PACKAGE_PACMAN				# pacman package manager
+ 	select BR2_PACKAGE_FLATPAK				if BR2_PACKAGE_BATOCERA_TARGET_X86_64_ANY # flatpak app packaging system
+ 	select BR2_PACKAGE_BAUH					if BR2_PACKAGE_BATOCERA_TARGET_X86_64_ANY # flatpak gui
+ 	select BR2_PACKAGE_RYZENADJ				if BR2_PACKAGE_BATOCERA_TARGET_X86_64_ANY # ryzen apu configuration
+ 	select BR2_PACKAGE_RYZEN_SMU			if BR2_PACKAGE_RYZENADJ # ryzen smu kernel module
+-	select BR2_PACKAGE_SYNCTHING				# sync files across multiple batoceras
+ 	select BR2_PACKAGE_RCLONE				if BR2_PACKAGE_BATOCERA_TARGET_X86_64_ANY # sync files in the cloud (require x86_64)
+ 	select BR2_PACKAGE_BTOP					# htop alternative
+ 	select BR2_PACKAGE_MOKUTIL				if BR2_PACKAGE_BATOCERA_TARGET_X86_64_ANY # mokutil machine owner key utility
+@@ -378,66 +351,20 @@ config BR2_PACKAGE_BATOCERA_SYSTEM
+ 	select BR2_PACKAGE_X86_64_LEVEL                         if BR2_PACKAGE_BATOCERA_TARGET_X86_64_ANY # detect the x86_64 version
+ 
+ 	# Controllers
+-	select BR2_PACKAGE_XONE					if !BR2_PACKAGE_HOST_LINUX_HEADERS_CUSTOM_4_4 # xbox receiver (require linux >= 4.15)
+-	select BR2_PACKAGE_XPAD_NOONE				if !BR2_PACKAGE_HOST_LINUX_HEADERS_CUSTOM_4_4 # xbox receiver (require linux >= 4.15)
+-	select BR2_PACKAGE_XPADNEO				if !BR2_PACKAGE_HOST_LINUX_HEADERS_CUSTOM_4_4 # xbox receiver (require linux >= 4.18)
+-	select BR2_PACKAGE_WII_U_GC_ADAPTER			if !BR2_PACKAGE_BATOCERA_TARGET_BCM2835 && !BR2_PACKAGE_BATOCERA_TARGET_RK3326 # wii-u-gc-adapter
+-	select BR2_PACKAGE_WIIMOTES_RULES			if !BR2_PACKAGE_BATOCERA_TARGET_BCM2835 && !BR2_PACKAGE_BATOCERA_TARGET_RK3326 # wiimotes
+-	select BR2_PACKAGE_WIIMOTE_3RDPARTY			if !BR2_PACKAGE_BATOCERA_TARGET_BCM2835 && !BR2_PACKAGE_BATOCERA_TARGET_RK3326 # some non official wiimotes
+-	select BR2_PACKAGE_XWIIMOTE				if !BR2_PACKAGE_BATOCERA_TARGET_BCM2835 && !BR2_PACKAGE_BATOCERA_TARGET_RK3326 # a tool to analye wiimote events (mainly to debug, but helps and is funny)
+-	select BR2_PACKAGE_BATOCERA_GUNS			if !BR2_PACKAGE_BATOCERA_TARGET_BCM2835 && !BR2_PACKAGE_BATOCERA_TARGET_RK3326
+-	select BR2_PACKAGE_BATOCERA_WHEEL_CALIBRATOR
+-	select BR2_PACKAGE_NEW_LG4FF			if !BR2_PACKAGE_BATOCERA_TARGET_XU4 && !BR2_PACKAGE_BATOCERA_TARGET_BCM2835 && !BR2_PACKAGE_BATOCERA_TARGET_RK3326 && !BR2_PACKAGE_BATOCERA_TARGET_RK3128 && !BR2_PACKAGE_BATOCERA_TARGET_QUALCOMM_ANY && !BR2_PACKAGE_BATOCERA_TARGET_T527 && !BR2_PACKAGE_BATOCERA_TARGET_H700 # Improved Linux module driver for Logitech driving wheels (the lg4ff is disabled in kernels)
+-	select BR2_PACKAGE_HID_T150             if !BR2_PACKAGE_HOST_LINUX_HEADERS_CUSTOM_4_4 # Thrustmaster T150 and TMX Force Feedback Wheel Linux drivers
+-	select BR2_PACKAGE_HID_TMFF2            if !BR2_PACKAGE_HOST_LINUX_HEADERS_CUSTOM_4_4 # Thrustmaster T300RS, T248 and (experimental) TX, T128, T-GT II and TS-XW Wheel Linux drivers
+-	select BR2_PACKAGE_LOGITECH_TRUEFORCE   if BR2_TOOLCHAIN_HEADERS_AT_LEAST_6_4 && BR2_ARCH_IS_64 # Logitech RS50 & G PRO direct drive wheels (force feedback + TrueForce)
+-	select BR2_PACKAGE_LOGI_WHEEL           if BR2_TOOLCHAIN_HEADERS_AT_LEAST_6_1 && BR2_PACKAGE_HOST_RUSTC_TARGET_ARCH_SUPPORTS && BR2_ARCH_IS_64 # terminal settings app for the wheels above, logi-ffb assumes the 64-bit input_event layout
+ 	select BR2_PACKAGE_HID_NX				if !BR2_TOOLCHAIN_HEADERS_AT_LEAST_6_7 && !BR2_PACKAGE_HOST_LINUX_HEADERS_CUSTOM_4_4 && !BR2_PACKAGE_BATOCERA_TARGET_BCM2835 && !BR2_PACKAGE_BATOCERA_TARGET_RK3326 # updated nintendo switch controller driver, requires kernel > 4.4
+-	select BR2_PACKAGE_JOYCOND				if BR2_PACKAGE_HID_NX || BR2_TOOLCHAIN_HEADERS_AT_LEAST_6_7 # nintendo switch joycon daemon (requires hid-nx or hid-nintendo in kernel 6.7 or later)
+ 	select BR2_PACKAGE_KEYBOARDTOPADS
+ 	select BR2_PACKAGE_NSO_N64              if BR2_PACKAGE_HID_NX
+ 
+-	select BR2_PACKAGE_ROCKNIX_JOYPAD    if BR2_PACKAGE_BATOCERA_TARGET_RK3326 || \
+-	                                        BR2_PACKAGE_BATOCERA_TARGET_RK3568 || \
+-											BR2_PACKAGE_BATOCERA_TARGET_H700
+-
+ 	select BR2_PACKAGE_UPOWER # required by some cemuhook servers
+ 
+-	# coin-mechanism
+-	select BR2_PACKAGE_CHRONIC_CONCEPTS_INSERT_COIN
+-
+ 	# Case
+ 	select BR2_PACKAGE_ELEMENT14_PI_DESKTOP		if BR2_PACKAGE_BATOCERA_TARGET_BCM2836 || BR2_PACKAGE_BATOCERA_TARGET_BCM2837 # rpi2/rpi3
+ 	select BR2_PACKAGE_GPICASE			if BR2_PACKAGE_BATOCERA_TARGET_BCM2835 || BR2_PACKAGE_BATOCERA_TARGET_BCM2836 # retroflag gpicase
+ 	select BR2_PACKAGE_ROSHAMBO_CASE		if BR2_PACKAGE_BATOCERA_TARGET_RK3399 # roshambo case
+-	select BR2_PACKAGE_RPIGPIOSWITCH		if BR2_PACKAGE_BATOCERA_RPI_ANY # gpio switchs
+-	select BR2_PACKAGE_RETROGAME			if BR2_PACKAGE_BATOCERA_RPI_ANY # gpio pads
+-	select BR2_PACKAGE_ANBERNIC_GPIO_PAD	if BR2_PACKAGE_BATOCERA_TARGET_RK3568 || \
+-	                                           BR2_PACKAGE_BATOCERA_TARGET_RK3588_MAINLINE || \
+-	                                           BR2_PACKAGE_BATOCERA_TARGET_RK3576 # Anbernic / Powkiddy controller support
+-	select BR2_PACKAGE_DESKPIPRO_CASE		if BR2_PACKAGE_BATOCERA_TARGET_BCM2711 # deskpi pro case rpi4 only
+-	select BR2_PACKAGE_PIBOY			if BR2_PACKAGE_BATOCERA_TARGET_BCM2836	|| \
+-							   			   BR2_PACKAGE_BATOCERA_TARGET_BCM2837	|| \
+-							   			   BR2_PACKAGE_BATOCERA_TARGET_BCM2711 # piboy rpi3/rpi4
+-	select BR2_PACKAGE_PICADE			if BR2_PACKAGE_BATOCERA_RPI_ANY # picade arcade case
+-	select BR2_PACKAGE_PIRONMAN			if BR2_PACKAGE_BATOCERA_TARGET_BCM2711 # pironman case is rpi4 only
+ 	select BR2_PACKAGE_PIRONMAN5		if BR2_PACKAGE_BATOCERA_TARGET_BCM2712 # pironman 5 case is rpi5 only
+ 
+ 	# Hats
+ 	select BR2_PACKAGE_DOCKERPI_POWERBOARD    if BR2_PACKAGE_BATOCERA_TARGET_BCM2837
+-	select BR2_PACKAGE_WM8960_AUDIO_HAT       if BR2_PACKAGE_BATOCERA_TARGET_BCM2835 || \
+-	                                             BR2_PACKAGE_BATOCERA_TARGET_BCM2836 || \
+-	                                             BR2_PACKAGE_BATOCERA_TARGET_BCM2837 || \
+-	                                             BR2_PACKAGE_BATOCERA_TARGET_BCM2711 || \
+-												 BR2_PACKAGE_BATOCERA_TARGET_BCM2712
+-
+-	# screens
+-	select BR2_PACKAGE_DMD_SIMULATOR
+-	select BR2_PACKAGE_DMD_SIMULATOR_PLAYER
+-	select BR2_PACKAGE_DMD_PLAY_RUST
+-	select BR2_PACKAGE_LIBDMDUTIL # dependancy of vpinball, but vpinball is not everywhere
+-	select BR2_PACKAGE_BATOCERA_BACKGLASS if (BR2_PACKAGE_XSERVER_XORG_SERVER || BR2_PACKAGE_BATOCERA_WAYLAND) && !BR2_PACKAGE_BATOCERA_TARGET_JH7110
+-	select BR2_PACKAGE_SDL2_TOUCH_TEST    # ALL
+ 
+ 	# swap
+ 	select BR2_PACKAGE_SWAPIT		if BR2_PACKAGE_BATOCERA_TARGET_RK3128	|| \
+@@ -546,14 +473,11 @@ config BR2_PACKAGE_BATOCERA_SYSTEM
+ 
+ 	# script tool
+ 	select BR2_PACKAGE_DIALOG
+-	select BR2_PACKAGE_MOSQUITTO # connected object interface (https://wiki.batocera.org/hardware:lcd_led_marquees)
+ 
+ 	# tools
+ 	select BR2_PACKAGE_I2C_TOOLS
+-	select BR2_PACKAGE_MDADM if !BR2_STATIC_LIBS && BR2_USE_MMU && BR2_TOOLCHAIN_HEADERS_AT_LEAST_4_10 # RAID
+ 	select BR2_PACKAGE_MC
+ 	select BR2_PACKAGE_OD_COMMANDER
+-	select BR2_PACKAGE_BATOCERA_NFC
+ 	select BR2_PACKAGE_FDUPES
+ 	select BR2_PACKAGE_PYTHON_SERIAL		if BR2_PACKAGE_BATOCERA_TARGET_X86_ANY
+ 	select BR2_PACKAGE_BATOCERA_ETHTOOL
+@@ -561,18 +485,7 @@ config BR2_PACKAGE_BATOCERA_SYSTEM
+     select BR2_PACKAGE_LIBDRM_INSTALL_TESTS		if BR2_PACKAGE_LIBDRM # modetest
+ 
+ 	# gpio controllers
+-	select BR2_PACKAGE_DB9_GPIO_RPI					if BR2_PACKAGE_BATOCERA_RPI_ANY
+-	select BR2_PACKAGE_GAMECON_GPIO_RPI				if BR2_PACKAGE_BATOCERA_RPI_ANY
+-	select BR2_PACKAGE_MK_ARCADE_JOYSTICK_RPI		if BR2_PACKAGE_BATOCERA_RPI_ANY
+-	select BR2_PACKAGE_PYTHON_RPI_GPIO				if BR2_PACKAGE_BATOCERA_RPI_ANY && !BR2_PACKAGE_BATOCERA_TARGET_BCM2712
+ 	select BR2_PACKAGE_PYTHON_GPIOZERO				if BR2_PACKAGE_BATOCERA_TARGET_BCM2835 || BR2_PACKAGE_BATOCERA_TARGET_BCM2836
+-	select BR2_PACKAGE_PYTHON3_GPIOD				if BR2_PACKAGE_BATOCERA_TARGET_BCM2712 || \
+-	                                                   BR2_PACKAGE_BATOCERA_TARGET_BCM2711 || \
+-													   BR2_PACKAGE_BATOCERA_TARGET_BCM2837 || \
+-													   BR2_PACKAGE_BATOCERA_TARGET_BCM2836 || \
+-													   BR2_PACKAGE_BATOCERA_TARGET_BCM2835
+-
+-	select BR2_PACKAGE_PYTHON_ADAFRUIT_CIRCUITPYTHON_WS2801    if BR2_PACKAGE_BATOCERA_RPI_ANY && !BR2_PACKAGE_BATOCERA_TARGET_BCM2712
+ 
+ 	select BR2_PACKAGE_BATOCERA_LED_HANDHELD    if BR2_PACKAGE_BATOCERA_TARGET_X86_64_ANY || \
+ 	                                               BR2_PACKAGE_BATOCERA_TARGET_H700       || \
+@@ -598,28 +511,12 @@ config BR2_PACKAGE_BATOCERA_SYSTEM
+ 
+ 	select BR2_PACKAGE_LIBGPIOD2_TOOLS    if BR2_PACKAGE_LIBGPIOD2
+ 
+-	# OrangePi GPIO python library
+-	select BR2_PACKAGE_WIRINGOP_PYTHON    if BR2_PACKAGE_BATOCERA_TARGET_RK3588      || \
+-	                                  		 BR2_PACKAGE_BATOCERA_TARGET_RK3588_SDIO || \
+-											 BR2_PACKAGE_BATOCERA_TARGET_RK3588_MAINLINE || \
+-											 BR2_PACKAGE_BATOCERA_TARGET_RK3399      || \
+-											 BR2_PACKAGE_BATOCERA_TARGET_RK3562      || \
+-											 BR2_PACKAGE_BATOCERA_TARGET_RK3568      || \
+-											 BR2_PACKAGE_BATOCERA_TARGET_T527        || \
+-											 BR2_PACKAGE_BATOCERA_TARGET_H616        || \
+-											 BR2_PACKAGE_BATOCERA_TARGET_H6          || \
+-											 BR2_PACKAGE_BATOCERA_TARGET_H5          || \
+-											 BR2_PACKAGE_BATOCERA_TARGET_H3
+-
+ 	# joy 2 pad
+ 	select BR2_PACKAGE_EVMAPY
+ 
+ 	# FUN R1 Gamepad
+ 	select BR2_PACKAGE_FUN_R1_GAMEPAD	if BR2_PACKAGE_BATOCERA_TARGET_S905
+ 
+-	# upgrade via torrent
+-	select BR2_PACKAGE_BATOCERA_TORRENT
+-
+ 	# required gcc flags
+ 	# required for different emulators, i suggest to enable it always to not have different behavior depending on boards
+ 	select BR2_GCC_ENABLE_OPENMP
+-- 
+2.54.0 (Apple Git-157)
+

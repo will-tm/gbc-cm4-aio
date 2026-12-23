@@ -23,8 +23,8 @@ downloads alone (`dl/`) are about 35 GB.
 ## Changing the series
 
 Work on the `gbc-cm4-aio` branch in `batocera-src/`, amend the commit that
-owns what changes (no two patches touch the same file), then regenerate the
-patches:
+owns what changes, then regenerate the patches. The last commit chooses the
+packages; no two of the others touch the same file.
 
 ```sh
 rm patches/*.patch
@@ -54,6 +54,25 @@ releases the power latch (GPIO11).
 
 Outside the board directories the series adds the serial getty using
 `BR2_TARGET_GENERIC_GETTY_TERM` (`gbc-rpi-cm4-aio` sets `xterm-256color`).
+
+## What the images hold
+
+`configs/batocera-board.common` lists the emulators:
+
+| System | Default | Second |
+| --- | --- | --- |
+| NES | FCEUmm | Nestopia |
+| Super Nintendo | Snes9x | |
+| Mega Drive | Genesis Plus GX | PicoDrive |
+| Game Boy, Game Boy Color | Gambatte | |
+| Game Boy Advance | mGBA | |
+| Nintendo 64 | Mupen64Plus | Mupen64Plus-Next |
+
+Wi-Fi, Bluetooth, SSH and SFTP, the SMB share and EmulationStation's web
+interface are in. Batocera's other emulators, Kodi, X11 and XWayland, the VPN
+clients, Syncthing, pacman, the updates over BitTorrent, and what drives
+external gamepads, light guns, wheels, arcade displays and Raspberry Pi cases
+and HATs are not.
 
 ## `gbc-rpi-cm4-aio`
 
