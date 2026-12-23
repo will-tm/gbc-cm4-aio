@@ -1,0 +1,111 @@
+version: 2.1
+
+# The emulator. Merged into the pipelines that change qemu/
+# (.circleci/config.yml).
+
+jobs:
+  # The QEMU machine on Linux: the patch series on a fresh QEMU v11.0.0
+  # clone, checkpatch, the unit tests, the VPU instruction tests and a cold
+  # boot of the pinned CM4 EEPROM bootloader into start4 from a firmware-only
+  # card. Booting Batocera needs a card image CI does not have.
+  #
+  # /cache is a directory of the runner that outlives the job and that jobs
+  # share. /cache/qemu holds the installed packages, QEMU's git objects and
+  # compiler output (ccache); the job fills in what is missing. Entries appear
+  # under their final name by a rename, so a job never sees half of one.
+  qemu:
+    docker:
+      - image: ubuntu:24.04
+    resource_class: will-tm/artemis
+    steps:
+      - run:
+          name: Packages
+          command: |
+            packages="
+              git openssh-client ca-certificates curl build-essential ninja-build
+              pkg-config libglib2.0-dev libpixman-1-dev libslirp-dev python3
+              python3-venv libepoxy-dev libgbm-dev flex bison mtools ccache"
+            # The files the packages add to this image
+            key=$({ cat /var/lib/dpkg/status; echo "$packages"; } | sha256sum | cut -c1-16)
+            saved=/cache/qemu/packages/$key.tar
+            if [ -f "$saved" ] && tar -xpf "$saved" --numeric-owner -C /; then
+              exit 0
+            fi
+            touch /tmp/before-packages
+            apt-get -qq update
+            DEBIAN_FRONTEND=noninteractive apt-get -qq install -y \
+              --no-install-recommends $packages
+            mkdir -p /cache/qemu/packages
+            tmp=$(mktemp /cache/qemu/packages/tmp.XXXXXX)
+            if find /etc /usr /var -xdev -cnewer /tmp/before-packages \
+                 ! -path '/var/lib/apt/lists/*' ! -path '/var/cache/*' -print0 |
+               tar -cf "$tmp" --null --no-recursion --numeric-owner -T -; then
+              mv "$tmp" "$saved"
+              find /cache/qemu/packages -name '*.tar' ! -path "$saved" -delete
+            else
+              rm -f "$tmp"
+            fi
+      - checkout
+      - run:
+          name: Build
+          environment:
+            CC: ccache cc
+            CXX: ccache c++
+            CCACHE_DIR: /cache/qemu/ccache
+            CCACHE_MAXSIZE: 5G
+            # QEMU's decodetree.py orders its output by string hashes; a fixed
+            # seed gives ccache the same source every time
+            PYTHONHASHSEED: "0"
+          command: |
+            # setup.sh clones QEMU, and meson its subprojects, from gitlab.com;
+            # git reads them from the saved repositories when there are any
+            mkdir -p /cache/qemu/git
+            saved=/cache/qemu/git/$(sha256sum qemu/setup.sh | cut -c1-16)
+            if [ -d "$saved" ]; then
+              export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="url.file://$saved/.insteadOf"
+              export GIT_CONFIG_VALUE_0=https://gitlab.com/qemu-project/
+            fi
+            # Without a build.ninja a download may have failed. Meson does not
+            # resume one, so the next try starts from a new clone from gitlab.com
+            for try in 1 2 3; do
+              if qemu/setup.sh; then break; fi
+              if [ -f qemu/qemu-src/build/build.ninja ] || [ "$try" = 3 ]; then exit 1; fi
+              unset GIT_CONFIG_COUNT
+              rm -rf qemu/qemu-src "$saved"
+              sleep 10
+            done
+            if [ ! -d "$saved" ]; then
+              tmp=$(mktemp -d /cache/qemu/git/tmp.XXXXXX)
+              cp -r qemu/qemu-src/.git "$tmp/qemu.git"
+              for d in qemu/qemu-src/subprojects/*/.git; do
+                repo=$tmp/$(basename "$(dirname "$d")").git
+                cp -r "$d" "$repo"
+                git -C "$repo" config uploadpack.allowAnySHA1InWant true
+              done
+              mv -T "$tmp" "$saved" || rm -rf "$tmp"
+            fi
+            ccache -s
+      - run:
+          name: checkpatch
+          command: |
+            cd qemu
+            printf '%s\0' patches/*/*.patch |
+              xargs -0 -n 1 -P "$(nproc)" perl qemu-src/scripts/checkpatch.pl --no-signoff -q
+      - run:
+          name: Tests
+          command: |
+            cd qemu
+            mkdir -p .state
+            eval "$(grep -E '^EEPROM_(COMMIT|FILE|SHA256)=' run.sh)"
+            curl -fsSL -o .state/pieeprom.bin \
+              "https://raw.githubusercontent.com/raspberrypi/rpi-eeprom/$EEPROM_COMMIT/$EEPROM_FILE"
+            echo "$EEPROM_SHA256  .state/pieeprom.bin" | sha256sum -c -
+            python3 -I tools/firmware_card.py .state/firmware.img
+            export GBC_FIRMWARE_SD=$PWD/.state/firmware.img
+            python3 -m unittest -v $(ls tests/test_*.py | sed 's|/|.|; s|\.py$||')
+            make -C tests/vpu test
+
+workflows:
+  qemu:
+    jobs:
+      - qemu

@@ -1,0 +1,58 @@
+version: 2.1
+
+# The Batocera images, a job per target. Merged into the pipelines that change
+# batocera/ (.circleci/config.yml).
+
+jobs:
+  # One target's image, in the digest-pinned build image of Batocera 44.
+  # Everything that lasts is in the runner's /cache/batocera (batocera/ci.sh),
+  # the images in /cache/batocera/images: CircleCI bills storage by the GB-day,
+  # so only their checksums are artifacts. A build that is cut off resumes when
+  # it is rerun.
+  batocera:
+    parameters:
+      target:
+        type: string
+    docker:
+      - image: batoceralinux/batocera.linux-build@sha256:51acb9e3ab7a4248d2c927931128d0b04da0794f6bcfb917338c6effbed4b5a3
+    resource_class: will-tm/artemis
+    # The Buildroot trees hold this path.
+    working_directory: /tmp/project
+    steps:
+      # The image has no ssh, which checkout needs, and ci.sh starts from
+      # scratch when the image's packages change: clone instead of installing it.
+      - run:
+          name: Clone
+          command: |
+            git clone -q "https://github.com/$CIRCLE_PROJECT_USERNAME/$CIRCLE_PROJECT_REPONAME.git" .
+            git checkout -q --detach "$CIRCLE_SHA1"
+      - run:
+          name: Build
+          command: batocera/ci.sh << parameters.target >>
+          no_output_timeout: 3h
+      - run:
+          name: Checksums
+          command: |
+            mkdir -p /tmp/checksums
+            cp "$(ls -d /cache/batocera/images/<< parameters.target >>/*/ | tail -1)"*.sha256 /tmp/checksums/
+      - store_artifacts:
+          path: /tmp/checksums
+
+# One build at a time: each uses every thread, and they share /cache/batocera.
+workflows:
+  batocera:
+    jobs:
+      - batocera:
+          name: gbc-rpi-cm4-aio
+          target: gbc-rpi-cm4-aio
+          serial-group: << pipeline.project.slug >>/batocera
+          filters: &main
+            branches:
+              only: main
+      - batocera:
+          name: gbc-opi-cm4-aio
+          target: gbc-opi-cm4-aio
+          requires:
+            - gbc-rpi-cm4-aio: [success, failed]
+          serial-group: << pipeline.project.slug >>/batocera
+          filters: *main

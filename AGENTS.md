@@ -11,7 +11,9 @@ has its own guide in `qemu/AGENTS.md`.
 - `batocera/`: the `gbc-rpi-cm4-aio` and `gbc-opi-cm4-aio` (Orange Pi CM4)
   images, a patch series on Batocera 44 (`batocera/README.md`).
 - `assets/hero.png`: the README's device picture, rendered from the web UI.
-- `.circleci/`, `utils/ci/`: CI.
+- `<module>/.circleci/config.yml`: the module's CI jobs and workflows, on the
+  self-hosted runner `will-tm/artemis`. `.circleci/config.yml` merges those of
+  the modules a push changed; `utils/ci/` holds the boards' scripts.
 
 ## The mainboard project
 

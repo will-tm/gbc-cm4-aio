@@ -1,9 +1,10 @@
 version: 2.1
 
-# The setup half of every pipeline: which workflows of .circleci/continue.yml
-# run, from the files the push changed. On main they are compared with the
-# commit before the push, elsewhere with main. A v* tag exports the boards'
-# fabrication files and publishes them as the tag's GitHub release.
+# The setup half of every pipeline. Each module has its jobs and workflows in
+# its own <module>/.circleci/config.yml; the pipeline continues with the
+# configs of the modules the push changed, merged. On main the push is compared
+# with the commit before it, elsewhere with main. A tag takes every module:
+# only the jobs with a tag filter run.
 
 setup: true
 
@@ -14,20 +15,15 @@ jobs:
   setup:
     docker:
       - image: cimg/base:current
-    resource_class: small
+    resource_class: will-tm/artemis
     steps:
       - checkout
       - run:
-          name: What this push changed
+          name: The modules this push changed
           environment:
             BASE_REVISION: << pipeline.git.base_revision >>
           command: |
-            # qemu stays false: set it for qemu/* to run the QEMU workflow
-            pcb=false qemu=false release=false
-            if [ -n "${CIRCLE_TAG:-}" ]; then
-              case "$CIRCLE_TAG" in v*) release=true ;; esac
-              changed=""
-            else
+            if [ -z "${CIRCLE_TAG:-}" ]; then
               git fetch --quiet origin main
               if [ "$CIRCLE_BRANCH" = main ] && [ -n "$BASE_REVISION" ] &&
                  git cat-file -e "$BASE_REVISION^{commit}" 2>/dev/null &&
@@ -38,20 +34,26 @@ jobs:
               else
                 base=$(git merge-base origin/main HEAD)
               fi
-              changed=$(git diff --name-only "$base" HEAD)
-              echo "changed since $base:"; printf '  %s\n' $changed
+              echo "changed since $base:"
             fi
-            for f in $changed; do
-              case "$f" in
-                hardware/mainboard/pcb-3d.png) ;;
-                hardware/*|.circleci/*) pcb=true ;;
-              esac
+            configs=()
+            for config in $(git ls-files '*/.circleci/config.yml'); do
+              module=${config%/.circleci/config.yml}
+              # Neither the docs nor the render CI commits need a build.
+              if [ -n "${CIRCLE_TAG:-}" ] || ! git diff --quiet "$base" HEAD -- \
+                   "$module" ':!*.md' ':!hardware/mainboard/pcb-3d.png'; then
+                echo "  $module"
+                configs+=("$config")
+              fi
             done
-            printf '{"pcb":%s,"qemu":%s,"release":%s}\n' "$pcb" "$qemu" "$release" |
-              tee /tmp/parameters.json
+            if [ ${#configs[@]} = 0 ]; then
+              echo "  no module"
+              circleci-agent step halt
+              exit 0
+            fi
+            yq eval-all '. as $config ireduce ({}; . * $config)' "${configs[@]}" > /tmp/continue.yml
       - continuation/continue:
-          configuration_path: .circleci/continue.yml
-          parameters: /tmp/parameters.json
+          configuration_path: /tmp/continue.yml
 
 workflows:
   setup:
