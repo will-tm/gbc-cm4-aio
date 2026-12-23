@@ -1,4 +1,4 @@
-From 582ff1d91b1bbca73d065f4efc84755c7dc5bc3c Mon Sep 17 00:00:00 2001
+From f14b157388ead919a97da0f9adc8e110e105a783 Mon Sep 17 00:00:00 2001
 From: will <will-tm@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 12:47:46 -0500
 Subject: [PATCH] batocera: the emulators and tools the GBC CM4 AIO uses
@@ -10,9 +10,9 @@ and HATs, the VPN clients, Syncthing, pacman and the torrent updates.
 ---
  configs/batocera-board.common                 |  30 ++++-
  configs/batocera-gbc-opi-cm4-aio.board        |   4 +-
- configs/batocera-gbc-rpi-cm4-aio.board        |   4 -
+ configs/batocera-gbc-rpi-cm4-aio.board        |   7 --
  .../batocera/core/batocera-system/Config.in   | 103 ------------------
- 4 files changed, 26 insertions(+), 115 deletions(-)
+ 4 files changed, 26 insertions(+), 118 deletions(-)
 
 diff --git a/configs/batocera-board.common b/configs/batocera-board.common
 index 5152033..6290cb6 100644
@@ -88,10 +88,10 @@ index 1c8725f..b1568b8 100644
  # Firmware
  BR2_PACKAGE_FIRMWARE_ARMBIAN=y
 diff --git a/configs/batocera-gbc-rpi-cm4-aio.board b/configs/batocera-gbc-rpi-cm4-aio.board
-index 8e41836..cd04e35 100644
+index 8e41836..c9727b2 100644
 --- a/configs/batocera-gbc-rpi-cm4-aio.board
 +++ b/configs/batocera-gbc-rpi-cm4-aio.board
-@@ -38,14 +38,10 @@ BR2_PACKAGE_RPI_FIRMWARE_VARIANT_PI4=y
+@@ -38,16 +38,9 @@ BR2_PACKAGE_RPI_FIRMWARE_VARIANT_PI4=y
  # gpu
  BR2_PACKAGE_BATOCERA_RPI_MESA3D=y
  BR2_PACKAGE_BATOCERA_WAYLAND_LABWC=y
@@ -103,9 +103,11 @@ index 8e41836..cd04e35 100644
 -# Batocera system
 -BR2_PACKAGE_BATOCERA_KODI21=y
 -
- # FFMPEG HW Accelation
- BR2_PACKAGE_RPI_HEVC=y
- 
+-# FFMPEG HW Accelation
+-BR2_PACKAGE_RPI_HEVC=y
+-
+ # GBC CM4 AIO: boot files, genimage and create-boot-script
+ BR2_TARGET_BATOCERA_IMAGES="broadcom/gbc-rpi-cm4-aio"
 diff --git a/package/batocera/core/batocera-system/Config.in b/package/batocera/core/batocera-system/Config.in
 index d6973ae..8f523d6 100644
 --- a/package/batocera/core/batocera-system/Config.in
