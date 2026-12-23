@@ -38,21 +38,15 @@ jobs:
       - store_artifacts:
           path: /tmp/checksums
 
-# One build at a time: each uses every thread, and they share /cache/batocera.
+# The targets build side by side; a target's next build waits for its last.
 workflows:
   batocera:
     jobs:
       - batocera:
           name: gbc-rpi-cm4-aio
           target: gbc-rpi-cm4-aio
-          serial-group: << pipeline.project.slug >>/batocera
-          filters: &main
-            branches:
-              only: main
+          serial-group: << pipeline.project.slug >>/gbc-rpi-cm4-aio
       - batocera:
           name: gbc-opi-cm4-aio
           target: gbc-opi-cm4-aio
-          requires:
-            - gbc-rpi-cm4-aio: [success, failed]
-          serial-group: << pipeline.project.slug >>/batocera
-          filters: *main
+          serial-group: << pipeline.project.slug >>/gbc-opi-cm4-aio

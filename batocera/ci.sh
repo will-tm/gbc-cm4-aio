@@ -23,7 +23,7 @@ out=$cache/output/$target
 if [ "$(id -u)" = 0 ]; then
     mkdir -p "$cache"
     chown 1000:1000 "$cache" "$batocera"
-    exec flock --nonblock --close --verbose "$cache/lock" \
+    exec flock --nonblock --close --verbose "$cache/$target.lock" \
         gosu 1000:1000 env HOME=/tmp "$0" "$target" "$cache"
 fi
 
@@ -63,10 +63,14 @@ if [ "$(cat "$out/.base_key" 2>/dev/null)" != "$base_key" ]; then
     echo "$base_key" > "$out/.base_key"
 fi
 
+# Both targets build at the same time: half the threads each, for the packages
+# built at once and for the jobs of each, keeps them within the memory.
+jobs=$((($(nproc) + 1) / 2))
+
 # Batocera's Makefile only configures: it sets --no-builtin-rules, which must
 # not reach the packages' own makes. PARALLEL_BUILD turns on per-package
 # directories, which building packages in parallel needs.
-make -C "$src" DIRECT_BUILD=1 PARALLEL_BUILD=y OUTPUT_DIR="$cache/output" \
+make -C "$src" DIRECT_BUILD=1 PARALLEL_BUILD=y MAKE_JLEVEL="$jobs" OUTPUT_DIR="$cache/output" \
     DL_DIR="$cache/dl" CCACHE_DIR="$cache/ccache" "$target-config"
 
 # Packages without a Cargo.lock are vendored at download time: prefer the
@@ -109,7 +113,7 @@ for try in 1 2 3; do
     sleep 60
 done
 
-if ! buildroot -j"$(nproc)" -l"$(nproc)" 2>&1 | tee "$log" |
+if ! buildroot -j"$jobs" -l"$(nproc)" 2>&1 | tee "$log" |
     { grep --line-buffered '>>>' || true; }; then
     grep -nE '\*\*\*|error:|Killed' "$log" | tail -40 || true
     tail -50 "$log"
