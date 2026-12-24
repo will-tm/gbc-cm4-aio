@@ -1,0 +1,25 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: will <will-tm@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 20:36:16 -0500
+Subject: [PATCH] wsd: fetch it from a repository that still exists
+
+---
+ package/wsd/wsd.mk | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/package/wsd/wsd.mk b/package/wsd/wsd.mk
+index f5c21921..4bfdc463 100644
+--- a/package/wsd/wsd.mk
++++ b/package/wsd/wsd.mk
+@@ -5,7 +5,7 @@
+ ################################################################################
+ 
+ WSD_VERSION = 3b2a6a476b47822e7231a0f209c725489da50801
+-WSD_SITE = $(call github,Andy2244,wsdd2,$(WSD_VERSION))
++WSD_SITE = $(call github,oe-mirrors,wsdd2,$(WSD_VERSION))
+ WSD_LICENSE = GPL3
+ WSD_LICENSE_FILES = LICENSE
+ 
+-- 
+2.54.0 (Apple Git-157)
+

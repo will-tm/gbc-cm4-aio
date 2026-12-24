@@ -1,0 +1,40 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: will <will-tm@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 20:36:16 -0500
+Subject: [PATCH] mesa3d: the X11 fence library only with X11 on the Raspberry
+ Pi
+
+---
+ custom/package/mesa3d/mesa3d.mk       | 2 +-
+ custom/package/mesa3d/mesa3d.mk.patch | 2 +-
+ 2 files changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/custom/package/mesa3d/mesa3d.mk b/custom/package/mesa3d/mesa3d.mk
+index c1edc61f..7909bb84 100644
+--- a/custom/package/mesa3d/mesa3d.mk
++++ b/custom/package/mesa3d/mesa3d.mk
+@@ -50,7 +50,7 @@ MESA3D_CONF_OPTS += -Ddri3=disabled
+ endif
+ endif
+ 
+-ifeq ($(BR2_PACKAGE_RECALBOX_TARGET_RPI4_64)$(BR2_PACKAGE_RECALBOX_TARGET_RPI5_64),y)
++ifeq ($(BR2_PACKAGE_RECALBOX_TARGET_RPI4_64)$(BR2_PACKAGE_RECALBOX_TARGET_RPI5_64)$(BR2_PACKAGE_XORG7),yy)
+ MESA3D_DEPENDENCIES += xlib_libxshmfence
+ endif
+ 
+diff --git a/custom/package/mesa3d/mesa3d.mk.patch b/custom/package/mesa3d/mesa3d.mk.patch
+index 78cc3cfb..eb8f84f5 100644
+--- a/custom/package/mesa3d/mesa3d.mk.patch
++++ b/custom/package/mesa3d/mesa3d.mk.patch
+@@ -46,7 +46,7 @@ index ce460c4475..c1edc61fb1 100644
+  endif
+ +endif
+ +
+-+ifeq ($(BR2_PACKAGE_RECALBOX_TARGET_RPI4_64)$(BR2_PACKAGE_RECALBOX_TARGET_RPI5_64),y)
+++ifeq ($(BR2_PACKAGE_RECALBOX_TARGET_RPI4_64)$(BR2_PACKAGE_RECALBOX_TARGET_RPI5_64)$(BR2_PACKAGE_XORG7),yy)
+ +MESA3D_DEPENDENCIES += xlib_libxshmfence
+ +endif
+  
+-- 
+2.54.0 (Apple Git-157)
+

@@ -1,0 +1,56 @@
+version: 2.1
+
+# The Recalbox images, a job per target. Merged into the pipelines that change
+# recalbox/ (.circleci/config.yml).
+
+jobs:
+  # One target's image, on the Ubuntu release Recalbox builds on. Everything
+  # that lasts is in the runner's /cache/recalbox (recalbox/ci.sh), the images
+  # in /cache/recalbox/images: CircleCI bills storage by the GB-day, so only
+  # their checksums are artifacts. A build that is cut off resumes when it is
+  # rerun.
+  recalbox:
+    parameters:
+      target:
+        type: string
+    docker:
+      # 22.04
+      - image: ubuntu@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f
+    resource_class: will-tm/artemis
+    # The Buildroot trees hold this path.
+    working_directory: /tmp/project
+    steps:
+      # checkout needs git and ssh, which the image does not have.
+      - run:
+          name: Clone
+          command: |
+            apt-get update -qq
+            apt-get install -y -qq --no-install-recommends ca-certificates git > /dev/null
+            git clone -q "https://github.com/$CIRCLE_PROJECT_USERNAME/$CIRCLE_PROJECT_REPONAME.git" .
+            git checkout -q --detach "$CIRCLE_SHA1"
+      - run:
+          name: Install the build's packages
+          command: recalbox/packages.sh
+      - run:
+          name: Build
+          command: recalbox/ci.sh << parameters.target >>
+          no_output_timeout: 3h
+      - run:
+          name: Checksums
+          command: |
+            mkdir -p /tmp/checksums
+            cp "$(ls -d /cache/recalbox/images/<< parameters.target >>/*/ | tail -1)"*.sha1 /tmp/checksums/
+      - store_artifacts:
+          path: /tmp/checksums
+
+# The targets build side by side; a target's next build waits for its last
+# (recalbox/ci.sh).
+workflows:
+  recalbox:
+    jobs:
+      - recalbox:
+          name: recalbox-gbc-rpi-cm4-aio
+          target: gbc-rpi-cm4-aio
+      - recalbox:
+          name: recalbox-gbc-opi-cm4-aio
+          target: gbc-opi-cm4-aio
