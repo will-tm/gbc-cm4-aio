@@ -1,7 +1,7 @@
-From a0452e42de755dc5acd81f0bfcd203650b82910f Mon Sep 17 00:00:00 2001
+From 6199245a53a67d43eb90629f7ffa98934f44fef9 Mon Sep 17 00:00:00 2001
 From: will <will-tm@users.noreply.github.com>
 Date: Sat, 19 Dec 2026 10:12:19 -0500
-Subject: [PATCH 1/5] gbc-rpi-cm4-aio: board target
+Subject: [PATCH 1/6] gbc-rpi-cm4-aio: board target
 
 A BCM2711 target for the GBC CM4 AIO mainboard (CM4 Lite in a Game Boy
 Color shell). It builds on bcm2711: same kernel, defconfig, patches and
@@ -36,7 +36,7 @@ overlay, plus
 ---
  .../broadcom/gbc-rpi-cm4-aio/boot/cmdline.txt |   1 +
  .../broadcom/gbc-rpi-cm4-aio/boot/config.txt  | 183 +++++++
- .../gbc-rpi-cm4-aio/create-boot-script.sh     |  35 ++
+ .../gbc-rpi-cm4-aio/create-boot-script.sh     |  32 ++
  .../gbc-rpi-cm4-aio/fsoverlay/.gitkeep        |   0
  .../broadcom/gbc-rpi-cm4-aio/genimage.cfg     |  53 ++
  .../broadcom/gbc-rpi-cm4-aio/image.infos      |   7 +
@@ -45,8 +45,8 @@ overlay, plus
  .../linux-vc4-visible-area.patch              | 120 +++++
  .../gbc-aio/linux_patches/max17040.patch      | 114 +++++
  .../panel-jdi-lt031mdz4000.patch              | 473 ++++++++++++++++++
- configs/batocera-gbc-rpi-cm4-aio.board        |  53 ++
- 12 files changed, 1268 insertions(+)
+ configs/batocera-gbc-rpi-cm4-aio.board        |  46 ++
+ 12 files changed, 1258 insertions(+)
  create mode 100644 board/batocera/broadcom/gbc-rpi-cm4-aio/boot/cmdline.txt
  create mode 100644 board/batocera/broadcom/gbc-rpi-cm4-aio/boot/config.txt
  create mode 100755 board/batocera/broadcom/gbc-rpi-cm4-aio/create-boot-script.sh
@@ -258,10 +258,10 @@ index 0000000..3435dd4
 +dtoverlay=gbc-aio-fuel-gauge
 diff --git a/board/batocera/broadcom/gbc-rpi-cm4-aio/create-boot-script.sh b/board/batocera/broadcom/gbc-rpi-cm4-aio/create-boot-script.sh
 new file mode 100755
-index 0000000..5059569
+index 0000000..64f10cf
 --- /dev/null
 +++ b/board/batocera/broadcom/gbc-rpi-cm4-aio/create-boot-script.sh
-@@ -0,0 +1,35 @@
+@@ -0,0 +1,32 @@
 +#!/bin/bash
 +
 +# HOST_DIR = host dir
@@ -287,9 +287,6 @@ index 0000000..5059569
 +for dtbo in vc4-kms-dsi-lt031mdz4000 gbc-aio-buttons gbc-aio-fuel-gauge; do
 +    cp "${BUILD_DIR}/linux-custom/arch/arm64/boot/dts/overlays/${dtbo}.dtbo" "${BATOCERA_BINARIES_DIR}/boot/overlays/" || exit 1
 +done
-+
-+# Retroflag case overlay
-+cp "${BINARIES_DIR}/retroflag/RetroFlag_pw_io.dtbo" "${BATOCERA_BINARIES_DIR}/boot/overlays/" || exit 1
 +
 +cp "${BINARIES_DIR}/Image"           "${BATOCERA_BINARIES_DIR}/boot/boot/linux"           || exit 1
 +cp "${BINARIES_DIR}/initrd.lz4"      "${BATOCERA_BINARIES_DIR}/boot/boot/"                || exit 1
@@ -1340,10 +1337,10 @@ index 0000000..b88cb92
 ++MODULE_LICENSE("GPL v2");
 diff --git a/configs/batocera-gbc-rpi-cm4-aio.board b/configs/batocera-gbc-rpi-cm4-aio.board
 new file mode 100644
-index 0000000..8e41836
+index 0000000..c9727b2
 --- /dev/null
 +++ b/configs/batocera-gbc-rpi-cm4-aio.board
-@@ -0,0 +1,53 @@
+@@ -0,0 +1,46 @@
 +include batocera-board.common
 +
 +# Target definition
@@ -1384,16 +1381,9 @@ index 0000000..8e41836
 +# gpu
 +BR2_PACKAGE_BATOCERA_RPI_MESA3D=y
 +BR2_PACKAGE_BATOCERA_WAYLAND_LABWC=y
-+BR2_PACKAGE_BATOCERA_XWAYLAND=y
 +
 +# batocera splash screen
 +BR2_PACKAGE_BATOCERA_SPLASH_MPV=y
-+
-+# Batocera system
-+BR2_PACKAGE_BATOCERA_KODI21=y
-+
-+# FFMPEG HW Accelation
-+BR2_PACKAGE_RPI_HEVC=y
 +
 +# GBC CM4 AIO: boot files, genimage and create-boot-script
 +BR2_TARGET_BATOCERA_IMAGES="broadcom/gbc-rpi-cm4-aio"

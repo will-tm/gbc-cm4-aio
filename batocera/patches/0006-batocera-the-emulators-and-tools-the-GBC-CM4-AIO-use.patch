@@ -1,34 +1,17 @@
-From f0835e20612f1556ceac3897ef2c551083e669f1 Mon Sep 17 00:00:00 2001
+From 800209731ea1ccc76af7c4fa03bdc8dffffab8d7 Mon Sep 17 00:00:00 2001
 From: will <will-tm@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 12:47:46 -0500
-Subject: [PATCH] batocera: the emulators and tools the GBC CM4 AIO uses
+Subject: [PATCH 6/6] batocera: the emulators and tools the GBC CM4 AIO uses
 
 Emulators for NES, Super Nintendo, Mega Drive, Game Boy, Game Boy Color,
 Game Boy Advance and Nintendo 64. Left out: Kodi, X11, the drivers for
 external gamepads, light guns, wheels, arcade displays, Raspberry Pi cases
 and HATs, the VPN clients, Syncthing, pacman and the torrent updates.
 ---
- .../gbc-rpi-cm4-aio/create-boot-script.sh     |   3 -
  configs/batocera-board.common                 |  30 ++++-
- configs/batocera-gbc-opi-cm4-aio.board        |   4 +-
- configs/batocera-gbc-rpi-cm4-aio.board        |   7 --
  .../batocera/core/batocera-system/Config.in   | 103 ------------------
- 5 files changed, 26 insertions(+), 121 deletions(-)
+ 2 files changed, 25 insertions(+), 108 deletions(-)
 
-diff --git a/board/batocera/broadcom/gbc-rpi-cm4-aio/create-boot-script.sh b/board/batocera/broadcom/gbc-rpi-cm4-aio/create-boot-script.sh
-index 5059569..64f10cf 100755
---- a/board/batocera/broadcom/gbc-rpi-cm4-aio/create-boot-script.sh
-+++ b/board/batocera/broadcom/gbc-rpi-cm4-aio/create-boot-script.sh
-@@ -24,9 +24,6 @@ for dtbo in vc4-kms-dsi-lt031mdz4000 gbc-aio-buttons gbc-aio-fuel-gauge; do
-     cp "${BUILD_DIR}/linux-custom/arch/arm64/boot/dts/overlays/${dtbo}.dtbo" "${BATOCERA_BINARIES_DIR}/boot/overlays/" || exit 1
- done
- 
--# Retroflag case overlay
--cp "${BINARIES_DIR}/retroflag/RetroFlag_pw_io.dtbo" "${BATOCERA_BINARIES_DIR}/boot/overlays/" || exit 1
--
- cp "${BINARIES_DIR}/Image"           "${BATOCERA_BINARIES_DIR}/boot/boot/linux"           || exit 1
- cp "${BINARIES_DIR}/initrd.lz4"      "${BATOCERA_BINARIES_DIR}/boot/boot/"                || exit 1
- cp "${BINARIES_DIR}/rootfs.squashfs" "${BATOCERA_BINARIES_DIR}/boot/boot/batocera.update" || exit 1
 diff --git a/configs/batocera-board.common b/configs/batocera-board.common
 index 5152033..6290cb6 100644
 --- a/configs/batocera-board.common
@@ -81,48 +64,6 @@ index 5152033..6290cb6 100644
  
  # Enables ccache
  BR2_CCACHE=y
-diff --git a/configs/batocera-gbc-opi-cm4-aio.board b/configs/batocera-gbc-opi-cm4-aio.board
-index 1c8725f..b1568b8 100644
---- a/configs/batocera-gbc-opi-cm4-aio.board
-+++ b/configs/batocera-gbc-opi-cm4-aio.board
-@@ -32,15 +32,13 @@ BR2_PACKAGE_HOST_DOSFSTOOLS=y
- BR2_PACKAGE_UBOOT_RK356X=y
- 
- # System
--BR2_PACKAGE_BATOCERA_KODI21=y
- BR2_TARGET_ROOTFS_SQUASHFS4_ZSTD=y
- 
- # GPU
- BR2_PACKAGE_BATOCERA_PANFROST_MESA3D=y
- 
--# Enable Wayland & XWayland
-+# Enable Wayland
- BR2_PACKAGE_BATOCERA_WAYLAND_LABWC=y
--BR2_PACKAGE_BATOCERA_XWAYLAND=y
- 
- # Firmware
- BR2_PACKAGE_FIRMWARE_ARMBIAN=y
-diff --git a/configs/batocera-gbc-rpi-cm4-aio.board b/configs/batocera-gbc-rpi-cm4-aio.board
-index 8e41836..c9727b2 100644
---- a/configs/batocera-gbc-rpi-cm4-aio.board
-+++ b/configs/batocera-gbc-rpi-cm4-aio.board
-@@ -38,16 +38,9 @@ BR2_PACKAGE_RPI_FIRMWARE_VARIANT_PI4=y
- # gpu
- BR2_PACKAGE_BATOCERA_RPI_MESA3D=y
- BR2_PACKAGE_BATOCERA_WAYLAND_LABWC=y
--BR2_PACKAGE_BATOCERA_XWAYLAND=y
- 
- # batocera splash screen
- BR2_PACKAGE_BATOCERA_SPLASH_MPV=y
- 
--# Batocera system
--BR2_PACKAGE_BATOCERA_KODI21=y
--
--# FFMPEG HW Accelation
--BR2_PACKAGE_RPI_HEVC=y
--
- # GBC CM4 AIO: boot files, genimage and create-boot-script
- BR2_TARGET_BATOCERA_IMAGES="broadcom/gbc-rpi-cm4-aio"
 diff --git a/package/batocera/core/batocera-system/Config.in b/package/batocera/core/batocera-system/Config.in
 index d6973ae..8f523d6 100644
 --- a/package/batocera/core/batocera-system/Config.in

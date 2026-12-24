@@ -1,13 +1,15 @@
-From b67cb1bbfd576542553ea7abb57fbcfb3f371148 Mon Sep 17 00:00:00 2001
+From b0d725e81ffe84792ba3d9b99b9e088b39239e45 Mon Sep 17 00:00:00 2001
 From: will <will-tm@users.noreply.github.com>
 Date: Sat, 19 Dec 2026 10:12:20 -0500
-Subject: [PATCH 5/5] gbc-opi-cm4-aio: board target
+Subject: [PATCH 5/6] gbc-opi-cm4-aio: board target
 
 The GBC CM4 AIO mainboard with an Orange Pi CM4 (RK3566): the rk3568
 target with device trees for the module and the mainboard, and U-Boot's
 generic RK3568 build. A kernel patch gives the Rockchip DSI host and VOP2
 the panel's visible-area, as the CM4's has for vc4: planes land inside the
-shell's lens.
+shell's lens. A U-Boot patch gives Linux a Bluetooth address made from the
+SoC's serial number: the BCM4345C5 has the same default one on every
+module, which Linux does not use.
 
 USB-C is a serial console, a network port and a read-only drive with the boot
 partition.
@@ -21,10 +23,11 @@ partition.
  .../rk3568/gbc-opi-cm4-aio/image.infos        |   7 +
  .../linux-defconfig-fragment.config           |   6 +
  .../linux_patches/rockchip-visible-area.patch |  82 ++++
+ .../0001-rk3568-bluetooth-address.patch       |  63 +++
  .../rk3568/gbc-opi-cm4-aio/post-build.sh      |   7 +
- configs/batocera-gbc-opi-cm4-aio.board        |  57 +++
+ configs/batocera-gbc-opi-cm4-aio.board        |  55 +++
  .../boot/uboot-rk356x/uboot-rk356x.mk         |  11 +-
- 12 files changed, 1118 insertions(+), 4 deletions(-)
+ 13 files changed, 1179 insertions(+), 4 deletions(-)
  create mode 100644 board/batocera/rockchip/rk3568/gbc-opi-cm4-aio/boot/extlinux.conf
  create mode 100755 board/batocera/rockchip/rk3568/gbc-opi-cm4-aio/create-boot-script.sh
  create mode 100644 board/batocera/rockchip/rk3568/gbc-opi-cm4-aio/dts/rockchip/rk3566-gbc-opi-cm4-aio.dts
@@ -34,6 +37,7 @@ partition.
  create mode 100644 board/batocera/rockchip/rk3568/gbc-opi-cm4-aio/image.infos
  create mode 100644 board/batocera/rockchip/rk3568/gbc-opi-cm4-aio/linux-defconfig-fragment.config
  create mode 100644 board/batocera/rockchip/rk3568/gbc-opi-cm4-aio/linux_patches/rockchip-visible-area.patch
+ create mode 100644 board/batocera/rockchip/rk3568/gbc-opi-cm4-aio/patches/uboot-rk356x/0001-rk3568-bluetooth-address.patch
  create mode 100755 board/batocera/rockchip/rk3568/gbc-opi-cm4-aio/post-build.sh
  create mode 100644 configs/batocera-gbc-opi-cm4-aio.board
 
@@ -1138,6 +1142,75 @@ index 0000000..e4dafa6
 + 	format = vop2_convert_format(fb->format->format);
 + 	/* We shouldn't be able to create a fb for an unsupported format */
 + 	if (WARN_ON(format < 0))
+diff --git a/board/batocera/rockchip/rk3568/gbc-opi-cm4-aio/patches/uboot-rk356x/0001-rk3568-bluetooth-address.patch b/board/batocera/rockchip/rk3568/gbc-opi-cm4-aio/patches/uboot-rk356x/0001-rk3568-bluetooth-address.patch
+new file mode 100644
+index 0000000..9d25a69
+--- /dev/null
++++ b/board/batocera/rockchip/rk3568/gbc-opi-cm4-aio/patches/uboot-rk356x/0001-rk3568-bluetooth-address.patch
+@@ -0,0 +1,63 @@
++rockchip: rk3568: a Bluetooth address for the BCM4345C5
++
++diff --git a/arch/arm/mach-rockchip/rk3568/rk3568.c b/arch/arm/mach-rockchip/rk3568/rk3568.c
++index 2b1eafe..9c3a147 100644
++--- a/arch/arm/mach-rockchip/rk3568/rk3568.c
+++++ b/arch/arm/mach-rockchip/rk3568/rk3568.c
++@@ -6,7 +6,11 @@
++ #define LOG_CATEGORY LOGC_ARCH
++ 
++ #include <dm.h>
+++#include <env.h>
+++#include <fdt_support.h>
++ #include <misc.h>
+++#include <net.h>
+++#include <vsprintf.h>
++ #include <asm/armv8/mmu.h>
++ #include <asm/arch-rockchip/bootrom.h>
++ #include <asm/arch-rockchip/grf_rk3568.h>
++@@ -206,3 +210,32 @@ int checkboard(void)
++ 
++ 	return 0;
++ }
+++
+++#if IS_ENABLED(CONFIG_TARGET_EVB_RK3568) && \
+++	IS_ENABLED(CONFIG_OF_BOARD_SETUP) && !defined(CONFIG_XPL_BUILD)
+++/*
+++ * A BCM4345C5 Bluetooth controller has the same default address on every
+++ * board, which Linux does not use: give it a locally administered one made
+++ * from the SoC's serial number.
+++ */
+++int ft_board_setup(void *blob, struct bd_info *bd)
+++{
+++	const char *serial = env_get("serial#");
+++	u8 bdaddr[ETH_ALEN];	/* least significant byte first */
+++	u64 id;
+++	int i;
+++
+++	if (!serial)
+++		return 0;
+++
+++	id = simple_strtoull(serial, NULL, 16);
+++	for (i = 0; i < ETH_ALEN - 1; i++)
+++		bdaddr[i] = id >> (8 * i);
+++	bdaddr[ETH_ALEN - 1] = 0x02;
+++
+++	do_fixup_by_compat(blob, "brcm,bcm4345c5", "local-bd-address",
+++			   bdaddr, ETH_ALEN, 1);
+++
+++	return 0;
+++}
+++#endif
++diff --git a/configs/generic-rk3568_defconfig b/configs/generic-rk3568_defconfig
++index a33c3af..f29f25c 100644
++--- a/configs/generic-rk3568_defconfig
+++++ b/configs/generic-rk3568_defconfig
++@@ -20,6 +20,7 @@ CONFIG_SPL_FIT_SIGNATURE=y
++ CONFIG_SPL_LOAD_FIT=y
++ # CONFIG_BOOTMETH_VBE is not set
++ CONFIG_LEGACY_IMAGE_FORMAT=y
+++CONFIG_OF_BOARD_SETUP=y
++ CONFIG_DEFAULT_FDT_FILE="rockchip/rk3568-generic.dtb"
++ # CONFIG_DISPLAY_CPUINFO is not set
++ CONFIG_SPL_MAX_SIZE=0x40000
 diff --git a/board/batocera/rockchip/rk3568/gbc-opi-cm4-aio/post-build.sh b/board/batocera/rockchip/rk3568/gbc-opi-cm4-aio/post-build.sh
 new file mode 100755
 index 0000000..45fe573
@@ -1153,10 +1226,10 @@ index 0000000..45fe573
 +grep -q '^updates\.enabled=0$' "${CONF}"
 diff --git a/configs/batocera-gbc-opi-cm4-aio.board b/configs/batocera-gbc-opi-cm4-aio.board
 new file mode 100644
-index 0000000..1c8725f
+index 0000000..b3bc613
 --- /dev/null
 +++ b/configs/batocera-gbc-opi-cm4-aio.board
-@@ -0,0 +1,57 @@
+@@ -0,0 +1,55 @@
 +include batocera-board.common
 +
 +# Target definition
@@ -1166,7 +1239,7 @@ index 0000000..1c8725f
 +BR2_PACKAGE_BATOCERA_TARGET_RK3568=y
 +BR2_TARGET_OPTIMIZATION="-pipe -fsigned-char"
 +BR2_TARGET_GENERIC_GETTY_BAUDRATE_115200=y
-+BR2_GLOBAL_PATCH_DIR="$(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/patches $(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/rockchip/patches $(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/rockchip/rk3568/patches"
++BR2_GLOBAL_PATCH_DIR="$(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/patches $(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/rockchip/patches $(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/rockchip/rk3568/patches $(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/rockchip/rk3568/gbc-opi-cm4-aio/patches"
 +BR2_ROOTFS_OVERLAY="$(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/fsoverlay $(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/rockchip/fsoverlay $(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/rockchip/rk3568/fsoverlay $(BR2_EXTERNAL_BATOCERA_PATH)/board/batocera/rockchip/rk3568/gbc-opi-cm4-aio/fsoverlay"
 +
 +# Kernel
@@ -1191,15 +1264,13 @@ index 0000000..1c8725f
 +BR2_PACKAGE_UBOOT_RK356X=y
 +
 +# System
-+BR2_PACKAGE_BATOCERA_KODI21=y
 +BR2_TARGET_ROOTFS_SQUASHFS4_ZSTD=y
 +
 +# GPU
 +BR2_PACKAGE_BATOCERA_PANFROST_MESA3D=y
 +
-+# Enable Wayland & XWayland
++# Enable Wayland
 +BR2_PACKAGE_BATOCERA_WAYLAND_LABWC=y
-+BR2_PACKAGE_BATOCERA_XWAYLAND=y
 +
 +# Firmware
 +BR2_PACKAGE_FIRMWARE_ARMBIAN=y

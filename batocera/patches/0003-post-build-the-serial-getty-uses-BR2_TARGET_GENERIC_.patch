@@ -1,7 +1,7 @@
-From 18b31d3690d85b14b230d0fee9a0441691fed44a Mon Sep 17 00:00:00 2001
+From 875aaf1c1f01dcf4380ad4788ee040f58dbec806 Mon Sep 17 00:00:00 2001
 From: will <will-tm@users.noreply.github.com>
 Date: Sat, 19 Dec 2026 10:12:20 -0500
-Subject: [PATCH 3/5] post-build: the serial getty uses
+Subject: [PATCH 3/6] post-build: the serial getty uses
  BR2_TARGET_GENERIC_GETTY_TERM
 
 Boards that set a terminal type for the serial console get it instead of

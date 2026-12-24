@@ -23,8 +23,8 @@ source downloads alone (`dl/`) are about 10 GB.
 ## Changing the series
 
 Work on the `gbc-cm4-aio` branch in `batocera-src/`, amend the commit that
-owns what changes, then regenerate the patches. The last commit chooses the
-packages; no two of the others touch the same file.
+owns what changes, then regenerate the patches. No two commits touch the same
+file.
 
 ```sh
 rm patches/*.patch
@@ -96,6 +96,8 @@ The target builds on `rk3568`: the same kernel, defconfig and patches, plus
   (`hardware/board-map.md`).
 - `linux_patches/`: the `visible-area` patch for the Rockchip DSI host and
   VOP2.
+- `patches/uboot-rk356x/`: U-Boot gives Linux a Bluetooth address made from
+  the SoC's serial number, as the module's chip has none of its own.
 - `fsoverlay/etc/init.d/S07usbgadget`: USB-C as a serial console, a network
   port and a read-only drive with the boot partition.
 - `post-build.sh`: no update check, as updates.batocera.org has no builds for
