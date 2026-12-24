@@ -1601,10 +1601,10 @@ index 0000000..de9043a
 +#endif
 diff --git a/hw/videocore/bcm2711-v3d.c b/hw/videocore/bcm2711-v3d.c
 new file mode 100644
-index 0000000..e3f7fc1
+index 0000000..9510fa2
 --- /dev/null
 +++ b/hw/videocore/bcm2711-v3d.c
-@@ -0,0 +1,4770 @@
+@@ -0,0 +1,4771 @@
 +/*
 + * BCM2711 V3D 4.2 hub and core register interface.
 + * SPDX-License-Identifier: GPL-2.0-or-later
@@ -5565,7 +5565,8 @@ index 0000000..e3f7fc1
 +        s->pc[q]++;
 +        return true;
 +    case 13: /* END OF RENDERING */
-+        if (!q || !s->stored_tiles || pc + 1 != s->end[q]) {
++        /* A frame with nothing inside its scissor has no tiles to store. */
++        if (!q || pc + 1 != s->end[q]) {
 +            return CLE_FAIL(s);
 +        }
 +        trace_bcm2711_v3d_rendered(s->stored_tiles);

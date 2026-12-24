@@ -2,10 +2,10 @@ hw/arm: the RK3566 SoC and the gbc-opi-cm4-aio board
 
 diff --git a/hw/arm/gbc-opi-cm4-aio.c b/hw/arm/gbc-opi-cm4-aio.c
 new file mode 100644
-index 0000000..629f387
+index 0000000..3cfe7b6
 --- /dev/null
 +++ b/hw/arm/gbc-opi-cm4-aio.c
-@@ -0,0 +1,575 @@
+@@ -0,0 +1,577 @@
 +/*
 + * GBC CM4 AIO: a Game Boy Color replacement mainboard carrying an Orange Pi
 + * Compute Module 4 (RK3566)
@@ -310,10 +310,10 @@ index 0000000..629f387
 +}
 +
 +/*
-+ * The module's AP6256 Wi-Fi on SDMMC1, modelled as the CYW43455, which the
-+ * same driver runs: an SDIO card whose functions are the chip, both powered
-+ * by WL_REG_ON. -nic user,model=cyw43455 is the network behind the access
-+ * point.
++ * The module's AP6256 Wi-Fi on SDMMC1, a BCM43456: the CYW43455's model with
++ * another chip revision, an SDIO card whose functions are the chip, both
++ * powered by WL_REG_ON. -nic user,model=cyw43455 is the network behind the
++ * access point.
 + */
 +static void init_wlan(GBCOPiCM4AIOState *s)
 +{
@@ -323,6 +323,7 @@ index 0000000..629f387
 +
 +    object_property_add_child(OBJECT(s), "wlan", OBJECT(chip));
 +    qemu_configure_nic_device(chip, false, NULL);
++    qdev_prop_set_uint8(chip, "chip-rev", 9);
 +    qdev_realize_and_unref(chip, NULL, &error_fatal);
 +
 +    /* Broadcom's vendor ID and the 4345's device ID on both functions */
@@ -412,6 +413,7 @@ index 0000000..629f387
 +
 +    s->bt = CYW43455_BT(qdev_new(TYPE_CYW43455_BT));
 +    object_property_add_child(OBJECT(s), "bt", OBJECT(s->bt));
++    qdev_prop_set_bit(DEVICE(s->bt), "bcm43456", true);
 +    qdev_realize_and_unref(DEVICE(s->bt), NULL, &error_fatal);
 +    qemu_register_resettable(OBJECT(s->bt));
 +    u->bt = s->bt;

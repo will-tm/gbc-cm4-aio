@@ -2,10 +2,10 @@ hw/misc: RK3566 system blocks, IOMMU and the RK809 PMIC
 
 diff --git a/hw/misc/rk3566_ddr.c b/hw/misc/rk3566_ddr.c
 new file mode 100644
-index 0000000..307c325
+index 0000000..ad79bd9
 --- /dev/null
 +++ b/hw/misc/rk3566_ddr.c
-@@ -0,0 +1,260 @@
+@@ -0,0 +1,265 @@
 +/*
 + * Rockchip RK3566 DRAM controller (Synopsys uMCTL2) and its PHY
 + *
@@ -43,9 +43,11 @@ index 0000000..307c325
 +#define MSTR_LPDDR4         BIT(5)
 +#define STAT_NORMAL         0x01
 +#define STAT_SELFREF_SW     0x23
++#define STAT_SELFREF_STAY   0x323   /* 9:8: past the power down, still in it */
 +#define MRCTRL0_MR_READ     BIT(0)
 +#define MRCTRL0_MR_WR       BIT(31)
 +#define PWRCTL_SELFREF_SW   BIT(5)
++#define PWRCTL_SELFREF_STAY BIT(6)
 +#define SBRSTAT_DONE        BIT(1)
 +
 +/* inferred: DDRGRF register 0 bit 2 holds the PHY's initialisation */
@@ -105,8 +107,11 @@ index 0000000..307c325
 +
 +    switch (offset) {
 +    case CTL_STAT:
-+        return s->ctl[CTL_PWRCTL / 4] & PWRCTL_SELFREF_SW ? STAT_SELFREF_SW :
-+                                                            STAT_NORMAL;
++        if (s->ctl[CTL_PWRCTL / 4] & PWRCTL_SELFREF_SW) {
++            return STAT_SELFREF_SW;
++        }
++        return s->ctl[CTL_PWRCTL / 4] & PWRCTL_SELFREF_STAY ?
++               STAT_SELFREF_STAY : STAT_NORMAL;
 +    case CTL_DFISTAT:
 +        return !(s->grf->regs[0] & DDRGRF_DFI_INIT);
 +    case CTL_SWSTAT:
@@ -268,10 +273,10 @@ index 0000000..307c325
 +DEFINE_TYPES(rk3566_ddr_types)
 diff --git a/hw/misc/rk3566_misc.c b/hw/misc/rk3566_misc.c
 new file mode 100644
-index 0000000..c3fd8f1
+index 0000000..2515e4a
 --- /dev/null
 +++ b/hw/misc/rk3566_misc.c
-@@ -0,0 +1,423 @@
+@@ -0,0 +1,427 @@
 +/*
 + * Small Rockchip RK3566 blocks: OTP, SARADC, TSADC and random numbers
 + *
@@ -369,10 +374,14 @@ index 0000000..c3fd8f1
 +                          0x4000);
 +    sysbus_init_mmio(SYS_BUS_DEVICE(obj), &s->iomem);
 +    /*
-+     * "cpu-code" at byte 2 (Linux rk356x-base.dtsi), big endian 0x3566;
-+     * inferred: the rest reads as unprogrammed.
++     * "cpu-code" at byte 2 (Linux rk356x-base.dtsi), big endian 0x3566, and
++     * the 16-byte chip ID at byte 10, which U-Boot makes the serial number
++     * from: any value but zero. Inferred: the rest reads as unprogrammed.
 +     */
 +    s->fuses[1] = 0x6635;
++    for (int i = 0; i < 8; i++) {
++        s->fuses[5 + i] = 0x1111 * (i + 1);
++    }
 +}
 +
 +static const VMStateDescription vmstate_otp = {
