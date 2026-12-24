@@ -2,10 +2,10 @@ hw/arm: the RK3566 SoC and the gbc-opi-cm4-aio board
 
 diff --git a/hw/arm/gbc-opi-cm4-aio.c b/hw/arm/gbc-opi-cm4-aio.c
 new file mode 100644
-index 0000000..3cfe7b6
+index 0000000..da9a951
 --- /dev/null
 +++ b/hw/arm/gbc-opi-cm4-aio.c
-@@ -0,0 +1,577 @@
+@@ -0,0 +1,578 @@
 +/*
 + * GBC CM4 AIO: a Game Boy Color replacement mainboard carrying an Orange Pi
 + * Compute Module 4 (RK3566)
@@ -560,6 +560,7 @@ index 0000000..3cfe7b6
 +    mc->min_cpus = RK3566_NCPUS;
 +    mc->max_cpus = RK3566_NCPUS;
 +    mc->default_cpus = RK3566_NCPUS;
++    mc->minimum_page_bits = 12;
 +    mc->no_parallel = 1;
 +    mc->no_floppy = 1;
 +    mc->no_cdrom = 1;

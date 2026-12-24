@@ -698,10 +698,10 @@ index 0000000..7a15bab
 +DEFINE_TYPES(bcm2711_types)
 diff --git a/hw/arm/gbc-rpi-cm4-aio.c b/hw/arm/gbc-rpi-cm4-aio.c
 new file mode 100644
-index 0000000..d9070bf
+index 0000000..9ef2118
 --- /dev/null
 +++ b/hw/arm/gbc-rpi-cm4-aio.c
-@@ -0,0 +1,617 @@
+@@ -0,0 +1,618 @@
 +/*
 + * GBC CM4 AIO: a Game Boy Color replacement mainboard carrying a Compute
 + * Module 4 Lite (4 GB, wireless)
@@ -1296,6 +1296,7 @@ index 0000000..d9070bf
 +    mc->min_cpus = BCM2711_NCPUS;
 +    mc->max_cpus = BCM2711_NCPUS;
 +    mc->default_cpus = BCM2711_NCPUS;
++    mc->minimum_page_bits = 12;
 +    mc->no_parallel = 1;
 +    mc->no_floppy = 1;
 +    mc->no_cdrom = 1;
