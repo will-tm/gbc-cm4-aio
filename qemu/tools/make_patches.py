@@ -50,6 +50,8 @@ GROUPS = {
          ["hw/arm/Kconfig", "hw/arm/meson.build", "hw/audio/meson.build",
           "hw/display/meson.build", "hw/gpio/meson.build",
           "hw/misc/meson.build", "hw/net/meson.build", "hw/sd/meson.build"]),
+        ("system", "system: a device's writes drop the code translated there",
+         ["system/memory.c"]),
     ],
     "bcm2711": [
         ("hw-intc", "hw/intc: GIC accesses without a current CPU",

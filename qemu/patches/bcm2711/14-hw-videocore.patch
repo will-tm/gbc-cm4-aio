@@ -34,10 +34,10 @@ index 0000000..40b75be
 +    bool
 diff --git a/hw/videocore/bcm2711-v3d-host.inc.c b/hw/videocore/bcm2711-v3d-host.inc.c
 new file mode 100644
-index 0000000..de9043a
+index 0000000..a77fc6a
 --- /dev/null
 +++ b/hw/videocore/bcm2711-v3d-host.inc.c
-@@ -0,0 +1,1561 @@
+@@ -0,0 +1,1576 @@
 +/*
 + * BCM2711 V3D 4.2 render jobs on a host GPU.
 + * SPDX-License-Identifier: GPL-2.0-or-later
@@ -102,6 +102,7 @@ index 0000000..de9043a
 +    GHashTable *programs;
 +    GLuint vs, fbo, colour, zs, vao, vbo;
 +    unsigned width, height;
++    bool f16;
 +    HostTexture textures[HOST_TEXTURES];
 +    uint64_t frame;
 +} HostGL;
@@ -115,14 +116,17 @@ index 0000000..de9043a
 +    RenderTile *tiles;
 +    unsigned ntiles, width, height;
 +    bool draw, zs, load_colour, load_zs;
-+    uint32_t clear_colour, clear_depth;
++    bool f16;                   /* RGBA16F, else RGBA8 */
++    uint64_t clear_colour;      /* in that format */
++    uint32_t clear_depth;
 +    uint8_t clear_stencil;
 +    const char *error;
 +    char detail[96];
 +    int64_t t_start, t_loaded, t_prepared, t_drawn, t_read;
 +    CoordBatch *batch;
 +    GArray *vertices;
-+    uint32_t *pixels, *zs_data;
++    uint8_t *pixels;
++    uint32_t *zs_data;
 +};
 +
 +static bool host_current(HostGL *h)
@@ -1330,6 +1334,8 @@ index 0000000..de9043a
 +    BCM2711V3D *s = f->s;
 +    HostGL *h;
 +    size_t px = (size_t)f->width * f->height;
++    unsigned cpp = f->f16 ? 8 : 4;
++    GLenum gl_type = f->f16 ? GL_HALF_FLOAT : GL_UNSIGNED_BYTE;
 +    GLbitfield clear = 0;
 +
 +    f->t_start = g_get_monotonic_time();
@@ -1341,10 +1347,11 @@ index 0000000..de9043a
 +        goto done;
 +    }
 +    h->frame++;
-+    if (h->width != f->width || h->height != f->height) {
++    if (h->width != f->width || h->height != f->height ||
++        h->f16 != f->f16) {
 +        glBindTexture(GL_TEXTURE_2D, h->colour);
-+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, f->width, f->height, 0,
-+                     GL_RGBA, GL_UNSIGNED_BYTE, NULL);
++        glTexImage2D(GL_TEXTURE_2D, 0, f->f16 ? GL_RGBA16F : GL_RGBA8,
++                     f->width, f->height, 0, GL_RGBA, gl_type, NULL);
 +        glBindTexture(GL_TEXTURE_2D, h->zs);
 +        glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH24_STENCIL8, f->width,
 +                     f->height, 0, GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8,
@@ -1362,6 +1369,7 @@ index 0000000..de9043a
 +        }
 +        h->width = f->width;
 +        h->height = f->height;
++        h->f16 = f->f16;
 +    }
 +    glBindFramebuffer(GL_FRAMEBUFFER, h->fbo);
 +    glViewport(0, 0, f->width, f->height);
@@ -1370,7 +1378,7 @@ index 0000000..de9043a
 +    glDepthFunc(GL_ALWAYS);
 +
 +    /* Loaded buffers come from the tiles, the rest start clear. */
-+    f->pixels = g_new(uint32_t, px);
++    f->pixels = g_malloc(px * cpp);
 +    f->zs_data = f->zs || f->load_zs ? g_new(uint32_t, px) : NULL;
 +    for (unsigned i = 0; i < f->ntiles && (f->load_colour || f->load_zs);
 +         i++) {
@@ -1380,7 +1388,9 @@ index 0000000..de9043a
 +            size_t row = (size_t)(t->y + y) * f->width + t->x;
 +
 +            if (f->load_colour) {
-+                memcpy(f->pixels + row, t->pixels[y], t->width * 4);
++                memcpy(f->pixels + row * cpp,
++                       f->f16 ? (void *)t->hpixels[y] : t->pixels[y],
++                       t->width * cpp);
 +            }
 +            for (unsigned x = 0; f->load_zs && x < t->width; x++) {
 +                double z = gpu_float(t->depth[y][x]);
@@ -1394,13 +1404,17 @@ index 0000000..de9043a
 +    if (f->load_colour) {
 +        glBindTexture(GL_TEXTURE_2D, h->colour);
 +        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, f->width, f->height, GL_RGBA,
-+                        GL_UNSIGNED_BYTE, f->pixels);
++                        gl_type, f->pixels);
 +    } else {
++        float c[4];
++
++        for (unsigned i = 0; i < 4; i++) {
++            c[i] = f->f16 ? gpu_float(v3d_qpu_f16_to_f32(
++                                extract64(f->clear_colour, 16 * i, 16)))
++                          : extract64(f->clear_colour, 8 * i, 8) / 255.0f;
++        }
 +        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-+        glClearColor(extract32(f->clear_colour, 0, 8) / 255.0,
-+                     extract32(f->clear_colour, 8, 8) / 255.0,
-+                     extract32(f->clear_colour, 16, 8) / 255.0,
-+                     extract32(f->clear_colour, 24, 8) / 255.0);
++        glClearColor(c[0], c[1], c[2], c[3]);
 +        clear |= GL_COLOR_BUFFER_BIT;
 +    }
 +    if (f->load_zs) {
@@ -1446,8 +1460,7 @@ index 0000000..de9043a
 +    }
 +
 +    f->t_drawn = g_get_monotonic_time();
-+    glReadPixels(0, 0, f->width, f->height, GL_RGBA, GL_UNSIGNED_BYTE,
-+                 f->pixels);
++    glReadPixels(0, 0, f->width, f->height, GL_RGBA, gl_type, f->pixels);
 +    if (f->zs) {
 +        glReadPixels(0, 0, f->width, f->height, GL_DEPTH_STENCIL,
 +                     GL_UNSIGNED_INT_24_8, f->zs_data);
@@ -1463,7 +1476,8 @@ index 0000000..de9043a
 +        for (unsigned y = 0; y < t->height; y++) {
 +            size_t row = (size_t)(t->y + y) * f->width + t->x;
 +
-+            memcpy(t->pixels[y], f->pixels + row, t->width * 4);
++            memcpy(f->f16 ? (void *)t->hpixels[y] : t->pixels[y],
++                   f->pixels + row * cpp, t->width * cpp);
 +            if (f->zs) {
 +                for (unsigned x = 0; x < t->width; x++) {
 +                    uint32_t v = f->zs_data[row + x];
@@ -1494,8 +1508,8 @@ index 0000000..de9043a
 +/* The completed bin job whose tile lists this render job reads, if any */
 +static BinJob *host_job(BCM2711V3D *s)
 +{
-+    /* The host draws 32 bpp targets; 64 and 128 bpp ones stay in software */
-+    if (extract64(s->render_cfg[0], 40, 2)) {
++    /* The host draws RGBA8 and RGBA16F targets, the rest stay in software */
++    if (extract64(s->render_cfg[0], 40, 2) && !render_f16(s)) {
 +        return NULL;
 +    }
 +    for (unsigned i = 0; i < BIN_JOBS; i++) {
@@ -1525,7 +1539,8 @@ index 0000000..de9043a
 +    f->ntiles = n;
 +    f->width = extract64(s->render_cfg[0], 8, 16);
 +    f->height = extract64(s->render_cfg[0], 24, 16);
-+    f->clear_colour = s->clear_color;
++    f->f16 = s->tiles[0].f16;
++    f->clear_colour = f->f16 ? s->tiles[0].hclear : s->clear_color;
 +    f->clear_depth = s->render_cfg[2] >> 16;
 +    f->clear_stencil = s->render_cfg[2] >> 8;
 +    f->draw = s->tiles[0].draw;
@@ -1601,10 +1616,10 @@ index 0000000..de9043a
 +#endif
 diff --git a/hw/videocore/bcm2711-v3d.c b/hw/videocore/bcm2711-v3d.c
 new file mode 100644
-index 0000000..9510fa2
+index 0000000..6117490
 --- /dev/null
 +++ b/hw/videocore/bcm2711-v3d.c
-@@ -0,0 +1,4771 @@
+@@ -0,0 +1,4802 @@
 +/*
 + * BCM2711 V3D 4.2 hub and core register interface.
 + * SPDX-License-Identifier: GPL-2.0-or-later
@@ -1744,7 +1759,8 @@ index 0000000..9510fa2
 +    uint64_t state[STATE_COUNT];
 +} BinDraw;
 +
-+#define BIN_JOBS 4
++/* Bin jobs run ahead of the render jobs that read their lists */
++#define BIN_JOBS 32
 +typedef struct BinJob {
 +    uint32_t tile_base;
 +    bool complete;
@@ -1802,6 +1818,7 @@ index 0000000..9510fa2
 +    int bin_job;
 +    unsigned bin_next;
 +    bool host_gpu;
++    uint32_t polls;             /* CT1RA reads during host frames */
 +    void *host_gl;
 +    HostFrame *host_frame;
 +    uint64_t host_frames, render_frames;
@@ -3615,7 +3632,7 @@ index 0000000..9510fa2
 +                       float *out)
 +{
 +    float sx, sy, fx, fy, ch[4][4];
-+    unsigned x, y;
++    unsigned x, y, x1, y1;
 +
 +    /* 32-bit float types are unfiltered samples */
 +    linear = linear && (type < TEX_R32F || type > TEX_RGBA32F);
@@ -3623,25 +3640,36 @@ index 0000000..9510fa2
 +    sy = texel_pos(v, lv->h, linear, wrap >> 3 & 7);
 +    x = sx;
 +    y = sy;
-+    fx = sx - x;
-+    fy = sy - y;
++    fx = linear ? sx - x : 0;
++    fy = linear ? sy - y : 0;
++    x1 = x + 1 < lv->w ? x + 1 : (wrap & 7 ? x : 0);
++    y1 = y + 1 < lv->h ? y + 1 : (wrap >> 3 & 7 ? y : 0);
++    /*
++     * inferred: a texel of weight 0 is not part of the sample, so that a
++     * NaN or infinity in it does not spread.
++     */
 +    tmu_texel(b, lv->addr, x, y, lv->rows, lv->layout, type, ch[0]);
-+    if (linear) {
-+        unsigned x1 = x + 1 < lv->w ? x + 1 : (wrap & 7 ? x : 0);
-+        unsigned y1 = y + 1 < lv->h ? y + 1 : (wrap >> 3 & 7 ? y : 0);
-+
++    if (fx) {
 +        tmu_texel(b, lv->addr, x1, y, lv->rows, lv->layout, type, ch[1]);
++    }
++    if (fy) {
 +        tmu_texel(b, lv->addr, x, y1, lv->rows, lv->layout, type, ch[2]);
++    }
++    if (fx && fy) {
 +        tmu_texel(b, lv->addr, x1, y1, lv->rows, lv->layout, type, ch[3]);
 +    }
 +    for (unsigned j = 0; j < 4; j++) {
 +        float c = ch[0][j];
 +
-+        if (linear) {
++        if (fx) {
++            c += fx * (ch[1][j] - c);
++        }
++        if (fy) {
 +            float bottom = ch[2][j];
 +
-+            c += fx * (ch[1][j] - c);
-+            bottom += fx * (ch[3][j] - bottom);
++            if (fx) {
++                bottom += fx * (ch[3][j] - bottom);
++            }
 +            c += fy * (bottom - c);
 +        }
 +        out[j] = c;
@@ -4988,6 +5016,13 @@ index 0000000..9510fa2
 +    *h = sizes[i][1];
 +}
 +
++/* The render target is RGBA16F: Color config RT0 bpp 64, type 16F */
++static bool render_f16(BCM2711V3D *s)
++{
++    return extract64(s->render_cfg[1], 4, 2) == 1 &&
++           extract64(s->render_cfg[1], 6, 4) == 6;
++}
++
 +/* Single target, no MSAA. */
 +static bool prepare_tile(BCM2711V3D *s, unsigned col, unsigned row,
 +                         RenderTile *tile)
@@ -5012,7 +5047,7 @@ index 0000000..9510fa2
 +    unsigned rt_bpp = extract64(s->render_cfg[1], 4, 2);
 +    unsigned rt_type = extract64(s->render_cfg[1], 6, 4);
 +
-+    tile->f16 = rt_bpp == 1 && rt_type == 6;
++    tile->f16 = render_f16(s);
 +    tile_size(s->render_cfg[0], &tw, &th);
 +    if ((s->supertile >> 61) || extract64(s->render_cfg[0], 4, 4) ||
 +        extract64(s->render_cfg[0], 42, 2) ||
@@ -5949,7 +5984,18 @@ index 0000000..9510fa2
 +        /* Inferred: 36-bit PA, 32-bit VA, widths relative to 30. */
 +        return (6 << 8) | (2 << 4);
 +    case CT_CA ... CT_CA + 4: return s->pc[(off - CT_CA) / 4];
-+    case CT_RA ... CT_RA + 4: return s->ret[(off - CT_RA) / 4];
++    case CT_RA + 4:
++        /*
++         * CT1RA follows the tile lists as they are drawn, and Linux resets
++         * a GPU whose CT1CA and CT1RA stand still between two timeouts. A
++         * host frame can take that long the first time its shaders are
++         * compiled, and has no position: each read gives another one.
++         */
++        if (s->host_frame && s->list_block) {
++            return s->tiles[0].list_addr + s->polls++ % s->list_block;
++        }
++        return s->ret[1];
++    case CT_RA: return s->ret[0];
 +    case CT_EA ... CT_EA + 4: return s->end[(off - CT_EA) / 4];
 +    case CT0_QMA: return s->qma;
 +    case CT0_QMS: return s->qms;

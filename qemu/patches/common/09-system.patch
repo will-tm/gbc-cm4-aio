@@ -1,0 +1,38 @@
+system: a device's writes drop the code translated there
+
+diff --git a/system/memory.c b/system/memory.c
+index 56f3225..3aa4902 100644
+--- a/system/memory.c
++++ b/system/memory.c
+@@ -32,6 +32,7 @@
+ #include "system/tcg.h"
+ #include "qemu/accel.h"
+ #include "accel/accel-ops.h"
++#include "exec/translation-block.h"
+ #include "hw/core/boards.h"
+ #include "migration/vmstate.h"
+ #include "system/address-spaces.h"
+@@ -2186,10 +2187,20 @@ void memory_region_set_log(MemoryRegion *mr, bool log, unsigned client)
+ void memory_region_set_dirty(MemoryRegion *mr, hwaddr addr,
+                              hwaddr size)
+ {
++    uint8_t mask = memory_region_get_dirty_log_mask(mr);
++    ram_addr_t start;
++
+     assert(mr->ram_block);
+-    physical_memory_set_dirty_range(memory_region_get_ram_addr(mr) + addr,
+-                                        size,
+-                                        memory_region_get_dirty_log_mask(mr));
++    start = memory_region_get_ram_addr(mr) + addr;
++    if (size && mask & (1 << DIRTY_MEMORY_CODE)) {
++        /* Once dirty, a page's code is no longer invalidated on a write */
++        if (physical_memory_range_includes_clean(start, size,
++                                                 1 << DIRTY_MEMORY_CODE)) {
++            tb_invalidate_phys_range(NULL, start, start + size - 1);
++        }
++        mask &= ~(1 << DIRTY_MEMORY_CODE);
++    }
++    physical_memory_set_dirty_range(start, size, mask);
+ }
+ 
+ /*

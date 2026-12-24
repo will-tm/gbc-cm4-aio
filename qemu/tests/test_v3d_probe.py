@@ -51,10 +51,10 @@ class V3DProbe(unittest.TestCase):
             finally:
                 vm.kill()
 
-    def run_qtest(self, check, trace=None):
+    def run_qtest(self, check, trace=None, accel='qtest'):
         args = ['qemu-src/build/qemu-system-aarch64', '-M', 'gbc-rpi-cm4-aio',
                 '-display', 'none', '-serial', 'none', '-monitor', 'none',
-                '-accel', 'qtest', '-qtest', 'stdio', '-qtest-log', '/dev/null',
+                '-accel', accel, '-qtest', 'stdio', '-qtest-log', '/dev/null',
                 *self.extra]
         if trace:
             args.extend(['-d', 'trace:bcm2711_v3d_*',
@@ -858,6 +858,18 @@ class V3DProbe(unittest.TestCase):
             qt('clock_step 10000')
             self.assertEqual(read(0x240000, 0), 0xff808080)
 
+            # A 2x2 RGBA16F image in one linear utile, bilinear: at the
+            # edge the other texels have weight 0, and their NaNs no effect.
+            image = (0xa60000 | (2 << 58) | (2 << 72) | (1 << 86) |
+                     (18 << 100) | (2 << 108) | (3 << 111) | (4 << 114) |
+                     (5 << 117))
+            put(0x640000, image.to_bytes(24, 'little'))
+            put(0x20850, struct.pack('<II', 0x100004, 9 << 16))
+            put(0xa60000, struct.pack('<4e', 1, 0, 1, 1) + b'\xff' * 56)
+            write(CORE, 0x16c, 0x760000 + len(rcl))
+            qt('clock_step 10000')
+            self.assertEqual(read(0x240000, 0), 0xffff00ff)
+
             # A half-resolution R8 UIF image, swizzled R R R 1: one-byte
             # texels sit in 8x8 utiles, so texel (8,0) is at byte 64 and
             # texel (0,8) at byte 128.
@@ -1046,6 +1058,37 @@ class V3DProbe(unittest.TestCase):
             self.assertEqual(read(HUB, 0x50) & 2, 2)
 
         self.run_qtest(check)
+
+    def test_tfu_overwrites_code(self):
+        # The A72s call a function and store its result in a loop; once the
+        # TFU has written another function over it, they run that one.
+        def check(qt, read, write, asserted):
+            def wait(expected):
+                deadline = time.monotonic() + 5
+                while time.monotonic() < deadline:
+                    if read(0x100000, 0) == expected:
+                        return
+                self.fail(f'returned {read(0x100000, 0)}, not {expected}')
+
+            loop = [0xd2a00401, 0xd2a00202,  # x1 = 0x200000, x2 = 0x100000
+                    0xd63f0020, 0xb9000040,  # blr x1; str w0, [x2]
+                    0x17fffffe]              # b -8
+            for i, word in enumerate(loop):
+                write(0, i * 4, word)
+            for i in range(0, 256, 8):
+                for base, value in (0x200000, 1), (0x300000, 2):
+                    write(base, i, 0x52800000 | value << 5)  # mov w0, #value
+                    write(base, i + 4, 0xd65f03c0)           # ret
+            write(0xfe00b000, 0, 1 << 12)  # ARMC_CONTROL starts the A72s
+            wait(1)
+            write(HUB, 0x40c, 0x300000)
+            write(HUB, 0x414, 8)
+            write(HUB, 0x41c, 0x200020)
+            write(HUB, 0x420, 8 << 16 | 8)
+            write(HUB, 0x408, 4 << 9 | 1)
+            wait(2)
+
+        self.run_qtest(check, accel='tcg')
 
     def test_tile_reload(self):
         def check(qt, read, write, asserted):
@@ -1350,10 +1393,10 @@ class V3DProbeHostGPU(V3DProbe):
     extra = ['-global', 'bcm2711-v3d.host-gpu=on']
     summary = []
 
-    def run_qtest(self, check, trace=None):
+    def run_qtest(self, check, trace=None, accel='qtest'):
         with tempfile.TemporaryDirectory() as tmp:
             log = trace or os.path.join(tmp, 'trace.log')
-            super().run_qtest(check, log)
+            super().run_qtest(check, log, accel)
             text = Path(log).read_text(errors='replace') if Path(log).exists() else ''
         hosted = text.count('bcm2711_v3d_host_frame')
         fallbacks = sorted({line.split('software render: ', 1)[1].strip()
