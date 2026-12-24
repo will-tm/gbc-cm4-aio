@@ -2,10 +2,10 @@ hw/net: the CYW43455 Wi-Fi and Bluetooth, a Bluetooth gamepad
 
 diff --git a/hw/net/bt_gamepad.c b/hw/net/bt_gamepad.c
 new file mode 100644
-index 0000000..ef77188
+index 0000000..bc7d397
 --- /dev/null
 +++ b/hw/net/bt_gamepad.c
-@@ -0,0 +1,774 @@
+@@ -0,0 +1,818 @@
 +/*
 + * A Bluetooth HID gamepad: the remote device's L2CAP, SDP and HIDP
 + *
@@ -592,6 +592,31 @@ index 0000000..ef77188
 +    return i < BT_GAMEPAD_CHANNELS && g->ch[i].psm ? &g->ch[i] : NULL;
 +}
 +
++static void open_channel(BTGamepad *g, uint16_t psm)
++{
++    uint8_t d[4];
++
++    for (unsigned i = 0; i < BT_GAMEPAD_CHANNELS; i++) {
++        if (!g->ch[i].psm) {
++            g->ch[i] = (BTGamepadChannel){ .psm = psm, .ours = true };
++            stw_le_p(d, psm);
++            stw_le_p(d + 2, CID_FIRST + i);
++            g->ident = g->ident % 255 + 1;
++            l2cap_signal(g, 0x02, g->ident, d, sizeof(d));
++            return;
++        }
++    }
++}
++
++/* The interrupt channel follows the control channel (HID 1.1, 5.2.2) */
++static void channel_configured(BTGamepad *g, BTGamepadChannel *c)
++{
++    if (c->ours && c->psm == PSM_HID_CONTROL && c->host_configured &&
++        c->configured) {
++        open_channel(g, PSM_HID_INTERRUPT);
++    }
++}
++
 +static void signalling(BTGamepad *g, const uint8_t *p, unsigned len)
 +{
 +    while (len >= 4) {
@@ -635,14 +660,16 @@ index 0000000..ef77188
 +            stw_le_p(r + 2, 0);
 +            stw_le_p(r + 4, c ? 0x0000 : 0x0002);   /* success, rejected */
 +            l2cap_signal(g, 0x05, ident, r, 6);
-+            if (c) {
++            if (c && !c->host_configured) {
 +                c->host_configured = true;
++                channel_configured(g, c);
 +            }
 +            break;
 +        case 0x05: /* Configuration Response: our CID, flags, result */
 +            c = n >= 6 ? channel_cid(g, lduw_le_p(d)) : NULL;
-+            if (c && !lduw_le_p(d + 4)) {
++            if (c && !c->configured && !lduw_le_p(d + 4)) {
 +                c->configured = true;
++                channel_configured(g, c);
 +            }
 +            break;
 +        case 0x06: /* Disconnection Request: our CID, the host's */
@@ -674,8 +701,19 @@ index 0000000..ef77188
 +                l2cap_signal(g, 0x0b, ident, r, 4);
 +            }
 +            break;
++        case 0x03: /* Connection Response: the host's CID, ours, result */
++            c = n >= 8 ? channel_cid(g, lduw_le_p(d + 2)) : NULL;
++            if (!c || !c->ours || c->remote || lduw_le_p(d + 4) == 0x0001) {
++                break;                          /* 1: pending */
++            }
++            if (lduw_le_p(d + 4)) {
++                *c = (BTGamepadChannel){ 0 };
++            } else {
++                c->remote = lduw_le_p(d);
++                configure_request(g, c);
++            }
++            break;
 +        case 0x01: /* Command Reject */
-+        case 0x03: /* Connection Response */
 +        case 0x07: /* Disconnection Response */
 +        case 0x09: /* Echo Response */
 +        case 0x0b: /* Information Response */
@@ -724,6 +762,11 @@ index 0000000..ef77188
 +    }
 +}
 +
++void bt_gamepad_connected(BTGamepad *g)
++{
++    open_channel(g, PSM_HID_CONTROL);
++}
++
 +void bt_gamepad_disconnected(BTGamepad *g)
 +{
 +    memset(g->ch, 0, sizeof(g->ch));
@@ -757,13 +800,14 @@ index 0000000..ef77188
 +
 +static const VMStateDescription bt_gamepad_channel_vmstate = {
 +    .name = "bt-gamepad-channel",
-+    .version_id = 1,
-+    .minimum_version_id = 1,
++    .version_id = 2,
++    .minimum_version_id = 2,
 +    .fields = (const VMStateField[]) {
 +        VMSTATE_UINT16(psm, BTGamepadChannel),
 +        VMSTATE_UINT16(remote, BTGamepadChannel),
 +        VMSTATE_BOOL(host_configured, BTGamepadChannel),
 +        VMSTATE_BOOL(configured, BTGamepadChannel),
++        VMSTATE_BOOL(ours, BTGamepadChannel),
 +        VMSTATE_END_OF_LIST()
 +    },
 +};
@@ -773,7 +817,7 @@ index 0000000..ef77188
 +    .version_id = 1,
 +    .minimum_version_id = 1,
 +    .fields = (const VMStateField[]) {
-+        VMSTATE_STRUCT_ARRAY(ch, BTGamepad, BT_GAMEPAD_CHANNELS, 1,
++        VMSTATE_STRUCT_ARRAY(ch, BTGamepad, BT_GAMEPAD_CHANNELS, 2,
 +                             bt_gamepad_channel_vmstate, BTGamepadChannel),
 +        VMSTATE_UINT8(ident, BTGamepad),
 +        VMSTATE_UINT8_ARRAY(report, BTGamepad, 5),
@@ -3073,10 +3117,10 @@ index 0000000..d722f9e
 +DEFINE_TYPES(cyw43455_types)
 diff --git a/hw/net/cyw43455_bt.c b/hw/net/cyw43455_bt.c
 new file mode 100644
-index 0000000..46c4d6c
+index 0000000..79dee79
 --- /dev/null
 +++ b/hw/net/cyw43455_bt.c
-@@ -0,0 +1,1075 @@
+@@ -0,0 +1,1146 @@
 +/*
 + * CYW43455 Bluetooth controller: HCI over the H4 UART transport
 + *
@@ -3092,8 +3136,9 @@ index 0000000..46c4d6c
 + * "gamepad" property is on: inquiries find it, and the controller makes
 + * its ACL link, pairs with it by Secure Simple Pairing (Just Works, as it
 + * has no display or keyboard) or a PIN, encrypts the link and carries its
-+ * L2CAP frames. BT_REG_ON powers the chip; while it is low the controller
-+ * drops what it receives and forgets its state.
++ * L2CAP frames. A bonded gamepad pages the host itself when it is switched
++ * on, used, or has lost its link. BT_REG_ON powers the chip; while it is
++ * low the controller drops what it receives and forgets its state.
 + *
 + * Command and event formats: Bluetooth Core 5.0 Vol 2 Part E. Broadcom
 + * vendor commands and reply lengths: Linux drivers/bluetooth/btbcm.c and
@@ -3119,6 +3164,7 @@ index 0000000..46c4d6c
 +#define EV_INQUIRY_COMPLETE 0x01
 +#define EV_INQUIRY_RESULT   0x02
 +#define EV_CONN_COMPLETE    0x03
++#define EV_CONN_REQUEST     0x04
 +#define EV_DISCONN_COMPLETE 0x05
 +#define EV_AUTH_COMPLETE    0x06
 +#define EV_NAME_COMPLETE    0x07
@@ -3200,6 +3246,7 @@ index 0000000..46c4d6c
 +    { 26, 6 }, { 26, 7 }, { 27, 0 }, { 27, 1 }, /* LE accept list */
 +    { 27, 7 }, { 28, 3 },                   /* LE Rand, supported states */
 +    { 0, 4 }, { 0, 5 }, { 0, 7 },           /* connect, disconnect */
++    { 1, 0 }, { 1, 1 },                     /* accept, reject connection */
 +    { 1, 2 }, { 1, 3 }, { 1, 4 }, { 1, 5 }, /* link key, PIN replies */
 +    { 1, 6 }, { 1, 7 },                     /* packet type, authenticate */
 +    { 2, 0 }, { 2, 3 }, { 2, 4 }, { 2, 5 }, /* encryption, remote name */
@@ -3279,6 +3326,7 @@ index 0000000..46c4d6c
 +    s->page_timeout = 0x2000;
 +    s->accept_timeout = 0x7d00;
 +    timer_del(&s->inquiry);
++    s->paging |= s->connected;
 +    s->connected = false;
 +    s->acl_len = 0;
 +    bt_gamepad_disconnected(&s->gamepad);
@@ -3324,6 +3372,23 @@ index 0000000..46c4d6c
 +    stw_le_p(e + 1, GAMEPAD_HANDLE);
 +    memcpy(e + 3, rest, len);
 +    bt_event(s, code, e, 3 + len);
++}
++
++/* The host hears a page while its page scan is on */
++static void bt_page_host(CYW43455BTState *s)
++{
++    uint8_t e[10];
++
++    if (!s->paging || !s->has_key || s->connected || !(s->scan_enable & 2)) {
++        return;
++    }
++    s->paging = false;
++    memcpy(e, gamepad_bdaddr, 6);
++    e[6] = BT_GAMEPAD_CLASS & 0xff;
++    e[7] = (BT_GAMEPAD_CLASS >> 8) & 0xff;
++    e[8] = BT_GAMEPAD_CLASS >> 16;
++    e[9] = 1;                   /* ACL */
++    bt_event(s, EV_CONN_REQUEST, e, sizeof(e));
 +}
 +
 +/* Found during an inquiry, in the format its mode asks for (7.7.2/33/38) */
@@ -3551,13 +3616,26 @@ index 0000000..46c4d6c
 +                      (uint8_t[]){ 0, 0, 0 }, 3);
 +        break;
 +    case 0x040b: /* the bond holds when the key is the gamepad's */
-+        if (len >= 22 && s->has_key && !memcmp(p + 6, s->link_key, 16)) {
++        if (s->paged) {         /* the gamepad authenticates and encrypts */
++            if (len >= 22 && !memcmp(p + 6, s->link_key, 16)) {
++                bt_link_event(s, EV_ENCRYPT_CHANGE, ST_SUCCESS,
++                              (uint8_t[]){ 1 }, 1);
++                bt_gamepad_connected(&s->gamepad);
++            } else {
++                bt_disconnected(s, ST_AUTH_FAILURE);
++            }
++        } else if (len >= 22 && s->has_key &&
++                   !memcmp(p + 6, s->link_key, 16)) {
 +            bt_link_event(s, EV_AUTH_COMPLETE, ST_SUCCESS, NULL, 0);
 +        } else {
 +            bt_link_event(s, EV_AUTH_COMPLETE, ST_KEY_MISSING, NULL, 0);
 +        }
 +        break;
 +    case 0x040c: /* pair: Secure Simple Pairing, else a PIN */
++        if (s->paged) {
++            bt_disconnected(s, ST_AUTH_FAILURE);
++            break;
++        }
 +        bt_event(s, s->ssp_mode ? EV_IO_CAP_REQUEST : EV_PIN_REQUEST,
 +                 gamepad_bdaddr, 6);
 +        break;
@@ -3634,12 +3712,38 @@ index 0000000..46c4d6c
 +        e[9] = 1;                           /* ACL */
 +        if (len >= 6 && bt_is_gamepad(p) && s->gamepad_on && !s->connected) {
 +            s->connected = true;
++            s->paging = s->paged = false;
 +            s->acl_len = 0;
 +            bt_gamepad_disconnected(&s->gamepad);
 +            e[0] = ST_SUCCESS;
 +            stw_le_p(e + 1, GAMEPAD_HANDLE);
 +        }
 +        bt_event(s, EV_CONN_COMPLETE, e, sizeof(e));
++        return;
++    }
++    case 0x0409:   /* Accept Connection Request */
++    case 0x040a: { /* Reject Connection Request: address, reason */
++        uint8_t e[11] = { ST_UNKNOWN_CONN };
++
++        if (len < 7 || !bt_is_gamepad(p) || !s->gamepad_on || s->connected) {
++            bt_status(s, opcode, ST_UNKNOWN_CONN);
++            return;
++        }
++        bt_status(s, opcode, ST_SUCCESS);
++        memcpy(e + 3, gamepad_bdaddr, 6);
++        e[9] = 1;                           /* ACL */
++        if (opcode == 0x040a) {
++            e[0] = p[6];
++            bt_event(s, EV_CONN_COMPLETE, e, sizeof(e));
++            return;
++        }
++        s->connected = s->paged = true;
++        s->acl_len = 0;
++        bt_gamepad_disconnected(&s->gamepad);
++        e[0] = ST_SUCCESS;
++        stw_le_p(e + 1, GAMEPAD_HANDLE);
++        bt_event(s, EV_CONN_COMPLETE, e, sizeof(e));
++        bt_event(s, EV_LINK_KEY_REQUEST, gamepad_bdaddr, 6);
 +        return;
 +    }
 +    case 0x0408: /* Create Connection Cancel: nothing pending */
@@ -3724,7 +3828,9 @@ index 0000000..46c4d6c
 +        if (len >= 1) {
 +            s->scan_enable = p[0] & 3;
 +        }
-+        break;
++        bt_complete(s, opcode, r, n);
++        bt_page_host(s);
++        return;
 +    case 0x0c1b: /* Read Page Scan Activity: 1.28 s interval, 11.25 ms */
 +        stw_le_p(r + 1, 0x0800);
 +        stw_le_p(r + 3, 0x0012);
@@ -4030,7 +4136,10 @@ index 0000000..46c4d6c
 +    CYW43455BTState *s = CYW43455_BT(obj);
 +
 +    s->gamepad_on = on;
-+    if (!on) {
++    s->paging = on;
++    if (on) {
++        bt_page_host(s);
++    } else {
 +        bt_disconnected(s, ST_REMOTE_USER_END);
 +    }
 +}
@@ -4056,6 +4165,10 @@ index 0000000..46c4d6c
 +    if (visit_type_uint64(v, name, &value, errp)) {
 +        s->gamepad_input = value;
 +        bt_gamepad_input(&s->gamepad, value);
++        if (s->gamepad_on && !s->connected) {
++            s->paging = true;
++            bt_page_host(s);
++        }
 +    }
 +}
 +
@@ -4090,8 +4203,8 @@ index 0000000..46c4d6c
 +
 +static const VMStateDescription bt_vmstate = {
 +    .name = TYPE_CYW43455_BT,
-+    .version_id = 2,
-+    .minimum_version_id = 2,
++    .version_id = 3,
++    .minimum_version_id = 3,
 +    .fields = (const VMStateField[]) {
 +        VMSTATE_TIMER(timer, CYW43455BTState),
 +        VMSTATE_BOOL(reg_on, CYW43455BTState),
@@ -4117,6 +4230,8 @@ index 0000000..46c4d6c
 +        VMSTATE_BOOL(gamepad_on, CYW43455BTState),
 +        VMSTATE_UINT64(gamepad_input, CYW43455BTState),
 +        VMSTATE_BOOL(connected, CYW43455BTState),
++        VMSTATE_BOOL(paging, CYW43455BTState),
++        VMSTATE_BOOL(paged, CYW43455BTState),
 +        VMSTATE_BOOL(has_key, CYW43455BTState),
 +        VMSTATE_UINT8_ARRAY(link_key, CYW43455BTState, 16),
 +        VMSTATE_UINT8_ARRAY(acl, CYW43455BTState, 2048),
@@ -4169,10 +4284,10 @@ index 001a20b..5a52777 100644
 +cyw43455_wl_reg_on(int level) "WL_REG_ON %d"
 diff --git a/include/hw/net/bt_gamepad.h b/include/hw/net/bt_gamepad.h
 new file mode 100644
-index 0000000..a8860d4
+index 0000000..93929a6
 --- /dev/null
 +++ b/include/hw/net/bt_gamepad.h
-@@ -0,0 +1,51 @@
+@@ -0,0 +1,54 @@
 +/*
 + * A Bluetooth HID gamepad: the remote device's L2CAP, SDP and HIDP
 + *
@@ -4195,6 +4310,7 @@ index 0000000..a8860d4
 +    uint16_t psm;                   /* 0: free */
 +    uint16_t remote;                /* the host's CID */
 +    bool host_configured, configured;
++    bool ours;                      /* the gamepad opened it */
 +} BTGamepadChannel;
 +
 +typedef struct BTGamepad {
@@ -4214,6 +4330,8 @@ index 0000000..a8860d4
 +void bt_gamepad_init(BTGamepad *g, BTGamepadSend *send, void *opaque);
 +/* The ACL link went down: every channel closes */
 +void bt_gamepad_disconnected(BTGamepad *g);
++/* The gamepad made the link: it opens its HID channels */
++void bt_gamepad_connected(BTGamepad *g);
 +/* A whole L2CAP frame from the host */
 +void bt_gamepad_l2cap(BTGamepad *g, const uint8_t *frame, unsigned len);
 +/*
@@ -4248,10 +4366,10 @@ index 0000000..c974902
 +#endif /* HW_NET_CYW43455_H */
 diff --git a/include/hw/net/cyw43455_bt.h b/include/hw/net/cyw43455_bt.h
 new file mode 100644
-index 0000000..f45aefa
+index 0000000..a69fb5d
 --- /dev/null
 +++ b/include/hw/net/cyw43455_bt.h
-@@ -0,0 +1,66 @@
+@@ -0,0 +1,68 @@
 +/*
 + * CYW43455 Bluetooth controller: HCI over the H4 UART transport
 + *
@@ -4305,6 +4423,8 @@ index 0000000..f45aefa
 +    bool gamepad_on;            /* discoverable and connectable */
 +    uint64_t gamepad_input;
 +    bool connected;             /* its ACL link */
++    bool paging;                /* the gamepad looks for its host */
++    bool paged;                 /* the gamepad made the link */
 +    bool has_key;               /* the gamepad's bond */
 +    uint8_t link_key[16];
 +    uint8_t acl[2048];          /* an L2CAP frame from the host */

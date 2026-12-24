@@ -193,6 +193,52 @@ class Bluetooth(unittest.TestCase):
         qom_set('gamepad', False)
         self.assertIn(bytes.fromhex('0405' '04' '00' '0b00' '13'), receive())
 
+        # Paired (Just Works), it keeps the link key
+        pad = '010043424702'
+        qom_set('gamepad', True)
+        send(bytes.fromhex('0105040d' + pad + '18cc' '01' '00' '0000' '00'))
+        send(bytes.fromhex('01110402' '0b00'))          # Authentication Requested
+        self.assertIn(bytes.fromhex('041706' + pad), receive())
+        send(bytes.fromhex('010c0406' + pad))           # no key
+        self.assertIn(bytes.fromhex('043106' + pad), receive())
+        send(bytes.fromhex('012b0409' + pad + '030000'))
+        self.assertIn(bytes.fromhex('04330a' + pad), receive())
+        send(bytes.fromhex('012c0406' + pad))
+        out = receive()
+        notify = bytes.fromhex('041817' + pad)
+        key = out[out.index(notify) + len(notify):][:16]
+        qom_set('gamepad', False)
+        receive()
+
+        # Switched on, it pages the host as soon as that scans for pages
+        request = bytes.fromhex('04040a' + pad + '082500' '01')
+        qom_set('gamepad', True)
+        self.assertNotIn(request, receive())
+        send(bytes.fromhex('011a0c01' '02'))            # Write Scan Enable
+        self.assertIn(request, receive())
+        send(bytes.fromhex('01090407' + pad + '01'))    # Accept Connection
+        out = receive()
+        self.assertIn(bytes.fromhex('04030b00' '0b00' + pad + '0100'), out)
+        self.assertIn(bytes.fromhex('041706' + pad), out)
+
+        # It encrypts, then opens the HID control and interrupt channels
+        send(bytes.fromhex('010b0416' + pad) + key)
+        out = receive()
+        self.assertIn(bytes.fromhex('040804' '00' '0b00' '01'), out)
+        for psm, ours, host in ('1100', '4000', '5000'), ('1300', '4100', '5100'):
+            opening = bytes.fromhex('0400' + psm + ours)
+            ident = out[out.index(opening) - 1]
+            send(acl(1, bytes([0x03, ident]) +
+                     bytes.fromhex('0800' + host + ours + '0000' '0000')))
+            out = receive()
+            ident = out[out.index(bytes.fromhex('0800' + host + '0000' '0102a002')) - 1]
+            send(acl(1, bytes.fromhex('04050400' + ours + '0000')))
+            send(acl(1, bytes([0x05, ident]) +
+                     bytes.fromhex('0600' + ours + '0000' '0000')))
+            out = receive()
+        qom_set('gamepad-input', 0x80002)
+        self.assertIn(bytes.fromhex('0600' '5100' 'a1' '0200' '08' '0000'), receive())
+
 
 if __name__ == '__main__':
     unittest.main()
