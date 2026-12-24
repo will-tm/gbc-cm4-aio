@@ -53,7 +53,8 @@ Escape keys, and opening the SW1 power switch (GPIO5) shuts down, then
 releases the power latch (GPIO11).
 
 Outside the board directories the series adds the serial getty using
-`BR2_TARGET_GENERIC_GETTY_TERM` (`gbc-rpi-cm4-aio` sets `xterm-256color`).
+`BR2_TARGET_GENERIC_GETTY_TERM` (`gbc-rpi-cm4-aio` sets `xterm-256color`)
+and a RetroArch patch without which Game Boy games in mGBA do not quit.
 
 ## What the images hold
 

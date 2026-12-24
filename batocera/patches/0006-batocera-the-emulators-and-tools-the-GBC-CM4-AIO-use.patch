@@ -1,7 +1,7 @@
 From 800209731ea1ccc76af7c4fa03bdc8dffffab8d7 Mon Sep 17 00:00:00 2001
 From: will <will-tm@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 12:47:46 -0500
-Subject: [PATCH 6/6] batocera: the emulators and tools the GBC CM4 AIO uses
+Subject: [PATCH 6/7] batocera: the emulators and tools the GBC CM4 AIO uses
 
 Emulators for NES, Super Nintendo, Mega Drive, Game Boy, Game Boy Color,
 Game Boy Advance and Nintendo 64. Left out: Kodi, X11, the drivers for

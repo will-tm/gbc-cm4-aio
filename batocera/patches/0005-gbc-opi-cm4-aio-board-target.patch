@@ -1,7 +1,7 @@
 From b0d725e81ffe84792ba3d9b99b9e088b39239e45 Mon Sep 17 00:00:00 2001
 From: will <will-tm@users.noreply.github.com>
 Date: Sat, 19 Dec 2026 10:12:20 -0500
-Subject: [PATCH 5/6] gbc-opi-cm4-aio: board target
+Subject: [PATCH 5/7] gbc-opi-cm4-aio: board target
 
 The GBC CM4 AIO mainboard with an Orange Pi CM4 (RK3566): the rk3568
 target with device trees for the module and the mainboard, and U-Boot's

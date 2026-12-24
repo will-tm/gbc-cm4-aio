@@ -1,7 +1,7 @@
 From 62ca96bd3fbb40e07037f24b21ef663a53f5eea4 Mon Sep 17 00:00:00 2001
 From: will <will-tm@users.noreply.github.com>
 Date: Sat, 19 Dec 2026 10:12:20 -0500
-Subject: [PATCH 4/6] batocera-battery-checker: a battery's status says whether
+Subject: [PATCH 4/7] batocera-battery-checker: a battery's status says whether
  it charges
 
 A battery power supply's "online" only says the cell is fitted, so a
