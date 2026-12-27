@@ -8892,7 +8892,7 @@
 				(justify left)
 			)
 		)
-		(property "Value" "0.1uF"
+		(property "Value" "1uF"
 			(at 122.682 154.4319 0)
 			(show_name no)
 			(do_not_autoplace no)
