@@ -877,7 +877,7 @@
 					(justify left)
 				)
 			)
-			(property "Datasheet" "http://www.diodes.com/assets/Datasheets/ds30376.pdf"
+			(property "Datasheet" "https://www.onsemi.com/pdf/datasheet/2n7002e-d.pdf"
 				(at 0 0 0)
 				(show_name no)
 				(do_not_autoplace no)
@@ -1137,6 +1137,179 @@
 						)
 					)
 					(number "3"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+				)
+			)
+			(embedded_fonts no)
+		)
+		(symbol "gbc-cm4-aio:APX811-40UG"
+			(exclude_from_sim no)
+			(in_bom yes)
+			(on_board yes)
+			(in_pos_files yes)
+			(duplicate_pin_numbers_are_jumpers no)
+			(property "Reference" "U"
+				(at -7.62 6.35 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+					(justify left)
+				)
+			)
+			(property "Value" "APX811-40UG"
+				(at 1.27 6.35 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+					(justify left)
+				)
+			)
+			(property "Footprint" "gbc-cm4-aio:SOT-143"
+				(at 2.54 -7.62 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+					(justify left)
+				)
+			)
+			(property "Datasheet" "https://www.diodes.com/assets/Datasheets/APX811_812.pdf"
+				(at -8.89 -17.78 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "Description" "Reset supervisor with manual reset input, 4.0 V, push-pull active-low output, 140 ms or more, SOT-143"
+				(at 0 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "ki_keywords" "Supervisor Reset"
+				(at 0 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "ki_fp_filters" "SOT*143*"
+				(at 0 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(symbol "APX811-40UG_0_1"
+				(rectangle
+					(start -7.62 5.08)
+					(end 7.62 -5.08)
+					(stroke
+						(width 0.254)
+						(type default)
+					)
+					(fill
+						(type background)
+					)
+				)
+			)
+			(symbol "APX811-40UG_1_1"
+				(pin power_in line
+					(at 0 -7.62 90)
+					(length 2.54)
+					(name "GND"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+					(number "1"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+				)
+				(pin output line
+					(at 10.16 0 180)
+					(length 2.54)
+					(name "~{RESET}"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+					(number "2"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+				)
+				(pin input line
+					(at -10.16 0 0)
+					(length 2.54)
+					(name "~{MR}"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+					(number "3"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+				)
+				(pin power_in line
+					(at 0 7.62 270)
+					(length 2.54)
+					(name "VCC"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+					(number "4"
 						(effects
 							(font
 								(size 1.27 1.27)
@@ -3374,163 +3547,6 @@
 			)
 			(embedded_fonts no)
 		)
-		(symbol "gbc-cm4-aio:MIC803-44D3VM3"
-			(pin_names
-				(offset 0.254)
-			)
-			(exclude_from_sim no)
-			(in_bom yes)
-			(on_board yes)
-			(in_pos_files yes)
-			(duplicate_pin_numbers_are_jumpers no)
-			(property "Reference" "U"
-				(at 2.54 8.89 0)
-				(show_name no)
-				(do_not_autoplace no)
-				(effects
-					(font
-						(size 1.27 1.27)
-					)
-					(justify left)
-				)
-			)
-			(property "Value" "MIC803-44D3VM3"
-				(at 2.54 6.35 0)
-				(show_name no)
-				(do_not_autoplace no)
-				(effects
-					(font
-						(size 1.27 1.27)
-					)
-					(justify left)
-				)
-			)
-			(property "Footprint" "gbc-cm4-aio:SOT-23"
-				(at 0 0 0)
-				(show_name no)
-				(do_not_autoplace no)
-				(hide yes)
-				(effects
-					(font
-						(size 1.27 1.27)
-					)
-				)
-			)
-			(property "Datasheet" "https://ww1.microchip.com/downloads/aemDocuments/documents/APID/ProductDocuments/DataSheets/MIC803-3-Pin-Microprocessor-Supervisor-Circuit-with-Open-Drain-Reset-Output-DS20006456A.pdf"
-				(at 0 0 0)
-				(show_name no)
-				(do_not_autoplace no)
-				(hide yes)
-				(effects
-					(font
-						(size 1.27 1.27)
-					)
-				)
-			)
-			(property "Description" "Reset supervisor, 4.38 V, open-drain active-low output, 140 ms or more, SOT-23"
-				(at 0 0 0)
-				(show_name no)
-				(do_not_autoplace no)
-				(hide yes)
-				(effects
-					(font
-						(size 1.27 1.27)
-					)
-				)
-			)
-			(property "ki_keywords" "supply voltage supervisor"
-				(at 0 0 0)
-				(show_name no)
-				(do_not_autoplace no)
-				(hide yes)
-				(effects
-					(font
-						(size 1.27 1.27)
-					)
-				)
-			)
-			(property "ki_fp_filters" "SOT?23*"
-				(at 0 0 0)
-				(show_name no)
-				(do_not_autoplace no)
-				(hide yes)
-				(effects
-					(font
-						(size 1.27 1.27)
-					)
-				)
-			)
-			(symbol "MIC803-44D3VM3_0_1"
-				(rectangle
-					(start -2.54 5.08)
-					(end 7.62 -5.08)
-					(stroke
-						(width 0.254)
-						(type default)
-					)
-					(fill
-						(type background)
-					)
-				)
-			)
-			(symbol "MIC803-44D3VM3_1_1"
-				(pin power_in line
-					(at 0 -7.62 90)
-					(length 2.54)
-					(name "GND"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-					(number "1"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-				)
-				(pin open_collector line
-					(at 10.16 0 180)
-					(length 2.54)
-					(name "~{RESET}"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-					(number "2"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-				)
-				(pin power_in line
-					(at 0 7.62 270)
-					(length 2.54)
-					(name "VDD"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-					(number "3"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-				)
-			)
-			(embedded_fonts no)
-		)
 		(symbol "gbc-cm4-aio:PWR_FLAG"
 			(power global)
 			(pin_numbers
@@ -4172,6 +4188,193 @@
 						)
 					)
 					(number "2"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+				)
+			)
+			(embedded_fonts no)
+		)
+		(symbol "gbc-cm4-aio:RT9013-18GB"
+			(exclude_from_sim no)
+			(in_bom yes)
+			(on_board yes)
+			(in_pos_files yes)
+			(duplicate_pin_numbers_are_jumpers no)
+			(property "Reference" "U"
+				(at -3.81 6.35 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "Value" "RT9013-18GB"
+				(at 6.35 6.35 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "Footprint" "gbc-cm4-aio:SOT-23-5_HandSoldering"
+				(at 0 8.89 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "Datasheet" "https://www.richtek.com/assets/product_file/RT9013/DS9013-10.pdf"
+				(at 0 12.7 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "Description" "500 mA low-dropout regulator with enable, no soft start, 1.8 V, SOT-23-5"
+				(at 0 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "ki_keywords" "Single Output LDO Low-Iq Texas-Instruments"
+				(at 0 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "ki_fp_filters" "*SOT?23*"
+				(at 0 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(symbol "RT9013-18GB_0_1"
+				(rectangle
+					(start -5.08 -5.08)
+					(end 5.08 5.08)
+					(stroke
+						(width 0.254)
+						(type default)
+					)
+					(fill
+						(type background)
+					)
+				)
+				(pin power_in line
+					(at -7.62 2.54 0)
+					(length 2.54)
+					(name "IN"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+					(number "1"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+				)
+				(pin power_in line
+					(at 0 -7.62 90)
+					(length 2.54)
+					(name "GND"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+					(number "2"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+				)
+				(pin input line
+					(at -7.62 0 0)
+					(length 2.54)
+					(name "EN"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+					(number "3"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+				)
+				(pin no_connect line
+					(at 5.08 0 180)
+					(length 2.54)
+					(hide yes)
+					(name "NC"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+					(number "4"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+				)
+				(pin power_out line
+					(at 7.62 2.54 180)
+					(length 2.54)
+					(name "OUT"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+					(number "5"
 						(effects
 							(font
 								(size 1.27 1.27)
@@ -5691,193 +5894,6 @@
 			)
 			(embedded_fonts no)
 		)
-		(symbol "gbc-cm4-aio:TPS7A2018PDBVR"
-			(exclude_from_sim no)
-			(in_bom yes)
-			(on_board yes)
-			(in_pos_files yes)
-			(duplicate_pin_numbers_are_jumpers no)
-			(property "Reference" "U"
-				(at -3.81 6.35 0)
-				(show_name no)
-				(do_not_autoplace no)
-				(effects
-					(font
-						(size 1.27 1.27)
-					)
-				)
-			)
-			(property "Value" "TPS7A2018PDBVR"
-				(at 6.35 6.35 0)
-				(show_name no)
-				(do_not_autoplace no)
-				(effects
-					(font
-						(size 1.27 1.27)
-					)
-				)
-			)
-			(property "Footprint" "gbc-cm4-aio:SOT-23-5_HandSoldering"
-				(at 0 8.89 0)
-				(show_name no)
-				(do_not_autoplace no)
-				(hide yes)
-				(effects
-					(font
-						(size 1.27 1.27)
-					)
-				)
-			)
-			(property "Datasheet" "https://www.ti.com/lit/ds/symlink/tps7a20.pdf"
-				(at 0 12.7 0)
-				(show_name no)
-				(do_not_autoplace no)
-				(hide yes)
-				(effects
-					(font
-						(size 1.27 1.27)
-					)
-				)
-			)
-			(property "Description" "300 mA low-noise low-dropout regulator with enable, 1.8 V, SOT-23-5"
-				(at 0 0 0)
-				(show_name no)
-				(do_not_autoplace no)
-				(hide yes)
-				(effects
-					(font
-						(size 1.27 1.27)
-					)
-				)
-			)
-			(property "ki_keywords" "Single Output LDO Low-Iq Texas-Instruments"
-				(at 0 0 0)
-				(show_name no)
-				(do_not_autoplace no)
-				(hide yes)
-				(effects
-					(font
-						(size 1.27 1.27)
-					)
-				)
-			)
-			(property "ki_fp_filters" "*SOT?23*"
-				(at 0 0 0)
-				(show_name no)
-				(do_not_autoplace no)
-				(hide yes)
-				(effects
-					(font
-						(size 1.27 1.27)
-					)
-				)
-			)
-			(symbol "TPS7A2018PDBVR_0_1"
-				(rectangle
-					(start -5.08 -5.08)
-					(end 5.08 5.08)
-					(stroke
-						(width 0.254)
-						(type default)
-					)
-					(fill
-						(type background)
-					)
-				)
-				(pin power_in line
-					(at -7.62 2.54 0)
-					(length 2.54)
-					(name "IN"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-					(number "1"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-				)
-				(pin power_in line
-					(at 0 -7.62 90)
-					(length 2.54)
-					(name "GND"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-					(number "2"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-				)
-				(pin input line
-					(at -7.62 0 0)
-					(length 2.54)
-					(name "EN"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-					(number "3"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-				)
-				(pin no_connect line
-					(at 5.08 0 180)
-					(length 2.54)
-					(hide yes)
-					(name "NC"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-					(number "4"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-				)
-				(pin power_out line
-					(at 7.62 2.54 180)
-					(length 2.54)
-					(name "OUT"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-					(number "5"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-				)
-			)
-			(embedded_fonts no)
-		)
 		(symbol "gbc-cm4-aio:TestPoint"
 			(pin_numbers
 				(hide yes)
@@ -6991,19 +7007,6 @@
 		(uuid "48deb9ba-1a97-57c3-9244-28de296cbc37")
 	)
 	(rectangle
-		(start 274.32 207.01)
-		(end 403.86 251.46)
-		(stroke
-			(width 0.3)
-			(type dash)
-			(color 132 0 0 1)
-		)
-		(fill
-			(type none)
-		)
-		(uuid "4f8ccf97-6478-5e65-8f9c-4410bf0de73e")
-	)
-	(rectangle
 		(start 142.24 106.68)
 		(end 271.78 187.96)
 		(stroke
@@ -7055,6 +7058,19 @@
 		)
 		(uuid "a284d287-c46b-5fdf-bee6-e210479456a1")
 	)
+	(rectangle
+		(start 274.32 207.01)
+		(end 403.86 251.46)
+		(stroke
+			(width 0.3)
+			(type dash)
+			(color 132 0 0 1)
+		)
+		(fill
+			(type none)
+		)
+		(uuid "cb6b06f6-e34e-54dd-805b-7275a757dec9")
+	)
 	(text "USB-C"
 		(exclude_from_sim no)
 		(at 17.78 21.59 0)
@@ -7065,6 +7081,17 @@
 			(justify left bottom)
 		)
 		(uuid "019b47ca-a7e4-5b43-a27e-d84a17ddbc54")
+	)
+	(text "1.8 V"
+		(exclude_from_sim no)
+		(at 276.86 213.36 0)
+		(effects
+			(font
+				(size 2 2)
+			)
+			(justify left bottom)
+		)
+		(uuid "17c410ff-4fa3-50d8-adad-958dac91370c")
 	)
 	(text "3.3 V, 3.33 V"
 		(exclude_from_sim no)
@@ -7121,18 +7148,7 @@
 		)
 		(uuid "93b0e82d-6f29-5c96-9480-c31cbfcdf910")
 	)
-	(text "1.8 V"
-		(exclude_from_sim no)
-		(at 276.86 213.36 0)
-		(effects
-			(font
-				(size 2 2)
-			)
-			(justify left bottom)
-		)
-		(uuid "c29c664b-7d7b-58bb-8427-8a30b43edb6b")
-	)
-	(text "Power-up order:\n1  +0V9 and VDD_CPU, with +5V\n2  +1V35, released by power good of both\n3  +3V3, 200 ms after +5V and with power good of +1V35, and +1V8 from it\n4  reset is released 200 ms after +3V3\nA drop of +5V below 4.38 V restarts the whole order with +3V3 discharged by R81.\nD14 holds the reset while +3V3 is disabled."
+	(text "Power-up order:\n1  +0V9 and VDD_CPU, with +5V\n2  +1V35, released by power good of both\n3  +3V3, 200 ms after power good of +1V35. +1V8 rises with it and is there\n    first: U18 has no soft start\n4  reset is released 200 ms after +3V3\nWhen a power good goes or +5V falls below 4.0 V, U21 switches +3V3 off for\n200 ms and R81 discharges it, which the NAND flash needs to start again.\nD14 holds the reset while +1V35 is not good."
 		(exclude_from_sim no)
 		(at 147.32 271.78 0)
 		(effects
@@ -7141,7 +7157,7 @@
 			)
 			(justify left bottom)
 		)
-		(uuid "cd835633-50b6-5761-93b6-0aad04019cd6")
+		(uuid "d0f26948-e14f-5119-8bcc-f0cb672e0f26")
 	)
 	(text "1.35 V for the DDR3L in the SoC, 1.344 V"
 		(exclude_from_sim no)
@@ -7194,16 +7210,16 @@
 		(uuid "0391b5c7-e2a2-5fa5-a845-827d80de0794")
 	)
 	(junction
+		(at 342.9 228.6)
+		(diameter 0)
+		(color 0 0 0 0)
+		(uuid "03d825d4-347e-5121-8dfe-64253692e613")
+	)
+	(junction
 		(at 81.28 147.32)
 		(diameter 0)
 		(color 0 0 0 0)
 		(uuid "0574d7de-faa1-4775-b43b-a527e8ef314d")
-	)
-	(junction
-		(at 363.22 152.4)
-		(diameter 0)
-		(color 0 0 0 0)
-		(uuid "072599f5-c115-5497-a082-a4132501f771")
 	)
 	(junction
 		(at 165.1 137.16)
@@ -7260,22 +7276,22 @@
 		(uuid "1fbaddf1-4936-47f8-b4eb-3d2b48213203")
 	)
 	(junction
-		(at 314.96 228.6)
+		(at 393.7 152.4)
 		(diameter 0)
 		(color 0 0 0 0)
-		(uuid "254f239a-45b2-5580-b95d-8d3b5615dc85")
+		(uuid "2881bd53-fed2-5e69-8a1e-41924f6d72f0")
+	)
+	(junction
+		(at 353.06 162.56)
+		(diameter 0)
+		(color 0 0 0 0)
+		(uuid "2d4e841d-d88f-5278-904b-363e4fcebd1c")
 	)
 	(junction
 		(at 297.18 152.4)
 		(diameter 0)
 		(color 0 0 0 0)
 		(uuid "2f42d38e-a6a1-5613-8b9d-66d99b06deef")
-	)
-	(junction
-		(at 304.8 187.96)
-		(diameter 0)
-		(color 0 0 0 0)
-		(uuid "302e61a3-4018-5fef-b6b2-d51700adf806")
 	)
 	(junction
 		(at 95.25 147.32)
@@ -7320,6 +7336,12 @@
 		(uuid "4634112a-5214-5252-b136-2dc0e4d5baf5")
 	)
 	(junction
+		(at 314.96 228.6)
+		(diameter 0)
+		(color 0 0 0 0)
+		(uuid "495393a6-b847-50f0-9dea-1cdc4c876c01")
+	)
+	(junction
 		(at 102.87 43.18)
 		(diameter 0)
 		(color 0 0 0 0)
@@ -7344,6 +7366,12 @@
 		(uuid "538fb7bf-9613-5c03-95a2-766948a4fa63")
 	)
 	(junction
+		(at 363.22 152.4)
+		(diameter 0)
+		(color 0 0 0 0)
+		(uuid "5450d566-07a1-5db1-bad9-1330b8d7ef59")
+	)
+	(junction
 		(at 27.94 208.28)
 		(diameter 0)
 		(color 0 0 0 0)
@@ -7356,19 +7384,31 @@
 		(uuid "5ab96f1c-8363-5919-b79a-696493360088")
 	)
 	(junction
+		(at 287.02 187.96)
+		(diameter 0)
+		(color 0 0 0 0)
+		(uuid "5d265ee0-805a-585f-81fb-9f068fd5fdc3")
+	)
+	(junction
 		(at 278.13 50.8)
 		(diameter 0)
 		(color 0 0 0 0)
 		(uuid "5f79eb7c-acd0-45d3-9099-b7f17fa582ff")
 	)
 	(junction
-		(at 382.27 152.4)
+		(at 386.08 152.4)
 		(diameter 0)
 		(color 0 0 0 0)
 		(uuid "624e985f-2876-56d1-a329-100edb097a35")
 	)
 	(junction
-		(at 342.9 228.6)
+		(at 382.27 152.4)
+		(diameter 0)
+		(color 0 0 0 0)
+		(uuid "68cecc75-90a1-5d93-b631-5c4219a121d2")
+	)
+	(junction
+		(at 304.8 228.6)
 		(diameter 0)
 		(color 0 0 0 0)
 		(uuid "6933fb92-7187-5ca3-a05a-5fbf88b7050a")
@@ -7398,7 +7438,7 @@
 		(uuid "722140c1-3b7a-50b8-b9c2-c3dc834a9eb7")
 	)
 	(junction
-		(at 386.08 152.4)
+		(at 370.84 152.4)
 		(diameter 0)
 		(color 0 0 0 0)
 		(uuid "762cc43b-89a6-51fb-84dd-64d16363acc5")
@@ -7422,12 +7462,6 @@
 		(uuid "8d0e3e5e-45a8-51b7-b8e7-48f50e94d984")
 	)
 	(junction
-		(at 353.06 162.56)
-		(diameter 0)
-		(color 0 0 0 0)
-		(uuid "8f179851-5cb5-508c-976e-11e6fc251f10")
-	)
-	(junction
 		(at 201.93 36.83)
 		(diameter 0)
 		(color 0 0 0 0)
@@ -7444,12 +7478,6 @@
 		(diameter 0)
 		(color 0 0 0 0)
 		(uuid "9c53200e-640b-55e5-8c14-cbd58970ccbd")
-	)
-	(junction
-		(at 370.84 152.4)
-		(diameter 0)
-		(color 0 0 0 0)
-		(uuid "9d638b32-3883-52cc-b337-e643ba6f6d99")
 	)
 	(junction
 		(at 215.9 215.9)
@@ -7524,16 +7552,16 @@
 		(uuid "c8396912-b4ff-549a-9c28-d73d5ef538bd")
 	)
 	(junction
+		(at 353.06 152.4)
+		(diameter 0)
+		(color 0 0 0 0)
+		(uuid "c89f3bfa-af27-508b-8279-9f17019c332f")
+	)
+	(junction
 		(at 55.88 213.36)
 		(diameter 0)
 		(color 0 0 0 0)
 		(uuid "c9c76406-c905-56cd-b08e-784535009b98")
-	)
-	(junction
-		(at 378.46 152.4)
-		(diameter 0)
-		(color 0 0 0 0)
-		(uuid "cb00b801-8d4b-574d-b4d6-7877bef11983")
 	)
 	(junction
 		(at 245.11 139.7)
@@ -7546,12 +7574,6 @@
 		(diameter 0)
 		(color 0 0 0 0)
 		(uuid "d472bae2-d3c7-472c-b730-5bc9f1fbf9f3")
-	)
-	(junction
-		(at 304.8 228.6)
-		(diameter 0)
-		(color 0 0 0 0)
-		(uuid "d6c35e70-9ba6-5cc3-a41c-dc27a2ef67cd")
 	)
 	(junction
 		(at 48.26 264.16)
@@ -7590,19 +7612,13 @@
 		(uuid "dba57fc8-0516-5027-8c4a-5b7caba7ba9d")
 	)
 	(junction
-		(at 353.06 152.4)
-		(diameter 0)
-		(color 0 0 0 0)
-		(uuid "dc6eb7a7-ce69-50d1-98fa-3add48077a1c")
-	)
-	(junction
 		(at 289.56 152.4)
 		(diameter 0)
 		(color 0 0 0 0)
 		(uuid "ebea4316-265e-5293-901e-e6d5276a56f7")
 	)
 	(junction
-		(at 393.7 152.4)
+		(at 378.46 152.4)
 		(diameter 0)
 		(color 0 0 0 0)
 		(uuid "f235edf0-e76e-5fe5-b6bc-fb3e336467bc")
@@ -7627,7 +7643,7 @@
 	)
 	(no_connect
 		(at 337.82 165.1)
-		(uuid "1d3cbf27-b805-5fb5-b8cf-b59376577349")
+		(uuid "1b9aa6e9-56cd-5e0d-803e-b4942b005f0a")
 	)
 	(no_connect
 		(at 45.72 45.72)
@@ -7775,16 +7791,6 @@
 	)
 	(wire
 		(pts
-			(xy 297.18 228.6) (xy 317.5 228.6)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "10d44d32-0657-5d3c-8d2d-fa766f62947c")
-	)
-	(wire
-		(pts
 			(xy 218.44 153.67) (xy 218.44 149.86)
 		)
 		(stroke
@@ -7875,6 +7881,16 @@
 	)
 	(wire
 		(pts
+			(xy 353.06 160.02) (xy 353.06 162.56)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "17d51348-259e-511c-8ab6-5f39762db8c4")
+	)
+	(wire
+		(pts
 			(xy 87.63 256.54) (xy 127 256.54)
 		)
 		(stroke
@@ -7892,16 +7908,6 @@
 			(type default)
 		)
 		(uuid "1a854d24-1ed6-4244-8de6-4cb76746e065")
-	)
-	(wire
-		(pts
-			(xy 353.06 160.02) (xy 353.06 162.56)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "1f7ab2af-07cf-58ff-8806-bffdaa23216d")
 	)
 	(wire
 		(pts
@@ -7992,16 +7998,6 @@
 			(type default)
 		)
 		(uuid "2942d30e-0c00-5621-ab90-1e870cc9defd")
-	)
-	(wire
-		(pts
-			(xy 314.96 228.6) (xy 314.96 231.14)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "2d0b4af4-c246-568b-af96-6a3339ab6a99")
 	)
 	(wire
 		(pts
@@ -8115,6 +8111,16 @@
 	)
 	(wire
 		(pts
+			(xy 363.22 162.56) (xy 353.06 162.56)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "41754c61-5bec-57ea-acbd-116304bd0fac")
+	)
+	(wire
+		(pts
 			(xy 270.51 80.01) (xy 270.51 55.88)
 		)
 		(stroke
@@ -8135,6 +8141,16 @@
 	)
 	(wire
 		(pts
+			(xy 276.86 187.96) (xy 287.02 187.96)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "455d761b-bf51-5a37-8632-8af755124cf0")
+	)
+	(wire
+		(pts
 			(xy 309.88 124.46) (xy 320.04 124.46)
 		)
 		(stroke
@@ -8152,16 +8168,6 @@
 			(type default)
 		)
 		(uuid "48be4f69-c15d-56ce-b766-c4061903884d")
-	)
-	(wire
-		(pts
-			(xy 312.42 162.56) (xy 309.88 162.56)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "493c1422-88fd-5e02-bcc6-995f5630512e")
 	)
 	(wire
 		(pts
@@ -8225,6 +8231,16 @@
 	)
 	(wire
 		(pts
+			(xy 337.82 162.56) (xy 353.06 162.56)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "56a2efd5-7237-50a8-8f1c-9f20d42da584")
+	)
+	(wire
+		(pts
 			(xy 265.43 68.58) (xy 265.43 80.01)
 		)
 		(stroke
@@ -8232,6 +8248,16 @@
 			(type default)
 		)
 		(uuid "5889f118-72ee-4b85-b7a1-ac30d864c4c6")
+	)
+	(wire
+		(pts
+			(xy 332.74 228.6) (xy 353.06 228.6)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "5991972e-a3fb-57ea-a26d-d76d9626e01a")
 	)
 	(wire
 		(pts
@@ -8265,7 +8291,7 @@
 	)
 	(wire
 		(pts
-			(xy 340.36 152.4) (xy 342.9 152.4)
+			(xy 337.82 157.48) (xy 340.36 157.48)
 		)
 		(stroke
 			(width 0)
@@ -8325,7 +8351,7 @@
 	)
 	(wire
 		(pts
-			(xy 314.96 231.14) (xy 317.5 231.14)
+			(xy 297.18 228.6) (xy 317.5 228.6)
 		)
 		(stroke
 			(width 0)
@@ -8335,7 +8361,7 @@
 	)
 	(wire
 		(pts
-			(xy 350.52 152.4) (xy 398.78 152.4)
+			(xy 340.36 157.48) (xy 340.36 152.4)
 		)
 		(stroke
 			(width 0)
@@ -8375,16 +8401,6 @@
 	)
 	(wire
 		(pts
-			(xy 363.22 162.56) (xy 353.06 162.56)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "6792ec76-1c9c-5517-8b9e-33a0ab756aa0")
-	)
-	(wire
-		(pts
 			(xy 259.08 90.17) (xy 259.08 82.55)
 		)
 		(stroke
@@ -8412,6 +8428,16 @@
 			(type default)
 		)
 		(uuid "6956c79a-afdd-4970-b1f6-94831561b7ae")
+	)
+	(wire
+		(pts
+			(xy 314.96 231.14) (xy 317.5 231.14)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "6a1167a4-93f2-5eec-8fea-a65748672073")
 	)
 	(wire
 		(pts
@@ -8525,7 +8551,7 @@
 	)
 	(wire
 		(pts
-			(xy 302.26 187.96) (xy 312.42 187.96)
+			(xy 307.34 187.96) (xy 309.88 187.96)
 		)
 		(stroke
 			(width 0)
@@ -8895,6 +8921,16 @@
 	)
 	(wire
 		(pts
+			(xy 314.96 228.6) (xy 314.96 231.14)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "9b0c2201-e8b3-5b02-bc88-a3580d791a79")
+	)
+	(wire
+		(pts
 			(xy 177.8 137.16) (xy 180.34 137.16)
 		)
 		(stroke
@@ -8912,6 +8948,16 @@
 			(type default)
 		)
 		(uuid "9e6c07cd-1046-4ad4-9a57-3489fc46e204")
+	)
+	(wire
+		(pts
+			(xy 312.42 162.56) (xy 309.88 162.56)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "9f642ddf-e1ad-56f7-bb4b-92ce68c52e6c")
 	)
 	(wire
 		(pts
@@ -8935,17 +8981,7 @@
 	)
 	(wire
 		(pts
-			(xy 363.22 160.02) (xy 363.22 162.56)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "a09c0774-0671-5182-912d-ab359494ee03")
-	)
-	(wire
-		(pts
-			(xy 337.82 162.56) (xy 353.06 162.56)
+			(xy 350.52 152.4) (xy 398.78 152.4)
 		)
 		(stroke
 			(width 0)
@@ -9102,6 +9138,16 @@
 			(type default)
 		)
 		(uuid "aff7ff72-2fed-47b6-8670-430be642eb07")
+	)
+	(wire
+		(pts
+			(xy 340.36 152.4) (xy 342.9 152.4)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "b13a28b0-f408-5c41-a95b-7be04f3982a8")
 	)
 	(wire
 		(pts
@@ -9315,26 +9361,6 @@
 	)
 	(wire
 		(pts
-			(xy 340.36 157.48) (xy 340.36 152.4)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "c5b4b6c9-890b-548e-9d5d-e2ad956252e7")
-	)
-	(wire
-		(pts
-			(xy 340.36 187.96) (xy 346.71 187.96)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "c7196646-48cb-58b3-86c5-0a3df9523386")
-	)
-	(wire
-		(pts
 			(xy 92.71 48.26) (xy 106.68 48.26)
 		)
 		(stroke
@@ -9355,7 +9381,7 @@
 	)
 	(wire
 		(pts
-			(xy 354.33 187.96) (xy 364.49 187.96)
+			(xy 340.36 187.96) (xy 346.71 187.96)
 		)
 		(stroke
 			(width 0)
@@ -9375,7 +9401,7 @@
 	)
 	(wire
 		(pts
-			(xy 337.82 157.48) (xy 340.36 157.48)
+			(xy 312.42 165.1) (xy 312.42 170.18)
 		)
 		(stroke
 			(width 0)
@@ -9392,6 +9418,16 @@
 			(type default)
 		)
 		(uuid "ce894e4d-db28-487a-8fdd-a4542f21212e")
+	)
+	(wire
+		(pts
+			(xy 354.33 187.96) (xy 364.49 187.96)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "cf3f204f-9901-54c5-96ff-64153e795ce6")
 	)
 	(wire
 		(pts
@@ -9412,6 +9448,16 @@
 			(type default)
 		)
 		(uuid "cfa88e96-2064-4969-94b6-713d428a953f")
+	)
+	(wire
+		(pts
+			(xy 363.22 160.02) (xy 363.22 162.56)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "d04e470c-7f5d-543a-b645-f01c7043dbfe")
 	)
 	(wire
 		(pts
@@ -9495,16 +9541,6 @@
 	)
 	(wire
 		(pts
-			(xy 332.74 228.6) (xy 353.06 228.6)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "db69a89a-235a-5ecb-9999-254ab989fa29")
-	)
-	(wire
-		(pts
 			(xy 201.93 78.74) (xy 203.2 78.74)
 		)
 		(stroke
@@ -9572,16 +9608,6 @@
 			(type default)
 		)
 		(uuid "dee990b1-d8cf-5536-9e32-1da05f2ed925")
-	)
-	(wire
-		(pts
-			(xy 312.42 165.1) (xy 312.42 170.18)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "e2ddc041-2a08-596a-a167-b428bf26fd32")
 	)
 	(wire
 		(pts
@@ -9924,12 +9950,12 @@
 		(uuid "9f26079a-ceaf-5989-9b44-6d80bb916d24")
 	)
 	(label "EN_3V3"
-		(at 312.42 187.96 180)
+		(at 309.88 187.96 0)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify right bottom)
+			(justify left bottom)
 		)
 		(uuid "a5ffbeb2-6e6f-59c2-a2cb-937df67f6cf9")
 	)
@@ -9943,6 +9969,16 @@
 		)
 		(uuid "a73c757f-e652-4394-8d3e-344353d95d53")
 	)
+	(label "PG_1V35"
+		(at 276.86 187.96 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "c474e59f-1266-52ee-abfe-dd4583173e9d")
+	)
 	(label "VIN"
 		(at 66.04 137.16 180)
 		(effects
@@ -9953,7 +9989,7 @@
 		)
 		(uuid "c598dd64-885a-4d9f-bd6b-92ea3dc1f673")
 	)
-	(label "EN_3V3"
+	(label "PG_1V35"
 		(at 78.74 266.7 0)
 		(effects
 			(font
@@ -9962,6 +9998,16 @@
 			(justify left bottom)
 		)
 		(uuid "cae694ae-3769-5a91-96a6-68971bcf6a5e")
+	)
+	(label "PG_1V35"
+		(at 364.49 187.96 180)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right bottom)
+		)
+		(uuid "d82b461d-0c84-51cd-b0ce-38cd514e489f")
 	)
 	(label "CC1"
 		(at 74.93 76.2 0)
@@ -9993,16 +10039,6 @@
 		)
 		(uuid "e10a3869-10a4-565e-8bce-b9ae8adb73ef")
 	)
-	(label "EN_3V3"
-		(at 364.49 187.96 180)
-		(effects
-			(font
-				(size 1.27 1.27)
-			)
-			(justify right bottom)
-		)
-		(uuid "eae933f4-2984-55ab-b5ba-33cda3035465")
-	)
 	(label "EN_1V35"
 		(at 76.2 218.44 0)
 		(effects
@@ -10023,6 +10059,17 @@
 			(justify left)
 		)
 		(uuid "1921ff37-ba0d-4baf-8db9-bd72b03b0f19")
+	)
+	(hierarchical_label "NPOR"
+		(shape output)
+		(at 340.36 187.96 180)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right)
+		)
+		(uuid "38a8fb18-a7ae-563d-91ce-1453e6ab3a07")
 	)
 	(hierarchical_label "USB_P"
 		(shape bidirectional)
@@ -10122,17 +10169,6 @@
 			(justify left)
 		)
 		(uuid "d9ac1625-688f-5d86-a1ed-2f5093f7f38e")
-	)
-	(hierarchical_label "NPOR"
-		(shape output)
-		(at 340.36 187.96 180)
-		(effects
-			(font
-				(size 1.27 1.27)
-			)
-			(justify right)
-		)
-		(uuid "f1c69703-c421-56b2-b08b-bfec0f9594d7")
 	)
 	(symbol
 		(lib_id "gbc-cm4-aio:D_Schottky")
@@ -13456,8 +13492,8 @@
 		)
 	)
 	(symbol
-		(lib_id "gbc-cm4-aio:MIC803-44D3VM3")
-		(at 292.1 187.96 0)
+		(lib_id "gbc-cm4-aio:APX811-40UG")
+		(at 297.18 187.96 0)
 		(unit 1)
 		(body_style 1)
 		(exclude_from_sim no)
@@ -13467,7 +13503,7 @@
 		(dnp no)
 		(uuid "34a25cb8-719e-5121-910c-af036ffea47f")
 		(property "Reference" "U21"
-			(at 294.64 179.07 0)
+			(at 300.99 195.58 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(effects
@@ -13477,8 +13513,8 @@
 				(justify left)
 			)
 		)
-		(property "Value" "MIC803-44D3VM3"
-			(at 294.64 181.61 0)
+		(property "Value" "APX811-40UG"
+			(at 300.99 198.12 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(effects
@@ -13488,8 +13524,8 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "gbc-cm4-aio:SOT-23"
-			(at 292.1 187.96 0)
+		(property "Footprint" "gbc-cm4-aio:SOT-143"
+			(at 297.18 187.96 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -13499,8 +13535,8 @@
 				)
 			)
 		)
-		(property "Datasheet" "https://ww1.microchip.com/downloads/aemDocuments/documents/APID/ProductDocuments/DataSheets/MIC803-3-Pin-Microprocessor-Supervisor-Circuit-with-Open-Drain-Reset-Output-DS20006456A.pdf"
-			(at 292.1 187.96 0)
+		(property "Datasheet" "https://www.diodes.com/assets/Datasheets/APX811_812.pdf"
+			(at 297.18 187.96 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -13510,8 +13546,8 @@
 				)
 			)
 		)
-		(property "Description" "Reset supervisor, 4.38 V, open-drain active-low output, 140 ms or more, SOT-23"
-			(at 292.1 187.96 0)
+		(property "Description" "Reset supervisor with manual reset input, 4.0 V, push-pull active-low output, 140 ms or more, SOT-143"
+			(at 297.18 187.96 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -13521,8 +13557,8 @@
 				)
 			)
 		)
-		(property "Manufacturer" "Microchip"
-			(at 292.1 187.96 0)
+		(property "Manufacturer" "Diodes"
+			(at 297.18 187.96 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -13532,8 +13568,8 @@
 				)
 			)
 		)
-		(property "MPN" "MIC803-44D3VM3-TR"
-			(at 292.1 187.96 0)
+		(property "MPN" "APX811-40UG-7"
+			(at 297.18 187.96 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -13543,8 +13579,8 @@
 				)
 			)
 		)
-		(property "LCSC" "C626181"
-			(at 292.1 187.96 0)
+		(property "LCSC" "C155533"
+			(at 297.18 187.96 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -13562,6 +13598,9 @@
 		)
 		(pin "3"
 			(uuid "b617fde6-d834-5f64-bd9f-c37628f84e6f")
+		)
+		(pin "4"
+			(uuid "3e11e49b-f7b0-567d-9c83-fdada9868ee8")
 		)
 		(instances
 			(project "gbc-cm4-aio"
@@ -13911,7 +13950,7 @@
 	)
 	(symbol
 		(lib_id "gbc-cm4-aio:C")
-		(at 279.4 191.77 0)
+		(at 320.04 194.31 0)
 		(unit 1)
 		(body_style 1)
 		(exclude_from_sim no)
@@ -13921,7 +13960,7 @@
 		(dnp no)
 		(uuid "3b41aa50-1cd7-5669-a31c-c13e8b1ee9ba")
 		(property "Reference" "C105"
-			(at 280.67 189.23 0)
+			(at 321.31 191.77 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(effects
@@ -13932,7 +13971,7 @@
 			)
 		)
 		(property "Value" "100nF"
-			(at 280.67 194.31 0)
+			(at 321.31 196.85 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(effects
@@ -13943,7 +13982,7 @@
 			)
 		)
 		(property "Footprint" "gbc-cm4-aio:C_0402_1005Metric"
-			(at 279.4 191.77 0)
+			(at 320.04 194.31 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -13954,7 +13993,7 @@
 			)
 		)
 		(property "Datasheet" ""
-			(at 279.4 191.77 0)
+			(at 320.04 194.31 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -13965,7 +14004,7 @@
 			)
 		)
 		(property "Description" "Unpolarized capacitor"
-			(at 279.4 191.77 0)
+			(at 320.04 194.31 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -13976,7 +14015,7 @@
 			)
 		)
 		(property "Voltage" "16V"
-			(at 279.4 191.77 0)
+			(at 320.04 194.31 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -13987,7 +14026,7 @@
 			)
 		)
 		(property "Size" "0402"
-			(at 279.4 191.77 0)
+			(at 320.04 194.31 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -13998,7 +14037,7 @@
 			)
 		)
 		(property "Type" "X7R"
-			(at 279.4 191.77 0)
+			(at 320.04 194.31 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -14009,7 +14048,7 @@
 			)
 		)
 		(property "Manufacturer" "Samsung"
-			(at 279.4 191.77 0)
+			(at 320.04 194.31 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -14020,7 +14059,7 @@
 			)
 		)
 		(property "MPN" "CL05B104KO5NNNC"
-			(at 279.4 191.77 0)
+			(at 320.04 194.31 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -14031,7 +14070,7 @@
 			)
 		)
 		(property "LCSC" "C1525"
-			(at 279.4 191.77 0)
+			(at 320.04 194.31 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -14305,7 +14344,7 @@
 	)
 	(symbol
 		(lib_id "gbc-cm4-aio:R")
-		(at 304.8 191.77 180)
+		(at 287.02 184.15 0)
 		(unit 1)
 		(body_style 1)
 		(exclude_from_sim no)
@@ -14315,7 +14354,7 @@
 		(dnp no)
 		(uuid "411996ba-582d-5889-8d1b-357a0c9f9505")
 		(property "Reference" "R80"
-			(at 307.34 190.5 0)
+			(at 285.75 181.61 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(effects
@@ -14326,7 +14365,7 @@
 			)
 		)
 		(property "Value" "100k"
-			(at 307.34 193.04 0)
+			(at 285.75 184.15 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(effects
@@ -14337,7 +14376,7 @@
 			)
 		)
 		(property "Footprint" "gbc-cm4-aio:R_0402_1005Metric"
-			(at 304.8 191.77 0)
+			(at 287.02 184.15 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -14348,7 +14387,7 @@
 			)
 		)
 		(property "Datasheet" ""
-			(at 304.8 191.77 0)
+			(at 287.02 184.15 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -14359,7 +14398,7 @@
 			)
 		)
 		(property "Description" "Resistor"
-			(at 304.8 191.77 0)
+			(at 287.02 184.15 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -14370,7 +14409,7 @@
 			)
 		)
 		(property "Tolerance" "1%"
-			(at 304.8 191.77 0)
+			(at 287.02 184.15 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -14381,7 +14420,7 @@
 			)
 		)
 		(property "Size" "0402"
-			(at 304.8 191.77 0)
+			(at 287.02 184.15 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -14392,7 +14431,7 @@
 			)
 		)
 		(property "Manufacturer" "UNI-ROYAL"
-			(at 304.8 191.77 0)
+			(at 287.02 184.15 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -14403,7 +14442,7 @@
 			)
 		)
 		(property "MPN" "0402WGF1003TCE"
-			(at 304.8 191.77 0)
+			(at 287.02 184.15 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -14414,7 +14453,7 @@
 			)
 		)
 		(property "LCSC" "C25741"
-			(at 304.8 191.77 0)
+			(at 287.02 184.15 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -14519,7 +14558,7 @@
 	)
 	(symbol
 		(lib_id "gbc-cm4-aio:GND")
-		(at 279.4 195.58 0)
+		(at 320.04 198.12 0)
 		(unit 1)
 		(body_style 1)
 		(exclude_from_sim no)
@@ -14529,7 +14568,7 @@
 		(dnp no)
 		(uuid "41597479-12fa-5584-b1b1-df6aaa53a1ff")
 		(property "Reference" "#PWR1102"
-			(at 279.4 195.58 0)
+			(at 320.04 198.12 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -14540,7 +14579,7 @@
 			)
 		)
 		(property "Value" "GND"
-			(at 279.4 200.66 0)
+			(at 320.04 203.2 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(effects
@@ -14550,7 +14589,7 @@
 			)
 		)
 		(property "Footprint" ""
-			(at 279.4 195.58 0)
+			(at 320.04 198.12 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -14561,7 +14600,7 @@
 			)
 		)
 		(property "Datasheet" ""
-			(at 279.4 195.58 0)
+			(at 320.04 198.12 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -14572,7 +14611,7 @@
 			)
 		)
 		(property "Description" "Power symbol creates a global label with name \\\"GND\\\" , ground"
-			(at 279.4 195.58 0)
+			(at 320.04 198.12 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -17691,7 +17730,7 @@
 				(justify left)
 			)
 		)
-		(property "Datasheet" "http://www.diodes.com/assets/Datasheets/ds30376.pdf"
+		(property "Datasheet" "https://www.onsemi.com/pdf/datasheet/2n7002e-d.pdf"
 			(at 54.61 154.94 0)
 			(hide yes)
 			(show_name no)
@@ -22034,7 +22073,7 @@
 	)
 	(symbol
 		(lib_id "gbc-cm4-aio:+5V")
-		(at 279.4 187.96 0)
+		(at 320.04 190.5 0)
 		(unit 1)
 		(body_style 1)
 		(exclude_from_sim no)
@@ -22044,7 +22083,7 @@
 		(dnp no)
 		(uuid "99c4b9cb-22a8-5560-8d5b-46b883d53d77")
 		(property "Reference" "#PWR1101"
-			(at 279.4 187.96 0)
+			(at 320.04 190.5 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -22055,7 +22094,7 @@
 			)
 		)
 		(property "Value" "+5V"
-			(at 279.4 182.88 0)
+			(at 320.04 185.42 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(effects
@@ -22065,7 +22104,7 @@
 			)
 		)
 		(property "Footprint" ""
-			(at 279.4 187.96 0)
+			(at 320.04 190.5 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -22076,7 +22115,7 @@
 			)
 		)
 		(property "Datasheet" ""
-			(at 279.4 187.96 0)
+			(at 320.04 190.5 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -22087,7 +22126,7 @@
 			)
 		)
 		(property "Description" "Power symbol creates a global label with name \\\"+5V\\\""
-			(at 279.4 187.96 0)
+			(at 320.04 190.5 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -23977,7 +24016,7 @@
 	)
 	(symbol
 		(lib_id "gbc-cm4-aio:+5V")
-		(at 292.1 180.34 0)
+		(at 297.18 180.34 0)
 		(unit 1)
 		(body_style 1)
 		(exclude_from_sim no)
@@ -23987,7 +24026,7 @@
 		(dnp no)
 		(uuid "b09069a8-9779-5342-ac94-f72304fb8bcc")
 		(property "Reference" "#PWR1099"
-			(at 292.1 180.34 0)
+			(at 297.18 180.34 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -23998,7 +24037,7 @@
 			)
 		)
 		(property "Value" "+5V"
-			(at 292.1 175.26 0)
+			(at 297.18 175.26 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(effects
@@ -24008,7 +24047,7 @@
 			)
 		)
 		(property "Footprint" ""
-			(at 292.1 180.34 0)
+			(at 297.18 180.34 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -24019,7 +24058,7 @@
 			)
 		)
 		(property "Datasheet" ""
-			(at 292.1 180.34 0)
+			(at 297.18 180.34 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -24030,7 +24069,7 @@
 			)
 		)
 		(property "Description" "Power symbol creates a global label with name \\\"+5V\\\""
-			(at 292.1 180.34 0)
+			(at 297.18 180.34 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -24207,7 +24246,7 @@
 		)
 	)
 	(symbol
-		(lib_id "gbc-cm4-aio:TPS7A2018PDBVR")
+		(lib_id "gbc-cm4-aio:RT9013-18GB")
 		(at 325.12 231.14 0)
 		(unit 1)
 		(body_style 1)
@@ -24227,7 +24266,7 @@
 				)
 			)
 		)
-		(property "Value" "TPS7A2018PDBVR"
+		(property "Value" "RT9013-18GB"
 			(at 325.12 222.25 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -24248,7 +24287,7 @@
 				)
 			)
 		)
-		(property "Datasheet" "https://www.ti.com/lit/ds/symlink/tps7a20.pdf"
+		(property "Datasheet" "https://www.richtek.com/assets/product_file/RT9013/DS9013-10.pdf"
 			(at 325.12 231.14 0)
 			(hide yes)
 			(show_name no)
@@ -24259,7 +24298,7 @@
 				)
 			)
 		)
-		(property "Description" "300 mA low-noise low-dropout regulator with enable, 1.8 V, SOT-23-5"
+		(property "Description" "500 mA low-dropout regulator with enable, no soft start, 1.8 V, SOT-23-5"
 			(at 325.12 231.14 0)
 			(hide yes)
 			(show_name no)
@@ -24270,7 +24309,7 @@
 				)
 			)
 		)
-		(property "Manufacturer" "TI"
+		(property "Manufacturer" "Richtek Tech"
 			(at 325.12 231.14 0)
 			(hide yes)
 			(show_name no)
@@ -24281,7 +24320,7 @@
 				)
 			)
 		)
-		(property "MPN" "TPS7A2018PDBVR"
+		(property "MPN" "RT9013-18GB"
 			(at 325.12 231.14 0)
 			(hide yes)
 			(show_name no)
@@ -24292,7 +24331,7 @@
 				)
 			)
 		)
-		(property "LCSC" "C963430"
+		(property "LCSC" "C59969"
 			(at 325.12 231.14 0)
 			(hide yes)
 			(show_name no)
@@ -24483,7 +24522,7 @@
 	)
 	(symbol
 		(lib_id "gbc-cm4-aio:GND")
-		(at 292.1 195.58 0)
+		(at 297.18 195.58 0)
 		(unit 1)
 		(body_style 1)
 		(exclude_from_sim no)
@@ -24493,7 +24532,7 @@
 		(dnp no)
 		(uuid "b58ff793-514f-56e9-b4e1-154b5cce2c47")
 		(property "Reference" "#PWR1100"
-			(at 292.1 195.58 0)
+			(at 297.18 195.58 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -24504,7 +24543,7 @@
 			)
 		)
 		(property "Value" "GND"
-			(at 292.1 200.66 0)
+			(at 297.18 200.66 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(effects
@@ -24514,7 +24553,7 @@
 			)
 		)
 		(property "Footprint" ""
-			(at 292.1 195.58 0)
+			(at 297.18 195.58 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -24525,7 +24564,7 @@
 			)
 		)
 		(property "Datasheet" ""
-			(at 292.1 195.58 0)
+			(at 297.18 195.58 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -24536,7 +24575,7 @@
 			)
 		)
 		(property "Description" "Power symbol creates a global label with name \\\"GND\\\" , ground"
-			(at 292.1 195.58 0)
+			(at 297.18 195.58 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -24560,7 +24599,7 @@
 	)
 	(symbol
 		(lib_id "gbc-cm4-aio:+5V")
-		(at 304.8 195.58 180)
+		(at 287.02 180.34 0)
 		(unit 1)
 		(body_style 1)
 		(exclude_from_sim no)
@@ -24570,7 +24609,7 @@
 		(dnp no)
 		(uuid "b8eed882-02cb-5f77-9232-06fdd35bd245")
 		(property "Reference" "#PWR1103"
-			(at 304.8 195.58 0)
+			(at 287.02 180.34 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -24581,7 +24620,7 @@
 			)
 		)
 		(property "Value" "+5V"
-			(at 304.8 200.66 0)
+			(at 287.02 175.26 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(effects
@@ -24591,7 +24630,7 @@
 			)
 		)
 		(property "Footprint" ""
-			(at 304.8 195.58 0)
+			(at 287.02 180.34 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -24602,7 +24641,7 @@
 			)
 		)
 		(property "Datasheet" ""
-			(at 304.8 195.58 0)
+			(at 287.02 180.34 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -24613,7 +24652,7 @@
 			)
 		)
 		(property "Description" "Power symbol creates a global label with name \\\"+5V\\\""
-			(at 304.8 195.58 0)
+			(at 287.02 180.34 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -28790,7 +28829,7 @@
 				(justify left)
 			)
 		)
-		(property "Value" "2.2uF"
+		(property "Value" "4.7uF"
 			(at 306.07 234.95 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -28801,7 +28840,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "gbc-cm4-aio:C_0402_1005Metric"
+		(property "Footprint" "gbc-cm4-aio:C_0603_1608Metric"
 			(at 304.8 232.41 0)
 			(hide yes)
 			(show_name no)
@@ -28834,7 +28873,7 @@
 				)
 			)
 		)
-		(property "Voltage" "10V"
+		(property "Voltage" "16V"
 			(at 304.8 232.41 0)
 			(hide yes)
 			(show_name no)
@@ -28845,7 +28884,7 @@
 				)
 			)
 		)
-		(property "Size" "0402"
+		(property "Size" "0603"
 			(at 304.8 232.41 0)
 			(hide yes)
 			(show_name no)
@@ -28878,7 +28917,7 @@
 				)
 			)
 		)
-		(property "MPN" "CL05A225KP5NSNC"
+		(property "MPN" "CL10A475KO8NNNC"
 			(at 304.8 232.41 0)
 			(hide yes)
 			(show_name no)
@@ -28889,7 +28928,7 @@
 				)
 			)
 		)
-		(property "LCSC" "C107369"
+		(property "LCSC" "C19666"
 			(at 304.8 232.41 0)
 			(hide yes)
 			(show_name no)

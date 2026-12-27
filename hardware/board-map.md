@@ -43,12 +43,13 @@ not work with this board.
 | VDD_CPU | 0.95 | TPS62A02P (U14) | with +5V |
 | +0V9 | 0.91 | TPS62A02P (U15) | with +5V |
 | +1V35 | 1.34 | TPS62A02P (U16) | when VDD_CPU and +0V9 are good |
-| +3V3 | 3.33 | TPS628502 (U17) | when +1V35 is good and U21 has timed +5V |
+| +3V3 | 3.33 | TPS628502 (U17) | 200 ms after +1V35 is good (U21) |
 | +1V8 | 1.80 | U18 | with +3V3 |
 | +2V8 | 2.85 | U1 | with +3V3 |
 | +3V3A | 3.33 | +3V3 through FB1 | with +3V3 |
 
-U19 releases the reset when +3V3 has been up for its delay; D14 pulls the reset low whenever +3V3 is switched off.
+U19 releases the reset when +3V3 has been up for its delay; D14 pulls the reset low while +1V35 is not good. When one of the
+core supplies fails or +5V falls below 4.0 V, U21 switches +3V3 off for 200 ms.
 
 | LED | Side | Lit by |
 | --- | --- | --- |
@@ -78,7 +79,11 @@ Four layers, 1.6 mm, JLCPCB stackup JLC04161H-3313, ordered with impedance contr
 - Every part has its order number in the schematic, except SW1: its land fits the XKB SK-1391L.
 - At JLCPCB: Standard PCBA; stackup JLC04161H-3313 with impedance control; all vias epoxy-filled and capped, because some
   lie in pads; ENIG; no black or white solder mask, whose webs would be too narrow at U10.
-- Stencil 0.10 mm for U12's 0.35 mm pitch, with a 0.15 mm step at the Wi-Fi module U20.
+- Stencil: on the back 0.10 mm for U12's 0.35 mm pitch, with a 0.15 mm step at the Wi-Fi module U20; on the front 0.13 mm
+  for D11.
+- Pad 1 of D3 to D7 and D10 is the cathode, which Kento's drawing calls 2: in the placement preview the green cathode mark
+  lies on pad 1.
+- J2 is soldered by hand or selectively, because its pins come out beside the bare contacts of J6.
 - U20 takes one reflow at up to 246 °C, so the front goes first.
 - The fiducials are on the panel's rails along the top and bottom edges; no break-off tab beside AE1 or J1.
 - P1's land pattern has two slots 0.10 mm from the board edge: accept them in the CAM question.
