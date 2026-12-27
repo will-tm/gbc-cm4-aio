@@ -48,8 +48,8 @@ not work with this board.
 | +2V8 | 2.85 | U1 | with +3V3 |
 | +3V3A | 3.33 | +3V3 through FB1 | with +3V3 |
 
-U19 releases the reset when +3V3 has been up for its delay; D14 pulls the reset low while +1V35 is not good. When one of the
-core supplies fails or +5V falls below 4.0 V, U21 switches +3V3 off for 200 ms.
+U19 releases the reset when +3V3 has been up for its delay. When one of the core supplies fails or +5V falls below 4.0 V, U21
+switches +3V3 off for 200 ms, and D14 pulls the reset low with it.
 
 | LED | Side | Lit by |
 | --- | --- | --- |
@@ -89,7 +89,8 @@ Four layers, 1.6 mm, JLCPCB stackup JLC04161H-3313, ordered with impedance contr
 - U20 takes one reflow at up to 246 °C, so the front goes first. D11 takes two, which the two sides use up.
 - The fiducials are on the panel's rails along the top and bottom edges; no break-off tab beside AE1 or J1.
 - P1's land pattern has two slots 0.10 mm from the board edge and ground pads 0.19 mm from the locating holes: accept both
-  in the CAM question.
+  in the CAM question. Accept the pads narrower than 0.25 mm too, 0.18 mm at U12 and 0.20 mm at U10, U22 and U23, and have
+  none of them widened.
 - L9 to L11, C89 and C90 match the antenna (AE1); their values come from TDK's evaluation board and are to be trimmed with a
   network analyser in the closed shell.
 
