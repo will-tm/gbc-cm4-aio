@@ -240,7 +240,7 @@
 		(layers "*.Mask")
 		(uuid "fa0c5243-6cb1-4c9f-b3f9-e5a0f6eea83a")
 	)
-	(pad "R" thru_hole oval
+	(pad "T" thru_hole oval
 		(at 5 5)
 		(size 2 1.3)
 		(drill oval 1.5 0.8)
@@ -248,7 +248,7 @@
 		(remove_unused_layers no)
 		(uuid "1ad91a8c-14e9-4719-93c4-4e2a7fe2752e")
 	)
-	(pad "RN" thru_hole oval
+	(pad "TN" thru_hole oval
 		(at 5 2.5)
 		(size 2 1.3)
 		(drill oval 1.5 0.8)
@@ -264,7 +264,7 @@
 		(remove_unused_layers no)
 		(uuid "892a4b0f-e6fd-4156-97b1-c4206696bd29")
 	)
-	(pad "T" thru_hole oval
+	(pad "R" thru_hole oval
 		(at 5 -5)
 		(size 2 1.3)
 		(drill oval 1.5 0.8)
@@ -272,7 +272,7 @@
 		(remove_unused_layers no)
 		(uuid "74319d46-88c1-417f-b07c-d436578bcd81")
 	)
-	(pad "TN" thru_hole oval
+	(pad "RN" thru_hole oval
 		(at 5 -2.5)
 		(size 2 1.3)
 		(drill oval 1.5 0.8)

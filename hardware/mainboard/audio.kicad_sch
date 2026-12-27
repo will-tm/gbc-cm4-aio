@@ -1765,7 +1765,7 @@
 			)
 			(embedded_fonts no)
 		)
-		(symbol "gbc-cm4-aio:PAM8302AAY"
+		(symbol "gbc-cm4-aio:PAM8302AAS"
 			(exclude_from_sim no)
 			(in_bom yes)
 			(on_board yes)
@@ -1781,7 +1781,7 @@
 					)
 				)
 			)
-			(property "Value" "PAM8302AAY"
+			(property "Value" "PAM8302AAS"
 				(at 7.62 8.89 0)
 				(show_name no)
 				(do_not_autoplace no)
@@ -1791,7 +1791,7 @@
 					)
 				)
 			)
-			(property "Footprint" "gbc-cm4-aio:DFN-8-1EP_3x3mm_P0.65mm_EP1.55x2.4mm"
+			(property "Footprint" "gbc-cm4-aio:MSOP-8_3x3mm_P0.65mm"
 				(at 0 0 0)
 				(show_name no)
 				(do_not_autoplace no)
@@ -1813,7 +1813,7 @@
 					)
 				)
 			)
-			(property "Description" "2.5W Filterless Class-D Mono Audio Amplifier, DFN-8"
+			(property "Description" "2.5W Filterless Class-D Mono Audio Amplifier, MSOP-8"
 				(at 0 0 0)
 				(show_name no)
 				(do_not_autoplace no)
@@ -1835,7 +1835,7 @@
 					)
 				)
 			)
-			(property "ki_fp_filters" "DFN*EP*3x3mm*P0.65mm*"
+			(property "ki_fp_filters" "MSOP*3x3mm*P0.65mm* SOIC*3.9x4.9mm*P1.27mm*"
 				(at 0 0 0)
 				(show_name no)
 				(do_not_autoplace no)
@@ -1846,7 +1846,7 @@
 					)
 				)
 			)
-			(symbol "PAM8302AAY_0_1"
+			(symbol "PAM8302AAS_0_1"
 				(rectangle
 					(start -7.62 7.62)
 					(end 7.62 -7.62)
@@ -1859,7 +1859,7 @@
 					)
 				)
 			)
-			(symbol "PAM8302AAY_1_1"
+			(symbol "PAM8302AAS_1_1"
 				(pin input line
 					(at -10.16 -5.08 0)
 					(length 2.54)
@@ -2008,7 +2008,7 @@
 			)
 			(embedded_fonts no)
 		)
-		(symbol "gbc-cm4-aio:PCM5102"
+		(symbol "gbc-cm4-aio:PCM5100A"
 			(exclude_from_sim no)
 			(in_bom yes)
 			(on_board yes)
@@ -2025,7 +2025,7 @@
 					(justify left)
 				)
 			)
-			(property "Value" "PCM5102"
+			(property "Value" "PCM5100A"
 				(at 3.81 13.97 0)
 				(show_name no)
 				(do_not_autoplace no)
@@ -2037,7 +2037,7 @@
 				)
 			)
 			(property "Footprint" "gbc-cm4-aio:TSSOP-20_4.4x6.5mm_P0.65mm"
-				(at -1.27 19.05 0)
+				(at 25.4 -16.51 0)
 				(show_name no)
 				(do_not_autoplace no)
 				(hide yes)
@@ -2047,8 +2047,8 @@
 					)
 				)
 			)
-			(property "Datasheet" "http://www.ti.com/lit/ds/symlink/pcm5102.pdf"
-				(at -1.27 19.05 0)
+			(property "Datasheet" "https://www.ti.com/lit/ds/symlink/pcm5100a.pdf"
+				(at 0 0 0)
 				(show_name no)
 				(do_not_autoplace no)
 				(hide yes)
@@ -2058,7 +2058,7 @@
 					)
 				)
 			)
-			(property "Description" "2VRMS DirectPath, 112dB Audio Stereo DAC with 32-bit, 384kHz PCM Interface, TSSOP-20"
+			(property "Description" "2.1 VRMS, 100dB Audio Stereo DAC with PLL and 32-bit, 384kHz PCM Interface, TSSOP-20"
 				(at 0 0 0)
 				(show_name no)
 				(do_not_autoplace no)
@@ -2091,7 +2091,7 @@
 					)
 				)
 			)
-			(symbol "PCM5102_0_1"
+			(symbol "PCM5100A_0_1"
 				(rectangle
 					(start -10.16 12.7)
 					(end 10.16 -15.24)
@@ -2104,7 +2104,7 @@
 					)
 				)
 			)
-			(symbol "PCM5102_1_1"
+			(symbol "PCM5100A_1_1"
 				(pin passive line
 					(at -2.54 15.24 270)
 					(length 2.54)
@@ -4394,7 +4394,7 @@
 		)
 		(uuid "0d6dae30-6f02-4dbb-9ed4-7e3462f6e280")
 	)
-	(label "AMP_R"
+	(label "AMP_L"
 		(at 20.32 130.81 0)
 		(effects
 			(font
@@ -4414,7 +4414,7 @@
 		)
 		(uuid "55efc8e5-13e4-4fec-9bcc-35f1d2fa35da")
 	)
-	(label "AMP_L"
+	(label "AMP_R"
 		(at 20.32 124.46 0)
 		(effects
 			(font
@@ -4563,7 +4563,40 @@
 				)
 			)
 		)
-		(property "Voltage" "25V"
+		(property "LCSC" "C14663"
+			(at 153.67 57.15 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" "CC0603KRX7R9BB104"
+			(at 153.67 57.15 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Manufacturer" "Yageo"
+			(at 153.67 57.15 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Voltage" "50V"
 			(at 155.702 57.277 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -4612,14 +4645,91 @@
 		)
 	)
 	(symbol
-		(lib_id "gbc-cm4-aio:TestPoint")
-		(at 102.87 132.08 270)
+		(lib_id "gbc-cm4-aio:+3V3A")
+		(at 182.88 85.09 0)
 		(unit 1)
 		(body_style 1)
 		(exclude_from_sim no)
 		(in_bom yes)
 		(on_board yes)
 		(in_pos_files yes)
+		(dnp no)
+		(uuid "0092a103-d97d-5878-a285-c41bfb8eeee5")
+		(property "Reference" "#PWR1065"
+			(at 182.88 85.09 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "+3V3A"
+			(at 182.88 80.01 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Footprint" ""
+			(at 182.88 85.09 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 182.88 85.09 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Description" "Power symbol creates a global label with name \\\"+3V3A\\\""
+			(at 182.88 85.09 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "4a40ed0f-0684-5aac-8091-03efc27c3f24")
+		)
+		(instances
+			(project "gbc-cm4-aio"
+				(path "/4dda0f32-68f6-467e-9c4a-af7e2b8a8793/ea65d9bc-57ff-56f9-8e8f-50fb47759136"
+					(reference "#PWR1065")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "gbc-cm4-aio:TestPoint")
+		(at 102.87 132.08 270)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom no)
+		(on_board yes)
+		(in_pos_files no)
 		(dnp no)
 		(uuid "0750e717-cee9-4070-a71e-52728c55ecd7")
 		(property "Reference" "SPK+1"
@@ -4756,7 +4866,40 @@
 				)
 			)
 		)
-		(property "Voltage" "25V"
+		(property "LCSC" "C14663"
+			(at 92.71 72.39 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" "CC0603KRX7R9BB104"
+			(at 92.71 72.39 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Manufacturer" "Yageo"
+			(at 92.71 72.39 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Voltage" "50V"
 			(at 94.742 72.517 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -5273,6 +5416,83 @@
 		)
 	)
 	(symbol
+		(lib_id "gbc-cm4-aio:+3V3")
+		(at 152.4 85.09 0)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(uuid "2f59b465-9bd2-5a07-bc4d-afb72f001528")
+		(property "Reference" "#PWR1064"
+			(at 152.4 85.09 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "+3V3"
+			(at 152.4 80.01 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Footprint" ""
+			(at 152.4 85.09 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 152.4 85.09 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Description" "Power symbol creates a global label with name \\\"+3V3\\\""
+			(at 152.4 85.09 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "545a4dcf-8325-5472-a58b-8c39e1f5c3ba")
+		)
+		(instances
+			(project "gbc-cm4-aio"
+				(path "/4dda0f32-68f6-467e-9c4a-af7e2b8a8793/ea65d9bc-57ff-56f9-8e8f-50fb47759136"
+					(reference "#PWR1064")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
 		(lib_id "gbc-cm4-aio:GND")
 		(at 95.25 148.59 0)
 		(unit 1)
@@ -5528,7 +5748,7 @@
 				)
 			)
 		)
-		(property "Value" "Ferrite"
+		(property "Value" "600R"
 			(at 83.82 128.27 90)
 			(show_name no)
 			(do_not_autoplace no)
@@ -5571,7 +5791,40 @@
 				)
 			)
 		)
-		(property "DCR" "0.3R"
+		(property "LCSC" "C21519"
+			(at 83.82 130.81 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" "MPZ2012S601AT000"
+			(at 83.82 130.81 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Manufacturer" "TDK"
+			(at 83.82 130.81 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "DCR" "0.1R"
 			(at 83.82 128.27 0)
 			(hide yes)
 			(show_name no)
@@ -5663,7 +5916,40 @@
 				)
 			)
 		)
-		(property "Voltage" "10V"
+		(property "LCSC" "C96446"
+			(at 82.55 72.39 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" "CL10A106MA8NRNC"
+			(at 82.55 72.39 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Manufacturer" "Samsung"
+			(at 82.55 72.39 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Voltage" "25V"
 			(at 84.582 72.517 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -5685,7 +5971,7 @@
 				(justify left)
 			)
 		)
-		(property "Type" "X7R"
+		(property "Type" "X5R"
 			(at 84.582 76.327 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -5868,7 +6154,7 @@
 		)
 	)
 	(symbol
-		(lib_id "gbc-cm4-aio:PCM5102")
+		(lib_id "gbc-cm4-aio:PCM5100A")
 		(at 58.42 54.61 0)
 		(unit 1)
 		(body_style 1)
@@ -5890,7 +6176,7 @@
 				(justify left)
 			)
 		)
-		(property "Value" "PCM5102"
+		(property "Value" "PCM5100A"
 			(at 62.9794 39.37 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -5912,7 +6198,7 @@
 				)
 			)
 		)
-		(property "Datasheet" "http://www.ti.com/lit/ds/symlink/pcm5102.pdf"
+		(property "Datasheet" "https://www.ti.com/lit/ds/symlink/pcm5100a.pdf"
 			(at 57.15 35.56 0)
 			(hide yes)
 			(show_name no)
@@ -5923,8 +6209,41 @@
 				)
 			)
 		)
-		(property "Description" "2VRMS DirectPath, 112dB Audio Stereo DAC with 32-bit, 384kHz PCM Interface, TSSOP-20"
+		(property "Description" "100 dB audio stereo DAC with PLL and 32-bit, 384 kHz PCM interface, TSSOP-20"
 			(at 58.42 54.61 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" "C131154"
+			(at 57.15 35.56 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" "PCM5100APWR"
+			(at 57.15 35.56 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Manufacturer" "TI"
+			(at 57.15 35.56 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -6146,7 +6465,40 @@
 				)
 			)
 		)
-		(property "Voltage" "10V"
+		(property "LCSC" "C77033"
+			(at 105.41 52.07 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" "GRM1885C1H222JA01D"
+			(at 105.41 52.07 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Manufacturer" "Murata"
+			(at 105.41 52.07 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Voltage" "50V"
 			(at 107.442 52.197 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -6168,7 +6520,7 @@
 				(justify left)
 			)
 		)
-		(property "Type" "X7R"
+		(property "Type" "C0G"
 			(at 107.442 56.007 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -6260,6 +6612,39 @@
 				)
 			)
 		)
+		(property "LCSC" "C25803"
+			(at 46.736 138.176 90)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" "0603WAF1003T5E"
+			(at 46.736 138.176 90)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Manufacturer" "UNI-ROYAL"
+			(at 46.736 138.176 90)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
 		(property "Tolerance" "1%"
 			(at 44.45 141.224 90)
 			(show_name no)
@@ -6298,7 +6683,7 @@
 		)
 	)
 	(symbol
-		(lib_id "gbc-cm4-aio:PAM8302AAY")
+		(lib_id "gbc-cm4-aio:PAM8302AAS")
 		(at 68.58 135.89 0)
 		(unit 1)
 		(body_style 1)
@@ -6319,7 +6704,7 @@
 				(justify left)
 			)
 		)
-		(property "Value" "PAM8302AAY"
+		(property "Value" "PAM8302AAS"
 			(at 63.5 123.19 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -6330,7 +6715,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "gbc-cm4-aio:DFN-8-1EP_3x3mm_P0.65mm_EP1.55x2.4mm"
+		(property "Footprint" "gbc-cm4-aio:MSOP-8_3x3mm_P0.65mm"
 			(at 68.58 135.89 0)
 			(hide yes)
 			(show_name no)
@@ -6352,7 +6737,40 @@
 				)
 			)
 		)
-		(property "Description" "2.5W Filterless Class-D Mono Audio Amplifier, DFN-8"
+		(property "Description" "2.5 W filterless class-D mono audio amplifier, MSOP-8"
+			(at 68.58 135.89 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" "C113367"
+			(at 68.58 135.89 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" "PAM8302AASCR"
+			(at 68.58 135.89 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Manufacturer" "Diodes"
 			(at 68.58 135.89 0)
 			(hide yes)
 			(show_name no)
@@ -6743,7 +7161,40 @@
 				)
 			)
 		)
-		(property "Voltage" "10V"
+		(property "LCSC" "C77033"
+			(at 105.41 39.37 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" "GRM1885C1H222JA01D"
+			(at 105.41 39.37 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Manufacturer" "Murata"
+			(at 105.41 39.37 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Voltage" "50V"
 			(at 107.442 39.497 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -6765,7 +7216,7 @@
 				(justify left)
 			)
 		)
-		(property "Type" "X7R"
+		(property "Type" "C0G"
 			(at 107.442 43.307 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -6848,6 +7299,39 @@
 		)
 		(property "Description" "Resistor, US symbol"
 			(at 97.79 46.99 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" "C23179"
+			(at 97.536 48.006 90)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" "0603WAF4700T5E"
+			(at 97.536 48.006 90)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Manufacturer" "UNI-ROYAL"
+			(at 97.536 48.006 90)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -6949,6 +7433,50 @@
 		)
 		(property "Description" "Unpolarized capacitor"
 			(at 95.25 124.46 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Voltage" "50V"
+			(at 94.2848 120.65 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" "C85973"
+			(at 94.2848 120.65 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" "GRM1885C1H103JA01D"
+			(at 94.2848 120.65 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Manufacturer" "Murata"
+			(at 94.2848 120.65 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -7274,6 +7802,39 @@
 				)
 			)
 		)
+		(property "LCSC" "C100082"
+			(at 73.66 72.39 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" "CL10B225KP8NNNC"
+			(at 73.66 72.39 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Manufacturer" "Samsung"
+			(at 73.66 72.39 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
 		(property "Voltage" "10V"
 			(at 75.692 72.517 0)
 			(show_name no)
@@ -7466,6 +8027,39 @@
 				)
 			)
 		)
+		(property "LCSC" "C23214"
+			(at 65.786 169.926 90)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" "0603WAF680KT5E"
+			(at 65.786 169.926 90)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Manufacturer" "UNI-ROYAL"
+			(at 65.786 169.926 90)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
 		(property "Tolerance" "1%"
 			(at 63.5 172.974 90)
 			(show_name no)
@@ -7645,6 +8239,50 @@
 				)
 			)
 		)
+		(property "Voltage" "50V"
+			(at 36.83 136.1948 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" "C21122"
+			(at 36.83 136.1948 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" "CL10B223KB8NNNC"
+			(at 36.83 136.1948 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Manufacturer" "Samsung"
+			(at 36.83 136.1948 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
 		(pin "1"
 			(uuid "29a8e8dd-7b38-40c4-9c3c-065a72bd7d34")
 		)
@@ -7726,7 +8364,40 @@
 				)
 			)
 		)
-		(property "Voltage" "25V"
+		(property "LCSC" "C14663"
+			(at 173.99 57.15 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" "CC0603KRX7R9BB104"
+			(at 173.99 57.15 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Manufacturer" "Yageo"
+			(at 173.99 57.15 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Voltage" "50V"
 			(at 176.022 57.277 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -7840,7 +8511,40 @@
 				)
 			)
 		)
-		(property "Voltage" "25V"
+		(property "LCSC" "C14663"
+			(at 194.31 57.15 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" "CC0603KRX7R9BB104"
+			(at 194.31 57.15 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Manufacturer" "Yageo"
+			(at 194.31 57.15 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Voltage" "50V"
 			(at 196.342 57.277 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -7943,6 +8647,50 @@
 		)
 		(property "Description" "Unpolarized capacitor"
 			(at 95.25 142.24 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Voltage" "50V"
+			(at 94.2848 138.43 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" "C85973"
+			(at 94.2848 138.43 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" "GRM1885C1H103JA01D"
+			(at 94.2848 138.43 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Manufacturer" "Murata"
+			(at 94.2848 138.43 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -8188,7 +8936,40 @@
 				)
 			)
 		)
-		(property "Voltage" "25V"
+		(property "LCSC" "C14663"
+			(at 120.65 156.21 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" "CC0603KRX7R9BB104"
+			(at 120.65 156.21 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Manufacturer" "Yageo"
+			(at 120.65 156.21 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Voltage" "50V"
 			(at 122.682 156.337 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -8242,9 +9023,9 @@
 		(unit 1)
 		(body_style 1)
 		(exclude_from_sim no)
-		(in_bom yes)
+		(in_bom no)
 		(on_board yes)
-		(in_pos_files yes)
+		(in_pos_files no)
 		(dnp no)
 		(uuid "adc14f9a-d757-44d9-8532-352e807e7d21")
 		(property "Reference" "SPK-1"
@@ -8380,6 +9161,39 @@
 				)
 			)
 		)
+		(property "LCSC" "C22355760"
+			(at 44.45 154.94 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" "PJ-307"
+			(at 44.45 154.94 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Manufacturer" "SOFNG"
+			(at 44.45 154.94 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
 		(pin "R"
 			(uuid "d08b91ce-bea6-4158-a6ff-e510f86c63b8")
 		)
@@ -8468,6 +9282,50 @@
 				)
 			)
 		)
+		(property "Voltage" "50V"
+			(at 36.83 123.4948 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" "C85973"
+			(at 36.83 123.4948 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" "GRM1885C1H103JA01D"
+			(at 36.83 123.4948 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Manufacturer" "Murata"
+			(at 36.83 123.4948 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
 		(pin "1"
 			(uuid "3881313e-b02b-4db9-8fc4-5b4f330308f4")
 		)
@@ -8539,6 +9397,39 @@
 			)
 		)
 		(property "Description" "Unpolarized capacitor, small symbol"
+			(at 74.93 55.88 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" "C100082"
+			(at 74.93 55.88 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" "CL10B225KP8NNNC"
+			(at 74.93 55.88 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Manufacturer" "Samsung"
 			(at 74.93 55.88 0)
 			(hide yes)
 			(show_name no)
@@ -8739,6 +9630,50 @@
 				)
 			)
 		)
+		(property "Voltage" "50V"
+			(at 36.83 129.8448 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" "C85973"
+			(at 36.83 129.8448 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" "GRM1885C1H103JA01D"
+			(at 36.83 129.8448 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Manufacturer" "Murata"
+			(at 36.83 129.8448 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
 		(pin "1"
 			(uuid "05204850-79a3-473b-a505-d646eab8cafa")
 		)
@@ -8811,6 +9746,39 @@
 		)
 		(property "Description" "Resistor, US symbol"
 			(at 46.99 124.46 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" "C25811"
+			(at 46.736 125.476 90)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" "0603WAF2003T5E"
+			(at 46.736 125.476 90)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Manufacturer" "UNI-ROYAL"
+			(at 46.736 125.476 90)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -8923,7 +9891,40 @@
 				)
 			)
 		)
-		(property "Voltage" "10V"
+		(property "LCSC" "C96446"
+			(at 184.15 57.15 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" "CL10A106MA8NRNC"
+			(at 184.15 57.15 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Manufacturer" "Samsung"
+			(at 184.15 57.15 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Voltage" "25V"
 			(at 186.182 57.277 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -8945,7 +9946,7 @@
 				(justify left)
 			)
 		)
-		(property "Type" "X7R"
+		(property "Type" "X5R"
 			(at 186.182 61.087 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -9029,6 +10030,39 @@
 		)
 		(property "Description" "Resistor, US symbol"
 			(at 97.79 44.45 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" "C23179"
+			(at 97.536 43.434 90)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" "0603WAF4700T5E"
+			(at 97.536 43.434 90)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Manufacturer" "UNI-ROYAL"
+			(at 97.536 43.434 90)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -9219,7 +10253,40 @@
 				)
 			)
 		)
-		(property "Voltage" "10V"
+		(property "LCSC" "C96446"
+			(at 143.51 57.15 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" "CL10A106MA8NRNC"
+			(at 143.51 57.15 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Manufacturer" "Samsung"
+			(at 143.51 57.15 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Voltage" "25V"
 			(at 145.542 57.277 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -9241,7 +10308,7 @@
 				(justify left)
 			)
 		)
-		(property "Type" "X7R"
+		(property "Type" "X5R"
 			(at 145.542 61.087 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -9489,7 +10556,40 @@
 				)
 			)
 		)
-		(property "Voltage" "10V"
+		(property "LCSC" "C96446"
+			(at 163.83 57.15 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" "CL10A106MA8NRNC"
+			(at 163.83 57.15 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Manufacturer" "Samsung"
+			(at 163.83 57.15 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Voltage" "25V"
 			(at 165.862 57.277 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -9511,7 +10611,7 @@
 				(justify left)
 			)
 		)
-		(property "Type" "X7R"
+		(property "Type" "X5R"
 			(at 165.862 61.087 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -9635,7 +10735,7 @@
 				)
 			)
 		)
-		(property "Value" "Ferrite"
+		(property "Value" "600R"
 			(at 83.82 138.43 90)
 			(show_name no)
 			(do_not_autoplace no)
@@ -9678,7 +10778,40 @@
 				)
 			)
 		)
-		(property "DCR" "0.3R"
+		(property "LCSC" "C21519"
+			(at 83.82 135.89 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" "MPZ2012S601AT000"
+			(at 83.82 135.89 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Manufacturer" "TDK"
+			(at 83.82 135.89 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "DCR" "0.1R"
 			(at 83.82 138.43 0)
 			(hide yes)
 			(show_name no)
@@ -9699,160 +10832,6 @@
 			(project "gbc-cm4-aio"
 				(path "/4dda0f32-68f6-467e-9c4a-af7e2b8a8793/ea65d9bc-57ff-56f9-8e8f-50fb47759136"
 					(reference "L2")
-					(unit 1)
-				)
-			)
-		)
-	)
-	(symbol
-		(lib_id "gbc-cm4-aio:+3V3")
-		(at 152.4 85.09 0)
-		(unit 1)
-		(body_style 1)
-		(exclude_from_sim no)
-		(in_bom yes)
-		(on_board yes)
-		(in_pos_files yes)
-		(dnp no)
-		(uuid "f0104e76-bec7-50d3-9823-eec34934f8c1")
-		(property "Reference" "#PWR1058"
-			(at 152.4 85.09 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Value" "+3V3"
-			(at 152.4 80.01 0)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Footprint" ""
-			(at 152.4 85.09 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Datasheet" ""
-			(at 152.4 85.09 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Description" "Power symbol creates a global label with name \\\"+3V3\\\""
-			(at 152.4 85.09 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(pin "1"
-			(uuid "d7dd308d-647c-54c5-b315-574593fc883e")
-		)
-		(instances
-			(project "gbc-cm4-aio"
-				(path "/4dda0f32-68f6-467e-9c4a-af7e2b8a8793/ea65d9bc-57ff-56f9-8e8f-50fb47759136"
-					(reference "#PWR1058")
-					(unit 1)
-				)
-			)
-		)
-	)
-	(symbol
-		(lib_id "gbc-cm4-aio:+3V3A")
-		(at 182.88 85.09 0)
-		(unit 1)
-		(body_style 1)
-		(exclude_from_sim no)
-		(in_bom yes)
-		(on_board yes)
-		(in_pos_files yes)
-		(dnp no)
-		(uuid "f64a67e4-1dc9-5b93-88d6-944200b2b925")
-		(property "Reference" "#PWR1059"
-			(at 182.88 85.09 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Value" "+3V3A"
-			(at 182.88 80.01 0)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Footprint" ""
-			(at 182.88 85.09 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Datasheet" ""
-			(at 182.88 85.09 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Description" "Power symbol creates a global label with name \\\"+3V3A\\\""
-			(at 182.88 85.09 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(pin "1"
-			(uuid "df51c936-eaaf-5663-bfde-4da687a07919")
-		)
-		(instances
-			(project "gbc-cm4-aio"
-				(path "/4dda0f32-68f6-467e-9c4a-af7e2b8a8793/ea65d9bc-57ff-56f9-8e8f-50fb47759136"
-					(reference "#PWR1059")
 					(unit 1)
 				)
 			)
@@ -10071,6 +11050,39 @@
 		)
 		(property "Description" "Resistor, US symbol"
 			(at 46.99 130.81 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" "C25811"
+			(at 46.736 131.826 90)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" "0603WAF2003T5E"
+			(at 46.736 131.826 90)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Manufacturer" "UNI-ROYAL"
+			(at 46.736 131.826 90)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)

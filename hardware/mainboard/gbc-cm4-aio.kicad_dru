@@ -109,7 +109,21 @@
 	(constraint skew (max 0.5mm) (within_diff_pairs))
 	(condition "A.hasNetclass('USB90')"))
 
+# The USB-C receptacle has each line on two contacts, and the tracks to the second
+# ones count as length. Either way round, the lines differ by less than 0.5 mm.
+(rule "USB-C pair skew"
+	(constraint skew (max 1.8mm) (within_diff_pairs))
+	(condition "A.NetName == '/USB_P' || A.NetName == '/USB_N'"))
+
 # Switching converters, ESD array, radio module beside its antenna pads: these ground pads join the pour without spokes.
 (rule "Solid ground"
 	(constraint zone_connection solid)
 	(condition "A.Type == 'pad' && A.NetName == 'GND' && A.intersectsArea('U?? ground')"))
+
+# A small capacitor stands up when one of its pads cools faster: the supply pads join
+# the pours with spokes, like the ground pads. The converters' input capacitors have
+# none on either pad.
+(rule "Small capacitors"
+	(constraint zone_connection thermal_reliefs)
+	(constraint thermal_spoke_width (opt 0.3mm))
+	(condition "A.Type == 'pad' && A.NetName != 'GND' && A.NetName != '+5V' && (A.memberOfFootprint('*:C_0201_0603Metric') || A.memberOfFootprint('*:C_0402_1005Metric') || A.memberOfFootprint('*:R_0402_1005Metric'))"))

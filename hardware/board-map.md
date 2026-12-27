@@ -1,4 +1,91 @@
-# Board map (mainboard v1.2 schematic)
+# Board map
+
+Two mainboards: [v2.0](#mainboard-v20-rk3506g2) carries an RK3506G2 and is the KiCad project in `mainboard/`;
+[v1.2](#mainboard-v12-compute-module-4) carries a Compute Module 4 and is what the images and QEMU machines are for.
+
+## Mainboard v2.0 (RK3506G2)
+
+U12 is the RK3506G2 (QFN128, 128 MB DDR3L inside). Every GPIO below sits in a 3.3 V domain. At reset PWR_SW, ALERT, TXD0
+and RXD0 are pulled up, all others down; the button, NAV_* and SD_DET contacts close to ground and need the SoC's pull-up.
+
+| Pin | GPIO | Net | Peripheral |
+| --- | --- | --- | --- |
+| 16, 17 | GPIO0_A5, A4 | SDA1, SCL1 | MAX17048G fuel gauge (U4) |
+| 21 | GPIO0_A0 | ALERT | U4, open drain |
+| 19 | GPIO0_A2 | PWR_SW | power switch sense (via D9), low = on |
+| 29 | GPIO3_B3 | PWR_ON | power latch (Q3): high keeps the board on after the switch opens |
+| 125 | GPIO0_C5 | CPU_PWM | trims VDD_CPU: 1.10 V at 0 %, 0.87 V at 100 %, 0.95 V while the pin is an input |
+| 128 | GPIO0_C2 | BL_PWM | FAN5333A backlight driver (U2) |
+| 97 | GPIO1_B2 | DSI1_RESET | display connector J1 |
+| 98 | GPIO1_B3 | WIFI_PWR_EN | CHIP_EN of the Wi-Fi module (U20), R60 holds it low |
+| 26, 30, 27, 31 | GPIO3_B6, B2, B5, B1 | BTN_A, B, X, Y | SW9, SW8, SW13, SW12 and J6 |
+| 32, 33 | GPIO3_B0, A7 | BTN_START, SELECT | SW10, SW11 and J6 |
+| 108, 106, 104, 113 | GPIO1_C4, C2, C0, C6 | BTN_UP, DOWN, LEFT, RIGHT | SW2, SW5, SW7, SW6 and J6 |
+| 99, 101, 100 | GPIO1_B4, B6, B5 | NAV_UP, DOWN, CLICK | SLLB510100 navigation switch SW3 |
+| 46, 45, 43 | GPIO2_B4, B5, B7 (SAI3) | PCM_CLK, FS, DOUT | PCM5100A DAC (U5) to PAM8302A speaker amplifier and headphone jack |
+| 20 | GPIO0_A1 | ACT_LED | ACT LED (D6), low = lit |
+| 28 | GPIO3_B4 | SD_DET | card switch of J4, low = card present |
+| 123, 124 | GPIO0_C7, C6 (UART0) | RXD0, TXD0 | serial test points RX1, TX1 |
+| 53 to 59 | GPIO2_A0 to A5 (FSPI) | FSPI_* | W25N02KVZEIR 256 MB SPI NAND flash (U13) |
+| 35 to 41 | GPIO3_A0 to A5 (SDMMC) | SD_* | microSD J4, through the ESD arrays U22 and U23 |
+| 71, 72 | USB 2.0 OTG0 | USB_N, USB_P | USB-C P1 |
+| 73, 74 | USB 2.0 OTG1 | WIFI_USB_N, WIFI_USB_P | FCU760KAAMD Wi-Fi and Bluetooth module (U20, AIC8800D80) |
+| 77 to 82 | MIPI DSI, two lanes | DSI1_* | display connector J1 |
+| 63 | SARADC_IN0 | BOOT | boot mode switch SW4: maskrom download over USB-C |
+| 62 | SARADC_IN1 | RECOVERY | test point REC1 |
+
+The display connector has two DSI lanes wired. The LT031MDZ4000 adapter uses two; the LS029B3SX02 adapter needs four and does
+not work with this board.
+
+| Supply | Volt | From | On |
+| --- | --- | --- | --- |
+| +5V | 4.99 | TPS61022 boost (U10) | with the power switch or PWR_ON |
+| VDD_CPU | 0.95 | TPS62A02P (U14) | with +5V |
+| +0V9 | 0.91 | TPS62A02P (U15) | with +5V |
+| +1V35 | 1.34 | TPS62A02P (U16) | when VDD_CPU and +0V9 are good |
+| +3V3 | 3.33 | TPS628502 (U17) | when +1V35 is good and U21 has timed +5V |
+| +1V8 | 1.80 | U18 | with +3V3 |
+| +2V8 | 2.85 | U1 | with +3V3 |
+| +3V3A | 3.33 | +3V3 through FB1 | with +3V3 |
+
+U19 releases the reset when +3V3 has been up for its delay; D14 pulls the reset low whenever +3V3 is switched off.
+
+| LED | Side | Lit by |
+| --- | --- | --- |
+| D11 | front, behind the lens power indicator | +3V3 rail |
+| D5 | back, board edge (PWR) | +3V3 rail |
+| D6 | back, board edge (ACT) | ACT_LED |
+| D10 | back | +5V rail |
+| D3, D7, D4 | back edge | MCP73871 (U9) ~PG, STAT1, STAT2 |
+
+### Copper and impedance
+
+Four layers, 1.6 mm, JLCPCB stackup JLC04161H-3313, ordered with impedance control: signals on F.Cu and B.Cu, +3V3, +5V and
+0.9 V regions on In1, an unbroken ground plane on In2.
+
+| Lines | Impedance | Width / gap | Lengths |
+| --- | --- | --- | --- |
+| DSI1_* pairs | 100 ohm differential | 0.13 / 0.22 mm | pair within 0.35 mm, data to clock within 1 mm; 28 mm long |
+| USB_N, USB_P | 90 ohm differential | 0.16 / 0.19 mm | pair within 0.5 mm; 28 mm |
+| WIFI_USB_N, WIFI_USB_P | 90 ohm differential | 0.16 / 0.19 mm | pair within 0.5 mm; 24 mm |
+| antenna feed | 50 ohm | 0.16 mm | - |
+| SD_*, FSPI_* | 50 ohm | 0.16 mm | to the clock within 3.3 mm and 5.5 mm |
+
+### Assembly
+
+- The back carries the parts, the front only D11. The shell's rubber pads press the bare contacts J6; the tact switches
+  SW2 and SW5 to SW13 in the same places are not fitted, and neither are C90 and R10.
+- Every part has its order number in the schematic, except SW1: its land fits the XKB SK-1391L.
+- At JLCPCB: Standard PCBA; stackup JLC04161H-3313 with impedance control; all vias epoxy-filled and capped, because some
+  lie in pads; ENIG; no black or white solder mask, whose webs would be too narrow at U10.
+- Stencil 0.10 mm for U12's 0.35 mm pitch, with a 0.15 mm step at the Wi-Fi module U20.
+- U20 takes one reflow at up to 246 °C, so the front goes first.
+- The fiducials are on the panel's rails along the top and bottom edges; no break-off tab beside AE1 or J1.
+- P1's land pattern has two slots 0.10 mm from the board edge: accept them in the CAM question.
+- L9 to L11, C89 and C90 match the antenna (AE1); their values come from TDK's evaluation board and are to be trimmed with a
+  network analyser in the closed shell.
+
+## Mainboard v1.2 (Compute Module 4)
 
 The Orange Pi CM4 column gives the RK3566 pin at the same connector position.
 

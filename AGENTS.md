@@ -5,8 +5,10 @@ has its own guide in `qemu/AGENTS.md`.
 
 ## Layout
 
-- `hardware/`: KiCad projects: `mainboard/` (v1.2, KiCad 10) and the two
-  display adapters (KiCad 8); `board-map.md` says which CM4 GPIO drives what.
+- `hardware/`: KiCad projects: `mainboard/` (v2.0 with an RK3506G2, KiCad 10)
+  and the two display adapters (KiCad 8); `board-map.md` says which GPIO drives
+  what, on v2.0 and on the CM4 mainboard v1.2, which the images and the QEMU
+  machines are for.
 - `qemu/`: the emulator, a patch series on QEMU v11.0.0 (`qemu/AGENTS.md`).
 - `batocera/`: the `gbc-rpi-cm4-aio` and `gbc-opi-cm4-aio` (Orange Pi CM4)
   images, a patch series on Batocera 44 (`batocera/README.md`).
@@ -19,16 +21,19 @@ has its own guide in `qemu/AGENTS.md`.
 
 ## The mainboard project
 
-`gbc-cm4-aio.kicad_sch` is a block diagram: the `cm4` sheet in the middle,
-wired to `power`, `display`, `audio` and `controls`. A signal between two
-sheets is a hierarchical label on both and a labelled wire on the root, so
+`gbc-cm4-aio.kicad_sch` is a block diagram: the `soc` sheet in the middle,
+wired to `power`, `storage`, `wireless`, `display`, `audio` and `controls`;
+`soc-power` holds the SoC's supply pins and their capacitors. A signal between
+two sheets is a hierarchical label on both and a labelled wire on the root, so
 its net is `/NAME`; a net named on one sheet only is `/Sheet/NAME`. Supply
 rails are power symbols.
 
 Every symbol and footprint the board uses is in the project library
 `gbc-cm4-aio` (`gbc-cm4-aio.kicad_sym`, `gbc-cm4-aio.pretty/`), stock KiCad
 parts included, as they are on the board; project 3D models are in `3d/`.
-A new part goes into that library first.
+A new part goes into that library first. L1 and L2 share a footprint with
+capacitors and have their 3D model set on the board: updating them from the
+library resets it.
 
 The DRC rules are JLCPCB's limits for a 4-layer board with 1 oz outer and
 0.5 oz inner copper (jlcpcb.com/capabilities/pcb-capabilities): the board
@@ -36,7 +41,11 @@ setup constraints for the limits every item shares, `gbc-cm4-aio.kicad_dru`
 for the rest. The rule file also holds two exceptions for P1, whose land
 pattern puts its shell stakes 0.1 mm from the board edge and its ground
 pads 0.19 mm from its locating holes, and the design's own rules: pours
-stay 0.5 mm inside the board edge and 0.6 mm from the differential pairs.
+stay 0.5 mm inside the board edge and 0.3 mm from the lines of the net classes
+DSI100, USB90, RF50 and SE50, whose widths and gaps are for the stackup
+JLC04161H-3313; the DSI lanes have a length window and a skew limit; ground pads
+inside a rule area named `U?? ground` join the pour without spokes, supply pads
+of 0201 and 0402 parts with spokes of 0.3 mm.
 Eleven checks that are not fabrication limits stay ignored (courtyards,
 legend overlaps, thermal spokes).
 
@@ -48,10 +57,9 @@ kicad-cli sch erc hardware/mainboard/gbc-cm4-aio.kicad_sch
 kicad-cli pcb drc --schematic-parity hardware/mainboard/gbc-cm4-aio.kicad_pcb
 ```
 
-The zone fills stored in the board are not a fresh KiCad 10 fill. A
-refill passes DRC but changes 20 to 40 mm² of copper a layer, most of it
-gaps in the stored fill that close, and it redraws the small pours at J1;
-look at the result before saving it.
+Two areas stay free of copper: the antenna's window in the corner beside P1,
+on all layers, and the 9.1 mm square under the SoC on B.Cu, which holds ground
+only: RK3506G2 packages with a larger exposed pad exist.
 
 KiCad writes the project file from memory when it closes: edit
 `gbc-cm4-aio.kicad_pro` by hand only while KiCad is closed.
