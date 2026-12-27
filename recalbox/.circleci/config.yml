@@ -2,6 +2,10 @@ version: 2.1
 
 # The Recalbox images, a job per target. Merged into the pipelines that change
 # recalbox/ (.circleci/config.yml).
+#
+# Context (will-tm organization):
+#   github  GITHUB_TOKEN (contents: write on this repository): publish the
+#           images on a v* tag
 
 jobs:
   # One target's image, on the Ubuntu release Recalbox builds on. Everything
@@ -43,6 +47,21 @@ jobs:
       - store_artifacts:
           path: /tmp/checksums
 
+  # Both targets' images as files of the tag's GitHub release.
+  recalbox-release:
+    docker:
+      - image: cimg/base:current
+    resource_class: will-tm/artemis
+    steps:
+      - checkout
+      - run:
+          name: Publish << pipeline.git.tag >>
+          command: |
+            for target in gbc-rpi-cm4-aio gbc-opi-cm4-aio; do
+              ln -s "$(ls /cache/recalbox/images/$target/*-${CIRCLE_SHA1:0:7}/*.img.xz | tail -1)" .
+            done
+            utils/ci/release.sh "$CIRCLE_TAG" recalbox-*.img.xz
+
 # The targets build side by side; a target's next build waits for its last
 # (recalbox/ci.sh).
 workflows:
@@ -51,6 +70,18 @@ workflows:
       - recalbox:
           name: recalbox-gbc-rpi-cm4-aio
           target: gbc-rpi-cm4-aio
+          filters: &recalbox
+            tags:
+              only: /^v.*/
       - recalbox:
           name: recalbox-gbc-opi-cm4-aio
           target: gbc-opi-cm4-aio
+          filters: *recalbox
+      - recalbox-release:
+          requires: [recalbox-gbc-rpi-cm4-aio, recalbox-gbc-opi-cm4-aio]
+          context: github
+          filters:
+            tags:
+              only: /^v.*/
+            branches:
+              ignore: /.*/
