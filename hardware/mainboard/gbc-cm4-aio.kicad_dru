@@ -51,11 +51,13 @@
 	(constraint clearance (min 0.15mm))
 	(condition "A.Type == 'pad' && B.Type == 'pad' && A.Pad_Type == 'SMD' && B.Pad_Type == 'SMD'"))
 
-# Legend. The project ignores silk_overlap and silk_over_copper, the checks
-# that report the second rule: JLCPCB removes legend from pads.
+# Legend. The names beside the parts are 0.7 mm high; JLCPCB asks for 1 mm and
+# calls smaller text unidentifiable. The project ignores silk_overlap and
+# silk_over_copper, the checks that report the second rule: JLCPCB removes
+# legend from pads.
 (rule "Minimum Text"
 	(constraint text_thickness (min 0.15mm))
-	(constraint text_height (min 1mm))
+	(constraint text_height (min 0.7mm))
 	(layer "?.Silkscreen"))
 
 (rule "Pad to Silkscreen"

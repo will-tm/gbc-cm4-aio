@@ -40,7 +40,8 @@ The DRC rules are JLCPCB's limits for a 4-layer board with 1 oz outer and
 setup constraints for the limits every item shares, `gbc-cm4-aio.kicad_dru`
 for the rest. The rule file also holds two exceptions for P1, whose land
 pattern puts its shell stakes 0.1 mm from the board edge and its ground
-pads 0.19 mm from its locating holes, and the design's own rules: pours
+pads 0.19 mm from its locating holes, one for the names on the legend, which
+are 0.7 mm high where JLCPCB asks for 1 mm, and the design's own rules: pours
 stay 0.5 mm inside the board edge and 0.3 mm from the lines of the net classes
 DSI100, USB90, RF50 and SE50, whose widths and gaps are for the stackup
 JLC04161H-3313; the DSI lanes have a length window and a skew limit; ground pads

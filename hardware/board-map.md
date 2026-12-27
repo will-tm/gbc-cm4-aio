@@ -96,6 +96,8 @@ Four layers, 1.6 mm, JLCPCB stackup JLC04161H-3313, ordered with impedance contr
 - P1's land pattern has two slots 0.10 mm from the board edge and ground pads 0.19 mm from the locating holes: accept both
   in the CAM question. Accept the pads narrower than 0.25 mm too, 0.18 mm at U12 and 0.20 mm at U10, U22 and U23, and have
   none of them widened.
+- The names on the legend are 0.7 mm high, in lines of 0.15 mm, where JLCPCB asks for 1 mm: accept that in the CAM
+  question too.
 - L10, L11, C89, C90 and C119 match the antenna (AE1); their values come from a simulation of this corner in the closed shell
   and are to be trimmed there with a network analyser.
 
