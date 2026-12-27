@@ -76,17 +76,20 @@ Four layers, 1.6 mm, JLCPCB stackup JLC04161H-3313, ordered with impedance contr
 
 - The back carries the parts, the front only D11. The shell's rubber pads press the bare contacts J6; the tact switches
   SW2 and SW5 to SW13 in the same places are not fitted, and neither are C90 and R10.
-- Every part has its order number in the schematic, except SW1: its land fits the XKB SK-1391L.
+- Every part has its order number in the schematic, except SW1. Some have different values in the schematic and the same
+  number: group the parts list by the LCSC number.
 - At JLCPCB: Standard PCBA; stackup JLC04161H-3313 with impedance control; all vias epoxy-filled and capped, because some
   lie in pads; ENIG; no black or white solder mask, whose webs would be too narrow at U10.
 - Stencil: on the back 0.10 mm for U12's 0.35 mm pitch, with a 0.15 mm step at the Wi-Fi module U20; on the front 0.13 mm
   for D11.
-- Pad 1 of D3 to D7 and D10 is the cathode, which Kento's drawing calls 2: in the placement preview the green cathode mark
-  lies on pad 1.
+- Check rotation, offset and pin 1 of every part in the placement preview. Pad 1 of D3 to D7 and D10 is the cathode, which
+  Kento's drawing calls 2: the green cathode mark lies on pad 1.
+- X-ray of U12, for its exposed pad.
 - J2 is soldered by hand or selectively, because its pins come out beside the bare contacts of J6.
-- U20 takes one reflow at up to 246 °C, so the front goes first.
+- U20 takes one reflow at up to 246 °C, so the front goes first. D11 takes two, which the two sides use up.
 - The fiducials are on the panel's rails along the top and bottom edges; no break-off tab beside AE1 or J1.
-- P1's land pattern has two slots 0.10 mm from the board edge: accept them in the CAM question.
+- P1's land pattern has two slots 0.10 mm from the board edge and ground pads 0.19 mm from the locating holes: accept both
+  in the CAM question.
 - L9 to L11, C89 and C90 match the antenna (AE1); their values come from TDK's evaluation board and are to be trimmed with a
   network analyser in the closed shell.
 
@@ -94,7 +97,8 @@ Four layers, 1.6 mm, JLCPCB stackup JLC04161H-3313, ordered with impedance contr
 
 - Measure the room in the shell, whose limits are taken from photos: over U20 above the cartridge slot, over L8 and U21, at
   the right middle screw post, over R7, R8, R16 and R35 at the battery opening, and 1.3 mm over U6.
-- Have a switch for SW1. Its land fits the XKB SK-1391L, whose lever springs back, but the board needs one that stays on.
+- Have a switch for SW1: v1.1 has the same land in the same place, so its switch fits. It has to stay in both positions,
+  which the XKB SK-1391L, made for this land, does not.
 - Compare U20's land pattern and its pins 16 and 17, which are left open, with Quectel's Hardware Design and Footprint
   documents for the FCU760K (login needed).
 - Measure the exposed pad of an RK3506G2: the footprint has the 7.8 x 7.0 mm of datasheet 1.3 and later, older ones say
