@@ -1,7 +1,11 @@
 version: 2.1
 
-# The PaperPlane series. Merged into the pipelines that change paperplane/
-# (.circleci/config.yml).
+# The PaperPlane series and its images, a job per target. Merged into the
+# pipelines that change paperplane/ (.circleci/config.yml).
+#
+# Context (will-tm organization):
+#   github  GITHUB_TOKEN (contents: write on this repository): publish the
+#           images on a v* tag
 
 jobs:
   # The series on fresh clones of PaperPlane and its menu, and PaperPlane's
@@ -21,7 +25,105 @@ jobs:
             chown -R circleci .
             su circleci -c paperplane/ci.sh
 
+  # One target's image. PaperPlane's compilers run in arm64 containers, and the
+  # self-hosted runner is x86-64 and has no Docker: this runs on CircleCI's own
+  # arm64 machines, for credits. The builds run as root because the containers
+  # write as root into the folders they mount. SAN empty builds the menu's host
+  # tools without gcc's sanitizers, which make them several times slower.
+  paperplane-image:
+    parameters:
+      target:
+        type: string
+      chip:
+        type: string
+    machine:
+      image: ubuntu-2404:current
+    resource_class: arm.large.gen2
+    steps:
+      - checkout
+      - run:
+          name: Install the build's packages
+          command: sudo paperplane/packages.sh
+      - run:
+          name: Clone PaperPlane
+          command: |
+            paperplane/setup.sh
+            cat paperplane/*.sh $(ls paperplane/patches/{common,<< parameters.chip >>}/*.patch |
+              grep -vE -- '-(menu|tests|docs)') > /tmp/base-inputs
+      # The kernel, the loader and the libraries, under the hash of the part of
+      # the series that is PaperPlane's.
+      - restore_cache:
+          key: paperplane-base-<< parameters.target >>-{{ checksum "/tmp/base-inputs" }}
+      # The downloads and the built packages, each under the hash of what it is
+      # or of what it is made from: an old copy never goes into an image.
+      - restore_cache:
+          key: paperplane-packages-<< parameters.target >>-
+      - run:
+          name: Build the kernel, the loader and the libraries
+          command: sudo -E paperplane/build.sh << parameters.target >> base
+          no_output_timeout: 30m
+      - save_cache:
+          key: paperplane-base-<< parameters.target >>-{{ checksum "/tmp/base-inputs" }}
+          paths: [paperplane/paperplane-src/work]
+      - run:
+          name: Build the packages, the menu and the image
+          command: sudo -E SAN= paperplane/build.sh << parameters.target >>
+          no_output_timeout: 1h
+      - run:
+          name: List the packages for the cache's key
+          command: (cd ~/.cache/paperplane && find . | sort) > /tmp/packages
+          when: always
+      - save_cache:
+          key: paperplane-packages-<< parameters.target >>-{{ checksum "/tmp/packages" }}
+          paths: [~/.cache/paperplane]
+          when: always
+      - run:
+          name: Compress
+          command: |
+            mkdir images
+            xz -T0 -c paperplane/images/*.img > images/paperplane-<< parameters.target >>.img.xz
+      - store_artifacts:
+          path: images
+      - persist_to_workspace:
+          root: .
+          paths: [images]
+
+  # Both targets' images as files of the tag's GitHub release.
+  paperplane-release:
+    docker:
+      - image: cimg/base:current
+    resource_class: small
+    steps:
+      - checkout
+      - attach_workspace:
+          at: .
+      - run:
+          name: Publish << pipeline.git.tag >>
+          command: utils/ci/release.sh "$CIRCLE_TAG" images/paperplane-*.img.xz
+
 workflows:
   paperplane:
     jobs:
       - paperplane
+      - paperplane-image:
+          name: paperplane-gbc-rpi-cm4-aio
+          target: gbc-rpi-cm4-aio
+          chip: bcm2711
+          filters: &paperplane
+            branches:
+              only: main
+            tags:
+              only: /^v.*/
+      - paperplane-image:
+          name: paperplane-gbc-opi-cm4-aio
+          target: gbc-opi-cm4-aio
+          chip: rk3566
+          filters: *paperplane
+      - paperplane-release:
+          requires: [paperplane-gbc-rpi-cm4-aio, paperplane-gbc-opi-cm4-aio]
+          context: github
+          filters:
+            tags:
+              only: /^v.*/
+            branches:
+              ignore: /.*/

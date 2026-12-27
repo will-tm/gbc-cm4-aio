@@ -3,8 +3,9 @@
 # steps of its tools/clean_build.sh that these devices need, then the menu and
 # the image. Clones PaperPlane first if setup.sh has not run.
 #
-#   ./build.sh                    # gbc-rpi-cm4-aio
+#   ./build.sh                        # gbc-rpi-cm4-aio
 #   ./build.sh gbc-opi-cm4-aio
+#   ./build.sh gbc-opi-cm4-aio base   # stop before the menu and the image
 #
 # A step is skipped when its output is in paperplane-src/work/: remove the
 # output to run the step again. The image is built every time; packages come
@@ -59,5 +60,6 @@ step work/mesa-build/h700/mesa-install.tar.gz tools/build_mesa.sh
 step work/portlibs-build/h700/install tools/build_portlibs.sh
 step work/ports-build/aarch64/install tools/build_ports.sh
 
+[ "${2:-}" != base ] || exit 0
 echo ">>> the menu and the $device image"
 tools/make_image.sh --device "$device" paperplane --rebuild full --out "$here/images"
