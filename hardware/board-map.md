@@ -31,7 +31,7 @@ and RXD0 are pulled up, all others down; the button, NAV_* and SD_DET contacts c
 | 71, 72 | USB 2.0 OTG0 | USB_N, USB_P | USB-C P1 |
 | 73, 74 | USB 2.0 OTG1 | WIFI_USB_N, WIFI_USB_P | FCU760KAAMD Wi-Fi and Bluetooth module (U20, AIC8800D80) |
 | 77 to 82 | MIPI DSI, two lanes | DSI1_* | display connector J1 |
-| 63 | SARADC_IN0 | BOOT | boot mode switch SW4: maskrom download over USB-C |
+| 63 | SARADC_IN0 | BOOT | boot button SW4: held down at reset, maskrom download over USB-C |
 | 62 | SARADC_IN1 | RECOVERY | test point REC1 |
 
 The display connector has two DSI lanes wired. The LT031MDZ4000 adapter uses two; the LS029B3SX02 adapter needs four and does
@@ -96,8 +96,8 @@ Four layers, 1.6 mm, JLCPCB stackup JLC04161H-3313, ordered with impedance contr
 
 ### Before ordering
 
-- Measure the room in the shell, whose limits are taken from photos: over U20 above the cartridge slot, over L8 and U21, at
-  the right middle screw post, over R7, R8, R16 and R35 at the battery opening, and 1.3 mm over U6.
+- Measure the room in the shell, whose limits are taken from photos: over U20 above the cartridge slot, over L8, at the
+  right middle screw post, over R7, R8, R16 and R35 at the battery opening, and 1.3 mm over U6.
 - Have a switch for SW1: v1.1 has the same land in the same place, so its switch fits. It has to stay in both positions,
   which the XKB SK-1391L, made for this land, does not.
 - Compare U20's land pattern and its pins 16 and 17, which are left open, with Quectel's Hardware Design and Footprint
