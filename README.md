@@ -87,6 +87,9 @@ Which GPIO drives what is in the [board map](hardware/board-map.md).
 [`paperplane/`](paperplane/) one on PaperPlane 0.2.0, each with a target for each module. Each configures the
 LT031MDZ4000 panel, the I2S DAC, the gamepad, the fuel gauge, and the power switch and latch.
 
+**Download:** CI builds the images on `main`. The latest are the files of the
+[`images`](https://github.com/will-tm/gbc-cm4-aio/releases/tag/images) pre-release, named by system and target.
+
 ```sh
 cd batocera
 ./setup.sh                         # clone Batocera 44, apply the patch series
