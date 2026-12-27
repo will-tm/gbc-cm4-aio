@@ -1554,7 +1554,7 @@
 				)
 			)
 		)
-		(property "Footprint" "gbc-cm4-aio:TDK_ANT162442DT-2200A1"
+		(property "Footprint" "gbc-cm4-aio:TDK_ANT162442DT-2200A1_Corner"
 			(at 0 0 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -1576,7 +1576,7 @@
 				)
 			)
 		)
-		(property "Description" "Chip antenna 2.4/5 GHz with its printed pattern, 1.6x0.8 mm"
+		(property "Description" "Chip antenna 2.4/5 GHz with printed arms for a board corner, 1.6x0.8 mm"
 			(at 0 0 0)
 			(show_name no)
 			(do_not_autoplace no)

@@ -31,7 +31,7 @@ and RXD0 are pulled up, all others down; the button, NAV_* and SD_DET contacts c
 | 71, 72 | USB 2.0 OTG0 | USB_N, USB_P | USB-C P1 |
 | 73, 74 | USB 2.0 OTG1 | WIFI_USB_N, WIFI_USB_P | FCU760KAAMD Wi-Fi and Bluetooth module (U20, AIC8800D80) |
 | 77 to 82 | MIPI DSI, two lanes | DSI1_* | display connector J1 |
-| 63 | SARADC_IN0 | BOOT | boot button SW4: held down at reset, maskrom download over USB-C |
+| 63 | SARADC_IN0 | BOOT | boot button SW4: held down at reset, start from the microSD card, else maskrom download over USB-C |
 | 62 | SARADC_IN1 | RECOVERY | test point REC1 |
 
 The display connector has two DSI lanes wired. The LT031MDZ4000 adapter uses two; the LS029B3SX02 adapter needs four and does
@@ -68,7 +68,7 @@ Four layers, 1.6 mm, JLCPCB stackup JLC04161H-3313, ordered with impedance contr
 | --- | --- | --- | --- |
 | DSI1_* pairs | 100 ohm differential | 0.13 / 0.22 mm | pair within 0.35 mm, data to clock within 1 mm; 28 mm long |
 | USB_N, USB_P | 90 ohm differential | 0.16 / 0.19 mm | pair within 0.5 mm; 28 mm |
-| WIFI_USB_N, WIFI_USB_P | 90 ohm differential | 0.16 / 0.19 mm | pair within 0.5 mm; 24 mm |
+| WIFI_USB_N, WIFI_USB_P | 90 ohm differential | 0.16 / 0.19 mm | pair within 0.5 mm; 21 mm |
 | antenna feed | 50 ohm | 0.16 mm | - |
 | SD_*, FSPI_* | 50 ohm | 0.16 mm | to the clock within 3 mm and 5.5 mm |
 
@@ -84,20 +84,29 @@ Four layers, 1.6 mm, JLCPCB stackup JLC04161H-3313, ordered with impedance contr
   for D11.
 - Check rotation, offset and pin 1 of every part in the placement preview. Pad 1 of D3 to D7 and D10 is the cathode, which
   Kento's drawing calls 2: the green cathode mark lies on pad 1. D14 the wrong way round puts 5 V on the SoC's reset pin.
+- AE1's dot points to the top edge, towards C89; JLCPCB's part is turned by 90 degrees against the footprint. The other way
+  round the antenna is mistuned, which no continuity test shows. Its copper without mask openings stays covered.
+- The six plated 0.2 mm holes in AE1 and U9 are vias, to be filled and capped like the others.
 - X-ray of U12, for its exposed pad.
-- J2 is soldered by hand or selectively, because its pins come out beside the bare contacts of J6.
+- J2 is soldered by hand or selectively, because its pins come out beside the bare contacts of J6. No board cleaning: SW4
+  must not be washed.
 - U20 takes one reflow at up to 246 °C, so the front goes first. D11 takes two, which the two sides use up.
-- The fiducials are on the panel's rails along the top and bottom edges; no break-off tab beside AE1 or J1.
+- The fiducials are on the panel's rails along the top and bottom edges. Break-off tabs at the top edge only right of J1,
+  48.1 to 53.1 mm and 62.1 to 67.1 mm from the board's left edge, seen from the front.
 - P1's land pattern has two slots 0.10 mm from the board edge and ground pads 0.19 mm from the locating holes: accept both
   in the CAM question. Accept the pads narrower than 0.25 mm too, 0.18 mm at U12 and 0.20 mm at U10, U22 and U23, and have
   none of them widened.
-- L9 to L11, C89 and C90 match the antenna (AE1); their values come from TDK's evaluation board and are to be trimmed with a
-  network analyser in the closed shell.
+- L10, L11, C89, C90 and C119 match the antenna (AE1); their values come from a simulation of this corner in the closed shell
+  and are to be trimmed there with a network analyser.
 
 ### Before ordering
 
 - Measure the room in the shell, whose limits are taken from photos: over U20 above the cartridge slot, over L8, at the
   right middle screw post, over R7, R8, R16 and R35 at the battery opening, and 1.3 mm over U6.
+- Measure how far the display's metal reaches to the left: the antenna is laid out for 5 mm between it and the board's left
+  edge, and 2 mm less costs 2 dB at 2.4 GHz.
+- Check in the shell that an inserted microSD card can still be gripped: J4 has no ejector, and the card ends 5.9 mm inside the
+  board's edge, against 2.0 mm on v1.1.
 - Have a switch for SW1: v1.1 has the same land in the same place, so its switch fits. It has to stay in both positions,
   which the XKB SK-1391L, made for this land, does not.
 - Compare U20's land pattern and its pins 16 and 17, which are left open, with Quectel's Hardware Design and Footprint
@@ -114,6 +123,8 @@ Four layers, 1.6 mm, JLCPCB stackup JLC04161H-3313, ordered with impedance contr
 | First power-up from a bench supply at J7, without USB, limited to 0.5 A and then to 1.5 A; D12 passes a short on +5V by U10's current limit | supplies come up in the order of the table above |
 | +3V3 at U19 while the Wi-Fi module transmits | above 3.15 V; U19 resets the SoC at 3.02 to 3.14 V |
 | +3V3, U17's enable and RST1 after one of the core supplies was switched off for a moment | +3V3 below 0.7 V for 1 ms or more before it returns, for the NAND flash; RST1 low from the fault until 200 ms after that |
+| BOOT at R48, against 1V8 | at most 20 mV below it; 0.98 V with SW4 held down |
+| Wi-Fi noise floor with the display on and off | the same; AE1 stands beside the display's connector |
 | DSI1_BL_K at R13 at full brightness | 0.24 to 0.30 V; higher means that the LED current is not regulated |
 | VBUS1 while a USB-C cable is plugged in | below 7 V, the limit of U9 |
 | +5V0 and the battery current at 3.4 V with a game, sound, Wi-Fi and full brightness | above 4.75 V; U9 can pass 2 A, and Microchip recommends 1 A as a lasting load |

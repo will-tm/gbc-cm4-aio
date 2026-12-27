@@ -57,9 +57,14 @@ kicad-cli sch erc hardware/mainboard/gbc-cm4-aio.kicad_sch
 kicad-cli pcb drc --schematic-parity hardware/mainboard/gbc-cm4-aio.kicad_pcb
 ```
 
-Two areas stay free of copper: the antenna's window in the corner beside P1,
-on all layers, and the 9.1 mm square under the SoC on B.Cu, which holds ground
-only: RK3506G2 packages with a larger exposed pad exist.
+Two areas stay free of copper: the antenna's corner left of J1, on all layers,
+whose arms and rule area are part of AE1's footprint, and the 9.1 mm square
+under the SoC on B.Cu, which holds ground only: RK3506G2 packages with a larger
+exposed pad exist.
+
+The SoC and the parts it drives are all on the back, so a line stays on one
+layer unless another line or a supply area is in its way. The card's six lines
+leave out the no-copper strip under J4's contacts and pass around its ends.
 
 KiCad writes the project file from memory when it closes: edit
 `gbc-cm4-aio.kicad_pro` by hand only while KiCad is closed.

@@ -176,7 +176,7 @@
 					)
 				)
 			)
-			(property "Footprint" "gbc-cm4-aio:TDK_ANT162442DT-2200A1"
+			(property "Footprint" "gbc-cm4-aio:TDK_ANT162442DT-2200A1_Corner"
 				(at 0 0 0)
 				(show_name no)
 				(do_not_autoplace no)
@@ -198,7 +198,7 @@
 					)
 				)
 			)
-			(property "Description" "Chip antenna 2.4/5 GHz with its printed pattern, 1.6x0.8 mm"
+			(property "Description" "Chip antenna 2.4/5 GHz with printed arms for a board corner, 1.6x0.8 mm"
 				(at 0 0 0)
 				(show_name no)
 				(do_not_autoplace no)
@@ -2130,7 +2130,7 @@
 				(justify left)
 			)
 		)
-		(property "Value" "1.0pF"
+		(property "Value" "4.7pF"
 			(at 259.08 41.91 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -2196,7 +2196,7 @@
 				)
 			)
 		)
-		(property "MPN" "GJM0335C1E1R0BB01D"
+		(property "MPN" "GJM0335C1E4R7BB01D"
 			(at 256.54 40.64 0)
 			(hide yes)
 			(show_name no)
@@ -2207,7 +2207,7 @@
 				)
 			)
 		)
-		(property "LCSC" "C91603"
+		(property "LCSC" "C88876"
 			(at 256.54 40.64 0)
 			(hide yes)
 			(show_name no)
@@ -3598,131 +3598,6 @@
 		)
 	)
 	(symbol
-		(lib_id "gbc-cm4-aio:L")
-		(at 266.7 63.5 0)
-		(unit 1)
-		(body_style 1)
-		(exclude_from_sim no)
-		(in_bom yes)
-		(on_board yes)
-		(in_pos_files yes)
-		(dnp no)
-		(uuid "bd491451-b7ab-516d-83bc-9332cc31c091")
-		(property "Reference" "L9"
-			(at 269.24 62.23 0)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-				(justify left)
-			)
-		)
-		(property "Value" "3.3nH"
-			(at 269.24 64.77 0)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-				(justify left)
-			)
-		)
-		(property "Footprint" "gbc-cm4-aio:L_0201_0603Metric"
-			(at 266.7 63.5 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Datasheet" ""
-			(at 266.7 63.5 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Description" "Inductor"
-			(at 266.7 63.5 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Size" "0201"
-			(at 266.7 63.5 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Manufacturer" "Murata"
-			(at 266.7 63.5 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "MPN" "LQP03TN3N3B02D"
-			(at 266.7 63.5 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "LCSC" "C98045"
-			(at 266.7 63.5 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(pin "1"
-			(uuid "2b8284fc-e269-5825-988d-b799eeca21f0")
-		)
-		(pin "2"
-			(uuid "c170e585-4033-5c6e-96e4-91826df45e76")
-		)
-		(instances
-			(project "gbc-cm4-aio"
-				(path "/4dda0f32-68f6-467e-9c4a-af7e2b8a8793/4b803d21-f587-5e13-aaf9-6e945e69a7f2"
-					(reference "L9")
-					(unit 1)
-				)
-			)
-		)
-	)
-	(symbol
 		(lib_id "gbc-cm4-aio:ANT162442DT-2200A1")
 		(at 233.68 53.34 0)
 		(unit 1)
@@ -3753,7 +3628,7 @@
 				)
 			)
 		)
-		(property "Footprint" "gbc-cm4-aio:TDK_ANT162442DT-2200A1"
+		(property "Footprint" "gbc-cm4-aio:TDK_ANT162442DT-2200A1_Corner"
 			(at 233.68 53.34 0)
 			(hide yes)
 			(show_name no)
@@ -3775,7 +3650,7 @@
 				)
 			)
 		)
-		(property "Description" "Chip antenna 2.4/5 GHz with its printed pattern, 1.6x0.8 mm"
+		(property "Description" "Chip antenna 2.4/5 GHz with printed arms for a board corner, 1.6x0.8 mm"
 			(at 233.68 53.34 0)
 			(hide yes)
 			(show_name no)
@@ -3841,6 +3716,131 @@
 			(project "gbc-cm4-aio"
 				(path "/4dda0f32-68f6-467e-9c4a-af7e2b8a8793/4b803d21-f587-5e13-aaf9-6e945e69a7f2"
 					(reference "AE1")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "gbc-cm4-aio:C")
+		(at 266.7 63.5 0)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(uuid "e7ea4895-e94d-506a-a76f-0484e04080a3")
+		(property "Reference" "C119"
+			(at 269.24 62.23 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+		(property "Value" "2.2pF"
+			(at 269.24 64.77 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+		(property "Footprint" "gbc-cm4-aio:C_0201_0603Metric"
+			(at 266.7 63.5 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 266.7 63.5 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Description" "Unpolarized capacitor"
+			(at 266.7 63.5 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Size" "0201"
+			(at 266.7 63.5 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Manufacturer" "Murata"
+			(at 266.7 63.5 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" "GJM0335C1E2R2BB01D"
+			(at 266.7 63.5 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" "C161285"
+			(at 266.7 63.5 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "380c9989-bedb-5eeb-942d-cd85526f91b2")
+		)
+		(pin "2"
+			(uuid "9ffbd682-3de6-5703-adc7-374a0f8249ca")
+		)
+		(instances
+			(project "gbc-cm4-aio"
+				(path "/4dda0f32-68f6-467e-9c4a-af7e2b8a8793/4b803d21-f587-5e13-aaf9-6e945e69a7f2"
+					(reference "C119")
 					(unit 1)
 				)
 			)
