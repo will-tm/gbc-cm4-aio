@@ -75,11 +75,36 @@
 	(condition "A.memberOfFootprint('P1') && B.memberOfFootprint('P1')"))
 
 # Not JLCPCB limits, the design's own: pours stay 0.5 mm inside the board
-# edge and clear of the differential pairs.
+# edge.
 (rule "Pour to board edge"
 	(constraint edge_clearance (min 0.5mm))
 	(condition "A.Type == 'zone'"))
 
-(rule HighSpeedGndClearance
-	(constraint clearance (min 0.6mm))
-	(condition "A.inDiffPair('*') && B.Type =='Zone'"))
+# Controlled-impedance rules for JLC04161H-3313. They replace HighSpeedGndClearance.
+# Pour 0.3 mm (three dielectric heights) from a line shifts its impedance by 1 % or less.
+(rule "Pour to controlled-impedance lines"
+	(constraint clearance (min 0.3mm))
+	(condition "(A.hasNetclass('DSI100') || A.hasNetclass('USB90') || A.hasNetclass('RF50') || A.hasNetclass('SE50')) && A.Type == 'track' && B.Type == 'zone'"))
+
+# Between pairs: 0.4 mm keeps crosstalk under 1 %. Ground tracks are exempt, and so is
+# the fan-out: the rule area around the SoC and the courtyards of the FPC connector and
+# the USB receptacle.
+(rule "Differential pair to other tracks"
+	(layer outer)
+	(constraint clearance (min 0.4mm))
+	(condition "(A.hasNetclass('DSI100') || A.hasNetclass('USB90')) && A.Type == 'track' && B.Type == 'track' && B.NetName != 'GND' && !AB.isCoupledDiffPair() && !A.intersectsArea('SoC fan-out') && !B.intersectsArea('SoC fan-out') && !A.intersectsCourtyard('J1') && !B.intersectsCourtyard('J1') && !A.intersectsCourtyard('P1') && !B.intersectsCourtyard('P1')"))
+
+# Length matching. KiCad applies one skew rule to a net, the last that matches, so
+# the window between DSI lanes is a length rule: once the lanes are placed, set min
+# to the longest lane minus 0.9 mm and max to the longest lane.
+(rule "DSI pair skew"
+	(constraint skew (max 0.3mm) (within_diff_pairs))
+	(condition "A.hasNetclass('DSI100')"))
+
+(rule "DSI lane length"
+	(constraint length (min 0mm) (max 150mm))
+	(condition "A.hasNetclass('DSI100')"))
+
+(rule "USB pair skew"
+	(constraint skew (max 0.5mm) (within_diff_pairs))
+	(condition "A.hasNetclass('USB90')"))

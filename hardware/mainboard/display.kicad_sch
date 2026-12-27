@@ -5,7 +5,7 @@
 	(uuid "d73024a4-824c-59b6-bac2-10eafdcd5d9e")
 	(paper "A4")
 	(title_block
-		(title "GBC CM4 AIO mainboard")
+		(title "GBC RK3506 AIO mainboard")
 		(rev "${RevNum}")
 		(comment 1 "Display")
 		(comment 9 "${DrawnBy}")
@@ -3850,6 +3850,22 @@
 		(color 0 0 0 0)
 		(uuid "f15096ef-403f-48af-8ba2-cb8a15107c42")
 	)
+	(no_connect
+		(at 260.35 57.15)
+		(uuid "1041b472-f7c9-5b87-ae21-aa59d8d1d218")
+	)
+	(no_connect
+		(at 260.35 64.77)
+		(uuid "399cba88-dd78-54c1-8060-a4e95c701dc6")
+	)
+	(no_connect
+		(at 260.35 54.61)
+		(uuid "dd2e1d42-26a7-5102-931d-2f57799be846")
+	)
+	(no_connect
+		(at 260.35 62.23)
+		(uuid "fdbb1dc0-7fdb-5a84-bb0a-0ccc85e0f861")
+	)
 	(wire
 		(pts
 			(xy 144.78 45.72) (xy 144.78 54.61)
@@ -4049,16 +4065,6 @@
 			(type default)
 		)
 		(uuid "1da3dec2-b2ce-40a7-9fb8-4dcda03fc76f")
-	)
-	(wire
-		(pts
-			(xy 243.84 57.15) (xy 260.35 57.15)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "1de99fa9-4075-49d0-a686-7227c0535478")
 	)
 	(wire
 		(pts
@@ -4702,16 +4708,6 @@
 	)
 	(wire
 		(pts
-			(xy 243.84 64.77) (xy 260.35 64.77)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "9356b569-100c-42cd-8710-cd6e308417a0")
-	)
-	(wire
-		(pts
 			(xy 119.38 45.72) (xy 130.81 45.72)
 		)
 		(stroke
@@ -4832,16 +4828,6 @@
 	)
 	(wire
 		(pts
-			(xy 243.84 62.23) (xy 260.35 62.23)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "a84b39f5-000c-43da-b04e-300774b55e1d")
-	)
-	(wire
-		(pts
 			(xy 260.35 95.25) (xy 255.27 95.25)
 		)
 		(stroke
@@ -4959,16 +4945,6 @@
 			(type default)
 		)
 		(uuid "cb0d0a46-528b-4067-a2d5-ecce8aa7c8ca")
-	)
-	(wire
-		(pts
-			(xy 243.84 54.61) (xy 260.35 54.61)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "cbfaae01-2df7-4e77-9c57-f31b7f1a8fa8")
 	)
 	(wire
 		(pts
@@ -5330,17 +5306,6 @@
 		)
 		(uuid "f66fb68b-037d-4b2c-85d9-79a72a484c09")
 	)
-	(hierarchical_label "DSI1_D3_P"
-		(shape input)
-		(at 243.84 62.23 180)
-		(effects
-			(font
-				(size 1.27 1.27)
-			)
-			(justify right)
-		)
-		(uuid "07164d7c-f09c-4d97-843d-c56fb96876f7")
-	)
 	(hierarchical_label "DSI1_RESET"
 		(shape input)
 		(at 243.84 72.39 180)
@@ -5396,28 +5361,6 @@
 		)
 		(uuid "a5bb8537-d7e5-400d-92d5-4f7c6195a15f")
 	)
-	(hierarchical_label "DSI1_D2_N"
-		(shape input)
-		(at 243.84 57.15 180)
-		(effects
-			(font
-				(size 1.27 1.27)
-			)
-			(justify right)
-		)
-		(uuid "a6baca43-ce8e-42ca-9629-f80edff9dc5d")
-	)
-	(hierarchical_label "DSI1_D3_N"
-		(shape input)
-		(at 243.84 64.77 180)
-		(effects
-			(font
-				(size 1.27 1.27)
-			)
-			(justify right)
-		)
-		(uuid "c2b89157-80e3-4e0b-91b2-6a9444f0e2c3")
-	)
 	(hierarchical_label "DSI1_D1_P"
 		(shape input)
 		(at 243.84 39.37 180)
@@ -5439,17 +5382,6 @@
 			(justify right)
 		)
 		(uuid "e7ed0bc1-50db-481b-bbc4-27d4b15ef36e")
-	)
-	(hierarchical_label "DSI1_D2_P"
-		(shape input)
-		(at 243.84 54.61 180)
-		(effects
-			(font
-				(size 1.27 1.27)
-			)
-			(justify right)
-		)
-		(uuid "e967ea20-62f9-4905-bbd4-b007bdd5ea84")
 	)
 	(hierarchical_label "DSI1_D0_P"
 		(shape input)

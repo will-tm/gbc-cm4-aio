@@ -5,7 +5,7 @@
 	(uuid "e9df2f2a-e729-5c85-82b4-94f0fe920d08")
 	(paper "A4")
 	(title_block
-		(title "GBC CM4 AIO mainboard")
+		(title "GBC RK3506 AIO mainboard")
 		(rev "${RevNum}")
 		(comment 1 "Controls")
 		(comment 9 "${DrawnBy}")
