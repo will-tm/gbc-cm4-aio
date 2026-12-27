@@ -2,7 +2,7 @@ hw/misc: RK3566 system blocks, IOMMU and the RK809 PMIC
 
 diff --git a/hw/misc/rk3566_ddr.c b/hw/misc/rk3566_ddr.c
 new file mode 100644
-index 0000000..ad79bd9
+index 0000000..fd531c4
 --- /dev/null
 +++ b/hw/misc/rk3566_ddr.c
 @@ -0,0 +1,265 @@
@@ -244,8 +244,8 @@ index 0000000..ad79bd9
 +};
 +
 +static const Property ddr_properties[] = {
-+    DEFINE_PROP_LINK("grf", RK3566DDRState, grf, TYPE_RK3566_SYSCON,
-+                     RK3566SysconState *),
++    DEFINE_PROP_LINK("grf", RK3566DDRState, grf, TYPE_ROCKCHIP_SYSCON,
++                     RockchipSysconState *),
 +    DEFINE_PROP_UINT64("capacity", RK3566DDRState, capacity, 0),
 +    DEFINE_PROP_BOOL("trained", RK3566DDRState, trained, false),
 +};
@@ -706,10 +706,10 @@ index 0000000..2515e4a
 +DEFINE_TYPES(rk3566_misc_types)
 diff --git a/hw/misc/rk3566_syscon.c b/hw/misc/rk3566_syscon.c
 new file mode 100644
-index 0000000..10e9d2a
+index 0000000..f14360e
 --- /dev/null
 +++ b/hw/misc/rk3566_syscon.c
-@@ -0,0 +1,502 @@
+@@ -0,0 +1,356 @@
 +/*
 + * Rockchip RK3566 system control: GRFs, clocks and resets, power management
 + *
@@ -720,10 +720,8 @@ index 0000000..10e9d2a
 +
 +#include "qemu/osdep.h"
 +#include "qemu/log.h"
-+#include "qapi/error.h"
 +#include "hw/core/cpu.h"
 +#include "hw/core/irq.h"
-+#include "hw/core/qdev-properties.h"
 +#include "hw/misc/rk3566_syscon.h"
 +#include "migration/vmstate.h"
 +#include "system/runstate.h"
@@ -731,158 +729,26 @@ index 0000000..10e9d2a
 +#include "target/arm/cpu-qom.h"
 +#include "target/arm/multiprocessing.h"
 +
-+static bool syscon_is_plain(RK3566SysconState *s, hwaddr offset)
-+{
-+    RK3566SysconClass *c = RK3566_SYSCON_GET_CLASS(s);
-+
-+    return (offset >= s->plain_start && offset < s->plain_end) ||
-+           (c->is_plain && c->is_plain(offset));
-+}
-+
-+static uint64_t syscon_read(void *opaque, hwaddr offset, unsigned size)
-+{
-+    RK3566SysconState *s = opaque;
-+    RK3566SysconClass *c = RK3566_SYSCON_GET_CLASS(s);
-+    uint32_t value = s->regs[offset / 4];
-+
-+    return c->read ? c->read(s, offset, value) : value;
-+}
-+
-+static void syscon_write(void *opaque, hwaddr offset, uint64_t value,
-+                         unsigned size)
-+{
-+    RK3566SysconState *s = opaque;
-+    RK3566SysconClass *c = RK3566_SYSCON_GET_CLASS(s);
-+    uint32_t old = s->regs[offset / 4];
-+    uint32_t mask = syscon_is_plain(s, offset) ? UINT32_MAX : value >> 16;
-+
-+    s->regs[offset / 4] = (old & ~mask) | (value & mask);
-+    if (c->written) {
-+        c->written(s, offset, old, value);
-+    }
-+    notifier_list_notify(&s->written, GUINT_TO_POINTER((uint32_t)offset));
-+}
-+
-+static const MemoryRegionOps syscon_ops = {
-+    .read = syscon_read,
-+    .write = syscon_write,
-+    .endianness = DEVICE_LITTLE_ENDIAN,
-+    .impl = { .min_access_size = 4, .max_access_size = 4 },
-+    .valid = { .min_access_size = 4, .max_access_size = 8 },
-+};
-+
-+void rk3566_syscon_add_notifier(RK3566SysconState *s, Notifier *n)
-+{
-+    notifier_list_add(&s->written, n);
-+}
-+
-+static void syscon_reset_hold(Object *obj, ResetType type)
-+{
-+    RK3566SysconState *s = RK3566_SYSCON(obj);
-+    RK3566SysconClass *c = RK3566_SYSCON_GET_CLASS(s);
-+
-+    for (uint32_t i = 0; i < s->size; i += 4) {
-+        if (!syscon_is_plain(s, i)) {
-+            s->regs[i / 4] = 0;
-+        }
-+    }
-+    if (c->reset) {
-+        c->reset(s);
-+    }
-+    notifier_list_notify(&s->written, GUINT_TO_POINTER(UINT32_MAX));
-+}
-+
-+static void syscon_realize(DeviceState *dev, Error **errp)
-+{
-+    RK3566SysconState *s = RK3566_SYSCON(dev);
-+
-+    if (!s->size || s->size % 4) {
-+        error_setg(errp, "rk3566-syscon: 'size' must be a multiple of 4");
-+        return;
-+    }
-+    s->regs = g_new0(uint32_t, s->size / 4);
-+    memory_region_init_io(&s->iomem, OBJECT(dev), &syscon_ops, s,
-+                          s->name ?: object_get_typename(OBJECT(dev)),
-+                          s->size);
-+    sysbus_init_mmio(SYS_BUS_DEVICE(dev), &s->iomem);
-+}
-+
-+static void syscon_init(Object *obj)
-+{
-+    notifier_list_init(&RK3566_SYSCON(obj)->written);
-+}
-+
-+static void syscon_finalize(Object *obj)
-+{
-+    g_free(RK3566_SYSCON(obj)->regs);
-+}
-+
 +/* TF-A plat/rockchip/rk3568/drivers/pmu/pmu.c; the remap is bits 12:11 */
 +#define PMUSGRF_SOC_CON1            0x04
 +
-+static void pmusgrf_remap(RK3566SysconState *s)
++static void pmusgrf_remap(RockchipSysconState *s)
 +{
-+    qemu_set_irq(s->remap, extract32(s->regs[PMUSGRF_SOC_CON1 / 4], 11, 2));
++    qemu_set_irq(RK3566_PMUSGRF(s)->remap,
++                 extract32(s->regs[PMUSGRF_SOC_CON1 / 4], 11, 2));
 +}
 +
-+static int syscon_post_load(void *opaque, int version_id)
-+{
-+    RK3566SysconState *s = opaque;
-+
-+    if (s->remap) {
-+        pmusgrf_remap(s);
-+    }
-+    return 0;
-+}
-+
-+static const VMStateDescription vmstate_syscon = {
-+    .name = TYPE_RK3566_SYSCON,
-+    .version_id = 1,
-+    .minimum_version_id = 1,
-+    .post_load = syscon_post_load,
-+    .fields = (const VMStateField[]) {
-+        VMSTATE_UINT32_EQUAL(size, RK3566SysconState, NULL),
-+        VMSTATE_VBUFFER_UINT32(regs, RK3566SysconState, 1, NULL, size),
-+        VMSTATE_END_OF_LIST()
-+    },
-+};
-+
-+static const Property syscon_properties[] = {
-+    DEFINE_PROP_STRING("name", RK3566SysconState, name),
-+    DEFINE_PROP_UINT32("size", RK3566SysconState, size, 0x1000),
-+    DEFINE_PROP_UINT32("plain-start", RK3566SysconState, plain_start, 0),
-+    DEFINE_PROP_UINT32("plain-end", RK3566SysconState, plain_end, 0),
-+};
-+
-+static void syscon_class_init(ObjectClass *klass, const void *data)
-+{
-+    DeviceClass *dc = DEVICE_CLASS(klass);
-+    ResettableClass *rc = RESETTABLE_CLASS(klass);
-+
-+    dc->realize = syscon_realize;
-+    dc->vmsd = &vmstate_syscon;
-+    rc->phases.hold = syscon_reset_hold;
-+    device_class_set_props(dc, syscon_properties);
-+}
-+
-+/*
-+ * CRU. PLLs are 0x20 apart from 0: CON0 fbdiv 11:0 and postdiv1 14:12; CON1
-+ * refdiv 5:0, postdiv2 8:6, lock 10, dsmpd 12 (Linux clk-pll.c, RK3328
-+ * type). GLB_SRST_FST and _SND reset the SoC on their magic values.
-+ */
++/* CRU. GLB_SRST_FST and _SND reset the SoC on their magic values. */
 +#define CRU_PLLS_END        0xc0
 +#define CRU_GLB_SRST_FST    0xd4
 +#define CRU_GLB_SRST_SND    0xd8
 +#define CRU_SRST_FST_MAGIC  0xfdb9
 +#define CRU_SRST_SND_MAGIC  0xeca8
-+#define PLL_CON1_LOCK       BIT(10)
-+#define PLL_CON1_DSMPD      BIT(12)
 +#define CRU_GPLL            0x40
 +#define CRU_CPLL            0x60
 +#define CRU_NPLL            0x80
 +#define CRU_CLKSEL_CON0     0x100
 +#define CRU_CLKSEL_CON15    0x13c
-+#define XIN24M_HZ           24000000ULL
 +
 +/*
 + * inferred: CLKSEL_CON75 to 82, two dividers less one each, are set for the
@@ -901,27 +767,13 @@ index 0000000..10e9d2a
 +    31 << 8 | 9,    /* 24 MHz: 750 kHz; CPLL: 100 MHz */
 +};
 +
-+/* As rockchip_rk3036_pll_recalc_rate() */
-+static uint64_t cru_pll_hz(RK3566SysconState *s, hwaddr pll)
-+{
-+    const uint32_t *con = &s->regs[pll / 4];
-+    uint32_t refdiv = MAX(extract32(con[1], 0, 6), 1);
-+    uint64_t hz = XIN24M_HZ * extract32(con[0], 0, 12) / refdiv;
-+
-+    if (!(con[1] & PLL_CON1_DSMPD)) {
-+        hz += (XIN24M_HZ * extract32(con[2], 0, 24) / refdiv) >> 24;
-+    }
-+    return hz / MAX(extract32(con[0], 12, 3), 1) /
-+           MAX(extract32(con[1], 6, 3), 1);
-+}
-+
 +/* The clock tree of clk-rk3568.c; the fraction is numerator 31:16 */
-+uint64_t rk3566_cru_i2s1_tx_hz(RK3566SysconState *s)
++uint64_t rk3566_cru_i2s1_tx_hz(RockchipSysconState *s)
 +{
 +    static const uint8_t plls[4] = { CRU_GPLL, CRU_CPLL, CRU_NPLL, CRU_NPLL };
 +    uint32_t con = s->regs[CRU_CLKSEL_CON15 / 4];
 +    uint32_t frac = s->regs[CRU_CLKSEL_CON15 / 4 + 1];
-+    uint64_t src = cru_pll_hz(s, plls[extract32(con, 8, 2)]) /
++    uint64_t src = rockchip_pll_hz(s, plls[extract32(con, 8, 2)]) /
 +                   (extract32(con, 0, 7) + 1);
 +
 +    switch (extract32(con, 10, 2)) {
@@ -932,17 +784,17 @@ index 0000000..10e9d2a
 +    case 2:                     /* the pin: nothing drives it */
 +        return 0;
 +    default:
-+        return XIN24M_HZ / 2;
++        return ROCKCHIP_XIN24M_HZ / 2;
 +    }
 +}
 +
 +/*
-+ * The PLLs' fractions (CON2) and the fractional dividers take 32 bits. The
-+ * dividers are the CLKSEL_CON of clk-rk3568.c's COMPOSITE_FRACMUX clocks.
++ * The fractional dividers take 32 bits: they are the CLKSEL_CON of
++ * clk-rk3568.c's COMPOSITE_FRACMUX clocks.
 + */
 +static bool pll_is_plain(hwaddr offset)
 +{
-+    return offset < CRU_PLLS_END && offset % 0x20 == 8;
++    return offset < CRU_PLLS_END && rockchip_pll_is_plain(offset);
 +}
 +
 +static bool cru_is_plain(hwaddr offset)
@@ -961,15 +813,12 @@ index 0000000..10e9d2a
 +           offset == CRU_CLKSEL_CON0 + 5 * 4;
 +}
 +
-+static uint32_t cru_read(RK3566SysconState *s, hwaddr offset, uint32_t value)
++static uint32_t cru_read(RockchipSysconState *s, hwaddr offset, uint32_t value)
 +{
-+    if (offset < CRU_PLLS_END && offset % 0x20 == 4) {
-+        value |= PLL_CON1_LOCK;
-+    }
-+    return value;
++    return offset < CRU_PLLS_END ? rockchip_pll_read(offset, value) : value;
 +}
 +
-+static void cru_written(RK3566SysconState *s, hwaddr offset, uint32_t old,
++static void cru_written(RockchipSysconState *s, hwaddr offset, uint32_t old,
 +                        uint32_t raw)
 +{
 +    if ((offset == CRU_GLB_SRST_FST && raw == CRU_SRST_FST_MAGIC) ||
@@ -978,7 +827,7 @@ index 0000000..10e9d2a
 +    }
 +}
 +
-+static void cru_reset(RK3566SysconState *s)
++static void cru_reset(RockchipSysconState *s)
 +{
 +    /* inferred: every PLL comes up at 24 MHz * 100 / 2 = 1.2 GHz */
 +    for (uint32_t pll = 0; pll < CRU_PLLS_END; pll += 0x20) {
@@ -992,7 +841,7 @@ index 0000000..10e9d2a
 +
 +static void cru_class_init(ObjectClass *klass, const void *data)
 +{
-+    RK3566SysconClass *c = RK3566_SYSCON_CLASS(klass);
++    RockchipSysconClass *c = ROCKCHIP_SYSCON_CLASS(klass);
 +
 +    c->is_plain = cru_is_plain;
 +    c->read = cru_read;
@@ -1002,12 +851,12 @@ index 0000000..10e9d2a
 +
 +static void pmucru_class_init(ObjectClass *klass, const void *data)
 +{
-+    RK3566_SYSCON_CLASS(klass)->is_plain = pmucru_is_plain;
++    ROCKCHIP_SYSCON_CLASS(klass)->is_plain = pmucru_is_plain;
 +}
 +
 +#define PMUSGRF_CRYPTO_DISABLED     BIT(9)
 +
-+static void pmusgrf_written(RK3566SysconState *s, hwaddr offset, uint32_t old,
++static void pmusgrf_written(RockchipSysconState *s, hwaddr offset, uint32_t old,
 +                            uint32_t raw)
 +{
 +    if (offset == PMUSGRF_SOC_CON1) {
@@ -1017,23 +866,42 @@ index 0000000..10e9d2a
 +
 +static void pmusgrf_init(Object *obj)
 +{
-+    qdev_init_gpio_out_named(DEVICE(obj), &RK3566_SYSCON(obj)->remap, "remap",
++    qdev_init_gpio_out_named(DEVICE(obj), &RK3566_PMUSGRF(obj)->remap, "remap",
 +                             1);
 +}
 +
-+static void pmusgrf_reset(RK3566SysconState *s)
++static void pmusgrf_reset(RockchipSysconState *s)
 +{
 +    /* BL31 clears the bit and resets its CPU to have the instructions */
 +    s->regs[PMUSGRF_SOC_CON1 / 4] = PMUSGRF_CRYPTO_DISABLED;
 +    pmusgrf_remap(s);
 +}
 +
++static int pmusgrf_post_load(void *opaque, int version_id)
++{
++    pmusgrf_remap(ROCKCHIP_SYSCON(opaque));
++    return 0;
++}
++
++static const VMStateDescription vmstate_pmusgrf = {
++    .name = TYPE_RK3566_PMUSGRF,
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .post_load = pmusgrf_post_load,
++    .fields = (const VMStateField[]) {
++        VMSTATE_STRUCT(parent_obj, RK3566PMUSGRFState, 1,
++                       vmstate_rockchip_syscon, RockchipSysconState),
++        VMSTATE_END_OF_LIST()
++    },
++};
++
 +static void pmusgrf_class_init(ObjectClass *klass, const void *data)
 +{
-+    RK3566SysconClass *c = RK3566_SYSCON_CLASS(klass);
++    RockchipSysconClass *c = ROCKCHIP_SYSCON_CLASS(klass);
 +
 +    c->written = pmusgrf_written;
 +    c->reset = pmusgrf_reset;
++    DEVICE_CLASS(klass)->vmsd = &vmstate_pmusgrf;
 +}
 +
 +/*
@@ -1061,16 +929,9 @@ index 0000000..10e9d2a
 +#define CORE_PM_INT_WAKEUP_EN   BIT(1)
 +#define CORE_PM_SFT_WAKEUP_EN   BIT(3)
 +
-+static unsigned pmu_cpu_pm(RK3566SysconState *s, unsigned cpu)
++static unsigned pmu_cpu_pm(RockchipSysconState *s, unsigned cpu)
 +{
 +    return s->regs[(PMU_CPUAPM_CON0 + cpu / 2 * 4) / 4] >> (cpu % 2 * 8);
-+}
-+
-+static bool cpu_in_wfi(unsigned cpu)
-+{
-+    CPUState *cs = qemu_get_cpu(cpu);
-+
-+    return cs && qatomic_read(&cs->halted);
 +}
 +
 +/*
@@ -1080,7 +941,8 @@ index 0000000..10e9d2a
 +static void pmu_sample_cpus(RK3566PMUState *s)
 +{
 +    for (unsigned i = 0; i < RK3566_PMU_NCPUS; i++) {
-+        if ((pmu_cpu_pm(RK3566_SYSCON(s), i) & CORE_PM_EN) && cpu_in_wfi(i)) {
++        if ((pmu_cpu_pm(ROCKCHIP_SYSCON(s), i) & CORE_PM_EN) &&
++            rockchip_cpu_in_wfi(i)) {
 +            s->cpu_off |= BIT(i);
 +        }
 +    }
@@ -1093,10 +955,10 @@ index 0000000..10e9d2a
 + */
 +static bool cpu_is_down(RK3566PMUState *s, unsigned cpu)
 +{
-+    return (s->cpu_off & BIT(cpu)) || cpu_in_wfi(cpu);
++    return (s->cpu_off & BIT(cpu)) || rockchip_cpu_in_wfi(cpu);
 +}
 +
-+static uint32_t pmu_read(RK3566SysconState *s, hwaddr offset, uint32_t value)
++static uint32_t pmu_read(RockchipSysconState *s, hwaddr offset, uint32_t value)
 +{
 +    switch (offset) {
 +    case PMU_DSU_PWR_STATE:
@@ -1122,7 +984,7 @@ index 0000000..10e9d2a
 +    return value;
 +}
 +
-+static void pmu_written(RK3566SysconState *s, hwaddr offset, uint32_t old,
++static void pmu_written(RockchipSysconState *s, hwaddr offset, uint32_t old,
 +                        uint32_t raw)
 +{
 +    RK3566PMUState *pmu = RK3566_PMU(s);
@@ -1150,7 +1012,7 @@ index 0000000..10e9d2a
 +    }
 +}
 +
-+static void pmu_reset(RK3566SysconState *s)
++static void pmu_reset(RockchipSysconState *s)
 +{
 +    RK3566_PMU(s)->cpu_off = 0;
 +}
@@ -1160,8 +1022,8 @@ index 0000000..10e9d2a
 +    .version_id = 1,
 +    .minimum_version_id = 1,
 +    .fields = (const VMStateField[]) {
-+        VMSTATE_STRUCT(parent_obj, RK3566PMUState, 1, vmstate_syscon,
-+                       RK3566SysconState),
++        VMSTATE_STRUCT(parent_obj, RK3566PMUState, 1,
++                       vmstate_rockchip_syscon, RockchipSysconState),
 +        VMSTATE_UINT32(cpu_off, RK3566PMUState),
 +        VMSTATE_END_OF_LIST()
 +    },
@@ -1169,7 +1031,7 @@ index 0000000..10e9d2a
 +
 +static void pmu_class_init(ObjectClass *klass, const void *data)
 +{
-+    RK3566SysconClass *c = RK3566_SYSCON_CLASS(klass);
++    RockchipSysconClass *c = ROCKCHIP_SYSCON_CLASS(klass);
 +
 +    c->read = pmu_read;
 +    c->written = pmu_written;
@@ -1179,17 +1041,8 @@ index 0000000..10e9d2a
 +
 +static const TypeInfo rk3566_syscon_types[] = {
 +    {
-+        .name = TYPE_RK3566_SYSCON,
-+        .parent = TYPE_SYS_BUS_DEVICE,
-+        .instance_size = sizeof(RK3566SysconState),
-+        .instance_init = syscon_init,
-+        .instance_finalize = syscon_finalize,
-+        .class_size = sizeof(RK3566SysconClass),
-+        .class_init = syscon_class_init,
-+    },
-+    {
 +        .name = TYPE_RK3566_CRU,
-+        .parent = TYPE_RK3566_SYSCON,
++        .parent = TYPE_ROCKCHIP_SYSCON,
 +        .class_init = cru_class_init,
 +    },
 +    {
@@ -1199,13 +1052,14 @@ index 0000000..10e9d2a
 +    },
 +    {
 +        .name = TYPE_RK3566_PMUSGRF,
-+        .parent = TYPE_RK3566_SYSCON,
++        .parent = TYPE_ROCKCHIP_SYSCON,
++        .instance_size = sizeof(RK3566PMUSGRFState),
 +        .instance_init = pmusgrf_init,
 +        .class_init = pmusgrf_class_init,
 +    },
 +    {
 +        .name = TYPE_RK3566_PMU,
-+        .parent = TYPE_RK3566_SYSCON,
++        .parent = TYPE_ROCKCHIP_SYSCON,
 +        .instance_size = sizeof(RK3566PMUState),
 +        .class_init = pmu_class_init,
 +    },
@@ -1908,7 +1762,7 @@ index 0000000..1a68587
 +DEFINE_TYPES(iommu_types)
 diff --git a/include/hw/misc/rk3566_ddr.h b/include/hw/misc/rk3566_ddr.h
 new file mode 100644
-index 0000000..40d54ff
+index 0000000..0a85c06
 --- /dev/null
 +++ b/include/hw/misc/rk3566_ddr.h
 @@ -0,0 +1,38 @@
@@ -1944,7 +1798,7 @@ index 0000000..40d54ff
 +    qemu_irq dram_on;
 +    uint64_t capacity;          /* 1, 2, 4 or 8 GiB */
 +    bool trained;               /* set up from reset, for direct boot */
-+    RK3566SysconState *grf;     /* DDRGRF */
++    RockchipSysconState *grf;   /* DDRGRF */
 +    uint32_t ctl[RK3566_DDR_CTL_SIZE / 4];
 +    uint32_t phy[RK3566_DDR_PHY_SIZE / 4];
 +};
@@ -2024,10 +1878,10 @@ index 0000000..41f0366
 +#endif
 diff --git a/include/hw/misc/rk3566_syscon.h b/include/hw/misc/rk3566_syscon.h
 new file mode 100644
-index 0000000..019cf20
+index 0000000..4be125a
 --- /dev/null
 +++ b/include/hw/misc/rk3566_syscon.h
-@@ -0,0 +1,80 @@
+@@ -0,0 +1,48 @@
 +/*
 + * Rockchip RK3566 system control: GRFs, clocks and resets, power management
 + *
@@ -2039,60 +1893,28 @@ index 0000000..019cf20
 +#ifndef HW_MISC_RK3566_SYSCON_H
 +#define HW_MISC_RK3566_SYSCON_H
 +
-+#include "hw/core/sysbus.h"
-+#include "qemu/notify.h"
++#include "hw/misc/rockchip_syscon.h"
 +#include "qom/object.h"
-+
-+/*
-+ * A bank of 32-bit registers whose upper half is a write mask for the lower
-+ * half, as Rockchip's GRFs, CRUs and PMU have. Registers from "plain-start"
-+ * up to "plain-end" take all 32 bits and keep them over a warm reset.
-+ */
-+#define TYPE_RK3566_SYSCON "rk3566-syscon"
-+OBJECT_DECLARE_TYPE(RK3566SysconState, RK3566SysconClass, RK3566_SYSCON)
-+
-+struct RK3566SysconState {
-+    SysBusDevice parent_obj;
-+
-+    MemoryRegion iomem;
-+    char *name;
-+    uint32_t size;
-+    uint32_t plain_start;
-+    uint32_t plain_end;
-+    uint32_t *regs;
-+    NotifierList written;       /* called with the register's offset */
-+    qemu_irq remap;             /* TYPE_RK3566_PMUSGRF */
-+};
-+
-+struct RK3566SysconClass {
-+    SysBusDeviceClass parent_class;
-+
-+    /*
-+     * All optional: whether a register has no write mask, adjust a value
-+     * read, act on a register written
-+     */
-+    bool (*is_plain)(hwaddr offset);
-+    uint32_t (*read)(RK3566SysconState *s, hwaddr offset, uint32_t value);
-+    void (*written)(RK3566SysconState *s, hwaddr offset, uint32_t old,
-+                    uint32_t raw);
-+    void (*reset)(RK3566SysconState *s);
-+};
-+
-+/* Call n->notify(n, GUINT_TO_POINTER(offset)) after every register write */
-+void rk3566_syscon_add_notifier(RK3566SysconState *s, Notifier *n);
 +
 +/* The clock and reset units: PLLs lock, the global resets reset the SoC */
 +#define TYPE_RK3566_CRU "rk3566-cru"
 +#define TYPE_RK3566_PMUCRU "rk3566-pmucru"
 +
 +/* The rate of MCLK_I2S1_8CH_TX in the main CRU */
-+uint64_t rk3566_cru_i2s1_tx_hz(RK3566SysconState *s);
++uint64_t rk3566_cru_i2s1_tx_hz(RockchipSysconState *s);
 +
 +/*
 + * PMU SGRF: named GPIO output "remap" carries what 0xffff0000 decodes to,
 + * 0 boot ROM, 1 PMU SRAM, 2 system SRAM.
 + */
 +#define TYPE_RK3566_PMUSGRF "rk3566-pmusgrf"
++OBJECT_DECLARE_SIMPLE_TYPE(RK3566PMUSGRFState, RK3566_PMUSGRF)
++
++struct RK3566PMUSGRFState {
++    RockchipSysconState parent_obj;
++
++    qemu_irq remap;
++};
 +
 +/* The power management unit: power domains and CPU power */
 +#define TYPE_RK3566_PMU "rk3566-pmu"
@@ -2101,7 +1923,7 @@ index 0000000..019cf20
 +#define RK3566_PMU_NCPUS 4
 +
 +struct RK3566PMUState {
-+    RK3566SysconState parent_obj;
++    RockchipSysconState parent_obj;
 +
 +    /* CPUs whose power is off, bit by bit */
 +    uint32_t cpu_off;

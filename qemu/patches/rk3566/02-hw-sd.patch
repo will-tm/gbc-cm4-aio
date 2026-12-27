@@ -1,0 +1,228 @@
+hw/sd: the RK3566's eMMC controller
+
+diff --git a/hw/sd/rockchip_sdhci.c b/hw/sd/rockchip_sdhci.c
+new file mode 100644
+index 0000000..715415d
+--- /dev/null
++++ b/hw/sd/rockchip_sdhci.c
+@@ -0,0 +1,183 @@
++/*
++ * Rockchip RK3566 eMMC controller: SDHCI with the DesignWare vendor area
++ *
++ * The registers U-Boot needs were found in
++ * https://github.com/petabyt/clanker-rkqemu (GPL-2.0-or-later).
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#include "qemu/osdep.h"
++#include "qapi/error.h"
++#include "hw/core/qdev-properties.h"
++#include "hw/sd/rockchip_sdhci.h"
++#include "migration/vmstate.h"
++
++/* Linux drivers/mmc/host/sdhci-of-dwcmshc.c */
++#define P_VENDOR_AREA1      0x0e8       /* where the vendor registers are */
++#define VENDOR_AREA1        0x500
++#define DLL_STATUS0         0x840
++#define DLL_STATUS0_LOCKED  BIT(8)
++
++#define SDHC_CLOCK          0x2c
++#define SDHC_CLOCK_CARD_EN  BIT(2)
++
++/*
++ * inferred: 200 MHz base clock, 1024-byte blocks, 8-bit, ADMA2, high speed,
++ * SDMA, 3.3 V and 1.8 V, SDR104 (HS200)
++ */
++#define CAPABILITIES \
++    (50ull | BIT_ULL(7) | 200ull << 8 | 1ull << 16 | BIT_ULL(18) | \
++     BIT_ULL(19) | BIT_ULL(21) | BIT_ULL(22) | BIT_ULL(24) | BIT_ULL(26) | \
++     3ull << 32)
++
++static uint64_t pointers_read(void *opaque, hwaddr offset, unsigned size)
++{
++    return VENDOR_AREA1;
++}
++
++static uint64_t vendor_read(void *opaque, hwaddr offset, unsigned size)
++{
++    RockchipSDHCIState *s = opaque;
++
++    if (offset + ROCKCHIP_SDHCI_VENDOR_START == DLL_STATUS0) {
++        return DLL_STATUS0_LOCKED;
++    }
++    return s->regs[offset / 4];
++}
++
++static void vendor_write(void *opaque, hwaddr offset, uint64_t value,
++                         unsigned size)
++{
++    RockchipSDHCIState *s = opaque;
++
++    s->regs[offset / 4] = value;
++}
++
++static void pointers_write(void *opaque, hwaddr offset, uint64_t value,
++                           unsigned size)
++{
++}
++
++static const MemoryRegionOps pointers_ops = {
++    .read = pointers_read,
++    .write = pointers_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++    .impl = { .min_access_size = 4, .max_access_size = 4 },
++};
++
++static const MemoryRegionOps vendor_ops = {
++    .read = vendor_read,
++    .write = vendor_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++    .impl = { .min_access_size = 4, .max_access_size = 4 },
++};
++
++static void sdhci_vendor_reset_hold(Object *obj, ResetType type)
++{
++    RockchipSDHCIState *s = ROCKCHIP_SDHCI(obj);
++
++    memset(s->regs, 0, sizeof(s->regs));
++}
++
++static void rockchip_sdhci_realize(DeviceState *dev, Error **errp)
++{
++    RockchipSDHCIState *s = ROCKCHIP_SDHCI(dev);
++    SysBusDevice *sdhci = SYS_BUS_DEVICE(&s->sdhci);
++
++    qdev_prop_set_uint8(DEVICE(sdhci), "sd-spec-version", 3);
++    qdev_prop_set_uint8(DEVICE(sdhci), "uhs", UHS_I);
++    qdev_prop_set_uint64(DEVICE(sdhci), "capareg", CAPABILITIES);
++    if (!sysbus_realize(sdhci, errp)) {
++        return;
++    }
++    memory_region_add_subregion(&s->container, 0,
++                                sysbus_mmio_get_region(sdhci, 0));
++    memory_region_add_subregion_overlap(&s->container, P_VENDOR_AREA1,
++                                        &s->pointers, 1);
++    memory_region_add_subregion(&s->container, ROCKCHIP_SDHCI_VENDOR_START,
++                                &s->vendor);
++    sysbus_pass_irq(SYS_BUS_DEVICE(dev), sdhci);
++    object_property_add_alias(OBJECT(dev), "sd-bus", OBJECT(sdhci), "sd-bus");
++}
++
++static void rockchip_sdhci_init(Object *obj)
++{
++    RockchipSDHCIState *s = ROCKCHIP_SDHCI(obj);
++
++    memory_region_init(&s->container, obj, TYPE_ROCKCHIP_SDHCI, 0x10000);
++    memory_region_init_io(&s->pointers, obj, &pointers_ops, s,
++                          "rockchip-sdhci-pointers", 4);
++    memory_region_init_io(&s->vendor, obj, &vendor_ops, s,
++                          "rockchip-sdhci-vendor", sizeof(s->regs));
++    sysbus_init_mmio(SYS_BUS_DEVICE(obj), &s->container);
++    object_initialize_child(obj, "sdhci", &s->sdhci, TYPE_ROCKCHIP_SDHCI
++                            "-core");
++}
++
++static const VMStateDescription vmstate_rockchip_sdhci = {
++    .name = TYPE_ROCKCHIP_SDHCI,
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .fields = (const VMStateField[]) {
++        VMSTATE_UINT32_ARRAY(regs, RockchipSDHCIState,
++                             (ROCKCHIP_SDHCI_VENDOR_END -
++                              ROCKCHIP_SDHCI_VENDOR_START) / 4),
++        VMSTATE_END_OF_LIST()
++    },
++};
++
++static void rockchip_sdhci_class_init(ObjectClass *klass, const void *data)
++{
++    DeviceClass *dc = DEVICE_CLASS(klass);
++
++    dc->realize = rockchip_sdhci_realize;
++    dc->vmsd = &vmstate_rockchip_sdhci;
++    RESETTABLE_CLASS(klass)->phases.hold = sdhci_vendor_reset_hold;
++}
++
++/*
++ * The card clock does not go through the standard clock register's enable,
++ * which Linux leaves clear: to the standard part it is always on.
++ */
++static MemoryRegionOps core_ops;
++static const MemoryRegionOps *generic_ops;
++
++static void core_write(void *opaque, hwaddr offset, uint64_t value,
++                       unsigned size)
++{
++    generic_ops->write(opaque, offset,
++                       offset == SDHC_CLOCK ? value | SDHC_CLOCK_CARD_EN :
++                                              value, size);
++}
++
++static void core_init(Object *obj)
++{
++    SDHCIState *s = SYSBUS_SDHCI(obj);
++
++    if (!generic_ops) {
++        generic_ops = s->io_ops;
++        core_ops = *generic_ops;
++        core_ops.write = core_write;
++    }
++    s->io_ops = &core_ops;
++}
++
++static const TypeInfo rockchip_sdhci_types[] = {
++    {
++        .name = TYPE_ROCKCHIP_SDHCI,
++        .parent = TYPE_SYS_BUS_DEVICE,
++        .instance_size = sizeof(RockchipSDHCIState),
++        .instance_init = rockchip_sdhci_init,
++        .class_init = rockchip_sdhci_class_init,
++    },
++    {
++        .name = TYPE_ROCKCHIP_SDHCI "-core",
++        .parent = TYPE_SYSBUS_SDHCI,
++        .instance_init = core_init,
++    },
++};
++
++DEFINE_TYPES(rockchip_sdhci_types)
+diff --git a/include/hw/sd/rockchip_sdhci.h b/include/hw/sd/rockchip_sdhci.h
+new file mode 100644
+index 0000000..30cee43
+--- /dev/null
++++ b/include/hw/sd/rockchip_sdhci.h
+@@ -0,0 +1,31 @@
++/*
++ * Rockchip RK3566 eMMC controller: SDHCI with the DesignWare vendor area
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#ifndef HW_SD_ROCKCHIP_SDHCI_H
++#define HW_SD_ROCKCHIP_SDHCI_H
++
++#include "hw/core/sysbus.h"
++#include "hw/sd/sdhci.h"
++#include "qom/object.h"
++
++#define TYPE_ROCKCHIP_SDHCI "rockchip-sdhci"
++OBJECT_DECLARE_SIMPLE_TYPE(RockchipSDHCIState, ROCKCHIP_SDHCI)
++
++#define ROCKCHIP_SDHCI_VENDOR_START 0x100
++#define ROCKCHIP_SDHCI_VENDOR_END   0x1000
++
++struct RockchipSDHCIState {
++    SysBusDevice parent_obj;
++
++    MemoryRegion container, pointers, vendor;
++    SDHCIState sdhci;
++    uint32_t regs[(ROCKCHIP_SDHCI_VENDOR_END -
++                   ROCKCHIP_SDHCI_VENDOR_START) / 4];
++};
++
++#endif

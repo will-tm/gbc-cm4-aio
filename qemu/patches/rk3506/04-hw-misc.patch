@@ -1,0 +1,2043 @@
+hw/misc: RK3506 system blocks and Rockchip's hash engine
+
+diff --git a/hw/misc/rk3506_ddr.c b/hw/misc/rk3506_ddr.c
+new file mode 100644
+index 0000000..b6c54d7
+--- /dev/null
++++ b/hw/misc/rk3506_ddr.c
+@@ -0,0 +1,203 @@
++/*
++ * Rockchip RK3506 DRAM controller (Synopsys uMCTL2), its PHY and tester
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++/*
++ * What Rockchip's DRAM initialisation (rkbin rk3506_ddr_*.bin) waits for is
++ * answered as if every step succeeds at once, with the type of DRAM that is
++ * there. The PHY and the tester have no public documentation: their
++ * registers are inferred from that program.
++ */
++
++#include "qemu/osdep.h"
++#include "hw/core/irq.h"
++#include "hw/misc/rk3506_ddr.h"
++#include "migration/vmstate.h"
++
++/* uMCTL2 (Linux drivers/edac/synopsys_edac.c, U-Boot's drivers) */
++#define CTL_MSTR            0x000
++#define CTL_STAT            0x004
++#define CTL_PWRCTL          0x030
++#define CTL_SWCTL           0x320
++#define CTL_SWSTAT          0x324
++
++#define MSTR_DDR3           BIT(0)
++#define STAT_NORMAL         0x01
++#define STAT_SELFREF_SW     0x23
++#define PWRCTL_SELFREF_SW   BIT(5)
++
++#define PHY_TRAIN_CTL       0x314
++#define PHY_TRAIN_STAT      0x318
++
++#define TRAIN_CTL_START     BIT(0)
++#define TRAIN_STAT_DONE     BIT(0)
++#define TRAIN_STAT_FAILED   (3 << 3)
++
++/* Writes a pattern to the DRAM, or compares what is there with it */
++#define TEST_STAT           0x54
++#define TEST_CLEAR          0x58
++#define TEST_CTL            0xe4
++
++#define TEST_STAT_PASSED    BIT(2)
++#define TEST_CTL_START      BIT(0)
++
++static bool answers(RK3506DDRState *s)
++{
++    return s->ctl[CTL_MSTR / 4] & MSTR_DDR3;
++}
++
++static uint64_t ctl_read(void *opaque, hwaddr offset, unsigned size)
++{
++    RK3506DDRState *s = opaque;
++
++    switch (offset) {
++    case CTL_STAT:
++        return s->ctl[CTL_PWRCTL / 4] & PWRCTL_SELFREF_SW ? STAT_SELFREF_SW :
++                                                            STAT_NORMAL;
++    case CTL_SWSTAT:
++        return s->ctl[CTL_SWCTL / 4] & 1;
++    }
++    return s->ctl[offset / 4];
++}
++
++static void ctl_write(void *opaque, hwaddr offset, uint64_t value,
++                      unsigned size)
++{
++    RK3506DDRState *s = opaque;
++
++    s->ctl[offset / 4] = value;
++    if (offset == CTL_MSTR) {
++        qemu_set_irq(s->dram_on, answers(s));
++    }
++}
++
++static uint64_t phy_read(void *opaque, hwaddr offset, unsigned size)
++{
++    RK3506DDRState *s = opaque;
++
++    if (offset == PHY_TRAIN_STAT) {
++        if (!(s->phy[PHY_TRAIN_CTL / 4] & TRAIN_CTL_START)) {
++            return 0;
++        }
++        return TRAIN_STAT_DONE | (answers(s) ? 0 : TRAIN_STAT_FAILED);
++    }
++    return s->phy[offset / 4];
++}
++
++static void phy_write(void *opaque, hwaddr offset, uint64_t value,
++                      unsigned size)
++{
++    RK3506DDRState *s = opaque;
++
++    s->phy[offset / 4] = value;
++}
++
++static uint64_t test_read(void *opaque, hwaddr offset, unsigned size)
++{
++    RK3506DDRState *s = opaque;
++
++    return s->test[offset / 4];
++}
++
++static void test_write(void *opaque, hwaddr offset, uint64_t value,
++                       unsigned size)
++{
++    RK3506DDRState *s = opaque;
++
++    s->test[offset / 4] = value;
++    if (offset == TEST_CLEAR) {
++        s->test[TEST_STAT / 4] &= ~value;
++    } else if (offset == TEST_CTL && (value & TEST_CTL_START)) {
++        s->test[TEST_STAT / 4] = TEST_STAT_PASSED;
++    }
++}
++
++static const MemoryRegionOps ctl_ops = {
++    .read = ctl_read,
++    .write = ctl_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++    .impl = { .min_access_size = 4, .max_access_size = 4 },
++};
++
++static const MemoryRegionOps phy_ops = {
++    .read = phy_read,
++    .write = phy_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++    .impl = { .min_access_size = 4, .max_access_size = 4 },
++};
++
++static const MemoryRegionOps test_ops = {
++    .read = test_read,
++    .write = test_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++    .impl = { .min_access_size = 4, .max_access_size = 4 },
++};
++
++static void ddr_reset_hold(Object *obj, ResetType type)
++{
++    RK3506DDRState *s = RK3506_DDR(obj);
++
++    memset(s->ctl, 0, sizeof(s->ctl));
++    memset(s->phy, 0, sizeof(s->phy));
++    memset(s->test, 0, sizeof(s->test));
++    qemu_set_irq(s->dram_on, 0);
++}
++
++static void ddr_init(Object *obj)
++{
++    RK3506DDRState *s = RK3506_DDR(obj);
++
++    memory_region_init_io(&s->ctl_iomem, obj, &ctl_ops, s, "rk3506-ddr-ctl",
++                          RK3506_DDR_CTL_SIZE);
++    memory_region_init_io(&s->phy_iomem, obj, &phy_ops, s, "rk3506-ddr-phy",
++                          RK3506_DDR_PHY_SIZE);
++    memory_region_init_io(&s->test_iomem, obj, &test_ops, s,
++                          "rk3506-ddr-test", RK3506_DDR_TEST_SIZE);
++    sysbus_init_mmio(SYS_BUS_DEVICE(obj), &s->ctl_iomem);
++    sysbus_init_mmio(SYS_BUS_DEVICE(obj), &s->phy_iomem);
++    sysbus_init_mmio(SYS_BUS_DEVICE(obj), &s->test_iomem);
++    qdev_init_gpio_out_named(DEVICE(obj), &s->dram_on, "dram-on", 1);
++}
++
++static int ddr_post_load(void *opaque, int version_id)
++{
++    RK3506DDRState *s = opaque;
++
++    /* The line maps the RAM */
++    qemu_set_irq(s->dram_on, answers(s));
++    return 0;
++}
++
++static const VMStateDescription vmstate_ddr = {
++    .name = TYPE_RK3506_DDR,
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .post_load = ddr_post_load,
++    .fields = (const VMStateField[]) {
++        VMSTATE_UINT32_ARRAY(ctl, RK3506DDRState, RK3506_DDR_CTL_SIZE / 4),
++        VMSTATE_UINT32_ARRAY(phy, RK3506DDRState, RK3506_DDR_PHY_SIZE / 4),
++        VMSTATE_UINT32_ARRAY(test, RK3506DDRState, RK3506_DDR_TEST_SIZE / 4),
++        VMSTATE_END_OF_LIST()
++    },
++};
++
++static void ddr_class_init(ObjectClass *klass, const void *data)
++{
++    DEVICE_CLASS(klass)->vmsd = &vmstate_ddr;
++    RESETTABLE_CLASS(klass)->phases.hold = ddr_reset_hold;
++}
++
++static const TypeInfo rk3506_ddr_types[] = {
++    {
++        .name = TYPE_RK3506_DDR,
++        .parent = TYPE_SYS_BUS_DEVICE,
++        .instance_size = sizeof(RK3506DDRState),
++        .instance_init = ddr_init,
++        .class_init = ddr_class_init,
++    },
++};
++
++DEFINE_TYPES(rk3506_ddr_types)
+diff --git a/hw/misc/rk3506_misc.c b/hw/misc/rk3506_misc.c
+new file mode 100644
+index 0000000..ca80032
+--- /dev/null
++++ b/hw/misc/rk3506_misc.c
+@@ -0,0 +1,604 @@
++/*
++ * Small Rockchip RK3506 blocks: OTP, key ladder, random numbers, SARADC, TSADC
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#include "qemu/osdep.h"
++#include "qemu/bitops.h"
++#include "qemu/guest-random.h"
++#include "hw/core/irq.h"
++#include "hw/core/qdev-properties.h"
++#include "hw/misc/rk3506_misc.h"
++#include "migration/vmstate.h"
++
++/* OTP controller (Linux drivers/nvmem/rockchip-otp.c, U-Boot's as well) */
++#define OTPC_SBPI_CTRL          0x0020
++#define OTPC_SBPI_CMD_VALID_PRE 0x0024
++#define OTPC_SBPI_STATUS        0x002c
++#define OTPC_USER_CTRL          0x0100
++#define OTPC_USER_ADDR          0x0104
++#define OTPC_USER_ENABLE        0x0108
++#define OTPC_USER_QP            0x0120
++#define OTPC_USER_Q             0x0124
++#define OTPC_INT_STATUS         0x0304
++#define OTPC_SBPI_CMD_BASE      0x1000
++#define OTPC_SBPI_READ_BASE     0x2000
++
++#define OTPC_SBPI_ENABLE        BIT(0)
++#define OTPC_SBPI_FLAG          BIT(4)
++#define OTPC_SBPI_DONE          BIT(1)
++#define OTPC_USER_DONE          BIT(2)
++
++/* The user port starts at the area that is open to the normal world */
++#define OTP_NON_SECURE          0x1c0
++
++/*
++ * inferred from the reads of rkbin's rk3506_ddr_*.bin: 0xfc sets the word
++ * address, a transaction that starts with 0 reads that word, 0xa0 the ECC
++ * result. The bytes read follow those sent. OP-TEE (rk3506_tee_*.bin) also
++ * talks to a second device on the port: it sends 1, waits for the flag in
++ * the port's status to fall, sends 2 and waits for it to rise.
++ */
++#define SBPI_DEVICE_FUSES       0x02
++#define SBPI_DEVICE_POWER       0x3a
++#define SBPI_SET_ADDRESS        0xfc
++#define SBPI_READ_WORD          0x00
++#define SBPI_FLAG_CLEAR         0x01
++#define SBPI_FLAG_SET           0x02
++
++static void otp_sbpi(RK3506OTPState *s)
++{
++    unsigned n = s->sbpi_length + 1;
++
++    memset(s->sbpi_in, 0, sizeof(s->sbpi_in));
++    switch (extract32(s->sbpi_ctrl, 8, 8) << 8 | s->sbpi_out[0]) {
++    case SBPI_DEVICE_FUSES << 8 | SBPI_SET_ADDRESS:
++        s->sbpi_addr = lduw_le_p(&s->sbpi_out[1]);
++        break;
++    case SBPI_DEVICE_FUSES << 8 | SBPI_READ_WORD:
++        if (n + 2 <= sizeof(s->sbpi_in)) {
++            stw_le_p(&s->sbpi_in[n],
++                     s->fuses[s->sbpi_addr % RK3506_OTP_WORDS]);
++        }
++        break;
++    case SBPI_DEVICE_POWER << 8 | SBPI_FLAG_CLEAR:
++        s->sbpi_status &= ~OTPC_SBPI_FLAG;
++        break;
++    case SBPI_DEVICE_POWER << 8 | SBPI_FLAG_SET:
++        s->sbpi_status |= OTPC_SBPI_FLAG;
++        break;
++    }
++    s->int_status |= OTPC_SBPI_DONE;
++}
++
++static uint64_t otp_read(void *opaque, hwaddr offset, unsigned size)
++{
++    RK3506OTPState *s = opaque;
++
++    switch (offset) {
++    case OTPC_SBPI_STATUS:
++        return s->sbpi_status;
++    case OTPC_USER_CTRL:
++        return s->user_ctrl;
++    case OTPC_USER_ADDR:
++        return s->user_addr;
++    case OTPC_USER_QP:          /* no ECC error */
++        return 0;
++    case OTPC_USER_Q:
++        return s->fuses[(OTP_NON_SECURE + s->user_addr) % RK3506_OTP_WORDS];
++    case OTPC_INT_STATUS:
++        return s->int_status;
++    case OTPC_SBPI_READ_BASE ... OTPC_SBPI_READ_BASE + RK3506_OTP_SBPI * 4 - 1:
++        return s->sbpi_in[(offset - OTPC_SBPI_READ_BASE) / 4];
++    }
++    return 0;
++}
++
++static void otp_write(void *opaque, hwaddr offset, uint64_t value,
++                      unsigned size)
++{
++    RK3506OTPState *s = opaque;
++    uint32_t mask = value >> 16;
++
++    switch (offset) {
++    case OTPC_SBPI_CTRL:
++        s->sbpi_ctrl = (s->sbpi_ctrl & ~mask) | (value & mask);
++        if (value & mask & OTPC_SBPI_ENABLE) {
++            otp_sbpi(s);
++        }
++        break;
++    case OTPC_SBPI_CMD_VALID_PRE:
++        s->sbpi_length = value & 0xffff;
++        break;
++    case OTPC_USER_CTRL:
++        s->user_ctrl = (s->user_ctrl & ~mask) | (value & mask);
++        break;
++    case OTPC_USER_ADDR:
++        s->user_addr = (s->user_addr & ~mask) | (value & mask);
++        break;
++    case OTPC_USER_ENABLE:
++        if (value & mask & 1) {
++            s->int_status |= OTPC_USER_DONE;
++        }
++        break;
++    case OTPC_INT_STATUS:
++        /* Linux writes the bits to clear, rkbin their write mask */
++        s->int_status &= ~(value | mask);
++        break;
++    case OTPC_SBPI_CMD_BASE ... OTPC_SBPI_CMD_BASE + RK3506_OTP_SBPI * 4 - 1:
++        s->sbpi_out[(offset - OTPC_SBPI_CMD_BASE) / 4] = value;
++        break;
++    }
++}
++
++static const MemoryRegionOps otp_ops = {
++    .read = otp_read,
++    .write = otp_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++    .impl = { .min_access_size = 4, .max_access_size = 4 },
++};
++
++static void otp_reset_hold(Object *obj, ResetType type)
++{
++    RK3506OTPState *s = RK3506_OTP(obj);
++
++    s->user_ctrl = s->user_addr = s->int_status = 0;
++    s->sbpi_ctrl = s->sbpi_status = s->sbpi_length = s->sbpi_addr = 0;
++    memset(s->sbpi_out, 0, sizeof(s->sbpi_out));
++    memset(s->sbpi_in, 0, sizeof(s->sbpi_in));
++}
++
++static void otp_init(Object *obj)
++{
++    RK3506OTPState *s = RK3506_OTP(obj);
++    uint8_t open[0x80] = {
++        'R', 'K',
++        /* "cpu-code" (rk3502.dtsi) */
++        '5', 0x06,
++        /*
++         * What rkbin's DRAM initialisation accepts at 8 and 9: 0x101, 0x102
++         * and 0x10a. inferred: 2 and 10 are the RK3506B and the RK3506J.
++         */
++        [8] = 0x01, 0x01,
++        /* The chip's ID, which U-Boot makes the serial number from */
++        0x11, 0x11, 0x22, 0x22, 0x33, 0x33, 0x44, 0x44,
++        0x55, 0x55, 0x66, 0x66, 0x77, 0x77, 0x88, 0x88,
++    };
++
++    memory_region_init_io(&s->iomem, obj, &otp_ops, s, TYPE_RK3506_OTP,
++                          0x4000);
++    sysbus_init_mmio(SYS_BUS_DEVICE(obj), &s->iomem);
++    for (unsigned i = 0; i < sizeof(open); i += 2) {
++        s->fuses[OTP_NON_SECURE + i / 2] = lduw_le_p(&open[i]);
++    }
++}
++
++static const VMStateDescription vmstate_otp = {
++    .name = TYPE_RK3506_OTP,
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .fields = (const VMStateField[]) {
++        VMSTATE_UINT32(user_ctrl, RK3506OTPState),
++        VMSTATE_UINT32(user_addr, RK3506OTPState),
++        VMSTATE_UINT32(int_status, RK3506OTPState),
++        VMSTATE_UINT32(sbpi_ctrl, RK3506OTPState),
++        VMSTATE_UINT32(sbpi_status, RK3506OTPState),
++        VMSTATE_UINT32(sbpi_length, RK3506OTPState),
++        VMSTATE_UINT32(sbpi_addr, RK3506OTPState),
++        VMSTATE_UINT8_ARRAY(sbpi_out, RK3506OTPState, RK3506_OTP_SBPI),
++        VMSTATE_UINT8_ARRAY(sbpi_in, RK3506OTPState, RK3506_OTP_SBPI),
++        VMSTATE_END_OF_LIST()
++    },
++};
++
++static void otp_class_init(ObjectClass *klass, const void *data)
++{
++    DEVICE_CLASS(klass)->vmsd = &vmstate_otp;
++    RESETTABLE_CLASS(klass)->phases.hold = otp_reset_hold;
++}
++
++/*
++ * Key ladder: it moves keys from the fuses and its own table to the secure
++ * crypto engine, out of software's sight. inferred: what OP-TEE's binary
++ * (rkbin rk3506_tee_*.bin) starts and waits for; no fuse holds a key, so
++ * the engine's keys are 0 with and without a transfer.
++ */
++#define KEYLAD_SEND         0x450
++#define KEYLAD_SEND_START   BIT(0)
++#define KEYLAD_READ_OTP     0x640
++#define KEYLAD_READ_START   BIT(8)
++#define KEYLAD_CLEAR        0x644
++#define KEYLAD_CLEAR_START  BIT(0)
++
++static uint64_t keylad_read(void *opaque, hwaddr offset, unsigned size)
++{
++    return RK3506_KEYLAD(opaque)->regs[offset / 4];
++}
++
++static void keylad_write(void *opaque, hwaddr offset, uint64_t value,
++                         unsigned size)
++{
++    switch (offset) {
++    case KEYLAD_SEND:
++        value &= ~KEYLAD_SEND_START;
++        break;
++    case KEYLAD_READ_OTP:
++        value &= ~KEYLAD_READ_START;
++        break;
++    case KEYLAD_CLEAR:
++        value &= ~KEYLAD_CLEAR_START;
++        break;
++    }
++    RK3506_KEYLAD(opaque)->regs[offset / 4] = value;
++}
++
++static const MemoryRegionOps keylad_ops = {
++    .read = keylad_read,
++    .write = keylad_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++    .impl = { .min_access_size = 4, .max_access_size = 4 },
++};
++
++static void keylad_reset_hold(Object *obj, ResetType type)
++{
++    RK3506KeyladState *s = RK3506_KEYLAD(obj);
++
++    memset(s->regs, 0, sizeof(s->regs));
++}
++
++static void keylad_init(Object *obj)
++{
++    RK3506KeyladState *s = RK3506_KEYLAD(obj);
++
++    memory_region_init_io(&s->iomem, obj, &keylad_ops, s, TYPE_RK3506_KEYLAD,
++                          sizeof(s->regs));
++    sysbus_init_mmio(SYS_BUS_DEVICE(obj), &s->iomem);
++}
++
++static const VMStateDescription vmstate_keylad = {
++    .name = TYPE_RK3506_KEYLAD,
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .fields = (const VMStateField[]) {
++        VMSTATE_UINT32_ARRAY(regs, RK3506KeyladState, RK3506_KEYLAD_REGS),
++        VMSTATE_END_OF_LIST()
++    },
++};
++
++static void keylad_class_init(ObjectClass *klass, const void *data)
++{
++    DEVICE_CLASS(klass)->vmsd = &vmstate_keylad;
++    RESETTABLE_CLASS(klass)->phases.hold = keylad_reset_hold;
++}
++
++/*
++ * Random number generator (hal rk3506.h's TRNG_REG, Linux
++ * drivers/char/hw_random/rockchip-rng.c's rkrng). Each request bit has an
++ * acknowledge bit of the same number.
++ */
++#define RNG_CTRL            0x10
++#define RNG_REQUESTS        0x1f
++#define RNG_STATE           0x14
++#define RNG_INT_EN          0x18
++#define RNG_VERSION         0x44
++#define RNG_DATA            0x50        /* eight raw words, eight whitened */
++#define RNG_DATA_SIZE       0x40
++
++static void rng_update_irq(RK3506RNGState *s)
++{
++    qemu_set_irq(s->irq, !!(s->regs[RNG_STATE / 4] & s->regs[RNG_INT_EN / 4]));
++}
++
++static uint64_t rng_read(void *opaque, hwaddr offset, unsigned size)
++{
++    return RK3506_RNG(opaque)->regs[offset / 4];
++}
++
++static void rng_write(void *opaque, hwaddr offset, uint64_t value,
++                      unsigned size)
++{
++    RK3506RNGState *s = opaque;
++    uint32_t requests;
++
++    switch (offset) {
++    case RNG_CTRL:
++        requests = value & (value >> 16) & RNG_REQUESTS;
++        if (requests) {
++            qemu_guest_getrandom_nofail(&s->regs[RNG_DATA / 4], RNG_DATA_SIZE);
++            s->regs[RNG_STATE / 4] |= requests;
++        }
++        break;
++    case RNG_STATE:
++        s->regs[RNG_STATE / 4] &= ~value;
++        break;
++    case RNG_VERSION:
++    case RNG_DATA ... RNG_DATA + RNG_DATA_SIZE - 1:
++        break;
++    default:
++        s->regs[offset / 4] = value;
++        break;
++    }
++    rng_update_irq(s);
++}
++
++static const MemoryRegionOps rng_ops = {
++    .read = rng_read,
++    .write = rng_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++    .impl = { .min_access_size = 4, .max_access_size = 4 },
++};
++
++static void rng_reset_hold(Object *obj, ResetType type)
++{
++    RK3506RNGState *s = RK3506_RNG(obj);
++
++    memset(s->regs, 0, sizeof(s->regs));
++    rng_update_irq(s);
++}
++
++static void rng_init(Object *obj)
++{
++    RK3506RNGState *s = RK3506_RNG(obj);
++
++    memory_region_init_io(&s->iomem, obj, &rng_ops, s, TYPE_RK3506_RNG,
++                          sizeof(s->regs));
++    sysbus_init_mmio(SYS_BUS_DEVICE(obj), &s->iomem);
++    sysbus_init_irq(SYS_BUS_DEVICE(obj), &s->irq);
++}
++
++static const VMStateDescription vmstate_rng = {
++    .name = TYPE_RK3506_RNG,
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .fields = (const VMStateField[]) {
++        VMSTATE_UINT32_ARRAY(regs, RK3506RNGState, RK3506_RNG_REGS),
++        VMSTATE_END_OF_LIST()
++    },
++};
++
++static void rng_class_init(ObjectClass *klass, const void *data)
++{
++    DEVICE_CLASS(klass)->vmsd = &vmstate_rng;
++    RESETTABLE_CLASS(klass)->phases.hold = rng_reset_hold;
++}
++
++/*
++ * SARADC (Linux drivers/iio/adc/rockchip_saradc.c, version 2; U-Boot
++ * drivers/adc/rockchip-saradc-v2.c). Only the interrupt at the end of a
++ * conversion is modelled, not those of the comparators.
++ */
++#define SARADC_CONV_CON     0x000
++#define SARADC_CHANNEL(con) extract32(con, 0, 4)
++#define SARADC_START        BIT(4)
++#define SARADC_END_INT_EN   0x104
++#define SARADC_END_INT_ST   0x110
++#define SARADC_DATA         0x120
++#define SARADC_STEPS        1024
++
++static void saradc_update_irq(RK3506SARADCState *s)
++{
++    qemu_set_irq(s->irq, s->regs[SARADC_END_INT_EN / 4] &
++                         s->regs[SARADC_END_INT_ST / 4] & 1);
++}
++
++static void saradc_set_input(void *opaque, int n, int level)
++{
++    RK3506_SARADC(opaque)->input[n] = MIN(level, RK3506_SARADC_VREF);
++}
++
++static void saradc_set_reset(void *opaque, int n, int level)
++{
++    if (level) {
++        device_cold_reset(opaque);
++    }
++}
++
++static uint64_t saradc_read(void *opaque, hwaddr offset, unsigned size)
++{
++    return RK3506_SARADC(opaque)->regs[offset / 4];
++}
++
++static void saradc_write(void *opaque, hwaddr offset, uint64_t value,
++                         unsigned size)
++{
++    RK3506SARADCState *s = opaque;
++    uint32_t *reg = &s->regs[offset / 4];
++    uint32_t mask = value >> 16;
++
++    switch (offset) {
++    case SARADC_CONV_CON:
++        *reg = ((*reg & ~mask) | (value & mask)) & ~SARADC_START;
++        if (value & mask & SARADC_START) {
++            unsigned n = SARADC_CHANNEL(*reg);
++
++            if (n < RK3506_SARADC_CHANNELS) {
++                s->regs[SARADC_DATA / 4 + n] =
++                    MIN(s->input[n] * SARADC_STEPS / RK3506_SARADC_VREF,
++                        SARADC_STEPS - 1);
++            }
++            s->regs[SARADC_END_INT_ST / 4] = 1;
++        }
++        break;
++    case SARADC_END_INT_EN:
++        *reg = (*reg & ~mask) | (value & mask);
++        break;
++    case SARADC_END_INT_ST:
++        *reg &= ~value;
++        break;
++    default:
++        *reg = value;
++        break;
++    }
++    saradc_update_irq(s);
++}
++
++static const MemoryRegionOps saradc_ops = {
++    .read = saradc_read,
++    .write = saradc_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++    .impl = { .min_access_size = 4, .max_access_size = 4 },
++};
++
++static void saradc_reset_hold(Object *obj, ResetType type)
++{
++    RK3506SARADCState *s = RK3506_SARADC(obj);
++
++    memset(s->regs, 0, sizeof(s->regs));
++    saradc_update_irq(s);
++}
++
++static void saradc_init(Object *obj)
++{
++    RK3506SARADCState *s = RK3506_SARADC(obj);
++
++    memory_region_init_io(&s->iomem, obj, &saradc_ops, s, TYPE_RK3506_SARADC,
++                          sizeof(s->regs));
++    sysbus_init_mmio(SYS_BUS_DEVICE(obj), &s->iomem);
++    sysbus_init_irq(SYS_BUS_DEVICE(obj), &s->irq);
++    qdev_init_gpio_in_named(DEVICE(obj), saradc_set_input, "in",
++                            RK3506_SARADC_CHANNELS);
++    qdev_init_gpio_in_named(DEVICE(obj), saradc_set_reset, "reset", 1);
++    for (int i = 0; i < RK3506_SARADC_CHANNELS; i++) {
++        s->input[i] = RK3506_SARADC_VREF;
++    }
++}
++
++static const VMStateDescription vmstate_saradc = {
++    .name = TYPE_RK3506_SARADC,
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .fields = (const VMStateField[]) {
++        VMSTATE_UINT32_ARRAY(regs, RK3506SARADCState, RK3506_SARADC_REGS),
++        VMSTATE_UINT32_ARRAY(input, RK3506SARADCState, RK3506_SARADC_CHANNELS),
++        VMSTATE_END_OF_LIST()
++    },
++};
++
++static void saradc_class_init(ObjectClass *klass, const void *data)
++{
++    DEVICE_CLASS(klass)->vmsd = &vmstate_saradc;
++    RESETTABLE_CLASS(klass)->phases.hold = saradc_reset_hold;
++}
++
++/*
++ * TSADC (Linux drivers/thermal/rockchip_thermal.c, rk3506_tsadc_data). The
++ * alarms are not modelled.
++ */
++#define TSADC_INT_PD        0x24
++#define TSADC_HSHUT_PD      0x28
++#define TSADC_DATA0         0x2c
++
++/* The two points of rk3506_code_table around the working range */
++#define TSADC_CODE_25C      503
++#define TSADC_CODE_85C      604
++
++static uint64_t tsadc_read(void *opaque, hwaddr offset, unsigned size)
++{
++    RK3506TSADCState *s = opaque;
++
++    if (offset == TSADC_DATA0) {
++        return TSADC_CODE_25C + (s->temperature - 25000) *
++                                (TSADC_CODE_85C - TSADC_CODE_25C) / 60000;
++    }
++    return s->regs[offset / 4];
++}
++
++static void tsadc_write(void *opaque, hwaddr offset, uint64_t value,
++                        unsigned size)
++{
++    RK3506TSADCState *s = opaque;
++
++    if (offset == TSADC_INT_PD || offset == TSADC_HSHUT_PD) {
++        s->regs[offset / 4] &= ~value;
++    } else {
++        s->regs[offset / 4] = value;
++    }
++}
++
++static const MemoryRegionOps tsadc_ops = {
++    .read = tsadc_read,
++    .write = tsadc_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++    .impl = { .min_access_size = 4, .max_access_size = 4 },
++};
++
++static void tsadc_reset_hold(Object *obj, ResetType type)
++{
++    RK3506TSADCState *s = RK3506_TSADC(obj);
++
++    memset(s->regs, 0, sizeof(s->regs));
++}
++
++static void tsadc_init(Object *obj)
++{
++    RK3506TSADCState *s = RK3506_TSADC(obj);
++
++    memory_region_init_io(&s->iomem, obj, &tsadc_ops, s, TYPE_RK3506_TSADC,
++                          sizeof(s->regs));
++    sysbus_init_mmio(SYS_BUS_DEVICE(obj), &s->iomem);
++}
++
++static const VMStateDescription vmstate_tsadc = {
++    .name = TYPE_RK3506_TSADC,
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .fields = (const VMStateField[]) {
++        VMSTATE_UINT32_ARRAY(regs, RK3506TSADCState, RK3506_TSADC_REGS),
++        VMSTATE_INT32(temperature, RK3506TSADCState),
++        VMSTATE_END_OF_LIST()
++    },
++};
++
++static const Property tsadc_properties[] = {
++    DEFINE_PROP_INT32("temperature", RK3506TSADCState, temperature, 45000),
++};
++
++static void tsadc_class_init(ObjectClass *klass, const void *data)
++{
++    DEVICE_CLASS(klass)->vmsd = &vmstate_tsadc;
++    RESETTABLE_CLASS(klass)->phases.hold = tsadc_reset_hold;
++    device_class_set_props(DEVICE_CLASS(klass), tsadc_properties);
++}
++
++static const TypeInfo rk3506_misc_types[] = {
++    {
++        .name = TYPE_RK3506_OTP,
++        .parent = TYPE_SYS_BUS_DEVICE,
++        .instance_size = sizeof(RK3506OTPState),
++        .instance_init = otp_init,
++        .class_init = otp_class_init,
++    },
++    {
++        .name = TYPE_RK3506_KEYLAD,
++        .parent = TYPE_SYS_BUS_DEVICE,
++        .instance_size = sizeof(RK3506KeyladState),
++        .instance_init = keylad_init,
++        .class_init = keylad_class_init,
++    },
++    {
++        .name = TYPE_RK3506_RNG,
++        .parent = TYPE_SYS_BUS_DEVICE,
++        .instance_size = sizeof(RK3506RNGState),
++        .instance_init = rng_init,
++        .class_init = rng_class_init,
++    },
++    {
++        .name = TYPE_RK3506_SARADC,
++        .parent = TYPE_SYS_BUS_DEVICE,
++        .instance_size = sizeof(RK3506SARADCState),
++        .instance_init = saradc_init,
++        .class_init = saradc_class_init,
++    },
++    {
++        .name = TYPE_RK3506_TSADC,
++        .parent = TYPE_SYS_BUS_DEVICE,
++        .instance_size = sizeof(RK3506TSADCState),
++        .instance_init = tsadc_init,
++        .class_init = tsadc_class_init,
++    },
++};
++
++DEFINE_TYPES(rk3506_misc_types)
+diff --git a/hw/misc/rk3506_syscon.c b/hw/misc/rk3506_syscon.c
+new file mode 100644
+index 0000000..2ac3a1a
+--- /dev/null
++++ b/hw/misc/rk3506_syscon.c
+@@ -0,0 +1,401 @@
++/*
++ * Rockchip RK3506 system control: clocks and resets, pads, CPU power
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#include "qemu/osdep.h"
++#include "hw/core/cpu.h"
++#include "hw/core/irq.h"
++#include "hw/misc/rk3506_syscon.h"
++#include "migration/vmstate.h"
++#include "system/runstate.h"
++#include "target/arm/arm-powerctl.h"
++#include "target/arm/cpu-qom.h"
++#include "target/arm/multiprocessing.h"
++
++/* Linux drivers/clk/rockchip/clk.h and clk-rk3506.c */
++#define CRU_CLKSEL_CON0     0x300
++#define CRU_SOFTRST_CON19   0xa4c
++#define PRESETN_SARADC      BIT(0)
++#define CRU_GLB_RST_ST      0xc04
++#define FST_GLB_RST_ST      BIT(0)
++#define SND_GLB_RST_ST      BIT(1)
++#define CRU_GLB_SRST_FST    0xc08
++#define CRU_GLB_SRST_SND    0xc0c
++#define CRU_SRST_FST_MAGIC  0xfdb9
++#define CRU_SRST_SND_MAGIC  0xeca8
++
++/* The fractional dividers, clk-rk3506.c's COMPOSITE_FRAC, take 32 bits */
++static bool cru_is_plain(hwaddr offset)
++{
++    unsigned con = (offset - CRU_CLKSEL_CON0) / 4;
++
++    return offset >= CRU_CLKSEL_CON0 &&
++           ((con >= 5 && con <= 7) || con == 9 || (con >= 11 && con <= 13));
++}
++
++static void cru_written(RockchipSysconState *s, hwaddr offset, uint32_t old,
++                        uint32_t raw)
++{
++    RK3506CRUState *cru = RK3506_CRU(s);
++
++    if ((offset == CRU_GLB_SRST_FST && raw == CRU_SRST_FST_MAGIC) ||
++        (offset == CRU_GLB_SRST_SND && raw == CRU_SRST_SND_MAGIC)) {
++        cru->reset_status = offset == CRU_GLB_SRST_FST ? FST_GLB_RST_ST :
++                                                         SND_GLB_RST_ST;
++        qemu_system_reset_request(SHUTDOWN_CAUSE_GUEST_RESET);
++    }
++    if (offset == CRU_SOFTRST_CON19) {
++        qemu_set_irq(cru->saradc_reset,
++                     !!(s->regs[offset / 4] & PRESETN_SARADC));
++    }
++}
++
++static void cru_reset(RockchipSysconState *s)
++{
++    s->regs[CRU_GLB_RST_ST / 4] = RK3506_CRU(s)->reset_status;
++}
++
++static void cru_reset_exit(Object *obj, ResetType type)
++{
++    RK3506_CRU(obj)->reset_status = 0;
++}
++
++static void cru_init(Object *obj)
++{
++    qdev_init_gpio_out_named(DEVICE(obj), &RK3506_CRU(obj)->saradc_reset,
++                             "saradc-reset", 1);
++}
++
++static void cru_class_init(ObjectClass *klass, const void *data)
++{
++    RockchipSysconClass *c = ROCKCHIP_SYSCON_CLASS(klass);
++
++    c->is_plain = cru_is_plain;
++    c->written = cru_written;
++    c->reset = cru_reset;
++    RESETTABLE_CLASS(klass)->phases.exit = cru_reset_exit;
++}
++
++#define PMUCRU_PLLS_END     (3 * ROCKCHIP_PLL_SIZE)     /* GPLL, V0PLL, V1PLL */
++#define PMUCRU_CLKSEL_CON2  0x308       /* clk_32k_frac */
++
++static bool pmucru_is_plain(hwaddr offset)
++{
++    return (offset < PMUCRU_PLLS_END && rockchip_pll_is_plain(offset)) ||
++           offset == PMUCRU_CLKSEL_CON2;
++}
++
++static uint32_t pmucru_read(RockchipSysconState *s, hwaddr offset,
++                            uint32_t value)
++{
++    return offset < PMUCRU_PLLS_END ? rockchip_pll_read(offset, value) : value;
++}
++
++/*
++ * inferred: Rockchip's DRAM initialisation runs from V0PLL and V1PLL after
++ * it has set nothing but their first divider. Reset leaves the others at
++ * the audio rates of Linux's rk3506_pll_rates, 1179.648 and 903.168 MHz.
++ */
++static void pmucru_reset(RockchipSysconState *s)
++{
++    static const uint32_t plls[][3] = {
++        [1] = { 1 << 12 | 49, 1 << 6 | 1, 2550137 },
++        [2] = { 2 << 12 | 75, 1 << 6 | 1, 4429185 },
++    };
++
++    for (unsigned i = 1; i < ARRAY_SIZE(plls); i++) {
++        memcpy(&s->regs[i * ROCKCHIP_PLL_SIZE / 4], plls[i], sizeof(plls[i]));
++    }
++}
++
++static void pmucru_class_init(ObjectClass *klass, const void *data)
++{
++    RockchipSysconClass *c = ROCKCHIP_SYSCON_CLASS(klass);
++
++    c->is_plain = pmucru_is_plain;
++    c->read = pmucru_read;
++    c->reset = pmucru_reset;
++}
++
++/*
++ * Linux pinctrl-rockchip.c: 2 bits a pin, 1 pulls up, 2 down. The datasheet
++ * names the pull after reset with each pin. Bank 0 is in one unit, bank 1 in
++ * another and 2 and 3 in a third, but their registers follow each other, so
++ * that one table serves all.
++ */
++#define IOC_PULL_CON        0x200
++static const uint16_t ioc_pulls[] = {
++    0xaa99, 0xaaaa, 0x52aa, 0x0000,     /* GPIO0 */
++    0xaaaa, 0xaaaa, 0xaaaa, 0x00aa,     /* GPIO1 */
++    0x0559, 0xaaaa, 0x0002, 0x0000,     /* GPIO2 */
++    0xaaaa, 0x2aaa,                     /* GPIO3 */
++};
++
++static void ioc_reset(RockchipSysconState *s)
++{
++    for (unsigned i = 0; i < ARRAY_SIZE(ioc_pulls); i++) {
++        s->regs[IOC_PULL_CON / 4 + i] = ioc_pulls[i];
++    }
++}
++
++static void ioc_class_init(ObjectClass *klass, const void *data)
++{
++    ROCKCHIP_SYSCON_CLASS(klass)->reset = ioc_reset;
++}
++
++/* hal lib/CMSIS/Device/RK3506/Include/rk3506.h: a bit per CPU in WFI */
++#define GRF_CORE_CPU_STATUS     0x60
++#define CPU_STATUS_WFI(cpu)     BIT(4 + (cpu))
++
++static uint32_t grf_core_read(RockchipSysconState *s, hwaddr offset,
++                              uint32_t value)
++{
++    if (offset == GRF_CORE_CPU_STATUS) {
++        value = 0;
++        for (unsigned i = 0; i < RK3506_PMU_NCPUS; i++) {
++            if (rockchip_cpu_in_wfi(i)) {
++                value |= CPU_STATUS_WFI(i);
++            }
++        }
++    }
++    return value;
++}
++
++static void grf_core_class_init(ObjectClass *klass, const void *data)
++{
++    ROCKCHIP_SYSCON_CLASS(klass)->read = grf_core_read;
++}
++
++#define PMUGRF_SOC_STATUS       0x100
++#define NPOR_POWERGOOD          BIT(0)
++
++static uint32_t pmugrf_read(RockchipSysconState *s, hwaddr offset,
++                            uint32_t value)
++{
++    return offset == PMUGRF_SOC_STATUS ? NPOR_POWERGOOD : value;
++}
++
++static void pmugrf_class_init(ObjectClass *klass, const void *data)
++{
++    ROCKCHIP_SYSCON_CLASS(klass)->read = pmugrf_read;
++}
++
++/*
++ * PMU SGRF. inferred: OP-TEE copies code for CPUs that come out of reset to
++ * the start of SRAM and sets this bit, so the reset vector shows SRAM then.
++ */
++#define PMUSGRF_SOC_CON0        0x00
++#define PMUSGRF_REMAP           BIT(0)
++
++static void pmusgrf_remap(RockchipSysconState *s)
++{
++    qemu_set_irq(RK3506_PMUSGRF(s)->remap,
++                 !!(s->regs[PMUSGRF_SOC_CON0 / 4] & PMUSGRF_REMAP));
++}
++
++static void pmusgrf_written(RockchipSysconState *s, hwaddr offset, uint32_t old,
++                            uint32_t raw)
++{
++    if (offset == PMUSGRF_SOC_CON0) {
++        pmusgrf_remap(s);
++    }
++}
++
++static void pmusgrf_init(Object *obj)
++{
++    qdev_init_gpio_out_named(DEVICE(obj), &RK3506_PMUSGRF(obj)->remap, "remap",
++                             1);
++}
++
++static int pmusgrf_post_load(void *opaque, int version_id)
++{
++    pmusgrf_remap(ROCKCHIP_SYSCON(opaque));
++    return 0;
++}
++
++static const VMStateDescription vmstate_pmusgrf = {
++    .name = TYPE_RK3506_PMUSGRF,
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .post_load = pmusgrf_post_load,
++    .fields = (const VMStateField[]) {
++        VMSTATE_STRUCT(parent_obj, RK3506PMUSGRFState, 1,
++                       vmstate_rockchip_syscon, RockchipSysconState),
++        VMSTATE_END_OF_LIST()
++    },
++};
++
++static void pmusgrf_class_init(ObjectClass *klass, const void *data)
++{
++    RockchipSysconClass *c = ROCKCHIP_SYSCON_CLASS(klass);
++
++    c->written = pmusgrf_written;
++    c->reset = pmusgrf_remap;
++    DEVICE_CLASS(klass)->vmsd = &vmstate_pmusgrf;
++}
++
++/*
++ * PMU. inferred: the registers and bits are what OP-TEE's binary (rkbin
++ * bin/rk35/rk3506_tee) uses to start and stop the CPUs; no source or manual
++ * names them. The names follow the RK3566's PMU, which has the same bits.
++ */
++#define PMU_PWR_GATE_STS        0x101c
++#define CPU_PWR_DOWN(cpu)       BIT(9 + (cpu))
++#define PMU_CPUAPM_CON0         0x1040      /* one per CPU */
++#define CORE_PM_EN              BIT(0)
++#define CORE_PM_SFT_WAKEUP_EN   BIT(3)
++#define PMU_CPU_PWR_SFTCON0     0x1050      /* one per CPU */
++#define CPU_PWR_OFF             BIT(0)
++
++/*
++ * A CPU whose automatic power-down is on loses power in its next WFI. It stays
++ * there until the reset that comes with power: firmware puts it in a loop.
++ */
++static void pmu_sample_cpus(RK3506PMUState *s)
++{
++    RockchipSysconState *bank = ROCKCHIP_SYSCON(s);
++
++    for (unsigned i = 0; i < RK3506_PMU_NCPUS; i++) {
++        if ((bank->regs[PMU_CPUAPM_CON0 / 4 + i] & CORE_PM_EN) &&
++            rockchip_cpu_in_wfi(i)) {
++            s->cpu_off |= BIT(i);
++        }
++    }
++}
++
++static uint32_t pmu_read(RockchipSysconState *s, hwaddr offset, uint32_t value)
++{
++    RK3506PMUState *pmu = RK3506_PMU(s);
++
++    if (offset == PMU_PWR_GATE_STS) {
++        pmu_sample_cpus(pmu);
++        value = 0;
++        for (unsigned i = 0; i < RK3506_PMU_NCPUS; i++) {
++            if (pmu->cpu_off & BIT(i)) {
++                value |= CPU_PWR_DOWN(i);
++            }
++        }
++    }
++    return value;
++}
++
++static uint64_t cpu_mpidr(unsigned cpu)
++{
++    return arm_cpu_mp_affinity(ARM_CPU(qemu_get_cpu(cpu)));
++}
++
++static void pmu_written(RockchipSysconState *s, hwaddr offset, uint32_t old,
++                        uint32_t raw)
++{
++    RK3506PMUState *pmu = RK3506_PMU(s);
++    uint32_t now = s->regs[offset / 4];
++    unsigned cpu = offset % 16 / 4;
++
++    if (cpu >= RK3506_PMU_NCPUS || !qemu_get_cpu(cpu)) {
++        return;
++    }
++    switch (offset - 4 * cpu) {
++    case PMU_CPUAPM_CON0:
++        /* The CPU may have gone into WFI under the setting just replaced */
++        s->regs[offset / 4] = old;
++        pmu_sample_cpus(pmu);
++        s->regs[offset / 4] = now;
++        if ((now & CORE_PM_SFT_WAKEUP_EN) && (pmu->cpu_off & BIT(cpu))) {
++            pmu->cpu_off &= ~BIT(cpu);
++            arm_reset_cpu(cpu_mpidr(cpu));
++        }
++        break;
++    case PMU_CPU_PWR_SFTCON0:
++        if (!((old ^ now) & CPU_PWR_OFF)) {
++            break;
++        }
++        if (now & CPU_PWR_OFF) {
++            pmu->cpu_off |= BIT(cpu);
++            arm_set_cpu_off(cpu_mpidr(cpu));
++        } else {
++            pmu->cpu_off &= ~BIT(cpu);
++            /* A CPU still on its way off gets the reset after that */
++            if (arm_set_cpu_on_and_reset(cpu_mpidr(cpu)) ==
++                QEMU_ARM_POWERCTL_ALREADY_ON) {
++                arm_reset_cpu(cpu_mpidr(cpu));
++            }
++        }
++        break;
++    }
++}
++
++static void pmu_reset(RockchipSysconState *s)
++{
++    RK3506_PMU(s)->cpu_off = 0;
++}
++
++static const VMStateDescription vmstate_pmu = {
++    .name = TYPE_RK3506_PMU,
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .fields = (const VMStateField[]) {
++        VMSTATE_STRUCT(parent_obj, RK3506PMUState, 1,
++                       vmstate_rockchip_syscon, RockchipSysconState),
++        VMSTATE_UINT32(cpu_off, RK3506PMUState),
++        VMSTATE_END_OF_LIST()
++    },
++};
++
++static void pmu_class_init(ObjectClass *klass, const void *data)
++{
++    RockchipSysconClass *c = ROCKCHIP_SYSCON_CLASS(klass);
++
++    c->read = pmu_read;
++    c->written = pmu_written;
++    c->reset = pmu_reset;
++    DEVICE_CLASS(klass)->vmsd = &vmstate_pmu;
++}
++
++static const TypeInfo rk3506_syscon_types[] = {
++    {
++        .name = TYPE_RK3506_CRU,
++        .parent = TYPE_ROCKCHIP_SYSCON,
++        .instance_size = sizeof(RK3506CRUState),
++        .instance_init = cru_init,
++        .class_init = cru_class_init,
++    },
++    {
++        .name = TYPE_RK3506_PMUCRU,
++        .parent = TYPE_ROCKCHIP_SYSCON,
++        .class_init = pmucru_class_init,
++    },
++    {
++        .name = TYPE_RK3506_IOC,
++        .parent = TYPE_ROCKCHIP_SYSCON,
++        .class_init = ioc_class_init,
++    },
++    {
++        .name = TYPE_RK3506_GRF_CORE,
++        .parent = TYPE_ROCKCHIP_SYSCON,
++        .class_init = grf_core_class_init,
++    },
++    {
++        .name = TYPE_RK3506_PMUGRF,
++        .parent = TYPE_ROCKCHIP_SYSCON,
++        .class_init = pmugrf_class_init,
++    },
++    {
++        .name = TYPE_RK3506_PMUSGRF,
++        .parent = TYPE_ROCKCHIP_SYSCON,
++        .instance_size = sizeof(RK3506PMUSGRFState),
++        .instance_init = pmusgrf_init,
++        .class_init = pmusgrf_class_init,
++    },
++    {
++        .name = TYPE_RK3506_PMU,
++        .parent = TYPE_ROCKCHIP_SYSCON,
++        .instance_size = sizeof(RK3506PMUState),
++        .class_init = pmu_class_init,
++    },
++};
++
++DEFINE_TYPES(rk3506_syscon_types)
+diff --git a/hw/misc/rockchip_crypto.c b/hw/misc/rockchip_crypto.c
+new file mode 100644
+index 0000000..3b524a3
+--- /dev/null
++++ b/hw/misc/rockchip_crypto.c
+@@ -0,0 +1,562 @@
++/*
++ * Rockchip crypto engine, version 4: the hash unit
++ *
++ * A list of descriptors in memory feeds the engine. MD5, SHA-1, SHA-224 and
++ * SHA-256 are modelled, each also as an HMAC. A message may come in several
++ * lists: the engine pauses at a descriptor that says so, and its state can
++ * be read, and written back later, through the HASH_MID_DATA registers.
++ *
++ * The cipher units and the big number unit are not modelled. Their version
++ * registers read 0, from which drivers conclude that they are not there.
++ *
++ * There is no public description of the registers. The names and the
++ * behaviour are those that U-Boot (include/rockchip/crypto_v2.h,
++ * drivers/crypto/rockchip/crypto_v2.c) and Rockchip's Linux
++ * (drivers/crypto/rockchip/rk_crypto_v3*.c) rely on.
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#include "qemu/osdep.h"
++#include "qemu/bitops.h"
++#include "qemu/bswap.h"
++#include "qemu/log.h"
++#include "qemu/module.h"
++#include "hw/core/irq.h"
++#include "hw/misc/rockchip_crypto.h"
++#include "migration/vmstate.h"
++#include "system/address-spaces.h"
++#include "system/dma.h"
++
++#define REG_CLK_CTL           0x000
++#define REG_RST_CTL           0x004
++#define   RST_CC              BIT(0)
++#define REG_DMA_INT_EN        0x008
++#define REG_DMA_INT_ST        0x00c
++#define   INT_SRC_ERR         BIT(4)
++#define   INT_LIST_ERR        BIT(5)
++#define   INT_ZERO_LEN        BIT(6)
++#define REG_DMA_CTL           0x010
++#define   DMA_START           BIT(0)
++#define   DMA_RESTART         BIT(1)
++#define REG_DMA_LLI_ADDR      0x014
++#define REG_DMA_LLI_RADDR     0x020
++#define REG_DMA_SRC_RADDR     0x024
++#define REG_FIFO_CTL          0x040
++#define   FIFO_BYTESWAP       0x3
++#define REG_BC_CTL            0x044
++#define   BC_ENABLE           BIT(0)
++#define REG_HASH_CTL          0x048
++#define   HASH_ENABLE         BIT(0)
++#define   HASH_HW_PAD         BIT(2)
++#define   HASH_HMAC           BIT(3)
++#define   HASH_MODE(ctl)      extract32(ctl, 4, 4)
++#define REG_CH0_KEY           0x180
++#define REG_HASH_DOUT         0x3a0
++#define   HASH_DOUT_WORDS     16
++#define REG_HASH_VALID        0x3e4
++#define REG_MID_VALID         0x3e8
++#define   MID_HASH_VALID      BIT(1)
++#define REG_MID_VALID_SWITCH  0x630
++#define REG_HASH_VERSION      0x68c
++#define REG_HMAC_VERSION      0x690
++#define REG_CRYPTO_VERSION    0x6f0
++#define REG_HASH_MID_DATA     0x700
++#define   HASH_MID_WORDS      26
++
++/* Descriptor words */
++enum { DESC_SRC, DESC_SRC_LEN, DESC_USER = 4, DESC_CTRL = 6, DESC_NEXT,
++       DESC_WORDS };
++
++#define USER_STRING_START     BIT(1)
++#define USER_STRING_LAST      BIT(2)
++#define CTRL_LAST             BIT(0)
++#define CTRL_PAUSE            BIT(1)
++/* List, destination and source done, in the order of the interrupts */
++#define CTRL_INTS(ctrl)       extract32(ctrl, 8, 3)
++
++/* A list that does not end stops here instead of hanging the emulator */
++#define MAX_DESCS             65536
++
++/*
++ * inferred: how the registers divide the saved state; software only stores
++ * and restores it. The chaining value comes first, then the length so far.
++ */
++#define MID_CHAIN             (REG_HASH_MID_DATA / 4)
++#define MID_LEN_LO            (MID_CHAIN + 8)
++#define MID_LEN_HI            (MID_CHAIN + 9)
++
++static void md5_block(uint32_t *h, const uint8_t *p)
++{
++    static const uint8_t shift[4][4] = {
++        { 7, 12, 17, 22 }, { 5, 9, 14, 20 },
++        { 4, 11, 16, 23 }, { 6, 10, 15, 21 }
++    };
++    static const uint32_t k[64] = {
++        0xd76aa478, 0xe8c7b756, 0x242070db, 0xc1bdceee, 0xf57c0faf, 0x4787c62a,
++        0xa8304613, 0xfd469501, 0x698098d8, 0x8b44f7af, 0xffff5bb1, 0x895cd7be,
++        0x6b901122, 0xfd987193, 0xa679438e, 0x49b40821, 0xf61e2562, 0xc040b340,
++        0x265e5a51, 0xe9b6c7aa, 0xd62f105d, 0x02441453, 0xd8a1e681, 0xe7d3fbc8,
++        0x21e1cde6, 0xc33707d6, 0xf4d50d87, 0x455a14ed, 0xa9e3e905, 0xfcefa3f8,
++        0x676f02d9, 0x8d2a4c8a, 0xfffa3942, 0x8771f681, 0x6d9d6122, 0xfde5380c,
++        0xa4beea44, 0x4bdecfa9, 0xf6bb4b60, 0xbebfbc70, 0x289b7ec6, 0xeaa127fa,
++        0xd4ef3085, 0x04881d05, 0xd9d4d039, 0xe6db99e5, 0x1fa27cf8, 0xc4ac5665,
++        0xf4292244, 0x432aff97, 0xab9423a7, 0xfc93a039, 0x655b59c3, 0x8f0ccc92,
++        0xffeff47d, 0x85845dd1, 0x6fa87e4f, 0xfe2ce6e0, 0xa3014314, 0x4e0811a1,
++        0xf7537e82, 0xbd3af235, 0x2ad7d2bb, 0xeb86d391
++    };
++    uint32_t a = h[0], b = h[1], c = h[2], d = h[3];
++
++    for (int i = 0; i < 64; i++) {
++        uint32_t f, next;
++        int g;
++
++        switch (i / 16) {
++        case 0:
++            f = (b & c) | (~b & d);
++            g = i;
++            break;
++        case 1:
++            f = (d & b) | (~d & c);
++            g = (5 * i + 1) % 16;
++            break;
++        case 2:
++            f = b ^ c ^ d;
++            g = (3 * i + 5) % 16;
++            break;
++        default:
++            f = c ^ (b | ~d);
++            g = (7 * i) % 16;
++            break;
++        }
++        next = b + rol32(a + f + k[i] + ldl_le_p(p + 4 * g),
++                         shift[i / 16][i % 4]);
++        a = d;
++        d = c;
++        c = b;
++        b = next;
++    }
++    h[0] += a;
++    h[1] += b;
++    h[2] += c;
++    h[3] += d;
++}
++
++static void sha1_block(uint32_t *h, const uint8_t *p)
++{
++    uint32_t a = h[0], b = h[1], c = h[2], d = h[3], e = h[4];
++    uint32_t w[80];
++
++    for (int i = 0; i < 80; i++) {
++        uint32_t f, k, next;
++
++        w[i] = i < 16 ? ldl_be_p(p + 4 * i)
++                      : rol32(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1);
++        if (i < 20) {
++            f = (b & c) | (~b & d);
++            k = 0x5a827999;
++        } else if (i < 40) {
++            f = b ^ c ^ d;
++            k = 0x6ed9eba1;
++        } else if (i < 60) {
++            f = (b & c) | (b & d) | (c & d);
++            k = 0x8f1bbcdc;
++        } else {
++            f = b ^ c ^ d;
++            k = 0xca62c1d6;
++        }
++        next = rol32(a, 5) + f + e + k + w[i];
++        e = d;
++        d = c;
++        c = rol32(b, 30);
++        b = a;
++        a = next;
++    }
++    h[0] += a;
++    h[1] += b;
++    h[2] += c;
++    h[3] += d;
++    h[4] += e;
++}
++
++static void sha256_block(uint32_t *h, const uint8_t *p)
++{
++    static const uint32_t k[64] = {
++        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1,
++        0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3,
++        0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786,
++        0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
++        0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147,
++        0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13,
++        0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b,
++        0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
++        0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a,
++        0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208,
++        0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
++    };
++    uint32_t w[64], v[8];
++
++    memcpy(v, h, sizeof(v));
++    for (int i = 0; i < 64; i++) {
++        uint32_t t1, t2;
++
++        if (i < 16) {
++            w[i] = ldl_be_p(p + 4 * i);
++        } else {
++            uint32_t x = w[i - 15], y = w[i - 2];
++
++            w[i] = w[i - 16] + w[i - 7] +
++                   (ror32(x, 7) ^ ror32(x, 18) ^ (x >> 3)) +
++                   (ror32(y, 17) ^ ror32(y, 19) ^ (y >> 10));
++        }
++        t1 = v[7] + k[i] + w[i] +
++             (ror32(v[4], 6) ^ ror32(v[4], 11) ^ ror32(v[4], 25)) +
++             ((v[4] & v[5]) ^ (~v[4] & v[6]));
++        t2 = (ror32(v[0], 2) ^ ror32(v[0], 13) ^ ror32(v[0], 22)) +
++             ((v[0] & v[1]) ^ (v[0] & v[2]) ^ (v[1] & v[2]));
++        memmove(v + 1, v, 7 * sizeof(v[0]));
++        v[4] += t1;
++        v[0] = t1 + t2;
++    }
++    for (int i = 0; i < 8; i++) {
++        h[i] += v[i];
++    }
++}
++
++typedef struct HashAlgo {
++    void (*block)(uint32_t *h, const uint8_t *p);
++    int words;                  /* of the digest */
++    bool little_endian;
++    uint32_t init[8];
++} HashAlgo;
++
++/* Indexed by the mode field of HASH_CTL */
++static const HashAlgo hash_algos[] = {
++    { sha1_block, 5, false,
++      { 0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476, 0xc3d2e1f0 } },
++    { md5_block, 4, true,
++      { 0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476 } },
++    { sha256_block, 8, false,
++      { 0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
++        0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19 } },
++    { sha256_block, 7, false,
++      { 0xc1059ed8, 0x367cd507, 0x3070dd17, 0xf70e5939,
++        0xffc00b31, 0x68581511, 0x64f98fa7, 0xbefa4fa4 } },
++};
++
++static uint64_t hash_len(RockchipCryptoState *s)
++{
++    return deposit64(s->regs[MID_LEN_LO], 32, 32, s->regs[MID_LEN_HI]);
++}
++
++static void hash_update(RockchipCryptoState *s, const HashAlgo *algo,
++                        const uint8_t *p, size_t len)
++{
++    uint64_t done = hash_len(s);
++    size_t used = done % ROCKCHIP_CRYPTO_BLOCK;
++
++    done += len;
++    s->regs[MID_LEN_LO] = done;
++    s->regs[MID_LEN_HI] = done >> 32;
++
++    while (len) {
++        size_t n = MIN(len, ROCKCHIP_CRYPTO_BLOCK - used);
++
++        memcpy(s->block + used, p, n);
++        used += n;
++        p += n;
++        len -= n;
++        if (used == ROCKCHIP_CRYPTO_BLOCK) {
++            algo->block(s->regs + MID_CHAIN, s->block);
++            used = 0;
++        }
++    }
++}
++
++static void hash_start(RockchipCryptoState *s, const HashAlgo *algo,
++                       uint8_t pad)
++{
++    memcpy(s->regs + MID_CHAIN, algo->init, sizeof(algo->init));
++    s->regs[MID_LEN_LO] = 0;
++    s->regs[MID_LEN_HI] = 0;
++
++    if (s->regs[REG_HASH_CTL / 4] & HASH_HMAC) {
++        uint8_t key[ROCKCHIP_CRYPTO_BLOCK];
++
++        for (int i = 0; i < ROCKCHIP_CRYPTO_BLOCK / 4; i++) {
++            stl_be_p(key + 4 * i, s->regs[REG_CH0_KEY / 4 + i]);
++        }
++        for (int i = 0; i < ROCKCHIP_CRYPTO_BLOCK; i++) {
++            key[i] ^= pad;
++        }
++        hash_update(s, algo, key, sizeof(key));
++    }
++}
++
++/* Leaves the digest in the order of its bytes; returns its length */
++static size_t hash_finish(RockchipCryptoState *s, const HashAlgo *algo,
++                          uint8_t *digest)
++{
++    if (s->regs[REG_HASH_CTL / 4] & HASH_HW_PAD) {
++        static const uint8_t padding[ROCKCHIP_CRYPTO_BLOCK] = { 0x80 };
++        uint64_t bits = hash_len(s) * 8;
++        size_t used = hash_len(s) % ROCKCHIP_CRYPTO_BLOCK;
++        uint8_t len[8];
++
++        hash_update(s, algo, padding, (used < 56 ? 56 : 120) - used);
++        if (algo->little_endian) {
++            stq_le_p(len, bits);
++        } else {
++            stq_be_p(len, bits);
++        }
++        hash_update(s, algo, len, sizeof(len));
++    }
++    for (int i = 0; i < algo->words; i++) {
++        uint32_t word = s->regs[MID_CHAIN + i];
++
++        if (algo->little_endian) {
++            stl_le_p(digest + 4 * i, word);
++        } else {
++            stl_be_p(digest + 4 * i, word);
++        }
++    }
++    return 4 * algo->words;
++}
++
++static uint32_t hash_desc(RockchipCryptoState *s, const HashAlgo *algo,
++                          const uint32_t *desc)
++{
++    uint32_t src = desc[DESC_SRC];
++    uint32_t left = desc[DESC_SRC_LEN];
++    uint8_t buf[4096];
++
++    if (desc[DESC_USER] & USER_STRING_START) {
++        hash_start(s, algo, 0x36);
++    }
++    while (left) {
++        uint32_t n = MIN(left, sizeof(buf));
++
++        if (dma_memory_read(&address_space_memory, src, buf, n,
++                            MEMTXATTRS_UNSPECIFIED) != MEMTX_OK) {
++            return INT_SRC_ERR;
++        }
++        hash_update(s, algo, buf, n);
++        src += n;
++        left -= n;
++    }
++    s->regs[REG_DMA_SRC_RADDR / 4] = src;
++
++    if (desc[DESC_USER] & USER_STRING_LAST) {
++        uint8_t digest[32];
++        size_t len = hash_finish(s, algo, digest);
++
++        if (s->regs[REG_HASH_CTL / 4] & HASH_HMAC) {
++            hash_start(s, algo, 0x5c);
++            hash_update(s, algo, digest, len);
++            hash_finish(s, algo, digest);
++        }
++        for (int i = 0; i < algo->words; i++) {
++            s->regs[REG_HASH_DOUT / 4 + i] = ldl_be_p(digest + 4 * i);
++        }
++        s->regs[REG_HASH_VALID / 4] = 1;
++    }
++    return desc[DESC_SRC_LEN] ? 0 : INT_ZERO_LEN;
++}
++
++static void rockchip_crypto_update_irq(RockchipCryptoState *s)
++{
++    qemu_set_irq(s->irq, !!(s->regs[REG_DMA_INT_ST / 4] &
++                            s->regs[REG_DMA_INT_EN / 4]));
++}
++
++static void rockchip_crypto_run(RockchipCryptoState *s, uint32_t addr)
++{
++    uint32_t ctl = s->regs[REG_HASH_CTL / 4];
++    unsigned mode = HASH_MODE(ctl);
++    uint32_t error = 0;
++    uint32_t status = 0;
++    uint32_t ctrl = 0;
++
++    if (!(ctl & HASH_ENABLE) || mode >= ARRAY_SIZE(hash_algos) ||
++        (s->regs[REG_BC_CTL / 4] & BC_ENABLE) ||
++        (s->regs[REG_FIFO_CTL / 4] & FIFO_BYTESWAP) != FIFO_BYTESWAP) {
++        qemu_log_mask(LOG_UNIMP, "%s: operation not modelled: hash 0x%x, "
++                      "cipher 0x%x, data order 0x%x\n", TYPE_ROCKCHIP_CRYPTO,
++                      ctl, s->regs[REG_BC_CTL / 4], s->regs[REG_FIFO_CTL / 4]);
++        return;
++    }
++
++    for (int i = 0; !error && !(ctrl & (CTRL_LAST | CTRL_PAUSE)); i++) {
++        uint32_t desc[DESC_WORDS];
++
++        if (i == MAX_DESCS ||
++            dma_memory_read(&address_space_memory, addr, desc, sizeof(desc),
++                            MEMTXATTRS_UNSPECIFIED) != MEMTX_OK) {
++            error = INT_LIST_ERR;
++            break;
++        }
++        for (int j = 0; j < DESC_WORDS; j++) {
++            desc[j] = le32_to_cpu(desc[j]);
++        }
++        s->regs[REG_DMA_LLI_RADDR / 4] = addr;
++        ctrl = desc[DESC_CTRL];
++        status |= CTRL_INTS(ctrl);
++        error = hash_desc(s, &hash_algos[mode], desc);
++        addr = desc[DESC_NEXT];
++    }
++
++    s->next_desc = addr;
++    s->regs[REG_MID_VALID / 4] |= MID_HASH_VALID;
++    s->regs[REG_DMA_INT_ST / 4] |= status | error;
++    rockchip_crypto_update_irq(s);
++}
++
++static uint64_t rockchip_crypto_read(void *opaque, hwaddr offset, unsigned size)
++{
++    RockchipCryptoState *s = opaque;
++
++    if (offset / 4 >= ROCKCHIP_CRYPTO_NR_REGS) {
++        qemu_log_mask(LOG_UNIMP, "%s: big number unit read 0x%" HWADDR_PRIx
++                      "\n", TYPE_ROCKCHIP_CRYPTO, offset);
++        return 0;
++    }
++    return s->regs[offset / 4];
++}
++
++static void rockchip_crypto_write(void *opaque, hwaddr offset, uint64_t value,
++                                  unsigned size)
++{
++    RockchipCryptoState *s = opaque;
++    uint32_t mask = extract64(value, 16, 16);
++    uint32_t *reg = &s->regs[offset / 4];
++
++    if (offset / 4 >= ROCKCHIP_CRYPTO_NR_REGS) {
++        qemu_log_mask(LOG_UNIMP, "%s: big number unit write 0x%" HWADDR_PRIx
++                      " = 0x%" PRIx64 "\n", TYPE_ROCKCHIP_CRYPTO, offset,
++                      value);
++        return;
++    }
++
++    switch (offset) {
++    case REG_RST_CTL:
++        if (value & mask & RST_CC) {
++            s->regs[REG_HASH_CTL / 4] = 0;
++            s->regs[REG_BC_CTL / 4] = 0;
++            s->regs[REG_DMA_INT_ST / 4] = 0;
++            s->regs[REG_HASH_VALID / 4] = 0;
++            s->regs[REG_MID_VALID / 4] = 0;
++            rockchip_crypto_update_irq(s);
++        }
++        break;
++    case REG_DMA_INT_EN:
++        *reg = value;
++        rockchip_crypto_update_irq(s);
++        break;
++    case REG_DMA_INT_ST:
++        *reg &= ~value;
++        rockchip_crypto_update_irq(s);
++        break;
++    case REG_DMA_CTL:
++        if (value & mask & DMA_START) {
++            rockchip_crypto_run(s, s->regs[REG_DMA_LLI_ADDR / 4]);
++        } else if (value & mask & DMA_RESTART) {
++            rockchip_crypto_run(s, s->next_desc);
++        }
++        break;
++    case REG_HASH_VALID:
++        *reg &= ~value;
++        break;
++    case REG_MID_VALID:
++        *reg &= ~(value & mask);
++        break;
++    case REG_CLK_CTL:
++    case REG_FIFO_CTL:
++    case REG_BC_CTL:
++    case REG_HASH_CTL:
++    case REG_MID_VALID_SWITCH:
++        *reg = (*reg & ~mask) | (value & mask);
++        break;
++    case REG_DMA_LLI_ADDR:
++    case REG_CH0_KEY ... REG_CH0_KEY + ROCKCHIP_CRYPTO_BLOCK - 1:
++    case REG_HASH_DOUT ... REG_HASH_DOUT + 4 * HASH_DOUT_WORDS - 1:
++    case REG_HASH_MID_DATA ... REG_HASH_MID_DATA + 4 * HASH_MID_WORDS - 1:
++        *reg = value;
++        break;
++    default:
++        if (value & 0xffff) {   /* drivers clear the cipher unit too */
++            qemu_log_mask(LOG_UNIMP, "%s: write 0x%" HWADDR_PRIx " = 0x%"
++                          PRIx64 "\n", TYPE_ROCKCHIP_CRYPTO, offset, value);
++        }
++        break;
++    }
++}
++
++static const MemoryRegionOps rockchip_crypto_ops = {
++    .read = rockchip_crypto_read,
++    .write = rockchip_crypto_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++    .valid.min_access_size = 4,
++    .valid.max_access_size = 4,
++};
++
++static void rockchip_crypto_reset_hold(Object *obj, ResetType type)
++{
++    RockchipCryptoState *s = ROCKCHIP_CRYPTO(obj);
++
++    memset(s->regs, 0, sizeof(s->regs));
++    memset(s->block, 0, sizeof(s->block));
++    s->next_desc = 0;
++    s->regs[REG_FIFO_CTL / 4] = FIFO_BYTESWAP;
++    /* SHA-1, SHA-224, SHA-256, MD5 */
++    s->regs[REG_HASH_VERSION / 4] = BIT(0) | BIT(1) | BIT(2) | BIT(7);
++    /* SHA-1, SHA-256, MD5 */
++    s->regs[REG_HMAC_VERSION / 4] = BIT(0) | BIT(1) | BIT(3);
++    /* inferred: only the major version is known */
++    s->regs[REG_CRYPTO_VERSION / 4] = 0x04000000;
++    rockchip_crypto_update_irq(s);
++}
++
++static const VMStateDescription vmstate_rockchip_crypto = {
++    .name = TYPE_ROCKCHIP_CRYPTO,
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .fields = (const VMStateField[]) {
++        VMSTATE_UINT32_ARRAY(regs, RockchipCryptoState,
++                             ROCKCHIP_CRYPTO_NR_REGS),
++        VMSTATE_UINT32(next_desc, RockchipCryptoState),
++        VMSTATE_UINT8_ARRAY(block, RockchipCryptoState, ROCKCHIP_CRYPTO_BLOCK),
++        VMSTATE_END_OF_LIST()
++    }
++};
++
++static void rockchip_crypto_init(Object *obj)
++{
++    RockchipCryptoState *s = ROCKCHIP_CRYPTO(obj);
++
++    memory_region_init_io(&s->mmio, obj, &rockchip_crypto_ops, s,
++                          TYPE_ROCKCHIP_CRYPTO, ROCKCHIP_CRYPTO_MMIO_SIZE);
++    sysbus_init_mmio(SYS_BUS_DEVICE(obj), &s->mmio);
++    sysbus_init_irq(SYS_BUS_DEVICE(obj), &s->irq);
++}
++
++static void rockchip_crypto_class_init(ObjectClass *klass, const void *data)
++{
++    DeviceClass *dc = DEVICE_CLASS(klass);
++    ResettableClass *rc = RESETTABLE_CLASS(klass);
++
++    dc->desc = "Rockchip crypto engine";
++    dc->vmsd = &vmstate_rockchip_crypto;
++    rc->phases.hold = rockchip_crypto_reset_hold;
++}
++
++static const TypeInfo rockchip_crypto_types[] = {
++    {
++        .name = TYPE_ROCKCHIP_CRYPTO,
++        .parent = TYPE_SYS_BUS_DEVICE,
++        .instance_size = sizeof(RockchipCryptoState),
++        .instance_init = rockchip_crypto_init,
++        .class_init = rockchip_crypto_class_init,
++    },
++};
++
++DEFINE_TYPES(rockchip_crypto_types)
+diff --git a/include/hw/misc/rk3506_ddr.h b/include/hw/misc/rk3506_ddr.h
+new file mode 100644
+index 0000000..ff170a7
+--- /dev/null
++++ b/include/hw/misc/rk3506_ddr.h
+@@ -0,0 +1,37 @@
++/*
++ * Rockchip RK3506 DRAM controller (Synopsys uMCTL2), its PHY and tester
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#ifndef HW_MISC_RK3506_DDR_H
++#define HW_MISC_RK3506_DDR_H
++
++#include "hw/core/sysbus.h"
++#include "qom/object.h"
++
++#define TYPE_RK3506_DDR "rk3506-ddr"
++OBJECT_DECLARE_SIMPLE_TYPE(RK3506DDRState, RK3506_DDR)
++
++#define RK3506_DDR_CTL_SIZE     0x8000
++#define RK3506_DDR_PHY_SIZE     0x1000
++#define RK3506_DDR_TEST_SIZE    0x1000
++
++/*
++ * MMIO regions: controller, PHY, pattern tester. Named GPIO output
++ * "dram-on": the DDR3 inside the RK3506G2 answers, which it does once the
++ * controller is set up for that type.
++ */
++struct RK3506DDRState {
++    SysBusDevice parent_obj;
++
++    MemoryRegion ctl_iomem, phy_iomem, test_iomem;
++    qemu_irq dram_on;
++    uint32_t ctl[RK3506_DDR_CTL_SIZE / 4];
++    uint32_t phy[RK3506_DDR_PHY_SIZE / 4];
++    uint32_t test[RK3506_DDR_TEST_SIZE / 4];
++};
++
++#endif
+diff --git a/include/hw/misc/rk3506_misc.h b/include/hw/misc/rk3506_misc.h
+new file mode 100644
+index 0000000..0cfb524
+--- /dev/null
++++ b/include/hw/misc/rk3506_misc.h
+@@ -0,0 +1,92 @@
++/*
++ * Small Rockchip RK3506 blocks: OTP, key ladder, random numbers, SARADC, TSADC
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#ifndef HW_MISC_RK3506_MISC_H
++#define HW_MISC_RK3506_MISC_H
++
++#include "hw/core/sysbus.h"
++#include "qom/object.h"
++
++#define TYPE_RK3506_OTP "rk3506-otp"
++OBJECT_DECLARE_SIMPLE_TYPE(RK3506OTPState, RK3506_OTP)
++
++#define RK3506_OTP_WORDS    0x200       /* 16-bit fuse words */
++#define RK3506_OTP_SBPI     32          /* bytes of a serial transaction */
++
++struct RK3506OTPState {
++    SysBusDevice parent_obj;
++
++    MemoryRegion iomem;
++    uint16_t fuses[RK3506_OTP_WORDS];
++    uint32_t user_ctrl, user_addr, int_status;
++    uint32_t sbpi_ctrl, sbpi_status, sbpi_length, sbpi_addr;
++    uint8_t sbpi_out[RK3506_OTP_SBPI], sbpi_in[RK3506_OTP_SBPI];
++};
++
++/* The key ladder: it feeds the secure crypto engine */
++#define TYPE_RK3506_KEYLAD "rk3506-keylad"
++OBJECT_DECLARE_SIMPLE_TYPE(RK3506KeyladState, RK3506_KEYLAD)
++
++#define RK3506_KEYLAD_REGS (0x1000 / 4)
++
++struct RK3506KeyladState {
++    SysBusDevice parent_obj;
++
++    MemoryRegion iomem;
++    uint32_t regs[RK3506_KEYLAD_REGS];
++};
++
++/* Random number generator */
++#define TYPE_RK3506_RNG "rk3506-rng"
++OBJECT_DECLARE_SIMPLE_TYPE(RK3506RNGState, RK3506_RNG)
++
++#define RK3506_RNG_REGS (0x200 / 4)
++
++struct RK3506RNGState {
++    SysBusDevice parent_obj;
++
++    MemoryRegion iomem;
++    qemu_irq irq;
++    uint32_t regs[RK3506_RNG_REGS];
++};
++
++/*
++ * SARADC: a named GPIO input "in" per channel takes the pin's millivolts,
++ * RK3506_SARADC_VREF at most and before any is set; "reset" is the CRU's
++ */
++#define TYPE_RK3506_SARADC "rk3506-saradc"
++OBJECT_DECLARE_SIMPLE_TYPE(RK3506SARADCState, RK3506_SARADC)
++
++#define RK3506_SARADC_CHANNELS 4
++#define RK3506_SARADC_VREF 1800
++#define RK3506_SARADC_REGS (0x200 / 4)
++
++struct RK3506SARADCState {
++    SysBusDevice parent_obj;
++
++    MemoryRegion iomem;
++    qemu_irq irq;
++    uint32_t regs[RK3506_SARADC_REGS];
++    uint32_t input[RK3506_SARADC_CHANNELS];     /* millivolts */
++};
++
++/* TSADC: the die's temperature in millidegrees is a property */
++#define TYPE_RK3506_TSADC "rk3506-tsadc"
++OBJECT_DECLARE_SIMPLE_TYPE(RK3506TSADCState, RK3506_TSADC)
++
++#define RK3506_TSADC_REGS (0x400 / 4)
++
++struct RK3506TSADCState {
++    SysBusDevice parent_obj;
++
++    MemoryRegion iomem;
++    uint32_t regs[RK3506_TSADC_REGS];
++    int32_t temperature;
++};
++
++#endif
+diff --git a/include/hw/misc/rk3506_syscon.h b/include/hw/misc/rk3506_syscon.h
+new file mode 100644
+index 0000000..cc6e202
+--- /dev/null
++++ b/include/hw/misc/rk3506_syscon.h
+@@ -0,0 +1,63 @@
++/*
++ * Rockchip RK3506 system control: clocks and resets, pads, CPU power
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#ifndef HW_MISC_RK3506_SYSCON_H
++#define HW_MISC_RK3506_SYSCON_H
++
++#include "hw/misc/rockchip_syscon.h"
++
++/*
++ * The clock and reset units: the PLLs, which lock at once, are in the PMU's
++ * CRU; the global resets of the main one reset the SoC. Of the single
++ * resets it has the SARADC's, a named GPIO output "saradc-reset".
++ */
++#define TYPE_RK3506_CRU "rk3506-cru"
++#define TYPE_RK3506_PMUCRU "rk3506-pmucru"
++OBJECT_DECLARE_SIMPLE_TYPE(RK3506CRUState, RK3506_CRU)
++
++struct RK3506CRUState {
++    RockchipSysconState parent_obj;
++
++    qemu_irq saradc_reset;
++    /* During a reset that the unit caused, its bit of GLB_RST_ST; else 0 */
++    uint32_t reset_status;
++};
++
++/* A bank of pad settings, whose pulls are those of the pins after reset */
++#define TYPE_RK3506_IOC "rk3506-ioc"
++
++/* The CPUs' GRF: which of them wait for an interrupt */
++#define TYPE_RK3506_GRF_CORE "rk3506-grf-core"
++
++/* The PMU's GRF: it says that the supplies are good */
++#define TYPE_RK3506_PMUGRF "rk3506-pmugrf"
++
++/* PMU SGRF: named GPIO output "remap" is high while 0xffff0000 shows SRAM */
++#define TYPE_RK3506_PMUSGRF "rk3506-pmusgrf"
++OBJECT_DECLARE_SIMPLE_TYPE(RK3506PMUSGRFState, RK3506_PMUSGRF)
++
++struct RK3506PMUSGRFState {
++    RockchipSysconState parent_obj;
++
++    qemu_irq remap;
++};
++
++/* The power management unit: CPU power */
++#define TYPE_RK3506_PMU "rk3506-pmu"
++OBJECT_DECLARE_SIMPLE_TYPE(RK3506PMUState, RK3506_PMU)
++
++#define RK3506_PMU_NCPUS 3
++
++struct RK3506PMUState {
++    RockchipSysconState parent_obj;
++
++    /* CPUs whose power is off, bit by bit */
++    uint32_t cpu_off;
++};
++
++#endif
+diff --git a/include/hw/misc/rockchip_crypto.h b/include/hw/misc/rockchip_crypto.h
+new file mode 100644
+index 0000000..50fbfb7
+--- /dev/null
++++ b/include/hw/misc/rockchip_crypto.h
+@@ -0,0 +1,31 @@
++/*
++ * Rockchip crypto engine, version 4: the hash unit
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#ifndef HW_MISC_ROCKCHIP_CRYPTO_H
++#define HW_MISC_ROCKCHIP_CRYPTO_H
++
++#include "hw/core/sysbus.h"
++#include "qom/object.h"
++
++#define TYPE_ROCKCHIP_CRYPTO "rockchip-crypto"
++OBJECT_DECLARE_SIMPLE_TYPE(RockchipCryptoState, ROCKCHIP_CRYPTO)
++
++#define ROCKCHIP_CRYPTO_MMIO_SIZE 0x2000
++#define ROCKCHIP_CRYPTO_NR_REGS   (0x800 / 4)
++#define ROCKCHIP_CRYPTO_BLOCK     64
++
++struct RockchipCryptoState {
++    SysBusDevice parent_obj;
++
++    MemoryRegion mmio;
++    qemu_irq irq;
++
++    uint32_t regs[ROCKCHIP_CRYPTO_NR_REGS];
++    uint32_t next_desc;                    /* where a restart goes on */
++    uint8_t block[ROCKCHIP_CRYPTO_BLOCK];  /* the unfinished block */
++};
++
++#endif

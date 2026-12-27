@@ -2,12 +2,12 @@ hw/gpio: Rockchip GPIO
 
 diff --git a/hw/gpio/rockchip_gpio.c b/hw/gpio/rockchip_gpio.c
 new file mode 100644
-index 0000000..4b7dd83
+index 0000000..681f3e9
 --- /dev/null
 +++ b/hw/gpio/rockchip_gpio.c
 @@ -0,0 +1,311 @@
 +/*
-+ * Rockchip GPIO bank (version 2, RK3566/RK3568) with its pads
++ * Rockchip GPIO bank (version 2: RK3506, RK3566) with its pads
 + *
 + * Copyright (c) 2026 GBC CM4 AIO contributors
 + *
@@ -53,7 +53,7 @@ index 0000000..4b7dd83
 +unsigned rockchip_gpio_function(RockchipGPIOState *s, unsigned pin)
 +{
 +    return extract32(s->grf->regs[(s->mux_offset + pin / 4 * 4) / 4],
-+                     pin % 4 * 4, 3);
++                     pin % 4 * 4, 4);
 +}
 +
 +static unsigned pad_pull(RockchipGPIOState *s, unsigned pin)
@@ -247,7 +247,7 @@ index 0000000..4b7dd83
 +        return;
 +    }
 +    s->grf_written.notify = grf_written;
-+    rk3566_syscon_add_notifier(s->grf, &s->grf_written);
++    rockchip_syscon_add_notifier(s->grf, &s->grf_written);
 +}
 +
 +static void gpio_init(Object *obj)
@@ -288,8 +288,8 @@ index 0000000..4b7dd83
 +};
 +
 +static const Property gpio_properties[] = {
-+    DEFINE_PROP_LINK("grf", RockchipGPIOState, grf, TYPE_RK3566_SYSCON,
-+                     RK3566SysconState *),
++    DEFINE_PROP_LINK("grf", RockchipGPIOState, grf, TYPE_ROCKCHIP_SYSCON,
++                     RockchipSysconState *),
 +    DEFINE_PROP_UINT32("mux-offset", RockchipGPIOState, mux_offset, 0),
 +    DEFINE_PROP_UINT32("pull-offset", RockchipGPIOState, pull_offset, 0),
 +};
@@ -319,12 +319,12 @@ index 0000000..4b7dd83
 +DEFINE_TYPES(rockchip_gpio_types)
 diff --git a/include/hw/gpio/rockchip_gpio.h b/include/hw/gpio/rockchip_gpio.h
 new file mode 100644
-index 0000000..639f142
+index 0000000..c0a17c9
 --- /dev/null
 +++ b/include/hw/gpio/rockchip_gpio.h
 @@ -0,0 +1,59 @@
 +/*
-+ * Rockchip GPIO bank (version 2, RK3566/RK3568) with its pads
++ * Rockchip GPIO bank (version 2: RK3506, RK3566) with its pads
 + *
 + * Copyright (c) 2026 GBC CM4 AIO contributors
 + *
@@ -335,7 +335,7 @@ index 0000000..639f142
 +#define HW_GPIO_ROCKCHIP_GPIO_H
 +
 +#include "hw/core/sysbus.h"
-+#include "hw/misc/rk3566_syscon.h"
++#include "hw/misc/rockchip_syscon.h"
 +#include "qom/object.h"
 +
 +#define TYPE_ROCKCHIP_GPIO "rockchip-gpio"
@@ -361,7 +361,7 @@ index 0000000..639f142
 +     * The GRF with this bank's pad settings, 4 bits of function per pin
 +     * from "mux-offset" and 2 bits of pull per pin from "pull-offset"
 +     */
-+    RK3566SysconState *grf;
++    RockchipSysconState *grf;
 +    uint32_t mux_offset;
 +    uint32_t pull_offset;
 +    Notifier grf_written;

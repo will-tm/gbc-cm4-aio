@@ -15,6 +15,13 @@ hand-off state is reproduced (`bcm2711_boot_rom`). Roadmap: `TODO.md`
 flash, eMMC or the microSD card, in that order; they start BL31, U-Boot and
 Linux.
 
+`-M gbc-rk3506-aio` is mainboard v2.0 (`hardware/` on the branch
+`feature/rk3506`), which has a Rockchip RK3506G2 (three Cortex-A7, 128 MB of
+RAM inside) instead of a module, a W25N02KVZEIR NAND flash and an AIC8800D80
+for Wi-Fi. Its boot ROM loads the DRAM blob and U-Boot SPL from the flash, or
+from the microSD card when the flash has none or the BOOT button is held
+(`key-boot`); they start OP-TEE, U-Boot and Linux.
+
 ## Commands
 
 ```sh
@@ -24,8 +31,10 @@ python3 -I tests/test_firmware.py # stock EEPROM and seeded SD, snapshot mode
 make -C tests/vpu test            # VPU instruction-set tests (standalone, no QEMU build)
 make -C tests/vpu coverage        # decode coverage over start4.elf and the bootcode
 python3 -I tests/test_opi.py      # Orange Pi CM4: buttons and power latch
+python3 -I tests/test_rk3506.py   # RK3506 board; GBC_RK3506_FIRMWARE=FIRMWARE also boots it
 # tests/mali/README.md: dEQP with Mesa's panfrost on the Mali-G52 model
 ./run.sh --opi --ui --sd IMAGE    # Orange Pi CM4, IMAGE with U-Boot at 32 KiB
+./run.sh --rk3506 --flash FIRMWARE  # RK3506 board, FIRMWARE an unpacked SPI NAND package
 python3 ui/server.py              # web UI on http://127.0.0.1:8079
 python3 ui/tools/make_board_assets.py   # regenerate ui/assets from the KiCad board
 ```
@@ -38,9 +47,11 @@ patch per subsystem in each:
 
 - `patches/bcm2711/`: what only the Raspberry Pi CM4 machine uses.
 - `patches/rk3566/`: what only the Orange Pi CM4 machine uses.
-- `patches/common/`: what both use, and the build files both add lines to.
+- `patches/rk3506/`: what only the RK3506 board's machine uses.
+- `patches/common/`: what more than one machine uses, and the build files
+  they add lines to.
 
-`setup.sh` applies all three; one binary has both machines. Edit `qemu-src/`
+`setup.sh` applies them all; one binary has every machine. Edit `qemu-src/`
 and regenerate with `python3 -I tools/make_patches.py`. No two patches touch
 the same file: a change to a file goes into the patch that has it. A new file
 outside every group stops the script: add it to a group in `GROUPS`, whose
@@ -73,7 +84,16 @@ Every patch must pass `perl scripts/checkpatch.pl --no-signoff -q`.
   `tools/mali_isa.py`. `hw/display/mali-g52.c` is the device: registers,
   MMU, job slots on their own threads, performance counters.
 - `rockchip_*`, `rk3566_*`, `rk809`, `dw_*`, `lt031mdz4000` in their QEMU
-  directories — the RK3566's blocks and the panel on its DSI host.
+  directories — the RK3566's blocks and the panel on its DSI host. The
+  RK3506 has its own `rk3506_*` and shares most of `rockchip_*` and `dw_*`.
+- `hw/arm/rk3506.c`, `include/hw/arm/rk3506.h` — the RK3506: CPUs, GIC-400,
+  PL330s, USB, the boot ROM, and where every block sits.
+- `hw/arm/gbc-rk3506-aio.c` — mainboard v2.0.
+- `hw/block/w25n02kv.c` — the NAND flash. Its drive has each page's 2048
+  bytes followed by the 128 spare ones, as flash programmers take them;
+  `tools/nand_image.py` makes one from a firmware package.
+- `hw/net/aic8800d80.c` — the Wi-Fi chip on USB, `hw/net/wifi_ap.c` the
+  access points around it, which the CYW43455 has too.
 
 ## What the RK3566 lacks
 
@@ -82,6 +102,25 @@ Every patch must pass `perl scripts/checkpatch.pl --no-signoff -q`.
   public source says what the GPU does, the code says `inferred`.
 - The VPU, JPEG, RGA and NPU; in the VOP2, YUV and AFBC planes.
 - A host on the USB device port: the controller registers, nothing connects.
+
+## What the RK3506 lacks
+
+- Ethernet, audio, PWM (the backlight pin takes GPIO levels), watchdogs, the
+  RGA, CAN, the touch sensor, FlexBus and DSMC. The catch-all has their
+  registers.
+- In the crypto engine, the cipher and big number units; in the VOP, every
+  output but MIPI DSI.
+- A host on USB OTG0, which QEMU's DWC2 runs as another host port.
+- In the Wi-Fi chip, 5 GHz and every mode but station; its Bluetooth
+  controller comes up and finds nothing.
+
+Luckfox's Lyra images, SPI NAND and microSD, boot unmodified (`root`,
+`luckfox`), but their device tree is not this board's: the panel stays dark,
+a card is seen only while `key-nav_down` is down, and they never drive
+PWR_ON, so opening the power switch cuts the power, nor WIFI_PWR_EN
+(GPIO1_B3), without which the Wi-Fi chip is off. They have no driver for the
+chip either: Luckfox's Lyra Zero W image has `aic_load_fw.ko` and
+`aic8800_fdrv.ko` for the same kernel, but not the AIC8800D80's firmware.
 
 ## Writing a BCM2711 device model
 

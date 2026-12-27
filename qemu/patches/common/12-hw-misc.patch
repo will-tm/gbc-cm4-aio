@@ -1,4 +1,4 @@
-hw/misc: the mainboard's battery and charger, a catch-all register block
+hw/misc: the mainboard's battery and charger, a catch-all register block, Rockchip register banks
 
 diff --git a/hw/misc/bcm2711_stub.c b/hw/misc/bcm2711_stub.c
 new file mode 100644
@@ -551,6 +551,188 @@ index 0000000..690e917
 +};
 +
 +DEFINE_TYPES(gbc_power_types)
+diff --git a/hw/misc/rockchip_syscon.c b/hw/misc/rockchip_syscon.c
+new file mode 100644
+index 0000000..3e5891e
+--- /dev/null
++++ b/hw/misc/rockchip_syscon.c
+@@ -0,0 +1,176 @@
++/*
++ * Rockchip system control: a bank of registers with write masks
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#include "qemu/osdep.h"
++#include "qapi/error.h"
++#include "hw/core/cpu.h"
++#include "hw/core/qdev-properties.h"
++#include "hw/misc/rockchip_syscon.h"
++
++static bool syscon_is_plain(RockchipSysconState *s, hwaddr offset)
++{
++    RockchipSysconClass *c = ROCKCHIP_SYSCON_GET_CLASS(s);
++
++    return (offset >= s->plain_start && offset < s->plain_end) ||
++           (c->is_plain && c->is_plain(offset));
++}
++
++static uint64_t syscon_read(void *opaque, hwaddr offset, unsigned size)
++{
++    RockchipSysconState *s = opaque;
++    RockchipSysconClass *c = ROCKCHIP_SYSCON_GET_CLASS(s);
++    uint32_t value = s->regs[offset / 4];
++
++    return c->read ? c->read(s, offset, value) : value;
++}
++
++static void syscon_write(void *opaque, hwaddr offset, uint64_t value,
++                         unsigned size)
++{
++    RockchipSysconState *s = opaque;
++    RockchipSysconClass *c = ROCKCHIP_SYSCON_GET_CLASS(s);
++    uint32_t old = s->regs[offset / 4];
++    uint32_t mask = syscon_is_plain(s, offset) ? UINT32_MAX : value >> 16;
++
++    s->regs[offset / 4] = (old & ~mask) | (value & mask);
++    if (c->written) {
++        c->written(s, offset, old, value);
++    }
++    notifier_list_notify(&s->written, GUINT_TO_POINTER((uint32_t)offset));
++}
++
++static const MemoryRegionOps syscon_ops = {
++    .read = syscon_read,
++    .write = syscon_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++    .impl = { .min_access_size = 4, .max_access_size = 4 },
++    .valid = { .min_access_size = 4, .max_access_size = 8 },
++};
++
++void rockchip_syscon_add_notifier(RockchipSysconState *s, Notifier *n)
++{
++    notifier_list_add(&s->written, n);
++}
++
++#define PLL_CON1_LOCK       BIT(10)
++#define PLL_CON1_DSMPD      BIT(12)
++
++bool rockchip_pll_is_plain(hwaddr offset)
++{
++    return offset % ROCKCHIP_PLL_SIZE == 8;
++}
++
++uint32_t rockchip_pll_read(hwaddr offset, uint32_t value)
++{
++    return offset % ROCKCHIP_PLL_SIZE == 4 ? value | PLL_CON1_LOCK : value;
++}
++
++/* As rockchip_rk3036_pll_recalc_rate() */
++uint64_t rockchip_pll_hz(RockchipSysconState *s, hwaddr pll)
++{
++    const uint32_t *con = &s->regs[pll / 4];
++    uint32_t refdiv = MAX(extract32(con[1], 0, 6), 1);
++    uint64_t hz = ROCKCHIP_XIN24M_HZ * extract32(con[0], 0, 12) / refdiv;
++
++    if (!(con[1] & PLL_CON1_DSMPD)) {
++        hz += (ROCKCHIP_XIN24M_HZ * extract32(con[2], 0, 24) / refdiv) >> 24;
++    }
++    return hz / MAX(extract32(con[0], 12, 3), 1) /
++           MAX(extract32(con[1], 6, 3), 1);
++}
++
++bool rockchip_cpu_in_wfi(unsigned cpu)
++{
++    CPUState *cs = qemu_get_cpu(cpu);
++
++    return cs && qatomic_read(&cs->halted);
++}
++
++static void syscon_reset_hold(Object *obj, ResetType type)
++{
++    RockchipSysconState *s = ROCKCHIP_SYSCON(obj);
++    RockchipSysconClass *c = ROCKCHIP_SYSCON_GET_CLASS(s);
++
++    for (uint32_t i = 0; i < s->size; i += 4) {
++        if (!syscon_is_plain(s, i)) {
++            s->regs[i / 4] = 0;
++        }
++    }
++    if (c->reset) {
++        c->reset(s);
++    }
++    notifier_list_notify(&s->written, GUINT_TO_POINTER(UINT32_MAX));
++}
++
++static void syscon_realize(DeviceState *dev, Error **errp)
++{
++    RockchipSysconState *s = ROCKCHIP_SYSCON(dev);
++
++    if (!s->size || s->size % 4) {
++        error_setg(errp, "rockchip-syscon: 'size' must be a multiple of 4");
++        return;
++    }
++    s->regs = g_new0(uint32_t, s->size / 4);
++    memory_region_init_io(&s->iomem, OBJECT(dev), &syscon_ops, s,
++                          s->name ?: object_get_typename(OBJECT(dev)),
++                          s->size);
++    sysbus_init_mmio(SYS_BUS_DEVICE(dev), &s->iomem);
++}
++
++static void syscon_init(Object *obj)
++{
++    notifier_list_init(&ROCKCHIP_SYSCON(obj)->written);
++}
++
++static void syscon_finalize(Object *obj)
++{
++    g_free(ROCKCHIP_SYSCON(obj)->regs);
++}
++
++const VMStateDescription vmstate_rockchip_syscon = {
++    .name = TYPE_ROCKCHIP_SYSCON,
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .fields = (const VMStateField[]) {
++        VMSTATE_UINT32_EQUAL(size, RockchipSysconState, NULL),
++        VMSTATE_VBUFFER_UINT32(regs, RockchipSysconState, 1, NULL, size),
++        VMSTATE_END_OF_LIST()
++    },
++};
++
++static const Property syscon_properties[] = {
++    DEFINE_PROP_STRING("name", RockchipSysconState, name),
++    DEFINE_PROP_UINT32("size", RockchipSysconState, size, 0x1000),
++    DEFINE_PROP_UINT32("plain-start", RockchipSysconState, plain_start, 0),
++    DEFINE_PROP_UINT32("plain-end", RockchipSysconState, plain_end, 0),
++};
++
++static void syscon_class_init(ObjectClass *klass, const void *data)
++{
++    DeviceClass *dc = DEVICE_CLASS(klass);
++    ResettableClass *rc = RESETTABLE_CLASS(klass);
++
++    dc->realize = syscon_realize;
++    dc->vmsd = &vmstate_rockchip_syscon;
++    rc->phases.hold = syscon_reset_hold;
++    device_class_set_props(dc, syscon_properties);
++}
++
++static const TypeInfo rockchip_syscon_types[] = {
++    {
++        .name = TYPE_ROCKCHIP_SYSCON,
++        .parent = TYPE_SYS_BUS_DEVICE,
++        .instance_size = sizeof(RockchipSysconState),
++        .instance_init = syscon_init,
++        .instance_finalize = syscon_finalize,
++        .class_size = sizeof(RockchipSysconClass),
++        .class_init = syscon_class_init,
++    },
++};
++
++DEFINE_TYPES(rockchip_syscon_types)
 diff --git a/hw/misc/trace-events b/hw/misc/trace-events
 index b88accc..f707a46 100644
 --- a/hw/misc/trace-events
@@ -679,5 +861,85 @@ index 0000000..e9879e4
 +bool gbc_power_pg(GBCPowerState *s);
 +bool gbc_power_charging(GBCPowerState *s);
 +bool gbc_power_complete(GBCPowerState *s);
++
++#endif
+diff --git a/include/hw/misc/rockchip_syscon.h b/include/hw/misc/rockchip_syscon.h
+new file mode 100644
+index 0000000..ef950ca
+--- /dev/null
++++ b/include/hw/misc/rockchip_syscon.h
+@@ -0,0 +1,74 @@
++/*
++ * Rockchip system control: a bank of registers with write masks
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#ifndef HW_MISC_ROCKCHIP_SYSCON_H
++#define HW_MISC_ROCKCHIP_SYSCON_H
++
++#include "hw/core/sysbus.h"
++#include "migration/vmstate.h"
++#include "qemu/notify.h"
++#include "qom/object.h"
++
++/*
++ * A bank of 32-bit registers whose upper half is a write mask for the lower
++ * half, as Rockchip's GRFs, CRUs and PMU have. Registers from "plain-start"
++ * up to "plain-end" take all 32 bits and keep them over a warm reset.
++ */
++#define TYPE_ROCKCHIP_SYSCON "rockchip-syscon"
++OBJECT_DECLARE_TYPE(RockchipSysconState, RockchipSysconClass, ROCKCHIP_SYSCON)
++
++struct RockchipSysconState {
++    SysBusDevice parent_obj;
++
++    MemoryRegion iomem;
++    char *name;
++    uint32_t size;
++    uint32_t plain_start;
++    uint32_t plain_end;
++    uint32_t *regs;
++    NotifierList written;       /* called with the register's offset */
++};
++
++struct RockchipSysconClass {
++    SysBusDeviceClass parent_class;
++
++    /*
++     * All optional: whether a register has no write mask, adjust a value
++     * read, act on a register written
++     */
++    bool (*is_plain)(hwaddr offset);
++    uint32_t (*read)(RockchipSysconState *s, hwaddr offset, uint32_t value);
++    void (*written)(RockchipSysconState *s, hwaddr offset, uint32_t old,
++                    uint32_t raw);
++    void (*reset)(RockchipSysconState *s);
++};
++
++/* Call n->notify(n, GUINT_TO_POINTER(offset)) after every register write */
++void rockchip_syscon_add_notifier(RockchipSysconState *s, Notifier *n);
++
++/*
++ * The PLLs of Linux clk-pll.c's RK3328 type, in a class's registers: CON0
++ * fbdiv 11:0 and postdiv1 14:12; CON1 refdiv 5:0, postdiv2 8:6, lock 10,
++ * dsmpd 12; CON2 the fraction 23:0, which has no write mask. They lock at
++ * once. A class hands on the offsets of its PLLs, which start at a multiple
++ * of ROCKCHIP_PLL_SIZE.
++ */
++#define ROCKCHIP_PLL_SIZE   0x20
++#define ROCKCHIP_XIN24M_HZ  24000000ULL
++
++bool rockchip_pll_is_plain(hwaddr offset);
++uint32_t rockchip_pll_read(hwaddr offset, uint32_t value);
++uint64_t rockchip_pll_hz(RockchipSysconState *s, hwaddr pll);
++
++/* Whether a CPU, counted from 0, waits for an interrupt */
++bool rockchip_cpu_in_wfi(unsigned cpu);
++
++/* The state of the base class, for classes that add their own */
++extern const VMStateDescription vmstate_rockchip_syscon;
 +
 +#endif

@@ -1,4 +1,4 @@
-hw/char: the RK3566's DesignWare UART
+hw/char: Rockchip's DesignWare UART
 
 diff --git a/hw/char/dw_apb_uart.c b/hw/char/dw_apb_uart.c
 new file mode 100644
@@ -161,14 +161,14 @@ index 0000000..6d8d077
 +
 +DEFINE_TYPES(dw_apb_uart_types)
 diff --git a/hw/char/meson.build b/hw/char/meson.build
-index fc3d7ee..1226e3e 100644
+index fc3d7ee..39064a8 100644
 --- a/hw/char/meson.build
 +++ b/hw/char/meson.build
 @@ -38,6 +38,7 @@ system_ss.add(when: 'CONFIG_STM32L4X5_USART', if_true: files('stm32l4x5_usart.c'
  system_ss.add(when: 'CONFIG_MCHP_PFSOC_MMUART', if_true: files('mchp_pfsoc_mmuart.c'))
  system_ss.add(when: 'CONFIG_HTIF', if_true: files('riscv_htif.c'))
  system_ss.add(when: 'CONFIG_GOLDFISH_TTY', if_true: files('goldfish_tty.c'))
-+system_ss.add(when: 'CONFIG_RK3566', if_true: files('dw_apb_uart.c'))
++system_ss.add(when: 'CONFIG_ROCKCHIP_SOC', if_true: files('dw_apb_uart.c'))
  
  specific_ss.add(when: 'CONFIG_TERMINAL3270', if_true: files('terminal3270.c'))
  specific_ss.add(when: 'CONFIG_PSERIES', if_true: files('spapr_vty.c'))

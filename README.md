@@ -113,20 +113,23 @@ PaperPlane builds on an arm64 Mac or Ubuntu 24.04, and its Orange Pi CM4 image g
 
 ## Emulator
 
-[`qemu/`](qemu/) is a patch series on QEMU v11.0.0 with a machine for each module. Both run the unmodified image and
-model the board's parts: the panel over DSI, the GPU, audio, the buttons, the battery and charger, Wi-Fi and
-Bluetooth.
+[`qemu/`](qemu/) is a patch series on QEMU v11.0.0 with a machine for each module and one for mainboard v2.0, which has
+an RK3506G2 instead of a module. They run unmodified images and model the board's parts: the panel over DSI, the GPU,
+audio, the buttons, the battery and charger, Wi-Fi and Bluetooth.
 
 - **Raspberry Pi CM4:** the VideoCore VPU runs the module's EEPROM bootloader and `start4.elf`, which load Linux on
   the A72 cores. The V3D GPU is drawn on the host GPU.
 - **Orange Pi CM4:** the boot ROM loads U-Boot from SPI flash, eMMC or the card, which loads Linux on the A55 cores.
   The Mali-G52 GPU runs on the host CPU.
+- **Mainboard v2.0:** `gbc-rk3506-aio`. The boot ROM loads U-Boot from the NAND flash or the card, which loads Linux on
+  the A7 cores. It boots Luckfox's Lyra images; audio is not modelled.
 
 ```sh
 cd qemu
 ./setup.sh                         # clone QEMU v11.0.0, apply the patch series, build
 ./run.sh --ui --sd IMAGE           # Raspberry Pi CM4; the board UI opens at http://127.0.0.1:8079
 ./run.sh --opi --ui --sd IMAGE     # Orange Pi CM4
+./run.sh --rk3506 --ui --flash DIR # Mainboard v2.0, DIR an unpacked SPI NAND firmware package
 ```
 
 The UI draws the board in a clear Game Boy Color shell with the console beside it, and takes the buttons from the

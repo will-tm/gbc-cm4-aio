@@ -586,10 +586,10 @@ index 0000000..da9a951
 +DEFINE_TYPES(gbc_opi_cm4_aio_types)
 diff --git a/hw/arm/rk3566.c b/hw/arm/rk3566.c
 new file mode 100644
-index 0000000..fcd71a3
+index 0000000..24133fe
 --- /dev/null
 +++ b/hw/arm/rk3566.c
-@@ -0,0 +1,941 @@
+@@ -0,0 +1,946 @@
 +/*
 + * Rockchip RK3566 SoC: four Cortex-A55 cores and the peripherals
 + *
@@ -635,29 +635,31 @@ index 0000000..fcd71a3
 +#define GICR_BASE           0xfd460000
 +
 +static const struct {
-+    const char *name, *type;
++    const char *name;
 +    uint32_t base, size;
 +} grfs[RK3566_NUM_GRFS] = {
-+    { "pmusgrf", TYPE_RK3566_PMUSGRF, 0xfdc00000, 0x10000 },
-+    { "syssgrf", TYPE_RK3566_SYSCON, 0xfdc10000, 0x10000 },
-+    { "pmugrf", TYPE_RK3566_SYSCON, 0xfdc20000, 0x10000 },
-+    { "cpugrf", TYPE_RK3566_SYSCON, 0xfdc30000, 0x10000 },
-+    { "ddrgrf", TYPE_RK3566_SYSCON, 0xfdc40000, 0x10000 },
-+    { "pipegrf", TYPE_RK3566_SYSCON, 0xfdc50000, 0x1000 },
-+    { "grf", TYPE_RK3566_SYSCON, 0xfdc60000, 0x10000 },
-+    { "pipephy0grf", TYPE_RK3566_SYSCON, 0xfdc70000, 0x1000 },
-+    { "pipephy1grf", TYPE_RK3566_SYSCON, 0xfdc80000, 0x1000 },
-+    { "pipephy2grf", TYPE_RK3566_SYSCON, 0xfdc90000, 0x1000 },
-+    { "usb2phy0grf", TYPE_RK3566_SYSCON, 0xfdca0000, 0x8000 },
-+    { "usb2phy1grf", TYPE_RK3566_SYSCON, 0xfdca8000, 0x8000 },
-+    { "edpphygrf", TYPE_RK3566_SYSCON, 0xfdcb0000, 0x8000 },
-+    { "sgrf", TYPE_RK3566_SYSCON, 0xfdd18000, 0x4000 },
++    { "syssgrf", 0xfdc10000, 0x10000 },
++    { "pmugrf", 0xfdc20000, 0x10000 },
++    { "cpugrf", 0xfdc30000, 0x10000 },
++    { "ddrgrf", 0xfdc40000, 0x10000 },
++    { "pipegrf", 0xfdc50000, 0x1000 },
++    { "grf", 0xfdc60000, 0x10000 },
++    { "pipephy0grf", 0xfdc70000, 0x1000 },
++    { "pipephy1grf", 0xfdc80000, 0x1000 },
++    { "pipephy2grf", 0xfdc90000, 0x1000 },
++    { "usb2phy0grf", 0xfdca0000, 0x8000 },
++    { "usb2phy1grf", 0xfdca8000, 0x8000 },
++    { "edpphygrf", 0xfdcb0000, 0x8000 },
++    { "sgrf", 0xfdd18000, 0x4000 },
 +};
 +/* Software's own: the RAM size and the reboot mode live here */
 +#define PMUGRF_OS_REG0      0x200
 +#define PMUGRF_OS_REG11     0x22c
 +
-+enum { GRF_PMUSGRF = 0, GRF_PMUGRF = 2, GRF_DDRGRF = 4, GRF_GRF = 6 };
++enum { GRF_PMUGRF = 1, GRF_DDRGRF = 3, GRF_GRF = 5 };
++
++#define PMUSGRF_BASE        0xfdc00000
++#define PMUSGRF_SIZE        0x10000
 +
 +static const uint32_t cru_base[] = { 0xfdd00000, 0xfdd10000, 0xfdd20000 };
 +enum { CRU_PMU, CRU_SECURE, CRU_MAIN };
@@ -995,10 +997,10 @@ index 0000000..fcd71a3
 +    }
 +    object_initialize_child(obj, "gic", &s->gic, gicv3_class_name());
 +    object_initialize_child(obj, "unimp", &s->unimp, TYPE_BCM2711_STUB);
++    object_initialize_child(obj, "pmusgrf", &s->pmusgrf, TYPE_RK3566_PMUSGRF);
 +    for (int i = 0; i < RK3566_NUM_GRFS; i++) {
-+        object_initialize_child_with_props(obj, grfs[i].name, &s->grf[i],
-+                                           sizeof(s->grf[i]), grfs[i].type,
-+                                           &error_abort, NULL);
++        object_initialize_child(obj, grfs[i].name, &s->grf[i],
++                                TYPE_ROCKCHIP_SYSCON);
 +    }
 +    for (int i = 0; i < ARRAY_SIZE(s->cru); i++) {
 +        object_initialize_child(obj, "cru[*]", &s->cru[i],
@@ -1222,7 +1224,10 @@ index 0000000..fcd71a3
 +        }
 +        place(s, &s->grf[i], grfs[i].base, -1);
 +    }
-+    qdev_connect_gpio_out_named(DEVICE(&s->grf[GRF_PMUSGRF]), "remap", 0,
++    qdev_prop_set_string(DEVICE(&s->pmusgrf), "name", "pmusgrf");
++    qdev_prop_set_uint32(DEVICE(&s->pmusgrf), "size", PMUSGRF_SIZE);
++    place(s, &s->pmusgrf, PMUSGRF_BASE, -1);
++    qdev_connect_gpio_out_named(DEVICE(&s->pmusgrf), "remap", 0,
 +                                qdev_get_gpio_in_named(DEVICE(s), "remap",
 +                                                       0));
 +    for (int i = 0; i < ARRAY_SIZE(s->cru); i++) {
@@ -1356,7 +1361,7 @@ index 0000000..fcd71a3
 +    }
 +    for (int i = 0; i < RK3566_NUM_GPIOS; i++) {
 +        DeviceState *gpio = DEVICE(&s->gpio[i]);
-+        RK3566SysconState *grf = &s->grf[i ? GRF_GRF : GRF_PMUGRF];
++        RockchipSysconState *grf = &s->grf[i ? GRF_GRF : GRF_PMUGRF];
 +
 +        object_property_set_link(OBJECT(gpio), "grf", OBJECT(grf),
 +                                 &error_abort);
@@ -1414,7 +1419,7 @@ index 0000000..fcd71a3
 +    qdev_connect_gpio_out_named(DEVICE(&s->i2s1), "tx-busy", 0,
 +                                qdev_get_gpio_in(s->dmac[1], I2S1_TX_REQ));
 +    s->cru_written.notify = update_i2s1_mclk;
-+    rk3566_syscon_add_notifier(&s->cru[CRU_MAIN], &s->cru_written);
++    rockchip_syscon_add_notifier(&s->cru[CRU_MAIN], &s->cru_written);
 +}
 +
 +static void realize_display(RK3566State *s)
@@ -1533,10 +1538,10 @@ index 0000000..fcd71a3
 +DEFINE_TYPES(rk3566_types)
 diff --git a/include/hw/arm/rk3566.h b/include/hw/arm/rk3566.h
 new file mode 100644
-index 0000000..9a0a736
+index 0000000..70ea48d
 --- /dev/null
 +++ b/include/hw/arm/rk3566.h
-@@ -0,0 +1,131 @@
+@@ -0,0 +1,132 @@
 +/*
 + * Rockchip RK3566 SoC: four Cortex-A55 cores and the peripherals
 + *
@@ -1578,7 +1583,7 @@ index 0000000..9a0a736
 +#define RK3566_DMAC_EVENTS  16
 +#define RK3566_NCPUS        4
 +#define RK3566_NUM_SPIS     352
-+#define RK3566_NUM_GRFS     14
++#define RK3566_NUM_GRFS     13
 +#define RK3566_NUM_UARTS    10
 +#define RK3566_NUM_I2CS     6
 +#define RK3566_NUM_GPIOS    5
@@ -1619,8 +1624,9 @@ index 0000000..9a0a736
 +    MemoryRegion reset_vector[3];
 +
 +    BCM2711StubState unimp;
-+    RK3566SysconState grf[RK3566_NUM_GRFS];
-+    RK3566SysconState cru[3];
++    RK3566PMUSGRFState pmusgrf;
++    RockchipSysconState grf[RK3566_NUM_GRFS];
++    RockchipSysconState cru[3];
 +    RK3566PMUState pmu;
 +    RK3566DDRState ddr;
 +    RK3566OTPState otp[2];

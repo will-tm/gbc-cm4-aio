@@ -1,0 +1,1554 @@
+hw/net: the AIC8800D80 USB Wi-Fi
+
+diff --git a/hw/net/aic8800d80.c b/hw/net/aic8800d80.c
+new file mode 100644
+index 0000000..f42209d
+--- /dev/null
++++ b/hw/net/aic8800d80.c
+@@ -0,0 +1,1515 @@
++/*
++ * AICSemi AIC8800D80: Wi-Fi 6 and Bluetooth over USB
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ *
++ * The chip as AICSemi's Linux drivers see it. There is no public register
++ * or firmware documentation: message numbers, structures and sequences come
++ * from those drivers, and each comment names the file (aic_load_fw/,
++ * aic8800_fdrv/ and aic_btusb/ of the vendor's driver package).
++ *
++ *   boot    CHIP_EN starts the boot ROM, a69c:8d80, with one bulk endpoint
++ *           each way. The host writes the firmware and its patches to RAM
++ *           and has them started: RAM keeps what is written, and only an
++ *           image that was loaded to the start address and whose reset
++ *           vector points into it starts. The chip then leaves the bus and
++ *           returns as a69c:8d81. The image is not executed; from there on
++ *           the model answers in its place.
++ *
++ *   Wi-Fi   a full MAC: the host asks for a scan, a connection or a key
++ *           with messages and gets confirms and indications back. The host's
++ *           supplicant runs the WPA2 handshake with the access point
++ *           (wifi_ap.c), and data passes once it has installed the key the
++ *           two agreed on. Data goes out as Ethernet payload behind a
++ *           descriptor and comes in as decrypted 802.11 frames.
++ *
++ *   Bluetooth  a controller that answers what Linux asks while it brings
++ *           one up, with nothing in range.
++ */
++
++#include "qemu/osdep.h"
++#include "qemu/bswap.h"
++#include "qemu/fifo8.h"
++#include "qemu/log.h"
++#include "qemu/timer.h"
++#include "qemu/units.h"
++#include "hw/core/qdev-properties.h"
++#include "hw/net/aic8800d80.h"
++#include "hw/net/wifi_ap.h"
++#include "hw/usb/usb.h"
++#include "hw/usb/desc.h"
++#include "migration/vmstate.h"
++#include "net/eth.h"
++#include "net/net.h"
++#include "trace.h"
++
++/* -- What the drivers define ----------------------------------------------- */
++
++/*
++ * Every bulk frame starts with a 16-bit length and a type (enum usb_type in
++ * aic8800_fdrv/aicwf_usb.h); a received data frame has type 0.
++ */
++#define AIC_FRAME_TX            0x01    /* data to the chip */
++#define AIC_FRAME_MSG           0x11    /* a message, both ways */
++#define AIC_FRAME_TX_CFM        0x12    /* the fate of a data frame */
++
++/*
++ * Messages: task << 10 | number (aic8800_fdrv/lmac_msg.h). The confirm of a
++ * request is the next number unless one is given here.
++ */
++#define AIC_TASK_DBG            1
++enum {
++    MM_RESET_REQ                = 0x0000,
++    MM_START_REQ                = 0x0002,
++    MM_VERSION_REQ              = 0x0004,
++    MM_ADD_IF_REQ               = 0x0006,
++    MM_REMOVE_IF_REQ            = 0x0008,
++    MM_KEY_ADD_REQ              = 0x0024,
++    MM_KEY_DEL_REQ              = 0x0026,
++    MM_SET_POWER_REQ            = 0x002e,
++    MM_DBG_TRIGGER_REQ          = 0x0030,
++    MM_CHANNEL_SWITCH_IND       = 0x0044,
++    MM_REMAIN_ON_CHANNEL_REQ    = 0x0046,
++    MM_BFMER_ENABLE_REQ         = 0x0050,
++    MM_CFG_RSSI_REQ             = 0x0056,
++    MM_SET_ARPOFFLOAD_REQ       = 0x0061,
++    MM_SET_COEX_REQ             = 0x0065,
++    MM_SET_RF_CALIB_REQ         = 0x0069,
++    MM_GET_MAC_ADDR_REQ         = 0x0073,
++    MM_GET_STA_INFO_REQ         = 0x0075,
++    MM_SET_TXPWR_IDX_LVL_REQ    = 0x0077,
++    MM_SET_TXPWR_OFST_REQ       = 0x0079,
++    MM_SET_STACK_START_REQ      = 0x007b,
++    MM_GET_FW_VERSION_REQ       = 0x0080,
++    MM_CFG_RSSI_CFM             = 0x0086,
++    MM_SET_TXPWR_LVL_ADJ_REQ    = 0x0089,
++
++    DBG_MEM_READ_REQ            = 0x0400,
++    DBG_MEM_WRITE_REQ           = 0x0402,
++    DBG_MEM_BLOCK_WRITE_REQ     = 0x040b,
++    DBG_START_APP_REQ           = 0x040d,
++    DBG_MEM_MASK_WRITE_REQ      = 0x0411,
++
++    SCANU_START_REQ             = 0x1000,
++    SCANU_START_CFM             = 0x1001,   /* the scan's end */
++    SCANU_RESULT_IND            = 0x1004,
++    SCANU_VENDOR_IE_REQ         = 0x1007,
++    SCANU_START_CFM_ADDTIONAL   = 0x1009,   /* answers SCANU_START_REQ */
++    SCANU_CANCEL_REQ            = 0x100a,
++
++    ME_CONFIG_REQ               = 0x1400,
++    ME_CHAN_CONFIG_REQ          = 0x1402,
++    ME_SET_CONTROL_PORT_REQ     = 0x1404,
++    ME_RC_SET_RATE_REQ          = 0x1410,
++
++    SM_CONNECT_REQ              = 0x1800,
++    SM_CONNECT_IND              = 0x1802,
++    SM_DISCONNECT_REQ           = 0x1803,
++    SM_DISCONNECT_IND           = 0x1805,
++
++    APM_START_REQ               = 0x1c00,
++};
++
++/* DBG_START_APP_REQ's boot types (aic_load_fw/aicbluetooth_cmds.h) */
++#define HOST_START_APP_AUTO     1
++#define HOST_START_APP_REBOOT   3
++
++#define AIC_VIFS                4       /* NX_VIRT_DEV_MAX */
++#define AIC_STAS                32      /* NX_REMOTE_STA_MAX */
++#define AIC_MAX_CHANS           42      /* struct scanu_start_req */
++#define AIC_MAX_SSIDS           3
++#define MAC_CIPHER_CCMP         2       /* aic8800_fdrv/lmac_mac.h */
++#define TXU_CNTRL_MGMT          BIT(3)  /* aic8800_fdrv/rwnx_tx.h */
++
++/*
++ * The loader writes to RAM from 0x120000 (the firmware) to 0x213400 (the end
++ * of the Bluetooth patch). inferred: where RAM starts and ends.
++ */
++#define AIC_RAM_BASE            0x00100000
++#define AIC_RAM_SIZE            (0x00220000 - AIC_RAM_BASE)
++#define AIC_IMAGE_VERSION       0x1c    /* in the firmware's header */
++
++/*
++ * Bits 23-16 are the revision, 7 for U03, the one on sale, and bit 25 is
++ * clear on it (system_config_8800d80()). inferred: the other bits.
++ */
++#define AIC_CHIP_ID             0x40500000
++#define AIC_CHIP_ID_U03         0x00070000
++
++/* A received data frame: struct hw_rxhdr (aic8800_fdrv/rwnx_rx.h), then */
++#define AIC_RXHDR_LEN           60
++#define AIC_80211_LEN           (26 + 8 + 8)    /* MAC, CCMP and SNAP headers */
++/* A data frame to send: the frame header and struct hostdesc, then */
++#define AIC_TXHDR_LEN           (4 + 28)
++/* A message: header, a spare word to the chip, struct lmac_msg, then */
++#define AIC_REQ_LEN             (4 + 4 + 8)
++/* A message from the chip: header, struct ipc_e2a_msg up to its parameters */
++#define AIC_MSG_LEN             (4 + 12)
++
++#define AIC_ETH_MAX             1518
++#define AIC_OUT_MAX             (4095 + 4)      /* a 12-bit length */
++
++/* inferred: how long the chip takes for each of these */
++#define AIC_LEAVE_MS            10      /* to restart into the firmware */
++#define AIC_BOOT_MS             200     /* to appear on the bus */
++#define AIC_SCAN_MS             100
++#define AIC_JOIN_MS             50
++
++/* -- USB descriptors ------------------------------------------------------- */
++
++/* IN endpoints with a queue, number - 1 */
++enum { AIC_IN_DATA, AIC_IN_MSG, AIC_IN_HCI, AIC_IN_NUM };
++#define AIC_EP_ACL              4
++#define AIC_EP_SCO              5
++#define AIC_IF_SCO              1
++#define AIC_BULK_PACKET         512
++
++#define AIC_CLASS_WIRELESS      0xe0    /* with 1, 1: Bluetooth */
++
++#define AIC_EP(addr, type, size, interval)                                  \
++    {                                                                       \
++        .bEndpointAddress = (addr),                                         \
++        .bmAttributes = USB_ENDPOINT_XFER_ ## type,                         \
++        .wMaxPacketSize = (size),                                           \
++        .bInterval = (interval),                                            \
++    }
++
++#define AIC_SCO_ALT(alt, size)                                              \
++    {                                                                       \
++        .bInterfaceNumber = AIC_IF_SCO,                                     \
++        .bAlternateSetting = (alt),                                         \
++        .bNumEndpoints = 2,                                                 \
++        .bInterfaceClass = AIC_CLASS_WIRELESS,                              \
++        .bInterfaceSubClass = 1,                                            \
++        .bInterfaceProtocol = 1,                                            \
++        .iInterface = 6,                                                    \
++        .eps = (USBDescEndpoint[]) {                                        \
++            AIC_EP(USB_DIR_IN | AIC_EP_SCO, ISOC, size, 4),                 \
++            AIC_EP(USB_DIR_OUT | AIC_EP_SCO, ISOC, size, 4),                \
++        },                                                                  \
++    }
++
++/* The firmware's, as they are in fmacfw_8800d80_u02.bin */
++static const USBDescIface aic_bt_ifaces[] = {
++    {
++        .bInterfaceNumber = 0,
++        .bNumEndpoints = 3,
++        .bInterfaceClass = AIC_CLASS_WIRELESS,
++        .bInterfaceSubClass = 1,
++        .bInterfaceProtocol = 1,
++        .iInterface = 6,
++        .eps = (USBDescEndpoint[]) {
++            AIC_EP(USB_DIR_IN | (AIC_IN_HCI + 1), INT, 64, 4),
++            AIC_EP(USB_DIR_IN | AIC_EP_ACL, BULK, AIC_BULK_PACKET, 0),
++            AIC_EP(USB_DIR_OUT | AIC_EP_ACL, BULK, AIC_BULK_PACKET, 0),
++        },
++    },
++    AIC_SCO_ALT(0, 0),
++    AIC_SCO_ALT(1, 9),
++    AIC_SCO_ALT(2, 17),
++    AIC_SCO_ALT(3, 25),
++    AIC_SCO_ALT(4, 33),
++    AIC_SCO_ALT(5, 49),
++};
++
++static const USBDesc aic_firmware_desc = {
++    .id = {
++        .idVendor = 0xa69c,
++        .idProduct = 0x8d81,
++        .bcdDevice = 0x0100,
++        .iManufacturer = 1,
++        .iProduct = 2,
++        .iSerialNumber = 3,
++    },
++    .high = &(const USBDescDevice) {
++        .bcdUSB = 0x0200,
++        .bDeviceClass = 0xef,           /* interface association */
++        .bDeviceSubClass = 2,
++        .bDeviceProtocol = 1,
++        .bMaxPacketSize0 = 64,
++        .bNumConfigurations = 1,
++        .confs = (USBDescConfig[]) {
++            {
++                .bNumInterfaces = 3,
++                .bConfigurationValue = 1,
++                .bmAttributes = USB_CFG_ATT_ONE | USB_CFG_ATT_WAKEUP,
++                .bMaxPower = 250,
++                .nif_groups = 1,
++                .if_groups = &(const USBDescIfaceAssoc) {
++                    .bFirstInterface = 0,
++                    .bInterfaceCount = 2,
++                    .bFunctionClass = AIC_CLASS_WIRELESS,
++                    .bFunctionSubClass = 1,
++                    .bFunctionProtocol = 1,
++                    .iFunction = 5,
++                    .nif = ARRAY_SIZE(aic_bt_ifaces),
++                    .ifs = aic_bt_ifaces,
++                },
++                .nif = 1,
++                .ifs = &(const USBDescIface) {
++                    .bInterfaceNumber = 2,
++                    .bNumEndpoints = 4,
++                    .bInterfaceClass = USB_CLASS_VENDOR_SPEC,
++                    .bInterfaceSubClass = 0xff,
++                    .bInterfaceProtocol = 0xff,
++                    .iInterface = 7,
++                    .eps = (USBDescEndpoint[]) {
++                        AIC_EP(USB_DIR_OUT | 1, BULK, AIC_BULK_PACKET, 0),
++                        AIC_EP(USB_DIR_IN | 1, BULK, AIC_BULK_PACKET, 0),
++                        AIC_EP(USB_DIR_OUT | 2, BULK, AIC_BULK_PACKET, 0),
++                        AIC_EP(USB_DIR_IN | 2, BULK, AIC_BULK_PACKET, 0),
++                    },
++                },
++            },
++        },
++    },
++    .str = (const USBDescStrings) {
++        [1] = "AICSemi",
++        [2] = "AIC 8800D80",
++        [3] = "20220103",
++        /* inferred: which of the image's strings has which number */
++        [5] = "Bluetooth",
++        [6] = "Bluetooth",
++        [7] = "Wlan",
++    },
++};
++
++/*
++ * The boot ROM's identity and strings are those Linux logs on real units.
++ * The rest is inferred from what aicwf_parse_usb() in aic_load_fw/aicwf_usb.c
++ * accepts: one configuration, one vendor interface, a bulk endpoint each way.
++ */
++static const USBDesc aic_rom_desc = {
++    .id = {
++        .idVendor = 0xa69c,
++        .idProduct = 0x8d80,
++        .bcdDevice = 0x0100,
++        .iManufacturer = 1,
++        .iProduct = 2,
++    },
++    .high = &(const USBDescDevice) {
++        .bcdUSB = 0x0200,
++        .bMaxPacketSize0 = 64,
++        .bNumConfigurations = 1,
++        .confs = (USBDescConfig[]) {
++            {
++                .bNumInterfaces = 1,
++                .bConfigurationValue = 1,
++                .bmAttributes = USB_CFG_ATT_ONE,
++                .bMaxPower = 250,
++                .nif = 1,
++                .ifs = &(const USBDescIface) {
++                    .bInterfaceNumber = 0,
++                    .bNumEndpoints = 2,
++                    .bInterfaceClass = USB_CLASS_VENDOR_SPEC,
++                    .bInterfaceSubClass = 0xff,
++                    .bInterfaceProtocol = 0xff,
++                    .eps = (USBDescEndpoint[]) {
++                        AIC_EP(USB_DIR_OUT | 1, BULK, AIC_BULK_PACKET, 0),
++                        AIC_EP(USB_DIR_IN | 1, BULK, AIC_BULK_PACKET, 0),
++                    },
++                },
++            },
++        },
++    },
++    .str = (const USBDescStrings) {
++        [1] = "aicsemi",
++        [2] = "AIC Wlan",
++    },
++};
++
++/* -- State ----------------------------------------------------------------- */
++
++/* An IN endpoint: transfers to come, each behind its 16-bit length */
++typedef struct AICIn {
++    Fifo8 q;
++    uint32_t left;              /* of the transfer the host has begun */
++} AICIn;
++
++/* An OUT endpoint: the frame that is arriving */
++typedef struct AICOut {
++    uint8_t buf[AIC_OUT_MAX];
++    uint32_t len;
++} AICOut;
++
++struct AIC8800D80State {
++    USBDevice parent_obj;
++
++    NICConf conf;
++    NICState *nic;
++    char *aps_prop;
++    WifiAP aps[WIFI_MAX_APS];
++    unsigned num_aps;
++
++    /* Power and boot */
++    bool powered;               /* CHIP_EN */
++    bool firmware;              /* on the bus is the firmware, not the ROM */
++    bool boot_firmware;         /* what comes up when it returns to the bus */
++    QEMUTimer *port_timer;      /* until it leaves the bus or returns */
++    uint8_t *ram;
++    uint32_t image_base;        /* the last run of blocks written to RAM */
++    uint32_t image_end;
++
++    AICIn in[AIC_IN_NUM];
++    AICOut out[2];
++
++    /* Wi-Fi */
++    uint8_t vifs;               /* the interfaces in use, a bit each */
++    uint8_t vif_mac[AIC_VIFS][ETH_ALEN];
++    uint8_t scan_vif;
++    uint16_t scan_chans;        /* a bit for each channel */
++    uint8_t scan_named;         /* APs the scan probes by name */
++    QEMUTimer *scan_timer;
++    uint8_t vif;                /* the interface that connects */
++    uint8_t sta[ETH_ALEN];      /* and its address */
++    int32_t join_ap;            /* what the pending connection found, or -1 */
++    uint16_t join_ie_len;       /* the host's elements for the request */
++    uint8_t join_ie[256];
++    QEMUTimer *join_timer;
++    bool associated;
++    uint32_t cur;               /* the AP associated with */
++    WifiAuth hs;                /* the 4-way handshake with the host */
++    bool ptk_ok;                /* the host installed the keys agreed on */
++    bool gtk_ok;
++    uint64_t rx_pn;             /* CCMP packet number of the AP's last frame */
++    uint16_t rx_seq[2];         /* next sequence number, to us and to a group */
++};
++
++static int64_t aic_now(void)
++{
++    return qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL);
++}
++
++/* -- Queues to the host ---------------------------------------------------- */
++
++static void aic_queue(AIC8800D80State *s, unsigned ep, const uint8_t *head,
++                      size_t head_len, const uint8_t *body, size_t body_len)
++{
++    Fifo8 *q = &s->in[ep].q;
++    uint8_t len[2];
++
++    if (fifo8_num_free(q) < sizeof(len) + head_len + body_len) {
++        qemu_log_mask(LOG_GUEST_ERROR,
++                      "aic8800d80: IN endpoint %u is not read\n", ep + 1);
++        return;
++    }
++    stw_le_p(len, head_len + body_len);
++    fifo8_push_all(q, len, sizeof(len));
++    fifo8_push_all(q, head, head_len);
++    fifo8_push_all(q, body, body_len);
++    usb_wakeup(usb_ep_get(USB_DEVICE(s), USB_TOKEN_IN, ep + 1), 0);
++}
++
++/*
++ * A message: length of what follows it (16 bits), type, 0, then struct
++ * ipc_e2a_msg (aic8800_fdrv/ipc_shared.h): id at 4, length of the parameters
++ * at 10, parameters at 16. The drivers skip the task numbers and the pattern
++ * between them. The transfer is a multiple of 4 bytes: param has room for it.
++ */
++static void aic_send(AIC8800D80State *s, uint16_t id, const uint8_t *param,
++                     uint16_t len)
++{
++    uint8_t head[AIC_MSG_LEN] = { [2] = AIC_FRAME_MSG };
++
++    trace_aic8800d80_send(id, len);
++    stw_le_p(head, sizeof(head) - 4 + len);
++    stw_le_p(head + 4, id);
++    stw_le_p(head + 10, len);
++    aic_queue(s, s->firmware ? AIC_IN_MSG : AIC_IN_DATA, head, sizeof(head),
++              param, ROUND_UP(len, 4));
++}
++
++static bool aic_can_receive(NetClientState *nc)
++{
++    AIC8800D80State *s = qemu_get_nic_opaque(nc);
++
++    return fifo8_num_free(&s->in[AIC_IN_DATA].q) >=
++           2 + AIC_RXHDR_LEN + AIC_80211_LEN + AIC_ETH_MAX;
++}
++
++/*
++ * An IN packet. Of data frames it gets as many as fit, of anything else one.
++ * A transfer whose length is a multiple of the packet size would not end, so
++ * it gets four more bytes: a frame length of 0 is the end to the driver
++ * (aicwf_another_ptk() in aic8800_fdrv/aicwf_txrxif.c).
++ */
++static void aic_in(AIC8800D80State *s, unsigned ep, USBPacket *p)
++{
++    NetClientState *nc = qemu_get_queue(s->nic);
++    bool blocked = !aic_can_receive(nc);
++    AICIn *in = &s->in[ep];
++    uint32_t room = p->iov.size;
++    uint8_t len[2];
++
++    if (!in->left && fifo8_is_empty(&in->q)) {
++        p->status = USB_RET_NAK;
++        return;
++    }
++    do {
++        if (!in->left) {
++            fifo8_pop_buf(&in->q, len, sizeof(len));
++            in->left = lduw_le_p(len);
++        }
++        while (in->left && room) {
++            uint32_t n;
++            const uint8_t *buf = fifo8_pop_bufptr(&in->q, MIN(in->left, room),
++                                                  &n);
++
++            usb_packet_copy(p, (void *)buf, n);
++            in->left -= n;
++            room -= n;
++        }
++    } while (ep == AIC_IN_DATA && !in->left && !fifo8_is_empty(&in->q) &&
++             fifo8_peek_buf(&in->q, len, sizeof(len)) &&
++             lduw_le_p(len) + 4 <= room);
++    if (!in->left && room >= 4 && p->actual_length % AIC_BULK_PACKET == 0) {
++        usb_packet_copy(p, (uint8_t[4]) { 0 }, 4);
++    }
++    if (blocked && aic_can_receive(nc)) {
++        qemu_flush_queued_packets(nc);
++    }
++}
++
++/* -- Wi-Fi: scanning and connecting ---------------------------------------- */
++
++static uint16_t aic_freq(const WifiAP *ap)
++{
++    return 2407 + 5 * ap->channel;
++}
++
++/* struct scanu_start_cfm: interface, status, number of results */
++static void aic_scan_end(AIC8800D80State *s, uint8_t found)
++{
++    aic_send(s, SCANU_START_CFM, (uint8_t[4]) { s->scan_vif, 0, found }, 3);
++}
++
++/*
++ * A beacon or probe response of each AP in struct scanu_result_ind: length,
++ * frame control, frequency (16 bits each), band at 6 (0 is 2.4 GHz), station
++ * at 7, interface at 8, RSSI at 9, the frame at 12.
++ */
++static void aic_scan_done(void *opaque)
++{
++    AIC8800D80State *s = opaque;
++    uint8_t found = 0;
++
++    for (unsigned i = 0; i < s->num_aps; i++) {
++        uint8_t ind[ROUND_UP(12 + 36 + WIFI_AP_MAX_IES, 4)] = {};
++        const WifiAP *ap = &s->aps[i];
++        bool named = s->scan_named & BIT(i);
++        uint8_t *frame = ind + 12;
++        size_t len;
++
++        if (!(s->scan_chans & BIT(ap->channel))) {
++            continue;
++        }
++        frame[0] = named ? 0x50 : 0x80;         /* probe response, beacon */
++        memset(frame + 4, 0xff, ETH_ALEN);
++        memcpy(frame + 10, ap->bssid, ETH_ALEN);
++        memcpy(frame + 16, ap->bssid, ETH_ALEN);
++        stq_le_p(frame + 24, qemu_clock_get_us(QEMU_CLOCK_VIRTUAL)); /* TSF */
++        stw_le_p(frame + 32, 100);              /* beacon interval */
++        stw_le_p(frame + 34, wifi_ap_capability(ap));
++        len = 36 + wifi_ap_ies(ap, named, frame + 36);
++
++        stw_le_p(ind, len);
++        stw_le_p(ind + 2, frame[0]);
++        stw_le_p(ind + 4, aic_freq(ap));
++        ind[7] = 0xff;
++        ind[8] = s->scan_vif;
++        ind[9] = ap->rssi;
++        aic_send(s, SCANU_RESULT_IND, ind, 12 + len);
++        found++;
++    }
++    aic_scan_end(s, found);
++}
++
++/*
++ * struct scanu_start_req: the channels, 6 bytes each with the frequency
++ * first, from 0; SSIDs to probe for, a length and 32 bytes each, from 252;
++ * interface at 366, number of channels at 367 and of SSIDs at 368.
++ */
++static void aic_scan_start(AIC8800D80State *s, const uint8_t *p)
++{
++    s->scan_vif = p[366];
++    s->scan_chans = 0;
++    for (unsigned i = 0; i < MIN(p[367], AIC_MAX_CHANS); i++) {
++        uint16_t freq = lduw_le_p(p + 6 * i);
++
++        if (freq > 2407 && freq <= 2472) {
++            s->scan_chans |= BIT((freq - 2407) / 5);
++        }
++    }
++    s->scan_named = 0;
++    for (unsigned i = 0; i < MIN(p[368], AIC_MAX_SSIDS); i++) {
++        const uint8_t *ssid = p + 252 + 33 * i;
++        int ap = wifi_ap_find(s->aps, s->num_aps, ssid + 1, ssid[0], NULL);
++
++        if (ap >= 0) {
++            s->scan_named |= BIT(ap);
++        }
++    }
++    timer_mod(s->scan_timer, aic_now() + AIC_SCAN_MS);
++}
++
++static void aic_unlink(AIC8800D80State *s)
++{
++    timer_del(s->join_timer);
++    wifi_auth_reset(&s->hs);
++    s->associated = false;
++    s->ptk_ok = false;
++    s->gtk_ok = false;
++}
++
++/* struct sm_disconnect_ind: reason (16 bits), interface */
++static void aic_disconnected(AIC8800D80State *s, uint16_t reason)
++{
++    uint8_t ind[8] = { [2] = s->vif };
++
++    aic_unlink(s);
++    stw_le_p(ind, reason);
++    aic_send(s, SM_DISCONNECT_IND, ind, 6);
++}
++
++/*
++ * struct sm_connect_req: SSID (length, 32 bytes) at 0, BSSID at 34, length of
++ * the elements at 54 (16 bits), interface at 61, elements at 64.
++ */
++static void aic_join(AIC8800D80State *s, const uint8_t *p)
++{
++    const uint8_t *bssid = p + 34;
++
++    aic_unlink(s);
++    s->vif = p[61] % AIC_VIFS;
++    memcpy(s->sta, s->vif_mac[s->vif], ETH_ALEN);
++    s->join_ie_len = MIN(lduw_le_p(p + 54), sizeof(s->join_ie));
++    memcpy(s->join_ie, p + 64, s->join_ie_len);
++    s->join_ap = wifi_ap_find(s->aps, s->num_aps, p + 1, p[0],
++                              is_broadcast_ether_addr(bssid) ? NULL : bssid);
++    timer_mod(s->join_timer, aic_now() + AIC_JOIN_MS);
++}
++
++/*
++ * struct sm_connect_ind: status (16 bits), BSSID at 2, interface at 9,
++ * station and channel context at 10 and 11 (both 0), QoS at 12, length of the
++ * request's elements at 14 and of the response's at 16, the elements at 20,
++ * association id at 820, band at 822, frequency at 824, width at 826 (0 is
++ * 20 MHz) and centre frequency at 828. The driver starts its queues only if
++ * the context is the current one, which struct mm_channel_switch_ind tells it.
++ */
++static void aic_join_done(void *opaque)
++{
++    AIC8800D80State *s = opaque;
++    uint8_t ind[852] = { [9] = s->vif };
++    const WifiAP *ap;
++
++    if (s->join_ap < 0) {
++        stw_le_p(ind, 1);               /* unspecified failure */
++        aic_send(s, SM_CONNECT_IND, ind, sizeof(ind));
++        return;
++    }
++    s->cur = s->join_ap;
++    s->associated = true;
++    s->rx_pn = 0;
++    ap = &s->aps[s->cur];
++    memcpy(ind + 2, ap->bssid, ETH_ALEN);
++    ind[12] = 1;
++    stw_le_p(ind + 14, s->join_ie_len);
++    memcpy(ind + 20, s->join_ie, s->join_ie_len);
++    stw_le_p(ind + 820, 1);
++    stw_le_p(ind + 824, aic_freq(ap));
++    stl_le_p(ind + 828, aic_freq(ap));
++    aic_send(s, MM_CHANNEL_SWITCH_IND, (uint8_t[4]) { [2] = s->vif }, 4);
++    aic_send(s, SM_CONNECT_IND, ind, sizeof(ind));
++    if (ap->psk) {
++        wifi_auth_start(&s->hs, ap);
++    }
++}
++
++/* -- Wi-Fi: data ----------------------------------------------------------- */
++
++/* Whether data passes: on a WPA2 network once both ends have the key */
++static bool aic_port_open(AIC8800D80State *s)
++{
++    return s->associated && (!s->aps[s->cur].psk ||
++                             (s->hs.authorized && s->ptk_ok));
++}
++
++/*
++ * An Ethernet frame from the AP, as an 802.11 data frame behind struct
++ * hw_rxhdr: length and type 0; from 12 the receive vector with the RSSI at 14
++ * and 17, the length (12 bits) and the legacy rate (4 bits) at 15; status at
++ * 36; the channel at 40; flags with interface, station and destination at 48.
++ * What is for the station alone is QoS data, TID 0, of a block ack session,
++ * which the driver puts in order by sequence number (reord_process_unit()).
++ * A decrypted frame still has its CCMP header.
++ */
++static void aic_receive_frame(AIC8800D80State *s, const uint8_t *eth,
++                              size_t size, bool secured)
++{
++    const WifiAP *ap = &s->aps[s->cur];
++    bool group = is_multicast_ether_addr(eth);
++    bool snap = lduw_be_p(eth + 12) >= 1536;    /* else an LLC frame */
++    size_t hdr_len = group ? 24 : 26;
++    size_t mac_len = hdr_len + (secured ? 8 : 0) + (snap ? 8 : 0);
++    size_t len = mac_len + size - ETH_HLEN;
++    uint8_t head[AIC_RXHDR_LEN + AIC_80211_LEN] = {};
++    uint8_t *f = head + AIC_RXHDR_LEN;
++
++    stw_le_p(head, len);
++    head[14] = ap->rssi;
++    stw_le_p(head + 15, 14 << 12 | len);        /* 18 Mb/s */
++    head[17] = ap->rssi;
++    /* (QoS) data, received and complete, decrypted with CCMP */
++    stl_le_p(head + 36, (group ? 0 : 8u << 28) | 2 << 26 | BIT(14) | BIT(13) |
++                        (secured ? 3 << 2 : 0));
++    stw_le_p(head + 42, aic_freq(ap));
++    stw_le_p(head + 44, aic_freq(ap));
++    /* for the host, to be put in order */
++    stl_le_p(head + 48, 0xffu << 24 | s->vif << 8 | BIT(6) |
++                        (group ? 0 : BIT(5)));
++
++    f[0] = group ? 0x08 : 0x88;
++    f[1] = 0x02 | (secured ? 0x40 : 0);         /* from the AP, protected */
++    memcpy(f + 4, eth, ETH_ALEN);
++    memcpy(f + 10, ap->bssid, ETH_ALEN);
++    memcpy(f + 16, eth + ETH_ALEN, ETH_ALEN);
++    stw_le_p(f + 22, s->rx_seq[group]++ << 4);
++    if (secured) {
++        uint8_t *ccmp = f + hdr_len;
++        uint64_t pn = ++s->rx_pn;
++
++        ccmp[0] = pn;
++        ccmp[1] = pn >> 8;
++        ccmp[3] = 0x20 | (group ? WIFI_GTK_KEY_ID << 6 : 0); /* extended IV */
++        stl_le_p(ccmp + 4, pn >> 16);
++    }
++    if (snap) {
++        memcpy(f + mac_len - 8, "\xaa\xaa\x03\x00\x00\x00", 6);
++        memcpy(f + mac_len - 2, eth + 12, 2);
++    }
++    aic_queue(s, AIC_IN_DATA, head, AIC_RXHDR_LEN + mac_len, eth + ETH_HLEN,
++              size - ETH_HLEN);
++}
++
++/* The AP passes on what is for the station; without the GTK it reads no more */
++static ssize_t aic_receive(NetClientState *nc, const uint8_t *buf, size_t size)
++{
++    AIC8800D80State *s = qemu_get_nic_opaque(nc);
++    bool secured = s->aps[s->cur].psk;
++
++    if (!aic_can_receive(nc)) {
++        return 0;               /* again when the host has read some */
++    }
++    if (aic_port_open(s) && size >= ETH_HLEN && size <= AIC_ETH_MAX &&
++        (is_multicast_ether_addr(buf) ? !secured || s->gtk_ok
++                                      : !memcmp(buf, s->sta, ETH_ALEN))) {
++        aic_receive_frame(s, buf, size, secured);
++    }
++    return size;
++}
++
++static NetClientInfo aic_net_info = {
++    .type = NET_CLIENT_DRIVER_NIC,
++    .size = sizeof(NICState),
++    .can_receive = aic_can_receive,
++    .receive = aic_receive,
++};
++
++/*
++ * A data frame from the host, behind struct hostdesc (ipc_shared.h) at 4:
++ * size of the payload (16 bits), at 4 what to confirm (bit 31 asks for it,
++ * rwnx_tx.c), at 8 the Ethernet header, interface at 24, flags (16 bits) at
++ * 26. The confirm has 8 bytes: union rwnx_hw_txstatus and the number.
++ */
++static void aic_transmit(AIC8800D80State *s, uint8_t *f, size_t len)
++{
++    uint8_t *desc = f + 4, *payload = f + AIC_TXHDR_LEN;
++    size_t size = lduw_le_p(desc);
++    uint32_t cookie = ldl_le_p(desc + 4);
++    uint32_t status = BIT(0);                   /* sent */
++
++    if (size > len - AIC_TXHDR_LEN) {
++        qemu_log_mask(LOG_GUEST_ERROR, "aic8800d80: %zu bytes of data in a "
++                      "frame of %zu\n", size, len);
++        return;
++    }
++    if (lduw_le_p(desc + 26) & TXU_CNTRL_MGMT) {
++        qemu_log_mask(LOG_UNIMP, "aic8800d80: no answer to a management "
++                      "frame of type 0x%02x\n", payload[0]);
++    } else if (s->associated && desc[24] == s->vif) {
++        status |= BIT(3);                       /* acknowledged */
++        if (s->aps[s->cur].psk && lduw_be_p(desc + 20) == ETHER_TYPE_EAPOL) {
++            wifi_auth_receive(&s->hs, payload, size);
++        } else if (aic_port_open(s)) {
++            uint8_t *eth = payload - ETH_HLEN;
++
++            memmove(eth, desc + 8, ETH_HLEN);
++            qemu_send_packet(qemu_get_queue(s->nic), eth, ETH_HLEN + size);
++        }
++    }
++    if (cookie & BIT(31)) {
++        uint8_t cfm[12] = { 8, 0, AIC_FRAME_TX_CFM };
++
++        stl_le_p(cfm + 4, status);
++        stl_le_p(cfm + 8, cookie & ~BIT(31));
++        aic_queue(s, AIC_IN_DATA, cfm, sizeof(cfm), cfm, 0);
++    }
++}
++
++static void aic_hs_send(void *opaque, const uint8_t *frame, size_t len)
++{
++    aic_receive_frame(opaque, frame, len, false);
++}
++
++static void aic_hs_timeout(void *opaque)
++{
++    aic_disconnected(opaque, WIFI_RC_4WAY_HANDSHAKE_TIMEOUT);
++}
++
++static const WifiAuthOps aic_hs_ops = {
++    .send = aic_hs_send,
++    .timeout = aic_hs_timeout,
++};
++
++/* -- Boot ------------------------------------------------------------------ */
++
++static void aic_wifi_reset(AIC8800D80State *s)
++{
++    timer_del(s->scan_timer);
++    aic_unlink(s);
++    s->vifs = 0;
++}
++
++/* Off the bus in ms, and back with the ROM or the firmware */
++static void aic_restart(AIC8800D80State *s, unsigned ms, bool firmware)
++{
++    aic_wifi_reset(s);
++    s->boot_firmware = firmware;
++    timer_mod(s->port_timer, aic_now() + ms);
++}
++
++static void aic_set_mode(AIC8800D80State *s, bool firmware)
++{
++    s->firmware = firmware;
++    USB_DEVICE(s)->usb_desc = firmware ? &aic_firmware_desc : &aic_rom_desc;
++}
++
++/*
++ * The only place where the port changes while the machine runs: a host
++ * controller can lose or find a device between its own steps, but not inside
++ * a packet.
++ */
++static void aic_port_timer(void *opaque)
++{
++    AIC8800D80State *s = opaque;
++    USBDevice *dev = USB_DEVICE(s);
++
++    if (dev->attached) {
++        trace_aic8800d80_port("off");
++        usb_device_detach(dev);
++        if (s->powered) {
++            timer_mod(s->port_timer, aic_now() + AIC_BOOT_MS);
++        }
++    } else if (s->powered) {
++        aic_set_mode(s, s->boot_firmware);
++        trace_aic8800d80_port(s->firmware ? "firmware" : "boot ROM");
++        usb_device_attach(dev, &error_abort);
++    }
++}
++
++static uint32_t aic_read(AIC8800D80State *s, uint32_t addr)
++{
++    if (addr >= AIC_RAM_BASE && addr - AIC_RAM_BASE <= AIC_RAM_SIZE - 4) {
++        return ldl_le_p(s->ram + (addr - AIC_RAM_BASE));
++    }
++    if (addr == AIC_CHIP_ID) {
++        return AIC_CHIP_ID_U03;
++    }
++    qemu_log_mask(LOG_UNIMP, "aic8800d80: read of 0x%08x\n", addr);
++    return 0;
++}
++
++static void aic_write(AIC8800D80State *s, uint32_t addr, uint32_t val)
++{
++    if (addr >= AIC_RAM_BASE && addr - AIC_RAM_BASE <= AIC_RAM_SIZE - 4) {
++        stl_le_p(s->ram + (addr - AIC_RAM_BASE), val);
++    } else {
++        qemu_log_mask(LOG_UNIMP, "aic8800d80: write of 0x%08x to 0x%08x\n",
++                      val, addr);
++    }
++}
++
++/* A block of an image, the next one of the last or the first of another */
++static bool aic_load(AIC8800D80State *s, uint32_t addr, const uint8_t *data,
++                     uint32_t size)
++{
++    if (addr < AIC_RAM_BASE || addr - AIC_RAM_BASE > AIC_RAM_SIZE ||
++        size > AIC_RAM_SIZE - (addr - AIC_RAM_BASE)) {
++        return false;
++    }
++    memcpy(s->ram + (addr - AIC_RAM_BASE), data, size);
++    if (addr != s->image_end) {
++        s->image_base = addr;
++    }
++    s->image_end = addr + size;
++    return true;
++}
++
++/*
++ * An image starts like on any Cortex-M: its second word is the address to
++ * start at, with bit 0 set. A restart has a delay in place of the address
++ * (rwnx_send_reboot() in aic_load_fw/aicbluetooth_cmds.c).
++ */
++static void aic_start_app(AIC8800D80State *s, uint32_t addr, uint32_t type)
++{
++    if (type == HOST_START_APP_REBOOT) {
++        aic_restart(s, addr, false);
++    } else if (type != HOST_START_APP_AUTO || s->firmware) {
++        qemu_log_mask(LOG_UNIMP, "aic8800d80: start of 0x%08x, type %u\n",
++                      addr, type);
++    } else {
++        uint32_t entry = addr == s->image_base ? aic_read(s, addr + 4) : 0;
++
++        if ((entry & 1) && entry > addr && entry < s->image_end) {
++            trace_aic8800d80_start(addr, aic_read(s, addr + AIC_IMAGE_VERSION));
++            aic_restart(s, AIC_LEAVE_MS, true);
++        } else {
++            qemu_log_mask(LOG_GUEST_ERROR,
++                          "aic8800d80: no image to start at 0x%08x\n", addr);
++        }
++    }
++}
++
++/* -- Messages -------------------------------------------------------------- */
++
++/* struct mm_key_add_req: length at 4, key at 8, cipher at 40 */
++static bool aic_key_is(const uint8_t *p, const uint8_t key[16])
++{
++    if (p[4] != 16 || p[40] != MAC_CIPHER_CCMP || memcmp(p + 8, key, 16)) {
++        qemu_log_mask(LOG_GUEST_ERROR,
++                      "aic8800d80: not the key of the 4-way handshake\n");
++        return false;
++    }
++    return true;
++}
++
++/* len bytes of parameters; what the request needs beyond them reads as 0 */
++static void aic_request(AIC8800D80State *s, uint16_t id, const uint8_t *p,
++                        uint16_t len)
++{
++    uint8_t cfm[64] = {};
++    uint16_t cfm_id = id + 1, cfm_len = 0;
++    uint32_t val;
++
++    trace_aic8800d80_request(id, len);
++    if (!s->firmware && id >> 10 != AIC_TASK_DBG) {
++        qemu_log_mask(LOG_GUEST_ERROR,
++                      "aic8800d80: message 0x%04x to the boot ROM\n", id);
++        return;
++    }
++    switch (id) {
++    /* Memory, 32-bit words each (aic_load_fw/aicbluetooth_cmds.h) */
++    case DBG_MEM_READ_REQ:              /* address; confirmed with the data */
++        memcpy(cfm, p, 4);
++        stl_le_p(cfm + 4, aic_read(s, ldl_le_p(p)));
++        cfm_len = 8;
++        break;
++    case DBG_MEM_WRITE_REQ:             /* address, data */
++        memcpy(cfm, p, 8);
++        aic_write(s, ldl_le_p(p), ldl_le_p(p + 4));
++        cfm_len = 8;
++        break;
++    case DBG_MEM_MASK_WRITE_REQ:        /* address, mask, data */
++        val = ldl_le_p(p + 4);
++        val = (aic_read(s, ldl_le_p(p)) & ~val) | (ldl_le_p(p + 8) & val);
++        aic_write(s, ldl_le_p(p), val);
++        memcpy(cfm, p, 4);
++        stl_le_p(cfm + 4, val);
++        cfm_len = 8;
++        break;
++    case DBG_MEM_BLOCK_WRITE_REQ:       /* address, size, data */
++        val = ldl_le_p(p + 4);
++        if (len < 8 || val > len - 8 || !aic_load(s, ldl_le_p(p), p + 8, val)) {
++            qemu_log_mask(LOG_GUEST_ERROR, "aic8800d80: %u bytes to 0x%08x\n",
++                          val, ldl_le_p(p));
++            cfm[0] = 1;         /* inferred: what a failure looks like */
++        }
++        cfm_len = 4;
++        break;
++    case DBG_START_APP_REQ:             /* address, type; nothing waits */
++        aic_start_app(s, ldl_le_p(p), ldl_le_p(p + 4));
++        return;
++
++    /* The MAC (aic8800_fdrv/lmac_msg.h, like all that follows) */
++    case MM_RESET_REQ:
++        aic_wifi_reset(s);
++        break;
++    case MM_VERSION_REQ:                /* version, ..., stations, interfaces */
++        stl_le_p(cfm, aic_read(s, s->image_base + AIC_IMAGE_VERSION));
++        /*
++         * inferred: the PHY's major version. The driver converts the receive
++         * vectors of 0 from an older layout (rwnx_rx.c).
++         */
++        cfm[19] = 1;
++        stw_le_p(cfm + 24, AIC_STAS);
++        cfm[26] = AIC_VIFS;
++        cfm_len = 28;
++        break;
++    case MM_ADD_IF_REQ:                 /* type, address at 2 */
++        val = ctz32(~s->vifs);
++        if (val < AIC_VIFS) {
++            s->vifs |= BIT(val);
++            memcpy(s->vif_mac[val], p + 2, ETH_ALEN);
++        }
++        cfm[0] = val >= AIC_VIFS;
++        cfm[1] = val;
++        cfm_len = 2;
++        break;
++    case MM_REMOVE_IF_REQ:
++        if (p[0] < AIC_VIFS) {
++            s->vifs &= ~BIT(p[0]);
++        }
++        if (p[0] == s->vif) {
++            aic_unlink(s);
++        }
++        break;
++    case MM_KEY_ADD_REQ:                /* key id, ..., pairwise at 43 */
++        /* inferred: the numbers of the hardware's keys */
++        cfm[1] = p[43] ? AIC_VIFS : p[0];
++        if (p[43]) {
++            s->ptk_ok = aic_key_is(p, s->hs.ptk + 32);
++        } else if (p[0] == WIFI_GTK_KEY_ID) {
++            s->gtk_ok = aic_key_is(p, s->hs.gtk);
++        }
++        cfm_len = 2;
++        break;
++    case MM_KEY_DEL_REQ:                /* the number from MM_KEY_ADD_CFM */
++        if (p[0] == AIC_VIFS) {
++            s->ptk_ok = false;
++        } else if (p[0] == WIFI_GTK_KEY_ID) {
++            s->gtk_ok = false;
++        }
++        break;
++    case MM_REMAIN_ON_CHANNEL_REQ:      /* operation; status at 1 */
++        qemu_log_mask(LOG_UNIMP, "aic8800d80: remain on channel\n");
++        cfm[0] = p[0];
++        cfm[1] = 1;
++        cfm_len = 3;
++        break;
++    case MM_SET_RF_CALIB_REQ:           /* four addresses of gain tables */
++        cfm_len = 16;
++        break;
++    case MM_GET_MAC_ADDR_REQ:
++        memcpy(cfm, s->conf.macaddr.a, ETH_ALEN);
++        cfm_len = ETH_ALEN;
++        break;
++    case MM_GET_STA_INFO_REQ:
++        /* union rwnx_rate_ctrl_info (hal_desc.h), 7 is 18 Mb/s; RSSI at 8 */
++        cfm[0] = 7;
++        cfm[8] = s->aps[s->cur].rssi;
++        cfm_len = 32;
++        break;
++    case MM_SET_STACK_START_REQ:        /* 5 GHz is supported */
++        cfm[0] = 1;
++        cfm_len = 2;
++        break;
++    case MM_GET_FW_VERSION_REQ:         /* length, text */
++        val = aic_read(s, s->image_base + AIC_IMAGE_VERSION);
++        cfm[0] = snprintf((char *)cfm + 1, sizeof(cfm) - 1, "v%x.%x.%x.%x",
++                          val >> 24, extract32(val, 16, 8),
++                          extract32(val, 8, 8), extract32(val, 0, 8));
++        cfm_len = sizeof(cfm);
++        break;
++
++    case SCANU_START_REQ:
++        aic_scan_start(s, p);
++        cfm_id = SCANU_START_CFM_ADDTIONAL;
++        cfm[0] = s->scan_vif;
++        cfm_len = 3;
++        break;
++    case SCANU_CANCEL_REQ:              /* status */
++        aic_send(s, cfm_id, cfm, 1);
++        if (timer_pending(s->scan_timer)) {
++            timer_del(s->scan_timer);
++            aic_scan_end(s, 0);
++        }
++        return;
++
++    case SM_CONNECT_REQ:                /* status */
++        aic_join(s, p);
++        cfm_len = 1;
++        break;
++    case SM_DISCONNECT_REQ:             /* reason */
++        aic_send(s, cfm_id, cfm, 0);
++        if (timer_pending(s->join_timer)) {
++            /* The driver has no AP yet and takes only a failed connection */
++            timer_del(s->join_timer);
++            s->join_ap = -1;
++            aic_join_done(s);
++        } else {
++            aic_disconnected(s, lduw_le_p(p));
++        }
++        return;
++
++    case APM_START_REQ:                 /* status, interface */
++        qemu_log_mask(LOG_UNIMP, "aic8800d80: access point mode\n");
++        cfm[0] = 1;
++        cfm_len = 4;
++        break;
++
++    /* Radio and power settings, and what the model does without being told */
++    case MM_CFG_RSSI_REQ:
++        cfm_id = MM_CFG_RSSI_CFM;
++        break;
++    case MM_START_REQ:
++    case MM_SET_POWER_REQ:
++    case MM_SET_ARPOFFLOAD_REQ:
++    case MM_SET_COEX_REQ:
++    case MM_SET_TXPWR_IDX_LVL_REQ:
++    case MM_SET_TXPWR_OFST_REQ:
++    case MM_SET_TXPWR_LVL_ADJ_REQ:
++    case SCANU_VENDOR_IE_REQ:
++    case ME_CONFIG_REQ:
++    case ME_CHAN_CONFIG_REQ:
++    case ME_SET_CONTROL_PORT_REQ:
++        break;
++
++    case MM_DBG_TRIGGER_REQ:            /* the ones without a confirm */
++    case MM_BFMER_ENABLE_REQ:
++    case ME_RC_SET_RATE_REQ:
++        qemu_log_mask(LOG_UNIMP, "aic8800d80: message 0x%04x\n", id);
++        return;
++
++    default:
++        qemu_log_mask(LOG_UNIMP, "aic8800d80: message 0x%04x\n", id);
++        break;
++    }
++    aic_send(s, cfm_id, cfm, cfm_len);
++}
++
++/* -- Bluetooth ------------------------------------------------------------- */
++
++/*
++ * The commands Linux sends without a link: all succeed, some have parameters
++ * after the status (Bluetooth Core 5.4 Vol 4 Part E 7). inferred: identities,
++ * features and sizes.
++ */
++static const struct {
++    uint16_t opcode;
++    uint8_t len;
++    uint8_t param[8];
++} aic_hci[] = {
++    { 0x0c01 },                         /* Set Event Mask */
++    { 0x0c03 },                         /* Reset */
++    { 0x0c05 },                         /* Set Event Filter */
++    { 0x0c13 },                         /* Write Local Name */
++    { 0x0c14, 248 },                    /* Read Local Name */
++    { 0x0c16 },                         /* Write Connection Accept Timeout */
++    { 0x0c1a },                         /* Write Scan Enable */
++    { 0x0c1c },                         /* Write Page Scan Activity */
++    { 0x0c23, 3 },                      /* Read Class of Device */
++    { 0x0c24 },                         /* Write Class of Device */
++    { 0x0c25, 2, { 0x60 } },            /* Read Voice Setting: CVSD */
++    { 0x0c38, 1, { 1 } },               /* Read Number Of Supported IAC */
++    { 0x0c39, 4, { 1, 0x33, 0x8b, 0x9e } }, /* Read Current IAC LAP */
++    { 0x0c3a },                         /* Write Current IAC LAP */
++    { 0x0c6d },                         /* Write LE Host Support */
++    /* Read Local Version: 5.4, manufacturer not assigned */
++    { 0x1001, 8, { 13, 0, 0, 13, 0xff, 0xff } },
++    { 0x1002, 64 },                     /* Read Local Supported Commands */
++    /* Read Local Supported Features: encryption, LE */
++    { 0x1003, 8, { [0] = 0x04, [4] = 0x40 } },
++    /* Read Buffer Size: ACL 1021 x 8, SCO 64 x 1 */
++    { 0x1005, 7, { 0xfd, 3, 64, 8, 0, 1 } },
++    { 0x1009, 6 },                      /* Read BD_ADDR */
++    { 0x2001 },                         /* LE Set Event Mask */
++    { 0x2002, 3, { 251, 0, 8 } },       /* LE Read Buffer Size: 251 x 8 */
++    { 0x2003, 8 },                      /* LE Read Local Features */
++    { 0x2005 },                         /* LE Set Random Address */
++    { 0x2006 },                         /* LE Set Advertising Parameters */
++    { 0x2008 },                         /* LE Set Advertising Data */
++    { 0x2009 },                         /* LE Set Scan Response Data */
++    { 0x200a },                         /* LE Set Advertising Enable */
++    { 0x200b },                         /* LE Set Scan Parameters */
++    { 0x200c },                         /* LE Set Scan Enable */
++    { 0x201c, 8, { 0xff, 0xff, 0xff, 0xff, 0xff, 3 } }, /* LE States: all */
++};
++
++/* An HCI command: opcode (16 bits), length, parameters */
++static void aic_hci_command(AIC8800D80State *s, const uint8_t *cmd)
++{
++    uint16_t opcode = lduw_le_p(cmd);
++    /* Command Complete: length, packets allowed, opcode, status, parameters */
++    uint8_t ev[6 + 248] = { 0x0e, 4, 1, cmd[0], cmd[1], 0x01 };
++    uint8_t *param = ev + 6;
++
++    trace_aic8800d80_hci_command(opcode, cmd[2]);
++    for (unsigned i = 0; i < ARRAY_SIZE(aic_hci); i++) {
++        if (aic_hci[i].opcode == opcode) {
++            ev[1] += aic_hci[i].len;
++            ev[5] = 0;
++            memcpy(param, aic_hci[i].param, sizeof(aic_hci[i].param));
++            break;
++        }
++    }
++    if (ev[5]) {
++        qemu_log_mask(LOG_UNIMP, "aic8800d80: HCI command 0x%04x\n", opcode);
++    } else if (opcode == 0x1009) {      /* inferred: the next address */
++        for (unsigned i = 0; i < ETH_ALEN; i++) {
++            param[i] = s->conf.macaddr.a[ETH_ALEN - 1 - i] + !i;
++        }
++    }
++    aic_queue(s, AIC_IN_HCI, ev, 2 + ev[1], ev, 0);
++}
++
++/* -- The USB device -------------------------------------------------------- */
++
++/*
++ * A message to the chip has its length less 4 in the header, then a spare
++ * word, struct lmac_msg (id at 8, length of the parameters at 14) and the
++ * parameters (rwnx_set_cmd_tx() and aicwf_set_cmd_tx() in the drivers).
++ */
++static void aic_frame(AIC8800D80State *s, uint8_t *f, size_t len)
++{
++    if (f[2] == AIC_FRAME_MSG && len >= AIC_REQ_LEN &&
++        lduw_le_p(f + 14) <= len - AIC_REQ_LEN) {
++        uint16_t param_len = lduw_le_p(f + 14);
++        uint8_t *param = f + AIC_REQ_LEN;
++
++        memset(param + param_len, 0, AIC_OUT_MAX - AIC_REQ_LEN - param_len);
++        aic_request(s, lduw_le_p(f + 8), param, param_len);
++    } else if (f[2] == AIC_FRAME_TX && len >= AIC_TXHDR_LEN && s->firmware) {
++        aic_transmit(s, f, len);
++    } else {
++        qemu_log_mask(LOG_GUEST_ERROR,
++                      "aic8800d80: frame of type 0x%02x, %zu bytes\n",
++                      f[2], len);
++    }
++}
++
++/*
++ * An OUT packet. A frame is there when its length is reached. What is left
++ * of the transfer is dropped: the driver adds a byte if it would otherwise
++ * not end with a short packet (aicwf_usb_bus_txdata()).
++ */
++static void aic_out(AIC8800D80State *s, AICOut *out, USBPacket *p)
++{
++    size_t size = p->iov.size;
++    size_t n = MIN(size, sizeof(out->buf) - out->len);
++
++    usb_packet_copy(p, out->buf + out->len, n);
++    p->actual_length = size;
++    out->len += n;
++    if (out->len >= 4) {
++        size_t len = (lduw_le_p(out->buf) & 0xfff) +
++                     (out->buf[2] == AIC_FRAME_MSG ? 4 : 0);
++
++        if (out->len >= len) {
++            aic_frame(s, out->buf, len);
++            out->len = 0;
++        }
++    }
++    if (size % AIC_BULK_PACKET || !size) {
++        if (out->len >= 4) {
++            qemu_log_mask(LOG_GUEST_ERROR, "aic8800d80: cut frame\n");
++        }
++        out->len = 0;
++    }
++}
++
++static void aic_handle_data(USBDevice *dev, USBPacket *p)
++{
++    AIC8800D80State *s = AIC8800D80(dev);
++    unsigned ep = p->ep->nr;
++
++    if (timer_pending(s->port_timer)) {         /* about to leave the bus */
++        p->status = USB_RET_NAK;
++    } else if (p->pid == USB_TOKEN_IN && ep <= AIC_IN_NUM) {
++        aic_in(s, ep - 1, p);
++    } else if (p->pid == USB_TOKEN_OUT && ep <= ARRAY_SIZE(s->out)) {
++        aic_out(s, &s->out[ep - 1], p);
++    } else if (p->pid == USB_TOKEN_IN && ep == AIC_EP_ACL) {
++        p->status = USB_RET_NAK;
++    } else if (ep == AIC_EP_ACL || ep == AIC_EP_SCO) {
++        /* There is no Bluetooth link: nothing comes, and what goes is lost */
++        p->actual_length = p->pid == USB_TOKEN_OUT ? p->iov.size : 0;
++    } else {
++        p->status = USB_RET_STALL;
++    }
++}
++
++static void aic_handle_control(USBDevice *dev, USBPacket *p, int request,
++                               int value, int index, int length, uint8_t *data)
++{
++    AIC8800D80State *s = AIC8800D80(dev);
++
++    if (usb_desc_handle_control(dev, p, request, value, index, length,
++                                data) >= 0) {
++        return;
++    }
++    if (request == (USB_DIR_OUT | USB_TYPE_CLASS | USB_RECIP_DEVICE) << 8 &&
++        s->firmware && length >= 3) {
++        aic_hci_command(s, data);
++    } else {
++        p->status = USB_RET_STALL;
++    }
++}
++
++static void aic_handle_reset(USBDevice *dev)
++{
++    AIC8800D80State *s = AIC8800D80(dev);
++
++    for (unsigned i = 0; i < ARRAY_SIZE(s->in); i++) {
++        fifo8_reset(&s->in[i].q);
++        s->in[i].left = 0;
++    }
++    for (unsigned i = 0; i < ARRAY_SIZE(s->out); i++) {
++        s->out[i].len = 0;
++    }
++    qemu_flush_queued_packets(qemu_get_queue(s->nic));
++}
++
++/* Nothing survives a loss of power */
++static void aic_power_on(AIC8800D80State *s)
++{
++    memset(s->ram, 0, AIC_RAM_SIZE);
++    s->image_base = 0;
++    s->image_end = 0;
++    aic_restart(s, s->powered ? AIC_BOOT_MS : 0, false);
++}
++
++static void aic_chip_en(void *opaque, int n, int level)
++{
++    AIC8800D80State *s = opaque;
++
++    trace_aic8800d80_chip_en(level);
++    if (s->powered != level) {
++        s->powered = level;
++        aic_power_on(s);
++    }
++}
++
++/*
++ * A system reset takes the chip off the bus. Marking it as gone is enough:
++ * the host controller forgets the port in its own reset.
++ */
++static void aic_reset_hold(Object *obj, ResetType type)
++{
++    USBDevice *dev = USB_DEVICE(obj);
++
++    dev->attached = false;
++    dev->state = USB_STATE_NOTATTACHED;
++    aic_power_on(AIC8800D80(obj));
++}
++
++static char *aic_get_link_ssid(Object *obj, Error **errp)
++{
++    AIC8800D80State *s = AIC8800D80(obj);
++
++    return g_strdup(s->associated ? s->aps[s->cur].ssid : "");
++}
++
++static bool aic_get_link_secured(Object *obj, Error **errp)
++{
++    AIC8800D80State *s = AIC8800D80(obj);
++
++    return aic_port_open(s) && s->aps[s->cur].psk;
++}
++
++static void aic_realize(USBDevice *dev, Error **errp)
++{
++    static const uint32_t in_size[AIC_IN_NUM] = {
++        128 * KiB, 16 * KiB, 4 * KiB,
++    };
++    AIC8800D80State *s = AIC8800D80(dev);
++    DeviceState *qdev = DEVICE(dev);
++
++    if (!(dev->port->speedmask & USB_SPEED_MASK_HIGH)) {
++        error_setg(errp, "aic8800d80 needs a high-speed port");
++        return;
++    }
++    if (!wifi_ap_parse(s->aps, &s->num_aps, TYPE_AIC8800D80, s->aps_prop,
++                       errp)) {
++        return;
++    }
++    s->ram = g_malloc0(AIC_RAM_SIZE);
++    for (unsigned i = 0; i < AIC_IN_NUM; i++) {
++        fifo8_create(&s->in[i].q, in_size[i]);
++    }
++    s->port_timer = timer_new_ms(QEMU_CLOCK_VIRTUAL, aic_port_timer, s);
++    s->scan_timer = timer_new_ms(QEMU_CLOCK_VIRTUAL, aic_scan_done, s);
++    s->join_timer = timer_new_ms(QEMU_CLOCK_VIRTUAL, aic_join_done, s);
++    wifi_auth_init(&s->hs, &aic_hs_ops, s->sta, s);
++
++    qemu_macaddr_default_if_unset(&s->conf.macaddr);
++    s->nic = qemu_new_nic(&aic_net_info, &s->conf, TYPE_AIC8800D80, qdev->id,
++                          &qdev->mem_reentrancy_guard, s);
++    qemu_format_nic_info_str(qemu_get_queue(s->nic), s->conf.macaddr.a);
++
++    s->powered = true;
++    dev->auto_attach = 0;               /* the port timer does it */
++    qdev_init_gpio_in_named(qdev, aic_chip_en, "chip-en", 1);
++    usb_desc_init(dev);
++    dev->speed = USB_SPEED_HIGH;        /* also when a loaded state attaches */
++}
++
++static void aic_unrealize(USBDevice *dev)
++{
++    AIC8800D80State *s = AIC8800D80(dev);
++
++    qemu_del_nic(s->nic);
++    timer_free(s->port_timer);
++    timer_free(s->scan_timer);
++    timer_free(s->join_timer);
++    timer_free(s->hs.timer);
++    for (unsigned i = 0; i < AIC_IN_NUM; i++) {
++        fifo8_destroy(&s->in[i].q);
++    }
++    g_free(s->ram);
++}
++
++/* The USB core leaves the configuration and the interface settings to us */
++static int aic_post_load(void *opaque, int version_id)
++{
++    AIC8800D80State *s = opaque;
++    USBDevice *dev = USB_DEVICE(s);
++    int config = dev->configuration;
++    int sco = dev->altsetting[AIC_IF_SCO];
++
++    if (s->cur >= MAX(s->num_aps, 1) || s->join_ap >= (int)s->num_aps ||
++        s->join_ie_len > sizeof(s->join_ie) ||
++        s->out[0].len > AIC_OUT_MAX || s->out[1].len > AIC_OUT_MAX) {
++        return -EINVAL;
++    }
++    for (unsigned i = 0; i < AIC_IN_NUM; i++) {
++        if (s->in[i].left > fifo8_num_used(&s->in[i].q)) {
++            return -EINVAL;
++        }
++    }
++    s->hs.ap = &s->aps[s->cur];
++    aic_set_mode(s, s->firmware);
++    usb_desc_attach(dev);
++    usb_desc_handle_control(dev, NULL,
++                            DeviceOutRequest | USB_REQ_SET_CONFIGURATION,
++                            config, 0, 0, NULL);
++    usb_desc_handle_control(dev, NULL,
++                            InterfaceOutRequest | USB_REQ_SET_INTERFACE,
++                            sco, AIC_IF_SCO, 0, NULL);
++    return 0;
++}
++
++static const VMStateDescription aic_in_vmstate = {
++    .name = "aic8800d80-in",
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .fields = (const VMStateField[]) {
++        VMSTATE_FIFO8(q, AICIn),
++        VMSTATE_UINT32(left, AICIn),
++        VMSTATE_END_OF_LIST()
++    },
++};
++
++static const VMStateDescription aic_out_vmstate = {
++    .name = "aic8800d80-out",
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .fields = (const VMStateField[]) {
++        VMSTATE_UINT8_ARRAY(buf, AICOut, AIC_OUT_MAX),
++        VMSTATE_UINT32(len, AICOut),
++        VMSTATE_END_OF_LIST()
++    },
++};
++
++static const VMStateDescription aic_vmstate = {
++    .name = TYPE_AIC8800D80,
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .post_load = aic_post_load,
++    .fields = (const VMStateField[]) {
++        VMSTATE_USB_DEVICE(parent_obj, AIC8800D80State),
++        VMSTATE_INT32(parent_obj.configuration, AIC8800D80State),
++        VMSTATE_INT32(parent_obj.altsetting[AIC_IF_SCO], AIC8800D80State),
++        VMSTATE_BOOL(powered, AIC8800D80State),
++        VMSTATE_BOOL(firmware, AIC8800D80State),
++        VMSTATE_BOOL(boot_firmware, AIC8800D80State),
++        VMSTATE_TIMER_PTR(port_timer, AIC8800D80State),
++        VMSTATE_BUFFER_POINTER_UNSAFE(ram, AIC8800D80State, 0, AIC_RAM_SIZE),
++        VMSTATE_UINT32(image_base, AIC8800D80State),
++        VMSTATE_UINT32(image_end, AIC8800D80State),
++        VMSTATE_STRUCT_ARRAY(in, AIC8800D80State, AIC_IN_NUM, 1,
++                             aic_in_vmstate, AICIn),
++        VMSTATE_STRUCT_ARRAY(out, AIC8800D80State, 2, 1, aic_out_vmstate,
++                             AICOut),
++        VMSTATE_UINT8(vifs, AIC8800D80State),
++        VMSTATE_UINT8_2DARRAY(vif_mac, AIC8800D80State, AIC_VIFS, ETH_ALEN),
++        VMSTATE_UINT8(scan_vif, AIC8800D80State),
++        VMSTATE_UINT16(scan_chans, AIC8800D80State),
++        VMSTATE_UINT8(scan_named, AIC8800D80State),
++        VMSTATE_TIMER_PTR(scan_timer, AIC8800D80State),
++        VMSTATE_UINT8(vif, AIC8800D80State),
++        VMSTATE_UINT8_ARRAY(sta, AIC8800D80State, ETH_ALEN),
++        VMSTATE_INT32(join_ap, AIC8800D80State),
++        VMSTATE_UINT16(join_ie_len, AIC8800D80State),
++        VMSTATE_UINT8_ARRAY(join_ie, AIC8800D80State, 256),
++        VMSTATE_TIMER_PTR(join_timer, AIC8800D80State),
++        VMSTATE_BOOL(associated, AIC8800D80State),
++        VMSTATE_UINT32(cur, AIC8800D80State),
++        VMSTATE_STRUCT(hs, AIC8800D80State, 1, vmstate_wifi_auth, WifiAuth),
++        VMSTATE_TIMER_PTR(hs.timer, AIC8800D80State),
++        VMSTATE_BOOL(ptk_ok, AIC8800D80State),
++        VMSTATE_BOOL(gtk_ok, AIC8800D80State),
++        VMSTATE_UINT64(rx_pn, AIC8800D80State),
++        VMSTATE_UINT16_ARRAY(rx_seq, AIC8800D80State, 2),
++        VMSTATE_END_OF_LIST()
++    },
++};
++
++static const Property aic_props[] = {
++    DEFINE_NIC_PROPERTIES(AIC8800D80State, conf),
++    DEFINE_PROP_STRING("aps", AIC8800D80State, aps_prop),
++};
++
++static void aic_instance_init(Object *obj)
++{
++    AIC8800D80State *s = AIC8800D80(obj);
++
++    s->aps_prop = g_strdup("QEMU:6:-40;" WIFI_DEFAULT_APS);
++    object_property_add_str(obj, "link-ssid", aic_get_link_ssid, NULL);
++    object_property_add_bool(obj, "link-secured", aic_get_link_secured, NULL);
++}
++
++static void aic_class_init(ObjectClass *klass, const void *data)
++{
++    DeviceClass *dc = DEVICE_CLASS(klass);
++    USBDeviceClass *uc = USB_DEVICE_CLASS(klass);
++
++    dc->desc = "AICSemi AIC8800D80 Wi-Fi and Bluetooth";
++    dc->vmsd = &aic_vmstate;
++    device_class_set_props(dc, aic_props);
++    set_bit(DEVICE_CATEGORY_NETWORK, dc->categories);
++    RESETTABLE_CLASS(klass)->phases.hold = aic_reset_hold;
++
++    uc->product_desc = "AICSemi AIC8800D80";
++    uc->usb_desc = &aic_rom_desc;
++    uc->realize = aic_realize;
++    uc->unrealize = aic_unrealize;
++    uc->handle_attach = usb_desc_attach;
++    uc->handle_reset = aic_handle_reset;
++    uc->handle_control = aic_handle_control;
++    uc->handle_data = aic_handle_data;
++}
++
++static const TypeInfo aic_types[] = {
++    {
++        .name           = TYPE_AIC8800D80,
++        .parent         = TYPE_USB_DEVICE,
++        .instance_size  = sizeof(AIC8800D80State),
++        .instance_init  = aic_instance_init,
++        .class_init     = aic_class_init,
++    },
++};
++
++DEFINE_TYPES(aic_types)
+diff --git a/include/hw/net/aic8800d80.h b/include/hw/net/aic8800d80.h
+new file mode 100644
+index 0000000..e9dab2f
+--- /dev/null
++++ b/include/hw/net/aic8800d80.h
+@@ -0,0 +1,25 @@
++/*
++ * AICSemi AIC8800D80: Wi-Fi 6 and Bluetooth over USB
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ *
++ * QEMU interface:
++ *  + a high-speed USB device
++ *  + named GPIO input "chip-en": low keeps the chip off the bus, a rising
++ *    edge starts its boot ROM. High while nothing is connected.
++ *  + property "aps": the access points in range (see wifi_ap.h)
++ *  + read-only properties "link-ssid" and "link-secured": the network the
++ *    guest has joined, and whether its WPA2 keys are in place
++ */
++
++#ifndef HW_NET_AIC8800D80_H
++#define HW_NET_AIC8800D80_H
++
++#include "qom/object.h"
++
++#define TYPE_AIC8800D80 "aic8800d80"
++OBJECT_DECLARE_SIMPLE_TYPE(AIC8800D80State, AIC8800D80)
++
++#endif /* HW_NET_AIC8800D80_H */

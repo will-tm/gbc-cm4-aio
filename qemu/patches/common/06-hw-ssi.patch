@@ -1,20 +1,20 @@
 hw/ssi: Rockchip serial flash controller
 
 diff --git a/hw/ssi/meson.build b/hw/ssi/meson.build
-index 6afb1ea..43e402c 100644
+index 6afb1ea..5073907 100644
 --- a/hw/ssi/meson.build
 +++ b/hw/ssi/meson.build
 @@ -13,3 +13,4 @@ system_ss.add(when: 'CONFIG_IMX', if_true: files('imx_spi.c'))
  system_ss.add(when: 'CONFIG_IBEX', if_true: files('ibex_spi_host.c'))
  system_ss.add(when: 'CONFIG_BCM2835_SPI', if_true: files('bcm2835_spi.c'))
  system_ss.add(when: 'CONFIG_PNV_SPI', if_true: files('pnv_spi.c'))
-+system_ss.add(when: 'CONFIG_RK3566', if_true: files('rockchip_sfc.c'))
++system_ss.add(when: 'CONFIG_ROCKCHIP_SOC', if_true: files('rockchip_sfc.c'))
 diff --git a/hw/ssi/rockchip_sfc.c b/hw/ssi/rockchip_sfc.c
 new file mode 100644
-index 0000000..98eccd2
+index 0000000..1df6545
 --- /dev/null
 +++ b/hw/ssi/rockchip_sfc.c
-@@ -0,0 +1,337 @@
+@@ -0,0 +1,348 @@
 +/*
 + * Rockchip serial flash controller (SFC)
 + *
@@ -26,6 +26,7 @@ index 0000000..98eccd2
 +#include "qemu/osdep.h"
 +#include "qemu/log.h"
 +#include "hw/core/irq.h"
++#include "hw/core/qdev-properties.h"
 +#include "hw/ssi/rockchip_sfc.h"
 +#include "migration/vmstate.h"
 +#include "system/dma.h"
@@ -45,6 +46,8 @@ index 0000000..98eccd2
 +#define INT_DMA             BIT(7)
 +
 +#define FIFO_WORDS          16
++
++#define CTRL_ADDR_LINES(ctrl) extract32(ctrl, 10, 2)    /* 1, 2 or 4 */
 +
 +#define CMD_DUMMY(cmd)      extract32(cmd, 8, 4)        /* clocks */
 +#define CMD_WRITE           BIT(12)
@@ -78,7 +81,7 @@ index 0000000..98eccd2
 +/* The command and its address are in: send them */
 +static void start(RockchipSFCState *s)
 +{
-+    unsigned addr_bits = 0;
++    unsigned addr_bits = 0, dummy;
 +
 +    switch (CMD_ADDR_BITS(s->cmd)) {
 +    case ADDR_24BITS:
@@ -99,8 +102,11 @@ index 0000000..98eccd2
 +    for (int shift = (int)addr_bits - 8; shift >= 0; shift -= 8) {
 +        ssi_transfer(s->spi, s->addr >> shift & 0xff);
 +    }
-+    /* m25p80 counts a byte per dummy clock */
-+    for (unsigned i = 0; i < CMD_DUMMY(s->cmd); i++) {
++    dummy = CMD_DUMMY(s->cmd);
++    if (s->dummy_bytes) {
++        dummy = (dummy << CTRL_ADDR_LINES(s->ctrl)) / 8;
++    }
++    for (unsigned i = 0; i < dummy; i++) {
 +        ssi_transfer(s->spi, 0);
 +    }
 +    if (!s->remaining) {
@@ -334,8 +340,13 @@ index 0000000..98eccd2
 +    },
 +};
 +
++static const Property sfc_properties[] = {
++    DEFINE_PROP_BOOL("dummy-bytes", RockchipSFCState, dummy_bytes, false),
++};
++
 +static void sfc_class_init(ObjectClass *klass, const void *data)
 +{
++    device_class_set_props(DEVICE_CLASS(klass), sfc_properties);
 +    DEVICE_CLASS(klass)->vmsd = &vmstate_sfc;
 +    RESETTABLE_CLASS(klass)->phases.hold = sfc_reset_hold;
 +    RESETTABLE_CLASS(klass)->phases.exit = sfc_reset_exit;
@@ -354,10 +365,10 @@ index 0000000..98eccd2
 +DEFINE_TYPES(rockchip_sfc_types)
 diff --git a/include/hw/ssi/rockchip_sfc.h b/include/hw/ssi/rockchip_sfc.h
 new file mode 100644
-index 0000000..189f77a
+index 0000000..9c66bbf
 --- /dev/null
 +++ b/include/hw/ssi/rockchip_sfc.h
-@@ -0,0 +1,35 @@
+@@ -0,0 +1,41 @@
 +/*
 + * Rockchip serial flash controller (SFC)
 + *
@@ -385,6 +396,12 @@ index 0000000..189f77a
 +    qemu_irq irq;
 +    SSIBus *spi;
 +    qemu_irq cs[ROCKCHIP_SFC_NCS];
++
++    /*
++     * What the flash model takes for dummy cycles: a transfer per 8 bits on
++     * the wire if set, one per clock, as m25p80 counts, if not
++     */
++    bool dummy_bytes;
 +
 +    uint32_t ctrl, imr, risr, ftlr, abit, len_ctrl, len_ext, dll_ctrl0;
 +    uint32_t dma_addr, cmd, addr;

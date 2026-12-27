@@ -1,0 +1,1380 @@
+hw/arm: the RK3506 SoC and the gbc-rk3506-aio board
+
+diff --git a/hw/arm/gbc-rk3506-aio.c b/hw/arm/gbc-rk3506-aio.c
+new file mode 100644
+index 0000000..62c3ff2
+--- /dev/null
++++ b/hw/arm/gbc-rk3506-aio.c
+@@ -0,0 +1,463 @@
++/*
++ * GBC AIO v2.0: a Game Boy Color replacement mainboard with a Rockchip
++ * RK3506G2 and no compute module
++ *
++ * The machine powers up like the board: the RK3506's boot ROM looks for a
++ * bootloader in the W25N02KV flash (-drive if=mtd) and on the microSD card
++ * (-drive if=sd).
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#include "qemu/osdep.h"
++#include "qemu/error-report.h"
++#include "qemu/main-loop.h"
++#include "qemu/units.h"
++#include "qapi/error.h"
++#include "qapi/visitor.h"
++#include "hw/arm/machines-qom.h"
++#include "hw/arm/rk3506.h"
++#include "hw/block/w25n02kv.h"
++#include "hw/core/boards.h"
++#include "hw/core/irq.h"
++#include "hw/core/qdev-properties.h"
++#include "hw/core/qdev-properties-system.h"
++#include "hw/display/lt031mdz4000.h"
++#include "hw/misc/gbc_power.h"
++#include "hw/net/aic8800d80.h"
++#include "hw/sd/sd.h"
++#include "hw/sensor/max17048.h"
++#include "hw/ssi/ssi.h"
++#include "hw/usb/usb.h"
++#include "net/net.h"
++#include "system/blockdev.h"
++#include "system/reset.h"
++#include "system/runstate.h"
++#include "system/system.h"
++
++#define TYPE_GBC_RK3506_AIO_MACHINE MACHINE_TYPE_NAME("gbc-rk3506-aio")
++OBJECT_DECLARE_SIMPLE_TYPE(GBCRK3506AIOState, GBC_RK3506_AIO_MACHINE)
++
++struct GBCRK3506AIOState {
++    MachineState parent_obj;
++
++    RK3506State soc;
++    IRQState power_hold;
++    IRQState gauge_alrt;
++    IRQState brownout;
++    IRQState power_good;
++    QEMUBH *power_up;
++    MAX17048State *gauge;
++    GBCPowerState *power;
++    /* The 3.3 V and 5 V rails are up: Q1 is on */
++    bool rails_up;
++    /* Power came back with SW1 closed: run once the reset is done */
++    bool autostart;
++};
++
++/* A pin of the SoC: GPIO bank and line, bank * 32 + line */
++#define PIN(bank, group, n) ((bank) * 32 + (group) * 8 + (n))
++enum { A, B, C, D };
++
++/* The mainboard's nets (hardware/board-map.md, "Mainboard v2.0") */
++#define PIN_GAUGE_ALRT  PIN(0, A, 0)
++#define PIN_LED_ACT     PIN(0, A, 1)
++#define PIN_PWR_SW      PIN(0, A, 2)
++#define PIN_LCD_BL      PIN(0, C, 2)
++#define PIN_LCD_RST     PIN(1, B, 2)
++#define PIN_WIFI_PWR_EN PIN(1, B, 3)
++#define PIN_PWR_ON      PIN(3, B, 3)
++#define PIN_SD_DET      PIN(3, B, 4)
++
++/* Board switches short their pads to ground; release restores the pull. */
++static const struct {
++    const char *name;
++    unsigned pin;
++} keys[] = {
++    { "up", PIN(1, C, 4) }, { "down", PIN(1, C, 2) },
++    { "left", PIN(1, C, 0) }, { "right", PIN(1, C, 6) },
++    { "a", PIN(3, B, 6) }, { "b", PIN(3, B, 2) },
++    { "x", PIN(3, B, 5) }, { "y", PIN(3, B, 1) },
++    { "start", PIN(3, B, 0) }, { "select", PIN(3, A, 7) },
++    { "nav_up", PIN(1, B, 4) }, { "nav_down", PIN(1, B, 6) },
++    { "nav_click", PIN(1, B, 5) },
++};
++
++/* The boot button SW4 pulls its SARADC input down to this */
++#define BOOT_PRESSED_MV 980
++
++/* LEDs, bit by bit, for the "leds" property */
++enum {
++    LED_3V3,        /* D11 behind the lens: the 3.3 V rail */
++    LED_5V,         /* D10: the 5 V rail */
++    LED_PWR,        /* D5: the 3.3 V rail too */
++    LED_ACT,        /* D6 */
++    LED_PG,         /* D3: MCP73871 ~PG */
++    LED_CHG,        /* D7: STAT1, charging */
++    LED_FULL,       /* D4: STAT2, charge complete */
++};
++
++static RockchipGPIOState *pin_bank(GBCRK3506AIOState *s, unsigned pin)
++{
++    return &s->soc.gpio[pin / 32];
++}
++
++static void drive_pin(GBCRK3506AIOState *s, unsigned pin, int level)
++{
++    qemu_set_irq(qdev_get_gpio_in_named(DEVICE(pin_bank(s, pin)), "pin-in",
++                                        pin % 32), level);
++}
++
++static bool pin_level(GBCRK3506AIOState *s, unsigned pin)
++{
++    return rockchip_gpio_level(pin_bank(s, pin), pin % 32);
++}
++
++static void connect_pin(GBCRK3506AIOState *s, unsigned pin, qemu_irq to)
++{
++    qdev_connect_gpio_out_named(DEVICE(pin_bank(s, pin)), "pin-out", pin % 32,
++                                to);
++}
++
++static bool pin_grounded(GBCRK3506AIOState *s, unsigned pin)
++{
++    RockchipGPIOState *gpio = pin_bank(s, pin);
++
++    return (gpio->ext_driven & ~gpio->ext_level) & BIT(pin % 32);
++}
++
++/* A pad's own pull-down is too weak to light an LED */
++static bool pin_sinks(GBCRK3506AIOState *s, unsigned pin)
++{
++    return (pin_bank(s, pin)->ddr & BIT(pin % 32)) && !pin_level(s, pin);
++}
++
++static void key_set(Object *obj, Visitor *v, const char *name, void *opaque,
++                    Error **errp)
++{
++    bool down;
++
++    if (visit_type_bool(v, name, &down, errp)) {
++        drive_pin(GBC_RK3506_AIO_MACHINE(obj), GPOINTER_TO_UINT(opaque),
++                  down ? 0 : ROCKCHIP_GPIO_FLOAT);
++    }
++}
++
++static void key_get(Object *obj, Visitor *v, const char *name, void *opaque,
++                    Error **errp)
++{
++    bool down = pin_grounded(GBC_RK3506_AIO_MACHINE(obj),
++                             GPOINTER_TO_UINT(opaque));
++
++    visit_type_bool(v, name, &down, errp);
++}
++
++static bool boot_key_get(Object *obj, Error **errp)
++{
++    return GBC_RK3506_AIO_MACHINE(obj)->soc.saradc.input[0] ==
++           BOOT_PRESSED_MV;
++}
++
++static void boot_key_set(Object *obj, bool down, Error **errp)
++{
++    DeviceState *adc = DEVICE(&GBC_RK3506_AIO_MACHINE(obj)->soc.saradc);
++
++    qemu_set_irq(qdev_get_gpio_in_named(adc, "in", 0),
++                 down ? BOOT_PRESSED_MV : RK3506_SARADC_VREF);
++}
++
++static bool switch_closed(GBCRK3506AIOState *s)
++{
++    return pin_grounded(s, PIN_PWR_SW);
++}
++
++/*
++ * SW1 grounds PWR_SW through D9. Q3 can hold Q1 on independently until the
++ * software releases PWR_ON.
++ */
++static void rails_down(GBCRK3506AIOState *s)
++{
++    s->rails_up = false;
++    gbc_power_set_system(s->power, false);
++    qemu_system_shutdown_request(SHUTDOWN_CAUSE_GUEST_SHUTDOWN);
++}
++
++static void power_hold(void *opaque, int n, int level)
++{
++    GBCRK3506AIOState *s = opaque;
++
++    if (!level && !switch_closed(s)) {
++        rails_down(s);
++    }
++}
++
++/*
++ * SW1 closed and a source that can hold the rails: Q1 turns on and the
++ * board comes up from reset, whatever QEMU's run state was.
++ */
++static void power_up_bh(void *opaque)
++{
++    if (!runstate_is_running()) {
++        vm_start();
++    }
++}
++
++static void try_power_up(GBCRK3506AIOState *s)
++{
++    if (!s->rails_up && switch_closed(s) && gbc_power_can_run(s->power)) {
++        s->autostart = true;
++        qemu_system_reset_request(SHUTDOWN_CAUSE_GUEST_RESET);
++    }
++}
++
++static void power_good(void *opaque, int n, int level)
++{
++    if (level) {
++        try_power_up(opaque);
++    }
++}
++
++/* The cell or VBUS can no longer hold the boost converter up */
++static void brownout(void *opaque, int n, int level)
++{
++    GBCRK3506AIOState *s = opaque;
++
++    if (level && s->rails_up) {
++        rails_down(s);
++    }
++}
++
++/* MAX17048 ALRT is open drain */
++static void gauge_alrt(void *opaque, int n, int level)
++{
++    drive_pin(opaque, PIN_GAUGE_ALRT, level ? ROCKCHIP_GPIO_FLOAT : 0);
++}
++
++static void leds_get(Object *obj, Visitor *v, const char *name, void *opaque,
++                     Error **errp)
++{
++    GBCRK3506AIOState *s = GBC_RK3506_AIO_MACHINE(obj);
++    uint32_t leds = 0;
++
++    if (s->rails_up && runstate_is_running()) {
++        leds |= BIT(LED_3V3) | BIT(LED_5V) | BIT(LED_PWR);
++        leds |= pin_sinks(s, PIN_LED_ACT) ? BIT(LED_ACT) : 0;
++    }
++    /* The charger LEDs hang off VBUS, lit with the board off too */
++    leds |= gbc_power_pg(s->power) ? BIT(LED_PG) : 0;
++    leds |= gbc_power_charging(s->power) ? BIT(LED_CHG) : 0;
++    leds |= gbc_power_complete(s->power) ? BIT(LED_FULL) : 0;
++    visit_type_uint32(v, name, &leds, errp);
++}
++
++static bool switch_get(Object *obj, Error **errp)
++{
++    return switch_closed(GBC_RK3506_AIO_MACHINE(obj));
++}
++
++static void switch_set(Object *obj, bool on, Error **errp)
++{
++    GBCRK3506AIOState *s = GBC_RK3506_AIO_MACHINE(obj);
++
++    drive_pin(s, PIN_PWR_SW, !on);
++    power_hold(s, 0, pin_level(s, PIN_PWR_ON));
++    if (on && s->power) {
++        try_power_up(s);
++    }
++}
++
++static void init_power(GBCRK3506AIOState *s)
++{
++    static const char *const power_props[] = {
++        "usb-vbus", "battery-soc", "battery-uv", "battery-ua",
++    };
++    Object *obj = OBJECT(s);
++
++    /*
++     * The cell, the charger and the fuel gauge. inferred: the gauge's pins
++     * GPIO0_A5 and A4 reach any I2C controller; the nets SDA1 and SCL1 say
++     * I2C1.
++     */
++    s->gauge = MAX17048(i2c_slave_create_simple(s->soc.i2c[1].bus,
++                                                TYPE_MAX17048,
++                                                MAX17048_I2C_ADDR));
++    qemu_init_irq_child(obj, "gauge-alrt", &s->gauge_alrt, gauge_alrt, s, 0);
++    qdev_connect_gpio_out_named(DEVICE(s->gauge), "alrt", 0, &s->gauge_alrt);
++    s->power = GBC_POWER(qdev_new(TYPE_GBC_POWER));
++    object_property_add_child(obj, "power", OBJECT(s->power));
++    object_property_set_link(OBJECT(s->power), "gauge", OBJECT(s->gauge),
++                             &error_abort);
++    qdev_realize_and_unref(DEVICE(s->power), NULL, &error_fatal);
++    qemu_init_irq_child(obj, "brownout", &s->brownout, brownout, s, 0);
++    qdev_connect_gpio_out_named(DEVICE(s->power), "brownout", 0,
++                                &s->brownout);
++    qemu_init_irq_child(obj, "power-good", &s->power_good, power_good, s, 0);
++    qdev_connect_gpio_out_named(DEVICE(s->power), "power-good", 0,
++                                &s->power_good);
++    s->power_up = qemu_bh_new(power_up_bh, s);
++    for (int i = 0; i < ARRAY_SIZE(power_props); i++) {
++        object_property_add_alias(obj, power_props[i], OBJECT(s->power),
++                                  power_props[i]);
++    }
++
++    /* Closed: the machine's first reset brings the rails up */
++    drive_pin(s, PIN_PWR_SW, 0);
++    qemu_init_irq_child(obj, "power-hold", &s->power_hold, power_hold, s, 0);
++    connect_pin(s, PIN_PWR_ON, &s->power_hold);
++}
++
++/* The LT031 panel on the display connector J1 */
++static void init_lcd(GBCRK3506AIOState *s)
++{
++    DeviceState *lcd = qdev_new(TYPE_LT031MDZ4000);
++
++    object_property_add_child(OBJECT(s), "lcd", OBJECT(lcd));
++    object_property_set_link(OBJECT(lcd), "host", OBJECT(&s->soc.dsi),
++                             &error_abort);
++    sysbus_realize_and_unref(SYS_BUS_DEVICE(lcd), &error_fatal);
++    connect_pin(s, PIN_LCD_RST, qdev_get_gpio_in(lcd, 0));
++    connect_pin(s, PIN_LCD_BL, qdev_get_gpio_in(lcd, 1));
++}
++
++/*
++ * The FCU760K Wi-Fi and Bluetooth module (U20), an AIC8800D80 on OTG1. R60
++ * holds its CHIP_EN low until the software drives the pin.
++ * -nic user,model=aic8800d80 is the network behind the access point.
++ */
++static void init_wlan(GBCRK3506AIOState *s)
++{
++    DeviceState *chip = qdev_new(TYPE_AIC8800D80);
++    qemu_irq chip_en;
++
++    object_property_add_child(OBJECT(s), "wlan", OBJECT(chip));
++    qemu_configure_nic_device(chip, false, NULL);
++    /* Without a port QEMU adds a hub, which is full speed */
++    qdev_prop_set_string(chip, "port", "1");
++    qdev_realize_and_unref(chip, BUS(&s->soc.usb[1].bus), &error_fatal);
++    chip_en = qdev_get_gpio_in_named(chip, "chip-en", 0);
++    qemu_irq_lower(chip_en);
++    connect_pin(s, PIN_WIFI_PWR_EN, chip_en);
++}
++
++static DeviceState *new_with_drive(const char *type, DriveInfo *dinfo)
++{
++    DeviceState *dev = qdev_new(type);
++
++    if (dinfo) {
++        qdev_prop_set_drive_err(dev, "drive", blk_by_legacy_dinfo(dinfo),
++                                &error_fatal);
++    }
++    return dev;
++}
++
++static void init_storage(GBCRK3506AIOState *s)
++{
++    DriveInfo *dinfo = drive_get(IF_MTD, 0, 0);
++    DeviceState *dev = new_with_drive(TYPE_W25N02KV, dinfo);
++
++    qdev_realize_and_unref(dev, BUS(s->soc.sfc.spi), &error_fatal);
++    qdev_connect_gpio_out_named(DEVICE(&s->soc.sfc), "cs", 0,
++                                qdev_get_gpio_in_named(dev, SSI_GPIO_CS, 0));
++    if (dinfo) {
++        rk3506_set_boot_drive(&s->soc, RK3506_BOOT_SPI_NAND,
++                              blk_by_legacy_dinfo(dinfo));
++    }
++
++    /* The microSD slot (J4) */
++    dinfo = drive_get(IF_SD, 0, 0);
++    if (dinfo) {
++        dev = new_with_drive(TYPE_SD_CARD, dinfo);
++        qdev_realize_and_unref(dev, BUS(&s->soc.mshc.sdbus), &error_fatal);
++        rk3506_set_boot_drive(&s->soc, RK3506_BOOT_SD,
++                              blk_by_legacy_dinfo(dinfo));
++        drive_pin(s, PIN_SD_DET, 0);
++    }
++}
++
++static void gbc_rk3506_aio_init(MachineState *machine)
++{
++    GBCRK3506AIOState *s = GBC_RK3506_AIO_MACHINE(machine);
++
++    if (machine->ram_size != 128 * MiB) {
++        error_report("The RK3506G2 has 128 MiB of RAM inside");
++        exit(1);
++    }
++    object_initialize_child(OBJECT(machine), "soc", &s->soc, TYPE_RK3506);
++    object_property_set_link(OBJECT(&s->soc), "sdram", OBJECT(machine->ram),
++                             &error_abort);
++    /* The test points RX1 and TX1 */
++    qdev_prop_set_chr(DEVICE(&s->soc.uart[0]), "chardev", serial_hd(0));
++    qdev_realize(DEVICE(&s->soc), NULL, &error_fatal);
++    init_power(s);
++    init_lcd(s);
++    init_storage(s);
++    init_wlan(s);
++
++    object_property_add(OBJECT(machine), "leds", "uint32", leds_get, NULL,
++                        NULL, NULL);
++    object_property_add_bool(OBJECT(machine), "power-switch", switch_get,
++                             switch_set);
++    object_property_add_bool(OBJECT(machine), "key-boot", boot_key_get,
++                             boot_key_set);
++    for (int i = 0; i < ARRAY_SIZE(keys); i++) {
++        g_autofree char *name = g_strdup_printf("key-%s", keys[i].name);
++
++        object_property_add(OBJECT(machine), name, "bool", key_get, key_set,
++                            NULL, GUINT_TO_POINTER(keys[i].pin));
++    }
++}
++
++static void gbc_rk3506_aio_reset(MachineState *machine, ResetType type)
++{
++    GBCRK3506AIOState *s = GBC_RK3506_AIO_MACHINE(machine);
++
++    qemu_devices_reset(type);
++    if (!gbc_power_can_run(s->power)) {
++        /* Nothing to bring the rails up from: nothing runs, all dark */
++        s->rails_up = false;
++        gbc_power_set_system(s->power, false);
++        return;
++    }
++    if (!s->rails_up) {
++        /* The gauge's VDD is the 3.3 V rail: it resets as the rail rises */
++        max17048_power_on(s->gauge);
++        s->rails_up = true;
++    }
++    gbc_power_set_system(s->power, true);
++    if (s->autostart) {
++        s->autostart = false;
++        qemu_bh_schedule(s->power_up);
++    }
++}
++
++static void gbc_rk3506_aio_class_init(ObjectClass *oc, const void *data)
++{
++    MachineClass *mc = MACHINE_CLASS(oc);
++
++    mc->desc = "GBC AIO v2.0 (Rockchip RK3506G2)";
++    mc->init = gbc_rk3506_aio_init;
++    mc->reset = gbc_rk3506_aio_reset;
++    mc->default_ram_size = 128 * MiB;
++    mc->default_ram_id = "ram";
++    mc->min_cpus = RK3506_NCPUS;
++    mc->max_cpus = RK3506_NCPUS;
++    mc->default_cpus = RK3506_NCPUS;
++    mc->minimum_page_bits = 12;
++    mc->no_parallel = 1;
++    mc->no_floppy = 1;
++    mc->no_cdrom = 1;
++}
++
++static const TypeInfo gbc_rk3506_aio_types[] = {
++    {
++        .name = TYPE_GBC_RK3506_AIO_MACHINE,
++        .parent = TYPE_MACHINE,
++        .instance_size = sizeof(GBCRK3506AIOState),
++        .class_init = gbc_rk3506_aio_class_init,
++        .interfaces = arm_aarch64_machine_interfaces,
++    },
++};
++
++DEFINE_TYPES(gbc_rk3506_aio_types)
+diff --git a/hw/arm/rk3506.c b/hw/arm/rk3506.c
+new file mode 100644
+index 0000000..f436494
+--- /dev/null
++++ b/hw/arm/rk3506.c
+@@ -0,0 +1,785 @@
++/*
++ * Rockchip RK3506 SoC: three Cortex-A7 cores and the peripherals
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++/*
++ * Addresses, interrupts and register layouts: Rockchip's Linux 6.1
++ * arch/arm/boot/dts/rk3502.dtsi and rk3506.dtsi, and the RK3506 headers of
++ * its HAL (lib/CMSIS/Device/RK3506).
++ */
++
++#include "qemu/osdep.h"
++#include "qemu/log.h"
++#include "qemu/units.h"
++#include "qapi/error.h"
++#include "crypto/hash.h"
++#include "hw/arm/bsa.h"
++#include "hw/arm/rk3506.h"
++#include "hw/core/irq.h"
++#include "hw/core/qdev-properties.h"
++#include "hw/intc/arm_gic_common.h"
++#include "migration/vmstate.h"
++#include "system/address-spaces.h"
++#include "system/reset.h"
++#include "system/system.h"
++#include "target/arm/gtimer.h"
++
++#define SRAM_BASE           0xfff80000
++#define SRAM_SIZE           (48 * KiB)
++#define ROM_BASE            0xffff0000
++#define ROM_SIZE            (32 * KiB)
++#define ROM_SERVICE_BASE    0xffff7000
++
++#define GICD_BASE           0xff581000
++#define GICC_BASE           0xff582000
++#define GICH_BASE           0xff584000
++#define GICV_BASE           0xff586000
++#define PMU_SPI             121
++
++static const struct {
++    const char *name, *type;
++    uint32_t base;
++} grfs[RK3506_NUM_GRFS] = {
++    { "grf", TYPE_ROCKCHIP_SYSCON, 0xff288000 },
++    { "ioc", TYPE_RK3506_IOC, 0xff4d8000 },
++    { "ioc1", TYPE_RK3506_IOC, 0xff660000 },
++    { "coregrf", TYPE_RK3506_GRF_CORE, 0xff840000 },
++    { "pmugrf", TYPE_RK3506_PMUGRF, 0xff910000 },
++    { "ioc0", TYPE_RK3506_IOC, 0xff950000 },
++};
++enum { GRF_IOC = 1, GRF_IOC1 = 2, GRF_PMUGRF = 4, GRF_IOC0 = 5 };
++
++/* Software's own: the RAM size and the reboot mode live here */
++#define PMUGRF_OS_REG0      0x200
++#define PMUGRF_OS_REG11     0x22c
++
++#define CRU_BASE            0xff9a0000
++#define PMUCRU_BASE         0xff9b0000
++#define PMU_BASE            0xff900000
++#define PMUSGRF_BASE        0xff960000
++#define DDR_CTL_BASE        0xff270000
++#define DDR_PHY_BASE        0xff7c0000
++#define DDR_TEST_BASE       0xff2a8000
++#define CRYPTO_SPI          111
++#define RNG_SPI             114
++#define SARADC_BASE         0xff4e8000
++#define SARADC_SPI          57
++#define TSADC_BASE          0xff650000
++#define VOP_BASE            0xff600000
++#define VOP_LUT_BASE        0xff600a00
++#define VOP_SPI             59
++#define DSI_BASE            0xff640000
++#define DSI_SPI             60
++#define MSHC_BASE           0xff480000
++#define MSHC_SPI            86
++#define SFC_BASE            0xff488000
++#define SFC_SPI             85
++
++static const struct {
++    uint32_t base;
++    int spi;
++} uarts[RK3506_NUM_UARTS] = {
++    { 0xff0a0000, 34 }, { 0xff0b0000, 35 }, { 0xff0c0000, 36 },
++    { 0xff0d0000, 37 }, { 0xff0e0000, 38 }, { 0xff4e0000, 39 },
++}, i2cs[RK3506_NUM_I2CS] = {
++    { 0xff040000, 40 }, { 0xff050000, 41 }, { 0xff060000, 42 },
++}, dmacs[RK3506_NUM_DMACS] = {
++    { 0xff000000, 116 }, { 0xff008000, 118 },
++}, usbs[RK3506_NUM_USBS] = {
++    { 0xff740000, 74 }, { 0xff780000, 79 },
++};
++
++/* The second ones are secure: only OP-TEE's binary shows where they are */
++static const uint32_t otp_base[] = { 0xff4f0000, 0xff520000 };
++static const uint32_t crypto_base[] = { 0xff700000, 0xfffc0000 };
++static const uint32_t rng_base[] = { 0xff710000, 0xfffe0000 };
++#define KEYLAD_BASE         0xfffd0000
++
++/*
++ * Where a bank's pins get their function and pull (pinctrl-rockchip.c). The
++ * registers of GPIO0_D0 and of GPIO4, the SARADC's pins, lie elsewhere.
++ */
++static const struct {
++    uint32_t base;
++    int spi;
++    int grf;
++    uint32_t mux, pull;
++} gpios[RK3506_NUM_GPIOS] = {
++    { 0xff940000, 0, GRF_IOC0, 0x00, 0x200 },
++    { 0xff870000, 4, GRF_IOC1, 0x20, 0x210 },
++    { 0xff1c0000, 8, GRF_IOC, 0x40, 0x220 },
++    { 0xff1d0000, 12, GRF_IOC, 0x60, 0x230 },
++    { 0xff1e0000, 16, GRF_IOC, 0x80, 0x240 },
++};
++
++qemu_irq rk3506_spi(RK3506State *s, unsigned n)
++{
++    return qdev_get_gpio_in(DEVICE(&s->gic), n);
++}
++
++/*
++ * The mask ROM. The boot CPU hands each image's return value to the service
++ * below, which finds and checks the images the way the ROM does, and jumps to
++ * the next one. The other CPUs wait: OP-TEE cuts their power and gives them
++ * another reset vector.
++ */
++static const uint32_t rom_code[] = {
++    0xee100fb0,     /* start:  mrc   p15, 0, r0, c0, c0, 5   ; MPIDR */
++    0xe3100003,     /*         tst   r0, #3 */
++    0x1a00000a,     /*         bne   hang */
++    0xe3a00000,     /*         mov   r0, #0 */
++    0xe59f4028,     /* stage:  ldr   r4, service */
++    0xe5840000,     /*         str   r0, [r4]        ; the image's result */
++    0xe5941004,     /*         ldr   r1, [r4, #4]    ; is there a next one? */
++    0xe3510000,     /*         cmp   r1, #0 */
++    0x0a000004,     /*         beq   hang */
++    0xe5942008,     /*         ldr   r2, [r4, #8]    ; its entry */
++    0xe59fd014,     /*         ldr   sp, stack */
++    0xe59f0014,     /*         ldr   r0, sram */
++    0xe12fff32,     /*         blx   r2 */
++    0xeafffff5,     /*         b     stage */
++    0xe320f003,     /* hang:   wfi */
++    0xeafffffd,     /*         b     hang */
++    ROM_SERVICE_BASE,       /* service: */
++    SRAM_BASE + SRAM_SIZE,  /* stack: */
++    SRAM_BASE,              /* sram: */
++};
++
++/* U-Boot tools/rkcommon.c: header v2 */
++#define RKNS_MAGIC          0x534e4b52
++#define RKNS_HASHED         0x600       /* the header, up to its own hash */
++#define RKNS_SIZE           0x800
++#define RKNS_FLAG_SHA256    BIT(0)
++#define RKNS_IMAGES         4
++#define RKNS_SECTOR         512
++
++typedef struct QEMU_PACKED RKNSImage {
++    uint16_t offset, size;      /* sectors */
++    uint32_t address;
++    uint32_t flag;
++    uint32_t counter;
++    uint8_t reserved[8];
++    uint8_t hash[64];
++} RKNSImage;
++
++typedef struct QEMU_PACKED RKNSHeader {
++    uint32_t magic;
++    uint32_t reserved;
++    uint16_t size, images;
++    uint32_t boot_flag;
++    uint8_t reserved1[0x78 - 0x10];
++    RKNSImage image[RKNS_IMAGES];
++    uint8_t reserved2[RKNS_HASHED - 0x78 - RKNS_IMAGES * sizeof(RKNSImage)];
++    uint8_t hash[RKNS_SIZE - RKNS_HASHED];
++} RKNSHeader;
++
++QEMU_BUILD_BUG_ON(sizeof(RKNSHeader) != RKNS_SIZE);
++
++/* Where U-Boot's SPL looks for the medium (arch/arm/mach-rockchip) */
++#define SRAM_BOOT_SOURCE    0x10
++static const struct {
++    const char *name;
++    uint32_t id;
++} media[RK3506_BOOT_MEDIA] = {
++    { "SPI NAND", 4 }, { "SD", 5 },
++};
++
++/* The DRAM initialisation runs in SRAM; its header has no address */
++#define STAGE0_ADDRESS      (SRAM_BASE + 0x1000)
++#define STAGE0_MAX          (SRAM_SIZE - 0x1000)
++#define ADDRESS_DEFAULT     UINT32_MAX
++
++/* The flash: 64 pages of 2048 + 128 bytes to a block */
++#define NAND_PAGE           2048
++#define NAND_PAGE_RAW       (NAND_PAGE + 128)
++#define NAND_BLOCK          (64 * NAND_PAGE)
++
++void rk3506_set_boot_drive(RK3506State *s, RK3506BootMedium medium,
++                           BlockBackend *blk)
++{
++    s->boot_blk[medium] = blk;
++}
++
++static bool hash_matches(const void *data, size_t len, const uint8_t *hash)
++{
++    g_autofree uint8_t *digest = NULL;
++    size_t digest_len = 0;
++
++    return qcrypto_hash_bytes(QCRYPTO_HASH_ALGO_SHA256, data, len, &digest,
++                              &digest_len, NULL) == 0 &&
++           !memcmp(digest, hash, digest_len);
++}
++
++static bool rom_read(RK3506State *s, unsigned medium, uint64_t offset,
++                     void *buf, size_t len)
++{
++    BlockBackend *blk = s->boot_blk[medium];
++    uint8_t *p = buf;
++
++    if (medium != RK3506_BOOT_SPI_NAND) {
++        return offset + len <= blk_getlength(blk) &&
++               blk_pread(blk, offset, len, buf, 0) >= 0;
++    }
++    while (len) {
++        uint64_t raw = offset / NAND_PAGE * NAND_PAGE_RAW + offset % NAND_PAGE;
++        size_t n = MIN(len, NAND_PAGE - offset % NAND_PAGE);
++
++        if (raw + n > blk_getlength(blk) || blk_pread(blk, raw, n, p, 0) < 0) {
++            return false;
++        }
++        offset += n;
++        p += n;
++        len -= n;
++    }
++    return true;
++}
++
++static bool rom_read_header(RK3506State *s, unsigned medium, uint64_t offset,
++                            RKNSHeader *hdr)
++{
++    if (!rom_read(s, medium, offset, hdr, sizeof(*hdr)) ||
++        le32_to_cpu(hdr->magic) != RKNS_MAGIC) {
++        return false;
++    }
++    if ((le32_to_cpu(hdr->boot_flag) & RKNS_FLAG_SHA256) &&
++        !hash_matches(hdr, RKNS_HASHED, hdr->hash)) {
++        qemu_log_mask(LOG_GUEST_ERROR, "rk3506: boot ROM: bad header hash at "
++                      "0x%" PRIx64 " on %s\n", offset, media[medium].name);
++        return false;
++    }
++    return true;
++}
++
++/*
++ * The BOOT button pulls SARADC_IN0 down: the ROM passes over the flash.
++ * inferred: the threshold; the ROM knows more levels, for other media.
++ */
++#define BOOT_BUTTON_MV      1500
++
++static bool rom_tries(RK3506State *s, unsigned medium)
++{
++    return medium != RK3506_BOOT_SPI_NAND ||
++           s->saradc.input[0] > BOOT_BUTTON_MV;
++}
++
++static bool rom_load_image(RK3506State *s, unsigned n)
++{
++    g_autofree uint8_t *data = NULL;
++    uint32_t source = cpu_to_le32(media[s->boot_medium].id);
++    uint32_t address;
++    RKNSHeader hdr;
++    size_t len;
++
++    if (!rom_read_header(s, s->boot_medium, s->boot_offset, &hdr) ||
++        n >= le16_to_cpu(hdr.images) || n >= RKNS_IMAGES) {
++        return false;
++    }
++    len = (size_t)le16_to_cpu(hdr.image[n].size) * RKNS_SECTOR;
++    address = le32_to_cpu(hdr.image[n].address);
++    if (address == ADDRESS_DEFAULT) {
++        address = STAGE0_ADDRESS;
++    }
++    if (!len || (address == STAGE0_ADDRESS && len > STAGE0_MAX)) {
++        return false;
++    }
++    data = g_malloc(len);
++    if (!rom_read(s, s->boot_medium, s->boot_offset +
++                  (uint64_t)le16_to_cpu(hdr.image[n].offset) * RKNS_SECTOR,
++                  data, len)) {
++        return false;
++    }
++    if ((le32_to_cpu(hdr.boot_flag) & RKNS_FLAG_SHA256) &&
++        !hash_matches(data, len, hdr.image[n].hash)) {
++        qemu_log_mask(LOG_GUEST_ERROR, "rk3506: boot ROM: bad hash of image "
++                      "%u on %s\n", n, media[s->boot_medium].name);
++        return false;
++    }
++    address_space_write(&address_space_memory, address,
++                        MEMTXATTRS_UNSPECIFIED, data, len);
++    address_space_write(&address_space_memory, SRAM_BASE + SRAM_BOOT_SOURCE,
++                        MEMTXATTRS_UNSPECIFIED, &source, sizeof(source));
++    s->boot_entry = address;
++    return true;
++}
++
++/*
++ * Rockchip's flash guide: the ID block's copies are in the flash's blocks 1
++ * to 7. On a card they are 512 KiB apart from sector 64 on.
++ */
++static bool rom_find_id_block(RK3506State *s, unsigned medium)
++{
++    bool nand = medium == RK3506_BOOT_SPI_NAND;
++    RKNSHeader hdr;
++
++    if (!s->boot_blk[medium]) {
++        return false;
++    }
++    for (unsigned i = 0; i < 7; i++) {
++        uint64_t offset = nand ? (i + 1) * NAND_BLOCK :
++                                 64 * RKNS_SECTOR + i * 512 * KiB;
++
++        if (rom_read_header(s, medium, offset, &hdr)) {
++            s->boot_medium = medium;
++            s->boot_offset = offset;
++            return true;
++        }
++    }
++    return false;
++}
++
++/* An image returned "result": load the next one */
++static void rom_next_image(RK3506State *s, uint32_t result)
++{
++    s->boot_loaded = false;
++    if (s->boot_stage == 0) {
++        for (unsigned i = 0; i < RK3506_BOOT_MEDIA && !s->boot_loaded; i++) {
++            s->boot_loaded = rom_tries(s, i) && rom_find_id_block(s, i) &&
++                             rom_load_image(s, 0);
++        }
++        if (!s->boot_loaded) {
++            qemu_log_mask(LOG_GUEST_ERROR,
++                          "rk3506: boot ROM: nothing to boot\n");
++        }
++    } else if (result) {
++        qemu_log_mask(LOG_GUEST_ERROR, "rk3506: boot ROM: image %u returned "
++                      "0x%x\n", s->boot_stage - 1, result);
++    } else {
++        s->boot_loaded = rom_load_image(s, s->boot_stage);
++    }
++    s->boot_stage++;
++}
++
++static uint64_t rom_service_read(void *opaque, hwaddr offset, unsigned size)
++{
++    RK3506State *s = opaque;
++
++    switch (offset) {
++    case 4:
++        return s->boot_loaded;
++    case 8:
++        return s->boot_entry;
++    }
++    return 0;
++}
++
++static void rom_service_write(void *opaque, hwaddr offset, uint64_t value,
++                              unsigned size)
++{
++    if (offset == 0) {
++        rom_next_image(opaque, value);
++    }
++}
++
++static const MemoryRegionOps rom_service_ops = {
++    .read = rom_service_read,
++    .write = rom_service_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++    .valid = { .min_access_size = 4, .max_access_size = 4 },
++};
++
++/* DRAM that was not set up yet: no one drives the data lines */
++static uint64_t dram_idle_read(void *opaque, hwaddr offset, unsigned size)
++{
++    return 0;
++}
++
++static void dram_idle_write(void *opaque, hwaddr offset, uint64_t value,
++                            unsigned size)
++{
++}
++
++static const MemoryRegionOps dram_idle_ops = {
++    .read = dram_idle_read,
++    .write = dram_idle_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++};
++
++static void set_dram_on(void *opaque, int n, int level)
++{
++    memory_region_set_enabled(&RK3506(opaque)->dram_window, level);
++}
++
++static void set_remap(void *opaque, int n, int level)
++{
++    memory_region_set_enabled(&RK3506(opaque)->sram_vectors, level);
++}
++
++static void rk3506_init(Object *obj)
++{
++    RK3506State *s = RK3506(obj);
++
++    for (int i = 0; i < RK3506_NCPUS; i++) {
++        object_initialize_child(obj, "cpu[*]", &s->cpu[i],
++                                ARM_CPU_TYPE_NAME("cortex-a7"));
++    }
++    object_initialize_child(obj, "gic", &s->gic, TYPE_ARM_GIC);
++    object_initialize_child(obj, "unimp", &s->unimp, TYPE_BCM2711_STUB);
++    for (int i = 0; i < RK3506_NUM_GRFS; i++) {
++        object_initialize_child(obj, grfs[i].name, &s->grf[i], grfs[i].type);
++    }
++    object_initialize_child(obj, "cru", &s->cru, TYPE_RK3506_CRU);
++    object_initialize_child(obj, "pmucru", &s->pmucru, TYPE_RK3506_PMUCRU);
++    object_initialize_child(obj, "ddr", &s->ddr, TYPE_RK3506_DDR);
++    object_initialize_child(obj, "pmusgrf", &s->pmusgrf, TYPE_RK3506_PMUSGRF);
++    object_initialize_child(obj, "pmu", &s->pmu, TYPE_RK3506_PMU);
++    for (int i = 0; i < ARRAY_SIZE(s->otp); i++) {
++        object_initialize_child(obj, "otp[*]", &s->otp[i], TYPE_RK3506_OTP);
++        object_initialize_child(obj, "crypto[*]", &s->crypto[i],
++                                TYPE_ROCKCHIP_CRYPTO);
++        object_initialize_child(obj, "rng[*]", &s->rng[i], TYPE_RK3506_RNG);
++    }
++    object_initialize_child(obj, "keylad", &s->keylad, TYPE_RK3506_KEYLAD);
++    object_initialize_child(obj, "saradc", &s->saradc, TYPE_RK3506_SARADC);
++    object_initialize_child(obj, "tsadc", &s->tsadc, TYPE_RK3506_TSADC);
++    object_initialize_child(obj, "vop", &s->vop, TYPE_RK3506_VOP);
++    object_initialize_child(obj, "dsi", &s->dsi, TYPE_DW_MIPI_DSI);
++    for (int i = 0; i < RK3506_NUM_DMACS; i++) {
++        object_initialize_child(obj, "dmac-irq[*]", &s->dmac_irq[i],
++                                TYPE_OR_IRQ);
++    }
++    for (int i = 0; i < RK3506_NUM_UARTS; i++) {
++        object_initialize_child(obj, "uart[*]", &s->uart[i],
++                                TYPE_DW_APB_UART);
++    }
++    for (int i = 0; i < RK3506_NUM_I2CS; i++) {
++        object_initialize_child(obj, "i2c[*]", &s->i2c[i], TYPE_ROCKCHIP_I2C);
++    }
++    for (int i = 0; i < RK3506_NUM_GPIOS; i++) {
++        object_initialize_child(obj, "gpio[*]", &s->gpio[i],
++                                TYPE_ROCKCHIP_GPIO);
++    }
++    object_initialize_child(obj, "mshc", &s->mshc, TYPE_DW_MSHC);
++    object_initialize_child(obj, "sfc", &s->sfc, TYPE_ROCKCHIP_SFC);
++    for (int i = 0; i < RK3506_NUM_USBS; i++) {
++        object_initialize_child(obj, "usb[*]", &s->usb[i], TYPE_DWC2_USB);
++    }
++}
++
++/* Realize a child and put its region 0 on the bus, its interrupt on an SPI */
++static void place(RK3506State *s, void *dev, hwaddr base, int spi)
++{
++    SysBusDevice *sbd = SYS_BUS_DEVICE(dev);
++
++    sysbus_realize(sbd, &error_fatal);
++    sysbus_mmio_map(sbd, 0, base);
++    if (spi >= 0) {
++        sysbus_connect_irq(sbd, 0, rk3506_spi(s, spi));
++    }
++}
++
++/* The same for a bank of system control registers */
++static void place_bank(RK3506State *s, void *dev, const char *name, hwaddr base)
++{
++    qdev_prop_set_string(DEVICE(dev), "name", name);
++    qdev_prop_set_uint32(DEVICE(dev), "size", 0x8000);
++    place(s, dev, base, -1);
++}
++
++static void realize_memory(RK3506State *s)
++{
++    MemoryRegion *sys = get_system_memory();
++    uint64_t size = memory_region_size(s->sdram);
++    unsigned n = RK3506_DRAM_WINDOW / size;
++
++    /* DRAM decodes modulo its capacity: firmware measures it that way */
++    memory_region_init(&s->dram_window, OBJECT(s), "rk3506.dram",
++                       RK3506_DRAM_WINDOW);
++    s->dram_alias = g_new0(MemoryRegion, n);
++    for (unsigned i = 0; i < n; i++) {
++        memory_region_init_alias(&s->dram_alias[i], OBJECT(s),
++                                 "rk3506.dram-alias", s->sdram, 0, size);
++        memory_region_add_subregion(&s->dram_window, i * size,
++                                    &s->dram_alias[i]);
++    }
++    memory_region_add_subregion_overlap(sys, 0, &s->dram_window, -2);
++    memory_region_init_io(&s->dram_idle, OBJECT(s), &dram_idle_ops, s,
++                          "rk3506.dram-idle", RK3506_DRAM_WINDOW);
++    memory_region_add_subregion_overlap(sys, 0, &s->dram_idle, -3);
++    qdev_init_gpio_in_named(DEVICE(s), set_dram_on, "dram-on", 1);
++
++    qdev_prop_set_uint64(DEVICE(&s->unimp), "base", RK3506_PERI_BASE);
++    qdev_prop_set_uint64(DEVICE(&s->unimp), "size",
++                         4 * GiB - RK3506_PERI_BASE);
++    sysbus_realize(SYS_BUS_DEVICE(&s->unimp), &error_fatal);
++    sysbus_mmio_map_overlap(SYS_BUS_DEVICE(&s->unimp), 0, RK3506_PERI_BASE,
++                            -1);
++
++    memory_region_init_ram(&s->sram, OBJECT(s), "rk3506.sram", SRAM_SIZE,
++                           &error_fatal);
++    memory_region_add_subregion(sys, SRAM_BASE, &s->sram);
++
++    memory_region_init_rom(&s->rom_code, OBJECT(s), "rk3506.rom-code",
++                           4 * KiB, &error_fatal);
++    for (int i = 0; i < ARRAY_SIZE(rom_code); i++) {
++        stl_le_p(memory_region_get_ram_ptr(&s->rom_code) + i * 4,
++                 rom_code[i]);
++    }
++    memory_region_add_subregion(sys, ROM_BASE, &s->rom_code);
++    memory_region_init_io(&s->rom_service, OBJECT(s), &rom_service_ops, s,
++                          "rk3506.rom-service", 16);
++    memory_region_add_subregion(sys, ROM_SERVICE_BASE, &s->rom_service);
++
++    memory_region_init_alias(&s->sram_vectors, OBJECT(s), "rk3506.sram-vectors",
++                             &s->sram, 0, ROM_SIZE);
++    memory_region_set_enabled(&s->sram_vectors, false);
++    memory_region_add_subregion_overlap(sys, ROM_BASE, &s->sram_vectors, 1);
++    qdev_init_gpio_in_named(DEVICE(s), set_remap, "remap", 1);
++}
++
++static void realize_cpus(RK3506State *s)
++{
++    static const int timer_ppi[] = {
++        [GTIMER_PHYS] = ARCH_TIMER_NS_EL1_IRQ,
++        [GTIMER_VIRT] = ARCH_TIMER_VIRT_IRQ,
++        [GTIMER_HYP] = ARCH_TIMER_NS_EL2_IRQ,
++        [GTIMER_SEC] = ARCH_TIMER_S_EL1_IRQ,
++    };
++    static const uint32_t gic_base[] = {
++        GICD_BASE, GICC_BASE, GICH_BASE, GICV_BASE,
++    };
++    DeviceState *gic = DEVICE(&s->gic);
++    SysBusDevice *gicbus = SYS_BUS_DEVICE(gic);
++
++    for (int i = 0; i < RK3506_NCPUS; i++) {
++        Object *cpu = OBJECT(&s->cpu[i]);
++
++        object_property_set_int(cpu, "cntfrq", 24000000, &error_abort);
++        /* MPIDR 0xf00 to 0xf02 */
++        object_property_set_int(cpu, "mp-affinity", 0xf << 8 | i,
++                                &error_abort);
++        object_property_set_bool(cpu, "reset-hivecs", true, &error_abort);
++        object_property_set_int(cpu, "reset-cbar", GICD_BASE - 0x1000,
++                                &error_abort);
++        qdev_realize(DEVICE(cpu), NULL, &error_fatal);
++        qemu_register_resettable(cpu);
++    }
++
++    qdev_prop_set_uint32(gic, "num-cpu", RK3506_NCPUS);
++    qdev_prop_set_uint32(gic, "num-irq", RK3506_NUM_SPIS + GIC_INTERNAL);
++    qdev_prop_set_uint32(gic, "revision", 2);
++    qdev_prop_set_bit(gic, "has-security-extensions", true);
++    qdev_prop_set_bit(gic, "has-virtualization-extensions", true);
++    sysbus_realize(gicbus, &error_fatal);
++    for (int i = 0; i < ARRAY_SIZE(gic_base); i++) {
++        sysbus_mmio_map(gicbus, i, gic_base[i]);
++    }
++
++    for (int i = 0; i < RK3506_NCPUS; i++) {
++        DeviceState *cpu = DEVICE(&s->cpu[i]);
++        int ppis = RK3506_NUM_SPIS + i * GIC_INTERNAL;
++
++        for (int t = 0; t < ARRAY_SIZE(timer_ppi); t++) {
++            qdev_connect_gpio_out(cpu, t,
++                                  qdev_get_gpio_in(gic, ppis + timer_ppi[t]));
++        }
++        qdev_connect_gpio_out_named(cpu, "pmu-interrupt", 0,
++                                    rk3506_spi(s, PMU_SPI + i));
++        sysbus_connect_irq(gicbus, i, qdev_get_gpio_in(cpu, ARM_CPU_IRQ));
++        sysbus_connect_irq(gicbus, i + RK3506_NCPUS,
++                           qdev_get_gpio_in(cpu, ARM_CPU_FIQ));
++        sysbus_connect_irq(gicbus, i + 2 * RK3506_NCPUS,
++                           qdev_get_gpio_in(cpu, ARM_CPU_VIRQ));
++        sysbus_connect_irq(gicbus, i + 3 * RK3506_NCPUS,
++                           qdev_get_gpio_in(cpu, ARM_CPU_VFIQ));
++        sysbus_connect_irq(gicbus, i + 4 * RK3506_NCPUS,
++                           qdev_get_gpio_in(gic, ppis + ARCH_GIC_MAINT_IRQ));
++    }
++}
++
++static void realize_dmac(RK3506State *s, int i)
++{
++    DeviceState *dmac = qdev_new("pl330");
++    g_autofree char *name = g_strdup_printf("dmac%d", i);
++
++    qdev_prop_set_uint8(dmac, "num_periph_req", 32);
++    object_property_set_link(OBJECT(dmac), "memory",
++                             OBJECT(get_system_memory()), &error_abort);
++    object_property_add_child(OBJECT(s), name, OBJECT(dmac));
++    place(s, dmac, dmacs[i].base, dmacs[i].spi + 1);
++    /*
++     * inferred: the 4 KiB of registers repeat over the 16 KiB window, Linux
++     * reads the IDs from its end
++     */
++    for (int m = 0; m < ARRAY_SIZE(s->dmac_mirror[i]); m++) {
++        memory_region_init_alias(&s->dmac_mirror[i][m], OBJECT(s),
++                                 "rk3506.dmac-mirror",
++                                 sysbus_mmio_get_region(SYS_BUS_DEVICE(dmac),
++                                                        0),
++                                 0, 4 * KiB);
++        memory_region_add_subregion(get_system_memory(),
++                                    dmacs[i].base + (m + 1) * 4 * KiB,
++                                    &s->dmac_mirror[i][m]);
++    }
++    /* Output 0 is the abort; inferred: the events share the other SPI */
++    object_property_set_int(OBJECT(&s->dmac_irq[i]), "num-lines",
++                            RK3506_DMAC_EVENTS, &error_abort);
++    qdev_realize(DEVICE(&s->dmac_irq[i]), NULL, &error_abort);
++    for (int e = 0; e < RK3506_DMAC_EVENTS; e++) {
++        sysbus_connect_irq(SYS_BUS_DEVICE(dmac), 1 + e,
++                           qdev_get_gpio_in(DEVICE(&s->dmac_irq[i]), e));
++    }
++    qdev_connect_gpio_out(DEVICE(&s->dmac_irq[i]), 0,
++                          rk3506_spi(s, dmacs[i].spi));
++    s->dmac[i] = dmac;
++    object_unref(OBJECT(dmac));
++}
++
++static void realize_system(RK3506State *s)
++{
++    for (int i = 0; i < RK3506_NUM_GRFS; i++) {
++        if (i == GRF_PMUGRF) {
++            qdev_prop_set_uint32(DEVICE(&s->grf[i]), "plain-start",
++                                 PMUGRF_OS_REG0);
++            qdev_prop_set_uint32(DEVICE(&s->grf[i]), "plain-end",
++                                 PMUGRF_OS_REG11 + 4);
++        }
++        place_bank(s, &s->grf[i], grfs[i].name, grfs[i].base);
++    }
++    place_bank(s, &s->pmusgrf, "pmusgrf", PMUSGRF_BASE);
++    qdev_connect_gpio_out_named(DEVICE(&s->pmusgrf), "remap", 0,
++                                qdev_get_gpio_in_named(DEVICE(s), "remap",
++                                                       0));
++    place_bank(s, &s->pmu, "pmu", PMU_BASE);
++    place(s, &s->cru, CRU_BASE, -1);
++    place(s, &s->pmucru, PMUCRU_BASE, -1);
++
++    qdev_connect_gpio_out_named(DEVICE(&s->ddr), "dram-on", 0,
++                                qdev_get_gpio_in_named(DEVICE(s), "dram-on",
++                                                       0));
++    place(s, &s->ddr, DDR_CTL_BASE, -1);
++    sysbus_mmio_map(SYS_BUS_DEVICE(&s->ddr), 1, DDR_PHY_BASE);
++    sysbus_mmio_map(SYS_BUS_DEVICE(&s->ddr), 2, DDR_TEST_BASE);
++    for (int i = 0; i < ARRAY_SIZE(s->otp); i++) {
++        place(s, &s->otp[i], otp_base[i], -1);
++        place(s, &s->crypto[i], crypto_base[i], i ? -1 : CRYPTO_SPI);
++        place(s, &s->rng[i], rng_base[i], i ? -1 : RNG_SPI);
++    }
++    place(s, &s->keylad, KEYLAD_BASE, -1);
++    place(s, &s->saradc, SARADC_BASE, SARADC_SPI);
++    qdev_connect_gpio_out_named(DEVICE(&s->cru), "saradc-reset", 0,
++                                qdev_get_gpio_in_named(DEVICE(&s->saradc),
++                                                       "reset", 0));
++    place(s, &s->tsadc, TSADC_BASE, -1);
++
++    place(s, &s->vop, VOP_BASE, VOP_SPI);
++    sysbus_mmio_map(SYS_BUS_DEVICE(&s->vop), 1, VOP_LUT_BASE);
++    object_property_set_link(OBJECT(&s->dsi), "vop", OBJECT(&s->vop),
++                             &error_abort);
++    place(s, &s->dsi, DSI_BASE, DSI_SPI);
++    for (int i = 0; i < RK3506_NUM_DMACS; i++) {
++        realize_dmac(s, i);
++    }
++}
++
++static void realize_peripherals(RK3506State *s)
++{
++    for (int i = 0; i < RK3506_NUM_UARTS; i++) {
++        /* 24 MHz / 16 until a driver picks a faster clock */
++        qdev_prop_set_uint32(DEVICE(&s->uart[i]), "baudbase", 1500000);
++        place(s, &s->uart[i], uarts[i].base, uarts[i].spi);
++    }
++    for (int i = 0; i < RK3506_NUM_I2CS; i++) {
++        place(s, &s->i2c[i], i2cs[i].base, i2cs[i].spi);
++    }
++    for (int i = 0; i < RK3506_NUM_GPIOS; i++) {
++        DeviceState *gpio = DEVICE(&s->gpio[i]);
++
++        object_property_set_link(OBJECT(gpio), "grf",
++                                 OBJECT(&s->grf[gpios[i].grf]), &error_abort);
++        qdev_prop_set_uint32(gpio, "mux-offset", gpios[i].mux);
++        qdev_prop_set_uint32(gpio, "pull-offset", gpios[i].pull);
++        place(s, gpio, gpios[i].base, gpios[i].spi);
++    }
++    place(s, &s->mshc, MSHC_BASE, MSHC_SPI);
++    qdev_prop_set_bit(DEVICE(&s->sfc), "dummy-bytes", true);
++    place(s, &s->sfc, SFC_BASE, SFC_SPI);
++    for (int i = 0; i < RK3506_NUM_USBS; i++) {
++        object_property_add_const_link(OBJECT(&s->usb[i]), "dma-mr",
++                                       OBJECT(get_system_memory()));
++        place(s, &s->usb[i], usbs[i].base, usbs[i].spi);
++    }
++}
++
++static void rk3506_realize(DeviceState *dev, Error **errp)
++{
++    RK3506State *s = RK3506(dev);
++
++    if (!s->sdram) {
++        error_setg(errp, "rk3506: link 'sdram' not set");
++        return;
++    }
++    realize_memory(s);
++    realize_cpus(s);
++    realize_system(s);
++    realize_peripherals(s);
++    /* No bus to pass a reset on to us */
++    qemu_register_resettable(OBJECT(s));
++}
++
++static void rk3506_finalize(Object *obj)
++{
++    g_free(RK3506(obj)->dram_alias);
++}
++
++static void rk3506_reset_hold(Object *obj, ResetType type)
++{
++    RK3506State *s = RK3506(obj);
++    RockchipSysconState *pmugrf = &s->grf[GRF_PMUGRF];
++
++    if (!s->cru.reset_status) {
++        /* Power came on: what software saved for a reset is gone */
++        memset(&pmugrf->regs[pmugrf->plain_start / 4], 0,
++               pmugrf->plain_end - pmugrf->plain_start);
++    }
++    s->boot_stage = s->boot_medium = s->boot_offset = 0;
++    s->boot_loaded = s->boot_entry = 0;
++    /* The mailbox the other CPUs watch, and what the ROM tells the images */
++    memset(memory_region_get_ram_ptr(&s->sram), 0, 0x20);
++    memory_region_set_dirty(&s->sram, 0, 0x20);
++}
++
++static const VMStateDescription vmstate_rk3506 = {
++    .name = TYPE_RK3506,
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .fields = (const VMStateField[]) {
++        VMSTATE_UINT32(boot_stage, RK3506State),
++        VMSTATE_UINT32(boot_medium, RK3506State),
++        VMSTATE_UINT32(boot_offset, RK3506State),
++        VMSTATE_UINT32(boot_loaded, RK3506State),
++        VMSTATE_UINT32(boot_entry, RK3506State),
++        VMSTATE_END_OF_LIST()
++    },
++};
++
++static const Property rk3506_properties[] = {
++    DEFINE_PROP_LINK("sdram", RK3506State, sdram, TYPE_MEMORY_REGION,
++                     MemoryRegion *),
++};
++
++static void rk3506_class_init(ObjectClass *klass, const void *data)
++{
++    DeviceClass *dc = DEVICE_CLASS(klass);
++
++    dc->realize = rk3506_realize;
++    dc->vmsd = &vmstate_rk3506;
++    dc->user_creatable = false;
++    RESETTABLE_CLASS(klass)->phases.hold = rk3506_reset_hold;
++    device_class_set_props(dc, rk3506_properties);
++}
++
++static const TypeInfo rk3506_types[] = {
++    {
++        .name = TYPE_RK3506,
++        .parent = TYPE_DEVICE,
++        .instance_size = sizeof(RK3506State),
++        .instance_init = rk3506_init,
++        .instance_finalize = rk3506_finalize,
++        .class_init = rk3506_class_init,
++    },
++};
++
++DEFINE_TYPES(rk3506_types)
+diff --git a/include/hw/arm/rk3506.h b/include/hw/arm/rk3506.h
+new file mode 100644
+index 0000000..651a60c
+--- /dev/null
++++ b/include/hw/arm/rk3506.h
+@@ -0,0 +1,112 @@
++/*
++ * Rockchip RK3506 SoC: three Cortex-A7 cores and the peripherals
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#ifndef HW_ARM_RK3506_H
++#define HW_ARM_RK3506_H
++
++#include "hw/char/dw_apb_uart.h"
++#include "hw/core/or-irq.h"
++#include "hw/core/sysbus.h"
++#include "hw/display/dw_mipi_dsi.h"
++#include "hw/display/rk3506_vop.h"
++#include "hw/gpio/rockchip_gpio.h"
++#include "hw/i2c/rockchip_i2c.h"
++#include "hw/intc/arm_gic.h"
++#include "hw/misc/bcm2711_stub.h"
++#include "hw/misc/rk3506_ddr.h"
++#include "hw/misc/rk3506_misc.h"
++#include "hw/misc/rk3506_syscon.h"
++#include "hw/misc/rockchip_crypto.h"
++#include "hw/misc/rockchip_syscon.h"
++#include "hw/sd/dw_mshc.h"
++#include "hw/ssi/rockchip_sfc.h"
++#include "hw/usb/hcd-dwc2.h"
++#include "qom/object.h"
++#include "system/block-backend.h"
++#include "target/arm/cpu.h"
++
++#define TYPE_RK3506 "rk3506"
++OBJECT_DECLARE_SIMPLE_TYPE(RK3506State, RK3506)
++
++#define RK3506_NCPUS        3
++#define RK3506_NUM_SPIS     160
++#define RK3506_NUM_GRFS     6
++#define RK3506_NUM_UARTS    6
++#define RK3506_NUM_I2CS     3
++#define RK3506_NUM_GPIOS    5
++#define RK3506_NUM_DMACS    2
++#define RK3506_DMAC_EVENTS  16
++#define RK3506_NUM_USBS     2
++
++/* DRAM decodes from 0 up to here, the peripherals from RK3506_PERI_BASE */
++#define RK3506_DRAM_WINDOW  0xc0000000ULL
++#define RK3506_PERI_BASE    0xff000000ULL
++
++/* The boot media, in the order the mask ROM tries them */
++typedef enum RK3506BootMedium {
++    RK3506_BOOT_SPI_NAND,
++    RK3506_BOOT_SD,
++    RK3506_BOOT_MEDIA,
++} RK3506BootMedium;
++
++struct RK3506State {
++    DeviceState parent_obj;
++
++    MemoryRegion *sdram;
++
++    ARMCPU cpu[RK3506_NCPUS];
++    GICState gic;
++
++    MemoryRegion dram_window, dram_idle;
++    MemoryRegion *dram_alias;
++    MemoryRegion sram;
++    MemoryRegion rom_code, rom_service, sram_vectors;
++
++    BCM2711StubState unimp;
++    RockchipSysconState grf[RK3506_NUM_GRFS];
++    RK3506CRUState cru;
++    RockchipSysconState pmucru;
++    RK3506DDRState ddr;
++    RK3506PMUSGRFState pmusgrf;
++    RK3506PMUState pmu;
++    RK3506OTPState otp[2];              /* the second is the secure one */
++    RockchipCryptoState crypto[2];
++    RK3506RNGState rng[2];
++    RK3506KeyladState keylad;
++    RK3506SARADCState saradc;
++    RK3506TSADCState tsadc;
++    RK3506VOPState vop;
++    DWMipiDSIState dsi;
++    DWAPBUartState uart[RK3506_NUM_UARTS];
++    RockchipI2CState i2c[RK3506_NUM_I2CS];
++    RockchipGPIOState gpio[RK3506_NUM_GPIOS];
++    DWMshcState mshc;
++    RockchipSFCState sfc;
++    DeviceState *dmac[RK3506_NUM_DMACS];
++    MemoryRegion dmac_mirror[RK3506_NUM_DMACS][3];
++    OrIRQState dmac_irq[RK3506_NUM_DMACS];
++    DWC2State usb[RK3506_NUM_USBS];
++
++    BlockBackend *boot_blk[RK3506_BOOT_MEDIA];
++
++    /* The mask ROM's progress: images run so far, and the one loaded */
++    uint32_t boot_stage;
++    uint32_t boot_medium;
++    uint32_t boot_offset;       /* of the ID block on the medium */
++    uint32_t boot_loaded;
++    uint32_t boot_entry;
++};
++
++/* GIC SPI input n */
++qemu_irq rk3506_spi(RK3506State *s, unsigned n);
++
++/* The drive behind a boot medium, before the machine resets */
++void rk3506_set_boot_drive(RK3506State *s, RK3506BootMedium medium,
++                           BlockBackend *blk);
++
++#endif

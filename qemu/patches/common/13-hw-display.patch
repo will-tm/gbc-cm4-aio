@@ -1,0 +1,668 @@
+hw/display: Rockchip's DesignWare DSI host and the LT031MDZ4000 panel
+
+diff --git a/hw/display/dw_mipi_dsi.c b/hw/display/dw_mipi_dsi.c
+new file mode 100644
+index 0000000..75bc5d8
+--- /dev/null
++++ b/hw/display/dw_mipi_dsi.c
+@@ -0,0 +1,260 @@
++/*
++ * Synopsys DesignWare MIPI DSI host, as Rockchip's chips have it
++ *
++ * Registers as Linux drivers/gpu/drm/bridge/synopsys/dw-mipi-dsi.c uses
++ * them. Packets take no time on the link.
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#include "qemu/osdep.h"
++#include "qapi/error.h"
++#include "qemu/log.h"
++#include "hw/core/qdev-properties.h"
++#include "hw/display/dw_mipi_dsi.h"
++#include "migration/vmstate.h"
++
++#define DSI_VERSION         0x00
++#define DSI_PWR_UP          0x04
++#define DSI_MODE_CFG        0x34
++#define MODE_CFG_CMD        BIT(0)
++#define DSI_GEN_HDR         0x6c
++#define DSI_GEN_PLD_DATA    0x70
++#define DSI_CMD_PKT_STATUS  0x74
++#define GEN_PLD_R_EMPTY     BIT(4)
++#define GEN_PLD_W_FULL      BIT(3)
++#define GEN_PLD_W_EMPTY     BIT(2)
++#define GEN_CMD_EMPTY       BIT(0)
++#define DSI_PHY_RSTZ        0xa0
++#define PHY_ENABLECLK       BIT(2)
++#define PHY_UNRSTZ          BIT(1)
++#define PHY_UNSHUTDOWNZ     BIT(0)
++#define PHY_ON              (PHY_ENABLECLK | PHY_UNRSTZ | PHY_UNSHUTDOWNZ)
++#define DSI_PHY_STATUS      0xb0
++#define PHY_LOCK            BIT(0)
++/* Clock lane 2, data lanes 4, 7, 9 and 11 (Linux has the first only) */
++#define PHY_STOP_STATE      (BIT(2) | BIT(4) | BIT(7) | BIT(9) | BIT(11))
++#define DSI_INT_ST0         0xbc
++#define DSI_INT_ST1         0xc0
++
++/* Packet data types (MIPI DSI, Linux include/video/mipi_display.h) */
++#define DT_DCS_SHORT_WRITE          0x05
++#define DT_DCS_READ                 0x06
++#define DT_DCS_SHORT_WRITE_PARAM    0x15
++#define DT_SET_MAX_RETURN           0x37
++#define DT_DCS_LONG_WRITE           0x39
++
++static bool link_up(DWMipiDSIState *s)
++{
++    return (s->regs[DSI_PWR_UP / 4] & 1) &&
++           (s->regs[DSI_PHY_RSTZ / 4] & PHY_ON) == PHY_ON;
++}
++
++static void send_packet(DWMipiDSIState *s, uint32_t header)
++{
++    uint8_t type = extract32(header, 0, 6);
++    uint8_t param[2] = { header >> 8, header >> 16 };
++    uint16_t count = header >> 8;
++    MIPIDSIPanelClass *k;
++
++    if (!link_up(s) || !s->panel) {
++        s->tx_len = 0;
++        return;
++    }
++    k = MIPI_DSI_PANEL_GET_CLASS(s->panel);
++
++    switch (type) {
++    case DT_DCS_SHORT_WRITE:
++        k->dcs_write(s->panel, param, 1);
++        break;
++    case DT_DCS_SHORT_WRITE_PARAM:
++        k->dcs_write(s->panel, param, 2);
++        break;
++    case DT_DCS_LONG_WRITE:
++        if (count && count <= s->tx_len) {
++            k->dcs_write(s->panel, s->tx, count);
++        }
++        break;
++    case DT_SET_MAX_RETURN:
++        s->max_return = count;
++        break;
++    case DT_DCS_READ:
++        s->rx_pos = 0;
++        s->rx_len = k->dcs_read(s->panel, param[0], s->rx,
++                                MIN(s->max_return, sizeof(s->rx)));
++        break;
++    default:
++        qemu_log_mask(LOG_UNIMP, "%s: packet 0x%02x\n", TYPE_DW_MIPI_DSI,
++                      type);
++    }
++    s->tx_len = 0;
++}
++
++static uint64_t dsi_read(void *opaque, hwaddr offset, unsigned size)
++{
++    DWMipiDSIState *s = opaque;
++    uint32_t value = 0;
++
++    switch (offset) {
++    case DSI_VERSION:
++        return 0x3133302a;      /* inferred: 1.30 */
++    case DSI_GEN_PLD_DATA:
++        for (int i = 0; i < 4 && s->rx_pos < s->rx_len; i++) {
++            value |= s->rx[s->rx_pos++] << (i * 8);
++        }
++        return value;
++    case DSI_CMD_PKT_STATUS:
++        return GEN_CMD_EMPTY | (s->tx_len ? 0 : GEN_PLD_W_EMPTY) |
++               (s->tx_len > sizeof(s->tx) - 4 ? GEN_PLD_W_FULL : 0) |
++               (s->rx_pos < s->rx_len ? 0 : GEN_PLD_R_EMPTY);
++    case DSI_PHY_STATUS:
++        return (s->regs[DSI_PHY_RSTZ / 4] & PHY_ON) == PHY_ON ?
++               PHY_LOCK | PHY_STOP_STATE : 0;
++    case DSI_INT_ST0:           /* no errors */
++    case DSI_INT_ST1:
++        return 0;
++    }
++    return s->regs[offset / 4];
++}
++
++static void dsi_write(void *opaque, hwaddr offset, uint64_t value,
++                      unsigned size)
++{
++    DWMipiDSIState *s = opaque;
++
++    switch (offset) {
++    case DSI_GEN_HDR:
++        send_packet(s, value);
++        break;
++    case DSI_GEN_PLD_DATA:
++        if (s->tx_len <= sizeof(s->tx) - 4) {
++            stl_le_p(s->tx + s->tx_len, value);
++            s->tx_len += 4;
++        }
++        break;
++    case DSI_PWR_UP:
++        if (!(value & 1)) {
++            s->tx_len = s->rx_len = s->rx_pos = 0;
++        }
++        /* fall through */
++    default:
++        s->regs[offset / 4] = value;
++    }
++}
++
++static const MemoryRegionOps dsi_ops = {
++    .read = dsi_read,
++    .write = dsi_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++    .impl = { .min_access_size = 4, .max_access_size = 4 },
++};
++
++void dw_mipi_dsi_attach(DWMipiDSIState *s, MIPIDSIPanel *panel)
++{
++    s->panel = panel;
++}
++
++bool dw_mipi_dsi_scanout(DWMipiDSIState *s, uint8_t *dst, unsigned stride,
++                         unsigned width, unsigned height)
++{
++    return link_up(s) && !(s->regs[DSI_MODE_CFG / 4] & MODE_CFG_CMD) &&
++           MIPI_DSI_SOURCE_GET_CLASS(s->vop)->scanout(s->vop, s->output, dst,
++                                                      stride, width, height);
++}
++
++static void dsi_frame(Notifier *n, void *data)
++{
++    DWMipiDSIState *s = container_of(n, DWMipiDSIState, frame);
++
++    if (s->panel) {
++        MIPI_DSI_PANEL_GET_CLASS(s->panel)->frame(s->panel);
++    }
++}
++
++static void dsi_reset_hold(Object *obj, ResetType type)
++{
++    DWMipiDSIState *s = DW_MIPI_DSI(obj);
++
++    memset(s->regs, 0, sizeof(s->regs));
++    s->regs[DSI_MODE_CFG / 4] = MODE_CFG_CMD;
++    s->tx_len = s->rx_len = s->rx_pos = 0;
++    s->max_return = 1;
++}
++
++static void dsi_init(Object *obj)
++{
++    DWMipiDSIState *s = DW_MIPI_DSI(obj);
++
++    memory_region_init_io(&s->iomem, obj, &dsi_ops, s, TYPE_DW_MIPI_DSI,
++                          sizeof(s->regs));
++    sysbus_init_mmio(SYS_BUS_DEVICE(obj), &s->iomem);
++    sysbus_init_irq(SYS_BUS_DEVICE(obj), &s->irq);
++}
++
++static void dsi_realize(DeviceState *dev, Error **errp)
++{
++    DWMipiDSIState *s = DW_MIPI_DSI(dev);
++
++    if (!s->vop) {
++        error_setg(errp, "%s: link 'vop' not set", TYPE_DW_MIPI_DSI);
++        return;
++    }
++    s->frame.notify = dsi_frame;
++    MIPI_DSI_SOURCE_GET_CLASS(s->vop)->add_frame_notifier(s->vop, &s->frame);
++}
++
++static const VMStateDescription vmstate_dsi = {
++    .name = TYPE_DW_MIPI_DSI,
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .fields = (const VMStateField[]) {
++        VMSTATE_UINT32_ARRAY(regs, DWMipiDSIState, DW_MIPI_DSI_REGS),
++        VMSTATE_UINT8_ARRAY(tx, DWMipiDSIState, DW_MIPI_DSI_FIFO),
++        VMSTATE_UINT8_ARRAY(rx, DWMipiDSIState, DW_MIPI_DSI_FIFO),
++        VMSTATE_UINT32(tx_len, DWMipiDSIState),
++        VMSTATE_UINT32(rx_len, DWMipiDSIState),
++        VMSTATE_UINT32(rx_pos, DWMipiDSIState),
++        VMSTATE_UINT32(max_return, DWMipiDSIState),
++        VMSTATE_END_OF_LIST()
++    },
++};
++
++static const Property dsi_properties[] = {
++    DEFINE_PROP_LINK("vop", DWMipiDSIState, vop, TYPE_MIPI_DSI_SOURCE,
++                     MIPIDSISource *),
++    DEFINE_PROP_UINT32("output", DWMipiDSIState, output, 0),
++};
++
++static void dsi_class_init(ObjectClass *klass, const void *data)
++{
++    DeviceClass *dc = DEVICE_CLASS(klass);
++
++    dc->realize = dsi_realize;
++    dc->vmsd = &vmstate_dsi;
++    RESETTABLE_CLASS(klass)->phases.hold = dsi_reset_hold;
++    device_class_set_props(dc, dsi_properties);
++}
++
++static const TypeInfo dsi_types[] = {
++    {
++        .name = TYPE_DW_MIPI_DSI,
++        .parent = TYPE_SYS_BUS_DEVICE,
++        .instance_size = sizeof(DWMipiDSIState),
++        .instance_init = dsi_init,
++        .class_init = dsi_class_init,
++    },
++    {
++        .name = TYPE_MIPI_DSI_PANEL,
++        .parent = TYPE_INTERFACE,
++        .class_size = sizeof(MIPIDSIPanelClass),
++    },
++    {
++        .name = TYPE_MIPI_DSI_SOURCE,
++        .parent = TYPE_INTERFACE,
++        .class_size = sizeof(MIPIDSISourceClass),
++    },
++};
++
++DEFINE_TYPES(dsi_types)
+diff --git a/hw/display/lt031mdz4000.c b/hw/display/lt031mdz4000.c
+new file mode 100644
+index 0000000..b23451a
+--- /dev/null
++++ b/hw/display/lt031mdz4000.c
+@@ -0,0 +1,276 @@
++/*
++ * JDI LT031MDZ4000 720x720 MIPI DSI panel
++ *
++ * The commands are those of the panel driver, drivers/gpu/drm/panel/
++ * panel-jdi-lt031mdz4000.c, with the meaning MIPI DCS gives them.
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#include "qemu/osdep.h"
++#include "qapi/error.h"
++#include "qemu/log.h"
++#include "qemu/timer.h"
++#include "hw/core/qdev-properties.h"
++#include "hw/core/sysbus.h"
++#include "hw/display/dw_mipi_dsi.h"
++#include "hw/display/lt031mdz4000.h"
++#include "migration/vmstate.h"
++#include "system/hostmem.h"
++#include "ui/console.h"
++#include "ui/surface.h"
++
++OBJECT_DECLARE_SIMPLE_TYPE(LT031State, LT031MDZ4000)
++
++#define LCD                 720
++
++#define DCS_SOFT_RESET      0x01
++#define DCS_SLEEP_IN        0x10
++#define DCS_SLEEP_OUT       0x11
++#define DCS_DISPLAY_OFF     0x28
++#define DCS_DISPLAY_ON      0x29
++#define DCS_SET_BRIGHTNESS  0x51
++#define DCS_GET_BRIGHTNESS  0x52
++
++/* A PWM dims the backlight: shorter low pulses don't blank the picture */
++#define BACKLIGHT_OFF_NS    (20 * SCALE_MS)
++
++struct LT031State {
++    SysBusDevice parent_obj;
++
++    DWMipiDSIState *host;
++    QemuConsole *con;
++    HostMemoryBackend *mirror;
++    uint32_t *published;
++    uint32_t generation;
++
++    uint16_t brightness;
++    int64_t backlight_fell;
++    bool reset, asleep, on, backlight, scanning;
++};
++
++static void panel_reset(LT031State *s)
++{
++    s->asleep = true;
++    s->on = false;
++    s->brightness = 255;
++}
++
++static void panel_pin(void *opaque, int pin, int level)
++{
++    LT031State *s = opaque;
++
++    if (pin == 1) {
++        if (s->backlight && !level) {
++            s->backlight_fell = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
++        }
++        s->backlight = level;
++        return;
++    }
++    s->reset = level;
++    if (level) {
++        panel_reset(s);
++    }
++}
++
++static void panel_dcs_write(MIPIDSIPanel *p, const uint8_t *data, size_t len)
++{
++    LT031State *s = LT031MDZ4000(p);
++
++    if (s->reset) {
++        return;
++    }
++    switch (data[0]) {
++    case DCS_SOFT_RESET:
++        panel_reset(s);
++        break;
++    case DCS_SLEEP_IN:
++    case DCS_SLEEP_OUT:
++        s->asleep = data[0] == DCS_SLEEP_IN;
++        break;
++    case DCS_DISPLAY_OFF:
++    case DCS_DISPLAY_ON:
++        s->on = data[0] == DCS_DISPLAY_ON;
++        break;
++    case DCS_SET_BRIGHTNESS:
++        if (len > 1) {
++            s->brightness = len > 2 ? lduw_le_p(data + 1) : data[1];
++        }
++        break;
++    default:
++        qemu_log_mask(LOG_UNIMP, "%s: DCS 0x%02x\n", TYPE_LT031MDZ4000,
++                      data[0]);
++    }
++}
++
++static size_t panel_dcs_read(MIPIDSIPanel *p, uint8_t cmd, uint8_t *data,
++                             size_t max)
++{
++    LT031State *s = LT031MDZ4000(p);
++    uint8_t answer[2];
++    size_t len = MIN(max, sizeof(answer));
++
++    if (s->reset || cmd != DCS_GET_BRIGHTNESS) {
++        return 0;
++    }
++    stw_le_p(answer, s->brightness);
++    memcpy(data, answer, len);
++    return len;
++}
++
++static bool panel_backlit(LT031State *s)
++{
++    return s->backlight ||
++           (s->backlight_fell &&
++            qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) - s->backlight_fell <
++            BACKLIGHT_OFF_NS);
++}
++
++static bool panel_scanout(LT031State *s, uint8_t *dst, unsigned stride)
++{
++    return !s->reset && !s->asleep && s->on && panel_backlit(s) &&
++           s->brightness &&
++           dw_mipi_dsi_scanout(s->host, dst, stride, LCD, LCD);
++}
++
++static void panel_frame(MIPIDSIPanel *p)
++{
++    LT031State *s = LT031MDZ4000(p);
++    uint32_t generation = s->generation + 1;
++    uint32_t *slot;
++
++    if (!s->published) {
++        return;
++    }
++    if (!generation) {
++        generation = 2;
++    }
++    slot = s->published + 1 + (generation & 1) * LCD * LCD;
++    s->scanning = panel_scanout(s, (uint8_t *)slot, LCD * 4);
++    s->generation = generation;
++    qatomic_store_release(s->published, s->scanning ? generation : 0);
++}
++
++static void panel_update(void *opaque)
++{
++    LT031State *s = opaque;
++    DisplaySurface *surface = qemu_console_surface(s->con);
++
++    if (surface_width(surface) != LCD || surface_height(surface) != LCD ||
++        surface_bits_per_pixel(surface) != 32) {
++        return;
++    }
++    s->scanning = panel_scanout(s, surface_data(surface),
++                                surface_stride(surface));
++    if (!s->scanning) {
++        memset(surface_data(surface), 0, surface_stride(surface) * LCD);
++    }
++    dpy_gfx_update(s->con, 0, 0, LCD, LCD);
++}
++
++static const GraphicHwOps panel_console_ops = {
++    .gfx_update = panel_update,
++};
++
++static bool get_scanning(Object *obj, Error **errp)
++{
++    return LT031MDZ4000(obj)->scanning;
++}
++
++static void panel_reset_hold(Object *obj, ResetType type)
++{
++    LT031State *s = LT031MDZ4000(obj);
++
++    panel_reset(s);
++    s->scanning = false;
++    if (s->published) {
++        qatomic_store_release(s->published, 0);
++    }
++}
++
++static void panel_init(Object *obj)
++{
++    qdev_init_gpio_in(DEVICE(obj), panel_pin, 2);
++    object_property_add_bool(obj, "scanning", get_scanning, NULL);
++}
++
++static void panel_realize(DeviceState *dev, Error **errp)
++{
++    LT031State *s = LT031MDZ4000(dev);
++
++    if (!s->host) {
++        error_setg(errp, "%s: link 'host' not set", TYPE_LT031MDZ4000);
++        return;
++    }
++    if (s->mirror) {
++        MemoryRegion *mr = host_memory_backend_get_memory(s->mirror);
++
++        if (!mr || host_memory_backend_is_mapped(s->mirror) ||
++            !memory_region_is_ram(mr) || memory_region_is_rom(mr) ||
++            memory_region_size(mr) < (1 + 2 * LCD * LCD) * sizeof(uint32_t)) {
++            error_setg(errp, "Panel mirror needs an unused 4 MiB RAM backend");
++            return;
++        }
++        host_memory_backend_set_mapped(s->mirror, true);
++        s->published = memory_region_get_ram_ptr(mr);
++        qatomic_store_release(s->published, 0);
++    }
++    dw_mipi_dsi_attach(s->host, MIPI_DSI_PANEL(dev));
++    s->con = graphic_console_init(dev, 0, &panel_console_ops, s);
++    qemu_console_resize(s->con, LCD, LCD);
++}
++
++static const VMStateDescription vmstate_panel = {
++    .name = TYPE_LT031MDZ4000,
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .fields = (const VMStateField[]) {
++        VMSTATE_UINT16(brightness, LT031State),
++        VMSTATE_BOOL(reset, LT031State),
++        VMSTATE_BOOL(asleep, LT031State),
++        VMSTATE_BOOL(on, LT031State),
++        VMSTATE_BOOL(backlight, LT031State),
++        VMSTATE_INT64(backlight_fell, LT031State),
++        VMSTATE_END_OF_LIST()
++    },
++};
++
++static const Property panel_properties[] = {
++    DEFINE_PROP_LINK("host", LT031State, host, TYPE_DW_MIPI_DSI,
++                     DWMipiDSIState *),
++    DEFINE_PROP_LINK("mirror", LT031State, mirror, TYPE_MEMORY_BACKEND,
++                     HostMemoryBackend *),
++};
++
++static void panel_class_init(ObjectClass *klass, const void *data)
++{
++    DeviceClass *dc = DEVICE_CLASS(klass);
++    MIPIDSIPanelClass *pc = MIPI_DSI_PANEL_CLASS(klass);
++
++    dc->realize = panel_realize;
++    dc->vmsd = &vmstate_panel;
++    dc->user_creatable = false;
++    RESETTABLE_CLASS(klass)->phases.hold = panel_reset_hold;
++    device_class_set_props(dc, panel_properties);
++    pc->dcs_write = panel_dcs_write;
++    pc->dcs_read = panel_dcs_read;
++    pc->frame = panel_frame;
++}
++
++static const TypeInfo panel_types[] = {
++    {
++        .name = TYPE_LT031MDZ4000,
++        .parent = TYPE_SYS_BUS_DEVICE,
++        .instance_size = sizeof(LT031State),
++        .instance_init = panel_init,
++        .class_init = panel_class_init,
++        .interfaces = (const InterfaceInfo[]) {
++            { TYPE_MIPI_DSI_PANEL },
++            { }
++        },
++    },
++};
++
++DEFINE_TYPES(panel_types)
+diff --git a/include/hw/display/dw_mipi_dsi.h b/include/hw/display/dw_mipi_dsi.h
+new file mode 100644
+index 0000000..8c1d71c
+--- /dev/null
++++ b/include/hw/display/dw_mipi_dsi.h
+@@ -0,0 +1,86 @@
++/*
++ * Synopsys DesignWare MIPI DSI host, as Rockchip's chips have it
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#ifndef HW_DISPLAY_DW_MIPI_DSI_H
++#define HW_DISPLAY_DW_MIPI_DSI_H
++
++#include "hw/core/sysbus.h"
++#include "qemu/notify.h"
++#include "qom/object.h"
++
++/* What hangs on the link */
++#define TYPE_MIPI_DSI_PANEL "mipi-dsi-panel"
++typedef struct MIPIDSIPanelClass MIPIDSIPanelClass;
++DECLARE_CLASS_CHECKERS(MIPIDSIPanelClass, MIPI_DSI_PANEL, TYPE_MIPI_DSI_PANEL)
++#define MIPI_DSI_PANEL(obj) \
++    INTERFACE_CHECK(MIPIDSIPanel, (obj), TYPE_MIPI_DSI_PANEL)
++typedef struct MIPIDSIPanel MIPIDSIPanel;
++
++struct MIPIDSIPanelClass {
++    InterfaceClass parent_class;
++
++    /* A DCS write: the command and its parameters */
++    void (*dcs_write)(MIPIDSIPanel *p, const uint8_t *data, size_t len);
++    /* A DCS read of up to max bytes: how many the panel answers with */
++    size_t (*dcs_read)(MIPIDSIPanel *p, uint8_t cmd, uint8_t *data,
++                       size_t max);
++    /* A frame of video starts */
++    void (*frame)(MIPIDSIPanel *p);
++};
++
++/* The display controller that feeds a host */
++#define TYPE_MIPI_DSI_SOURCE "mipi-dsi-source"
++typedef struct MIPIDSISourceClass MIPIDSISourceClass;
++DECLARE_CLASS_CHECKERS(MIPIDSISourceClass, MIPI_DSI_SOURCE,
++                       TYPE_MIPI_DSI_SOURCE)
++#define MIPI_DSI_SOURCE(obj) \
++    INTERFACE_CHECK(MIPIDSISource, (obj), TYPE_MIPI_DSI_SOURCE)
++typedef struct MIPIDSISource MIPIDSISource;
++
++struct MIPIDSISourceClass {
++    InterfaceClass parent_class;
++
++    /* Call n->notify() at every frame start */
++    void (*add_frame_notifier)(MIPIDSISource *s, Notifier *n);
++    /*
++     * Draw what an output shows as width x height XRGB8888 pixels. False if
++     * the output is off or its mode has another size.
++     */
++    bool (*scanout)(MIPIDSISource *s, unsigned output, uint8_t *dst,
++                    unsigned stride, unsigned width, unsigned height);
++};
++
++#define TYPE_DW_MIPI_DSI "dw-mipi-dsi"
++OBJECT_DECLARE_SIMPLE_TYPE(DWMipiDSIState, DW_MIPI_DSI)
++
++#define DW_MIPI_DSI_REGS    (0x100 / 4)
++#define DW_MIPI_DSI_FIFO    1024        /* bytes, each way */
++
++struct DWMipiDSIState {
++    SysBusDevice parent_obj;
++
++    MemoryRegion iomem;
++    qemu_irq irq;
++    MIPIDSISource *vop;
++    uint32_t output;            /* of the display controller */
++    MIPIDSIPanel *panel;
++    Notifier frame;
++
++    uint32_t regs[DW_MIPI_DSI_REGS];
++    uint8_t tx[DW_MIPI_DSI_FIFO], rx[DW_MIPI_DSI_FIFO];
++    uint32_t tx_len, rx_len, rx_pos;
++    uint32_t max_return;        /* Set Maximum Return Packet Size */
++};
++
++void dw_mipi_dsi_attach(DWMipiDSIState *s, MIPIDSIPanel *panel);
++
++/* Draw the video the link carries as XRGB8888; false if it carries none */
++bool dw_mipi_dsi_scanout(DWMipiDSIState *s, uint8_t *dst, unsigned stride,
++                         unsigned width, unsigned height);
++
++#endif
+diff --git a/include/hw/display/lt031mdz4000.h b/include/hw/display/lt031mdz4000.h
+new file mode 100644
+index 0000000..00aabd2
+--- /dev/null
++++ b/include/hw/display/lt031mdz4000.h
+@@ -0,0 +1,20 @@
++/*
++ * JDI LT031MDZ4000 720x720 MIPI DSI panel
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#ifndef HW_DISPLAY_LT031MDZ4000_H
++#define HW_DISPLAY_LT031MDZ4000_H
++
++/*
++ * Link "host" is the dw-mipi-dsi it hangs on. GPIO inputs: 0 reset, active
++ * high as the adapter inverts it, 1 backlight enable. Link "mirror", a memory
++ * backend, gets every frame: a 32-bit generation, 0 while the panel is dark,
++ * and two XRGB8888 frames, the generation's low bit saying which is whole.
++ */
++#define TYPE_LT031MDZ4000 "lt031mdz4000"
++
++#endif

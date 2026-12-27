@@ -1,7 +1,7 @@
 #!/bin/sh
 #
 # Clone QEMU v11.0.0, apply patches/ and build qemu-system-aarch64 with the
-# GBC CM4 AIO machine.
+# GBC CM4 AIO machines.
 #
 # Usage: ./setup.sh
 # Output: qemu-src/build/qemu-system-aarch64

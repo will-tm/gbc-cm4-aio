@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Write qemu-src's changes to QEMU v11.0.0 as patches/CPU/, one per subsystem.
 
-patches/common/ has what both machines use, and the build files both add lines
-to; the other directories have what only the machine with that CPU uses. Every file qemu-src
-changes or adds belongs to exactly one group below, so no two patches touch
-the same file and they apply in any order. The script replaces
-patches/*/*.patch with one NN-NAME.patch per group that has changes, and
-stops if a changed file belongs to no group: add it to one. Run checkpatch on
-the result.
+patches/common/ has what more than one machine uses, and the build files they
+add lines to; the other directories have what only the machine with that CPU
+uses. Every file qemu-src changes or adds belongs to exactly one group below,
+so no two patches touch the same file and they apply in any order. The script
+replaces patches/*/*.patch with one NN-NAME.patch per group that has changes,
+and stops if a changed file belongs to no group: add it to one. Run
+checkpatch on the result.
 
     python3 -I tools/make_patches.py
 """
@@ -31,25 +31,39 @@ SKIP_DIRS = {".git", "build", ".cache", "__pycache__", "subprojects"}
 # prefix that matches decides.
 GROUPS = {
     "common": [
-        ("target-arm", "target/arm: the BCM2711 54 MHz timer, lock-free counter reads, Cortex-A55 registers, saved EL2 timers",
+        ("target-arm", "target/arm: the BCM2711 54 MHz timer, lock-free counter reads, Cortex-A55 registers, saved EL2 timers and secure registers",
          ["target/arm/"]),
         ("util", "util: microsecond main loop waits on hosts without ppoll",
          ["util/"]),
         ("hw-block", "hw/block: W25Q128 flash, W25X40 fast read dummy byte",
          ["hw/block/m25p80.c"]),
-        ("hw-sd", "hw/sd: SDIO cards, image read-ahead, SDHCI auto CMD23",
-         ["hw/sd/core.c", "hw/sd/sd.", "hw/sd/sdhci"]),
-        ("hw-net", "hw/net: the CYW43455 Wi-Fi and Bluetooth, a Bluetooth gamepad",
-         ["hw/net/cyw43455", "hw/net/bt_gamepad", "hw/net/trace-events"]),
+        ("hw-char", "hw/char: Rockchip's DesignWare UART",
+         ["hw/char/dw_", "hw/char/meson.build"]),
+        ("hw-i2c", "hw/i2c: Rockchip I2C controllers",
+         ["hw/i2c/rockchip_", "hw/i2c/meson.build"]),
+        ("hw-ssi", "hw/ssi: Rockchip serial flash controller",
+         ["hw/ssi/rockchip_", "hw/ssi/meson.build"]),
+        ("hw-gpio", "hw/gpio: Rockchip GPIO",
+         ["hw/gpio/rockchip_"]),
+        ("hw-dma", "hw/dma: PL330 peripheral acknowledge",
+         ["hw/dma/pl330.c"]),
+        ("hw-sd", "hw/sd: SDIO cards, image read-ahead, SDHCI auto CMD23, Rockchip's DesignWare controller",
+         ["hw/sd/core.c", "hw/sd/sd.", "hw/sd/sdhci", "hw/sd/dw_"]),
+        ("hw-net", "hw/net: simulated access points, the CYW43455 Wi-Fi and Bluetooth, a Bluetooth gamepad",
+         ["hw/net/wifi_ap", "hw/net/cyw43455", "hw/net/bt_gamepad",
+          "hw/net/trace-events"]),
         ("hw-sensor", "hw/sensor: MAX17048 fuel gauge",
          ["hw/sensor/"]),
-        ("hw-misc", "hw/misc: the mainboard's battery and charger, a catch-all register block",
+        ("hw-misc", "hw/misc: the mainboard's battery and charger, a catch-all register block, Rockchip register banks",
          ["hw/misc/gbc_power", "hw/misc/bcm2711_stub",
-          "hw/misc/trace-events"]),
-        ("build", "hw: build the devices of both machines",
+          "hw/misc/rockchip_syscon", "hw/misc/trace-events"]),
+        ("hw-display", "hw/display: Rockchip's DesignWare DSI host and the LT031MDZ4000 panel",
+         ["hw/display/dw_", "hw/display/lt031mdz4000"]),
+        ("build", "hw: build the devices of the machines",
          ["hw/arm/Kconfig", "hw/arm/meson.build", "hw/audio/meson.build",
           "hw/display/meson.build", "hw/gpio/meson.build",
-          "hw/misc/meson.build", "hw/net/meson.build", "hw/sd/meson.build"]),
+          "hw/misc/meson.build", "hw/net/Kconfig", "hw/net/meson.build",
+          "hw/sd/meson.build"]),
         ("system", "system: a device's writes drop the code translated there",
          ["system/memory.c"]),
     ],
@@ -85,27 +99,31 @@ GROUPS = {
         ("hw-arm", "hw/arm: the BCM2711 SoC and the gbc-rpi-cm4-aio board",
          ["hw/arm/bcm2711", "hw/arm/gbc-rpi-cm4-aio"]),
     ],
+    "rk3506": [
+        ("hw-block", "hw/block: W25N02KV serial NAND flash",
+         ["hw/block/w25n02kv", "hw/block/Kconfig", "hw/block/meson.build"]),
+        ("hw-net", "hw/net: the AIC8800D80 USB Wi-Fi",
+         ["hw/net/aic8800d80"]),
+        ("hw-usb", "hw/usb: DWC2 soft reset, a second controller, devices that leave the bus",
+         ["hw/usb/hcd-dwc2.c"]),
+        ("hw-misc", "hw/misc: RK3506 system blocks and Rockchip's hash engine",
+         ["hw/misc/rk3506_", "hw/misc/rockchip_crypto"]),
+        ("hw-display", "hw/display: RK3506 VOP",
+         ["hw/display/rk3506_"]),
+        ("hw-arm", "hw/arm: the RK3506 SoC and the gbc-rk3506-aio board",
+         ["hw/arm/rk3506", "hw/arm/gbc-rk3506-aio"]),
+    ],
     "rk3566": [
-        ("hw-char", "hw/char: the RK3566's DesignWare UART",
-         ["hw/char/dw_", "hw/char/meson.build"]),
         ("hw-timer", "hw/timer: Rockchip timers",
          ["hw/timer/rockchip_", "hw/timer/meson.build"]),
-        ("hw-i2c", "hw/i2c: Rockchip I2C controllers",
-         ["hw/i2c/rockchip_", "hw/i2c/meson.build"]),
-        ("hw-ssi", "hw/ssi: Rockchip serial flash controller",
-         ["hw/ssi/rockchip_", "hw/ssi/meson.build"]),
-        ("hw-gpio", "hw/gpio: Rockchip GPIO",
-         ["hw/gpio/rockchip_"]),
-        ("hw-dma", "hw/dma: PL330 peripheral acknowledge",
-         ["hw/dma/pl330.c"]),
-        ("hw-sd", "hw/sd: the RK3566's DesignWare and eMMC controllers",
-         ["hw/sd/dw_", "hw/sd/rockchip_"]),
+        ("hw-sd", "hw/sd: the RK3566's eMMC controller",
+         ["hw/sd/rockchip_"]),
         ("hw-audio", "hw/audio: Rockchip I2S/TDM",
          ["hw/audio/rockchip_"]),
         ("hw-misc", "hw/misc: RK3566 system blocks, IOMMU and the RK809 PMIC",
-         ["hw/misc/rk", "hw/misc/rockchip_"]),
-        ("hw-display", "hw/display: RK3566 VOP2, DSI and the LT031MDZ4000 panel",
-         ["hw/display/rk3566_", "hw/display/dw_", "hw/display/lt031mdz4000"]),
+         ["hw/misc/rk3566_", "hw/misc/rk809", "hw/misc/rockchip_iommu"]),
+        ("hw-display", "hw/display: RK3566 VOP2",
+         ["hw/display/rk3566_"]),
         ("mali-g52", "hw/display: the Mali-G52 GPU",
          ["hw/display/mali", "hw/display/Kconfig"]),
         ("hw-arm", "hw/arm: the RK3566 SoC and the gbc-opi-cm4-aio board",

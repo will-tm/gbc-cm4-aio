@@ -1,4 +1,4 @@
-hw/net: the CYW43455 Wi-Fi and Bluetooth, a Bluetooth gamepad
+hw/net: simulated access points, the CYW43455 Wi-Fi and Bluetooth, a Bluetooth gamepad
 
 diff --git a/hw/net/bt_gamepad.c b/hw/net/bt_gamepad.c
 new file mode 100644
@@ -826,10 +826,10 @@ index 0000000..bc7d397
 +};
 diff --git a/hw/net/cyw43455.c b/hw/net/cyw43455.c
 new file mode 100644
-index 0000000..d722f9e
+index 0000000..42617ed
 --- /dev/null
 +++ b/hw/net/cyw43455.c
-@@ -0,0 +1,2285 @@
+@@ -0,0 +1,1895 @@
 +/*
 + * CYW43455 SDIO WLAN function, as Linux's brcmfmac sees it.
 + *
@@ -863,12 +863,9 @@ index 0000000..d722f9e
 + *
 + *   WPA2    the firmware leaves the supplicant to the host: wpa_supplicant
 + *           runs the 4-way handshake over EAPOL data frames and installs
-+ *           the keys it derives through "wsec_key". This model is the AP's
-+ *           side of that handshake (PMK from the passphrase, PTK, msg1 to
-+ *           msg4, the GTK wrapped with the KEK). A msg2 with a wrong MIC is
-+ *           dropped, msg1 is resent, and after the last try the AP deauths
-+ *           with "4-way handshake timeout", as hostapd does. Frames stay in
-+ *           the clear between chip and host either way.
++ *           the keys it derives through "wsec_key". The AP's side of that
++ *           handshake is in wifi_ap.c. Frames stay in the clear between
++ *           chip and host either way.
 + *
 + * With trace=on every backplane register access and every ioctl is logged,
 + * so a driver that stalls shows where.
@@ -883,15 +880,13 @@ index 0000000..d722f9e
 +#include "trace.h"
 +#include "qemu/timer.h"
 +#include "qemu/units.h"
-+#include "qemu/guest-random.h"
 +#include "qapi/error.h"
-+#include "crypto/cipher.h"
-+#include "crypto/hmac.h"
 +#include "hw/core/irq.h"
 +#include "hw/core/qdev-properties.h"
 +#include "hw/sd/sd.h"
 +#include "migration/vmstate.h"
 +#include "hw/net/cyw43455.h"
++#include "hw/net/wifi_ap.h"
 +#include "net/net.h"
 +#include "system/reset.h"
 +
@@ -1068,7 +1063,6 @@ index 0000000..d722f9e
 +#define WLC_E_STATUS_NO_NETWORKS 3
 +#define WLC_E_STATUS_PARTIAL    8
 +#define WLC_EVENT_MSG_LINK      0x01
-+#define DOT11_RC_4WAY_HANDSHAKE_TIMEOUT 15
 +/* event_msgs_ext's mask covers more events than event_msgs' 16 bytes */
 +#define WL_EVENTING_MASK_LEN    32
 +/* eventmsgs_ext_t: ver, command, len, maxgetsize, then the mask */
@@ -1094,51 +1088,6 @@ index 0000000..d722f9e
 +#define BCM_MAX_CHANSPECS       (13 + 2 * 9)
 +
 +#define BCM_RXQ_MAX             256
-+
-+#define BCM_MAX_APS             8
-+#define ETHER_TYPE_EAPOL        0x888e
-+/* EAPOL-Key key information */
-+#define WPA_KEY_INFO_HMAC_SHA1_AES 0x0002
-+#define WPA_KEY_INFO_PAIRWISE   0x0008
-+#define WPA_KEY_INFO_INSTALL    0x0040
-+#define WPA_KEY_INFO_ACK        0x0080
-+#define WPA_KEY_INFO_MIC        0x0100
-+#define WPA_KEY_INFO_SECURE     0x0200
-+#define WPA_KEY_INFO_ENC_DATA   0x1000
-+/* offsets in an EAPOL-Key frame, its 4-byte EAPOL header included */
-+#define EAPOL_KEY_REPLAY        9
-+#define EAPOL_KEY_NONCE         17
-+#define EAPOL_KEY_MIC           81
-+#define EAPOL_KEY_DATA_LEN      97
-+#define EAPOL_KEY_LEN           99      /* up to the key data */
-+#define BCM_DEFAULT_APS \
-+    "Home-WPA2:1:-55:homepassword;Neighbour:11:-78:*;" \
-+    "!Attic:6:-60:atticpassword"
-+#define BCM_HS_TRIES            3       /* msg1/msg3 sends before deauth */
-+
-+/* RSN: CCMP group and pairwise cipher, PSK key management */
-+static const uint8_t bcm_rsn_ie[] = {
-+    0x30, 20, 1, 0,
-+    0x00, 0x0f, 0xac, 4,
-+    1, 0, 0x00, 0x0f, 0xac, 4,
-+    1, 0, 0x00, 0x0f, 0xac, 2,
-+    0, 0,
-+};
-+
-+typedef struct BCMAp {
-+    char ssid[33];
-+    uint8_t bssid[6];
-+    uint8_t channel;
-+    int8_t rssi;
-+    bool psk;                   /* WPA2-PSK, else open */
-+    bool reject;                /* WPA2-PSK that no passphrase joins */
-+    bool hidden;                /* beacons carry an empty SSID */
-+    uint8_t pmk[32];
-+} BCMAp;
-+
-+static const uint8_t bcm_rates[] = {
-+    0x82, 0x84, 0x8b, 0x96, 0x0c, 0x12, 0x18, 0x24,
-+};
 +
 +struct CYW43455State {
 +    DeviceState parent_obj;
@@ -1185,20 +1134,14 @@ index 0000000..d722f9e
 +
 +    /* wl */
 +    uint8_t mac[6];
-+    BCMAp aps[BCM_MAX_APS];     /* [0] is ssid/channel, open */
++    WifiAP aps[WIFI_MAX_APS];   /* [0] is ssid/channel, open */
 +    unsigned num_aps;
 +    int join_ap;                /* what the pending join found, or -1 */
 +    unsigned cur;               /* the AP associated with */
 +    uint8_t eventmask[WL_EVENTING_MASK_LEN];
 +    bool up;
 +    bool associated;
-+    bool authorized;            /* the 4-way handshake completed */
-+    unsigned hs_state;          /* 1: msg1 sent, 2: msg3 sent */
-+    unsigned hs_tries;
-+    uint64_t replay;
-+    uint8_t anonce[32];
-+    uint8_t ptk[48];            /* KCK, KEK, TK */
-+    uint8_t gtk[16];
++    WifiAuth hs;                /* the 4-way handshake with the host */
 +    uint32_t infra, auth, wsec, wpa_auth, pm;
 +    uint8_t country[12];        /* wl_country_t: abbrev[4], rev, ccode[4] */
 +    uint32_t bw_cap_2g;
@@ -1207,7 +1150,6 @@ index 0000000..d722f9e
 +    uint32_t scan_named;        /* hidden APs the scan probed by name */
 +    QEMUTimer *scan_timer;
 +    QEMUTimer *join_timer;
-+    QEMUTimer *hs_timer;
 +};
 +
 +#define BCM_TRACE(s, fmt, ...)                                              \
@@ -1336,51 +1278,21 @@ index 0000000..d722f9e
 +/* -- The access points ----------------------------------------------------- */
 +
 +/* wl_bss_info_t (version 109, 128 bytes) followed by its IEs. */
-+/*
-+ * A hidden AP's beacons carry an empty SSID; it gives its name only in
-+ * answer to a probe for it, and once joined.
-+ */
-+static size_t bcm_build_bss(const BCMAp *ap, bool named, uint8_t *p)
++static size_t bcm_build_bss(const WifiAP *ap, bool named, uint8_t *p)
 +{
 +    size_t ssid_len = ap->hidden && !named ? 0 : strlen(ap->ssid);
-+    uint8_t *ie = p + WL_BSS_INFO_LEN;
-+    size_t ie_len;
++    size_t ie_len = wifi_ap_ies(ap, named, p + WL_BSS_INFO_LEN);
 +
 +    memset(p, 0, WL_BSS_INFO_LEN);
-+    ie[0] = 0;                                  /* SSID */
-+    ie[1] = ssid_len;
-+    memcpy(ie + 2, ap->ssid, ssid_len);
-+    ie_len = 2 + ssid_len;
-+    ie[ie_len] = 1;                             /* supported rates */
-+    ie[ie_len + 1] = sizeof(bcm_rates);
-+    memcpy(ie + ie_len + 2, bcm_rates, sizeof(bcm_rates));
-+    ie_len += 2 + sizeof(bcm_rates);
-+    ie[ie_len] = 3;                             /* DS parameter set */
-+    ie[ie_len + 1] = 1;
-+    ie[ie_len + 2] = ap->channel;
-+    ie_len += 3;
-+    ie[ie_len] = 5;                             /* TIM: DTIM period 1 */
-+    ie[ie_len + 1] = 4;
-+    ie[ie_len + 2] = 0;
-+    ie[ie_len + 3] = 1;
-+    ie[ie_len + 4] = 0;
-+    ie[ie_len + 5] = 0;
-+    ie_len += 6;
-+    if (ap->psk) {
-+        memcpy(ie + ie_len, bcm_rsn_ie, sizeof(bcm_rsn_ie));
-+        ie_len += sizeof(bcm_rsn_ie);
-+    }
-+
 +    stl_le_p(p, WL_BSS_INFO_VERSION);
 +    stl_le_p(p + 4, WL_BSS_INFO_LEN + ie_len);
 +    memcpy(p + 8, ap->bssid, 6);
 +    stw_le_p(p + 14, 100);                      /* beacon period */
-+    /* ESS, short slot, and privacy for WPA2 */
-+    stw_le_p(p + 16, 0x0401 | (ap->psk ? 0x0010 : 0));
++    stw_le_p(p + 16, wifi_ap_capability(ap));
 +    p[18] = ssid_len;
 +    memcpy(p + 19, ap->ssid, ssid_len);
-+    stl_le_p(p + 52, sizeof(bcm_rates));
-+    memcpy(p + 56, bcm_rates, sizeof(bcm_rates));
++    stl_le_p(p + 52, sizeof(wifi_ap_rates));
++    memcpy(p + 56, wifi_ap_rates, sizeof(wifi_ap_rates));
 +    stw_le_p(p + 72, WL_CHANSPEC_BW_20 | ap->channel);
 +    p[76] = 1;                                  /* DTIM period */
 +    stw_le_p(p + 78, (uint16_t)ap->rssi);
@@ -1393,7 +1305,7 @@ index 0000000..d722f9e
 +    return WL_BSS_INFO_LEN + ie_len;
 +}
 +
-+#define BCM_BSS_MAX     (WL_BSS_INFO_LEN + 96)
++#define BCM_BSS_MAX     (WL_BSS_INFO_LEN + WIFI_AP_MAX_IES)
 +
 +/* The channel the radio sits on: the AP's once associated. */
 +static uint8_t bcm_channel(CYW43455State *s)
@@ -1404,7 +1316,7 @@ index 0000000..d722f9e
 +/* Whether data frames pass: open, or WPA2 with the handshake done. */
 +static bool bcm_port_open(CYW43455State *s)
 +{
-+    return s->associated && (!s->aps[s->cur].psk || s->authorized);
++    return s->associated && (!s->aps[s->cur].psk || s->hs.authorized);
 +}
 +
 +static void bcm_scan_done(void *opaque)
@@ -1444,7 +1356,7 @@ index 0000000..d722f9e
 +}
 +
 +/* Whether a wlc_ssid_t names the AP. */
-+static bool bcm_ssid_is(const BCMAp *ap, const uint8_t *p, size_t avail)
++static bool bcm_ssid_is(const WifiAP *ap, const uint8_t *p, size_t avail)
 +{
 +    uint32_t len;
 +
@@ -1488,258 +1400,37 @@ index 0000000..d722f9e
 +              qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL) + 100);
 +}
 +
-+/* -- WPA2: the AP's side of the 4-way handshake --------------------------- */
++/* -- WPA2: what the AP's side of the 4-way handshake asks for -------------- */
 +
-+static void bcm_hmac_sha1(const uint8_t *key, size_t klen,
-+                          const struct iovec *iov, size_t niov,
-+                          uint8_t out[20])
++static void bcm_hs_send(void *opaque, const uint8_t *frame, size_t len)
 +{
-+    g_autoptr(QCryptoHmac) h = qcrypto_hmac_new(QCRYPTO_HASH_ALGO_SHA1, key,
-+                                                klen, &error_abort);
-+    size_t olen = 20;
-+
-+    qcrypto_hmac_bytesv(h, iov, niov, &out, &olen, &error_abort);
++    bcm_queue_bdc(opaque, SDPCM_DATA_CHANNEL, frame, len);
 +}
 +
-+/*
-+ * PMK = PBKDF2-HMAC-SHA1(passphrase, ssid, 4096, 32). Built on qcrypto's
-+ * HMAC, which every crypto backend has, unlike qcrypto_pbkdf2.
-+ */
-+static void bcm_psk_to_pmk(const char *pass, const char *ssid,
-+                           uint8_t pmk[32])
++static void bcm_hs_done(void *opaque)
 +{
-+    for (uint32_t blk = 1; blk <= 2; blk++) {
-+        uint8_t cnt[4], u[20], t[20];
-+        struct iovec iov[2] = {
-+            { (void *)ssid, strlen(ssid) }, { cnt, 4 },
-+        };
++    CYW43455State *s = opaque;
 +
-+        stl_be_p(cnt, blk);
-+        bcm_hmac_sha1((const uint8_t *)pass, strlen(pass), iov, 2, u);
-+        memcpy(t, u, 20);
-+        for (int i = 1; i < 4096; i++) {
-+            struct iovec ui = { u, 20 };
-+
-+            bcm_hmac_sha1((const uint8_t *)pass, strlen(pass), &ui, 1, u);
-+            for (int j = 0; j < 20; j++) {
-+                t[j] ^= u[j];
-+            }
-+        }
-+        memcpy(pmk + 20 * (blk - 1), t, blk == 1 ? 20 : 12);
-+    }
++    qemu_flush_queued_packets(qemu_get_queue(s->nic));
 +}
 +
-+/* PTK = PRF-384(PMK, "Pairwise key expansion", AA/SPA, ANonce/SNonce) */
-+static void bcm_derive_ptk(CYW43455State *s, const uint8_t *snonce)
-+{
-+    static const char label[] = "Pairwise key expansion";
-+    const uint8_t *aa = s->aps[s->cur].bssid, *spa = s->mac;
-+    bool alo = memcmp(aa, spa, 6) < 0;
-+    bool nlo = memcmp(s->anonce, snonce, 32) < 0;
-+    uint8_t data[76], out[60], i;
-+    struct iovec iov[3] = {
-+        { (void *)label, sizeof(label) }, { data, sizeof(data) }, { &i, 1 },
-+    };
-+
-+    memcpy(data, alo ? aa : spa, 6);
-+    memcpy(data + 6, alo ? spa : aa, 6);
-+    memcpy(data + 12, nlo ? s->anonce : snonce, 32);
-+    memcpy(data + 44, nlo ? snonce : s->anonce, 32);
-+    for (i = 0; i < 3; i++) {
-+        bcm_hmac_sha1(s->aps[s->cur].pmk, 32, iov, 3, out + 20 * i);
-+    }
-+    memcpy(s->ptk, out, sizeof(s->ptk));
-+}
-+
-+/* The MIC of an EAPOL frame (EAPOL header on), with its MIC field zero. */
-+static void bcm_eapol_mic(CYW43455State *s, const uint8_t *f, size_t len,
-+                          uint8_t mic[16])
-+{
-+    g_autofree uint8_t *c = g_memdup2(f, len);
-+    uint8_t out[20];
-+    struct iovec iov = { c, len };
-+
-+    memset(c + EAPOL_KEY_MIC, 0, 16);
-+    bcm_hmac_sha1(s->ptk, 16, &iov, 1, out);
-+    memcpy(mic, out, 16);
-+}
-+
-+/* AES Key Wrap (RFC 3394) with the KEK; len a multiple of 8, out len + 8. */
-+static void bcm_aes_wrap(CYW43455State *s, const uint8_t *in, size_t len,
-+                         uint8_t *out)
-+{
-+    g_autoptr(QCryptoCipher) c =
-+        qcrypto_cipher_new(QCRYPTO_CIPHER_ALGO_AES_128,
-+                           QCRYPTO_CIPHER_MODE_ECB, s->ptk + 16, 16,
-+                           &error_abort);
-+    size_t n = len / 8;
-+    uint8_t b[16];
-+
-+    memset(out, 0xa6, 8);
-+    memcpy(out + 8, in, len);
-+    for (unsigned j = 0; j < 6; j++) {
-+        for (size_t i = 1; i <= n; i++) {
-+            memcpy(b, out, 8);
-+            memcpy(b + 8, out + 8 * i, 8);
-+            qcrypto_cipher_encrypt(c, b, b, 16, &error_abort);
-+            stq_be_p(out, ldq_be_p(b) ^ (n * j + i));
-+            memcpy(out + 8 * i, b + 8, 8);
-+        }
-+    }
-+}
-+
-+/* An EAPOL-Key frame from the AP to the host, MIC'd with the KCK if asked. */
-+static void bcm_eapol_send(CYW43455State *s, uint16_t info,
-+                           const uint8_t *data, size_t dlen)
-+{
-+    size_t len = 14 + EAPOL_KEY_LEN + dlen;
-+    g_autofree uint8_t *f = g_malloc0(len);
-+    uint8_t *e = f + 14;
-+
-+    memcpy(f, s->mac, 6);
-+    memcpy(f + 6, s->aps[s->cur].bssid, 6);
-+    stw_be_p(f + 12, ETHER_TYPE_EAPOL);
-+    e[0] = 2;                                   /* 802.1X-2004 */
-+    e[1] = 3;                                   /* EAPOL-Key */
-+    stw_be_p(e + 2, EAPOL_KEY_LEN - 4 + dlen);
-+    e[4] = 2;                                   /* RSN key descriptor */
-+    stw_be_p(e + 5, info);
-+    stw_be_p(e + 7, 16);                        /* CCMP key length */
-+    stq_be_p(e + EAPOL_KEY_REPLAY, s->replay);
-+    memcpy(e + EAPOL_KEY_NONCE, s->anonce, 32);
-+    stw_be_p(e + EAPOL_KEY_DATA_LEN, dlen);
-+    memcpy(e + EAPOL_KEY_LEN, data, dlen);
-+    if (info & WPA_KEY_INFO_MIC) {
-+        bcm_eapol_mic(s, e, EAPOL_KEY_LEN + dlen, e + EAPOL_KEY_MIC);
-+    }
-+    bcm_queue_bdc(s, SDPCM_DATA_CHANNEL, f, len);
-+}
-+
-+static void bcm_send_msg1(CYW43455State *s)
-+{
-+    s->replay++;
-+    bcm_eapol_send(s, WPA_KEY_INFO_HMAC_SHA1_AES | WPA_KEY_INFO_PAIRWISE |
-+                   WPA_KEY_INFO_ACK, NULL, 0);
-+}
-+
-+/* msg3: the RSN IE and, AES-wrapped with the KEK, a GTK KDE. */
-+static void bcm_send_msg3(CYW43455State *s)
-+{
-+    uint8_t kd[48], wrapped[56];
-+    size_t n = 0;
-+
-+    memcpy(kd, bcm_rsn_ie, sizeof(bcm_rsn_ie));
-+    n += sizeof(bcm_rsn_ie);
-+    kd[n++] = 0xdd;                             /* GTK KDE */
-+    kd[n++] = 6 + sizeof(s->gtk);
-+    memcpy(kd + n, "\x00\x0f\xac\x01", 4);
-+    n += 4;
-+    kd[n++] = 1;                                /* key id 1 */
-+    kd[n++] = 0;
-+    memcpy(kd + n, s->gtk, sizeof(s->gtk));
-+    n += sizeof(s->gtk);
-+    kd[n++] = 0xdd;                             /* padding to 8 bytes */
-+    kd[n++] = 0;
-+    assert(n == sizeof(kd));
-+    bcm_aes_wrap(s, kd, n, wrapped);
-+
-+    s->replay++;
-+    bcm_eapol_send(s, WPA_KEY_INFO_HMAC_SHA1_AES | WPA_KEY_INFO_PAIRWISE |
-+                   WPA_KEY_INFO_INSTALL | WPA_KEY_INFO_ACK |
-+                   WPA_KEY_INFO_MIC | WPA_KEY_INFO_SECURE |
-+                   WPA_KEY_INFO_ENC_DATA, wrapped, sizeof(wrapped));
-+}
-+
-+static void bcm_hs_reset(CYW43455State *s)
-+{
-+    timer_del(s->hs_timer);
-+    s->hs_state = 0;
-+    s->authorized = false;
-+}
-+
-+/* Resend msg1 or msg3, or give up and deauth the station. */
 +static void bcm_hs_timeout(void *opaque)
 +{
 +    CYW43455State *s = opaque;
 +    const uint8_t *bssid = s->aps[s->cur].bssid;
 +
-+    if (!s->fw_running || !s->associated || !s->hs_state) {
-+        return;
-+    }
-+    if (s->hs_tries >= BCM_HS_TRIES) {
-+        BCM_TRACE(s, "4-way handshake timed out");
-+        bcm_hs_reset(s);
-+        s->associated = false;
-+        bcm_send_event(s, WLC_E_DEAUTH_IND, WLC_E_STATUS_SUCCESS,
-+                       DOT11_RC_4WAY_HANDSHAKE_TIMEOUT, 0, bssid, NULL, 0);
-+        bcm_send_event(s, WLC_E_LINK, WLC_E_STATUS_SUCCESS,
-+                       DOT11_RC_4WAY_HANDSHAKE_TIMEOUT, 0, bssid, NULL, 0);
-+        return;
-+    }
-+    s->hs_tries++;
-+    if (s->hs_state == 1) {
-+        bcm_send_msg1(s);
-+    } else {
-+        bcm_send_msg3(s);
-+    }
-+    timer_mod(s->hs_timer, qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL) + 1000);
++    s->associated = false;
++    bcm_send_event(s, WLC_E_DEAUTH_IND, WLC_E_STATUS_SUCCESS,
++                   WIFI_RC_4WAY_HANDSHAKE_TIMEOUT, 0, bssid, NULL, 0);
++    bcm_send_event(s, WLC_E_LINK, WLC_E_STATUS_SUCCESS,
++                   WIFI_RC_4WAY_HANDSHAKE_TIMEOUT, 0, bssid, NULL, 0);
 +}
 +
-+static void bcm_hs_start(CYW43455State *s)
-+{
-+    qemu_guest_getrandom_nofail(s->anonce, sizeof(s->anonce));
-+    qemu_guest_getrandom_nofail(s->gtk, sizeof(s->gtk));
-+    s->authorized = false;
-+    s->hs_state = 1;
-+    s->hs_tries = 0;
-+    /* msg1 once the host has seen the link come up */
-+    timer_mod(s->hs_timer, qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL) + 100);
-+}
-+
-+/* An EAPOL frame from the host (EAPOL header on): msg2 or msg4. */
-+static void bcm_eapol_rx(CYW43455State *s, const uint8_t *e, size_t len)
-+{
-+    uint8_t mic[16];
-+    uint16_t info;
-+
-+    if (len < EAPOL_KEY_LEN || e[1] != 3 || e[4] != 2 || !s->hs_state) {
-+        return;
-+    }
-+    len = MIN(len, 4 + (size_t)lduw_be_p(e + 2));
-+    if (len < EAPOL_KEY_LEN || ldq_be_p(e + EAPOL_KEY_REPLAY) != s->replay) {
-+        BCM_TRACE(s, "EAPOL-Key with a stale replay counter dropped");
-+        return;
-+    }
-+    info = lduw_be_p(e + 5);
-+    if (!(info & WPA_KEY_INFO_MIC)) {
-+        return;
-+    }
-+    if (s->hs_state == 1 && !(info & WPA_KEY_INFO_SECURE)) {
-+        bcm_derive_ptk(s, e + EAPOL_KEY_NONCE);
-+    } else if (s->hs_state != 2 || !(info & WPA_KEY_INFO_SECURE)) {
-+        return;
-+    }
-+    bcm_eapol_mic(s, e, len, mic);
-+    if (s->aps[s->cur].reject ||
-+        memcmp(mic, e + EAPOL_KEY_MIC, sizeof(mic))) {
-+        BCM_TRACE(s, "msg%u MIC mismatch: wrong passphrase",
-+                  s->hs_state * 2);
-+        return;
-+    }
-+    if (s->hs_state == 1) {
-+        BCM_TRACE(s, "msg2 ok, sending msg3");
-+        s->hs_state = 2;
-+        s->hs_tries = 1;
-+        bcm_send_msg3(s);
-+        timer_mod(s->hs_timer, qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL) + 1000);
-+    } else {
-+        BCM_TRACE(s, "msg4 ok, port open");
-+        timer_del(s->hs_timer);
-+        s->hs_state = 0;
-+        s->authorized = true;
-+        qemu_flush_queued_packets(qemu_get_queue(s->nic));
-+    }
-+}
++static const WifiAuthOps bcm_hs_ops = {
++    .send = bcm_hs_send,
++    .done = bcm_hs_done,
++    .timeout = bcm_hs_timeout,
++};
 +
 +/* -- Joining --------------------------------------------------------------- */
 +
@@ -1764,7 +1455,7 @@ index 0000000..d722f9e
 +    bcm_send_event(s, WLC_E_SET_SSID, WLC_E_STATUS_SUCCESS, 0, 0,
 +                   bssid, NULL, 0);
 +    if (s->aps[s->cur].psk) {
-+        bcm_hs_start(s);
++        wifi_auth_start(&s->hs, &s->aps[s->cur]);
 +    } else {
 +        qemu_flush_queued_packets(qemu_get_queue(s->nic));
 +    }
@@ -1778,17 +1469,10 @@ index 0000000..d722f9e
 +    if (len < 4 + ssid_len) {
 +        ssid_len = 0;
 +    }
-+    s->join_ap = -1;
-+    for (unsigned i = 0; i < s->num_aps; i++) {
-+        if (ssid_len == strlen(s->aps[i].ssid) &&
-+            !memcmp(p + 4, s->aps[i].ssid, ssid_len)) {
-+            s->join_ap = i;
-+            break;
-+        }
-+    }
++    s->join_ap = wifi_ap_find(s->aps, s->num_aps, p + 4, ssid_len, NULL);
 +    BCM_TRACE(s, "join \"%.*s\" -> %s", (int)ssid_len, p + 4,
 +              s->join_ap >= 0 ? "ok" : "no network");
-+    bcm_hs_reset(s);
++    wifi_auth_reset(&s->hs);
 +    s->associated = false;
 +    timer_mod(s->join_timer, qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL) + 50);
 +}
@@ -1796,7 +1480,7 @@ index 0000000..d722f9e
 +static void bcm_disassoc(CYW43455State *s)
 +{
 +    timer_del(s->join_timer);
-+    bcm_hs_reset(s);
++    wifi_auth_reset(&s->hs);
 +    if (s->associated) {
 +        s->associated = false;
 +        bcm_send_event(s, WLC_E_LINK, WLC_E_STATUS_SUCCESS, 0, 0,
@@ -2027,7 +1711,7 @@ index 0000000..d722f9e
 +    case WLC_DOWN:
 +        s->up = false;
 +        s->associated = false;
-+        bcm_hs_reset(s);
++        wifi_auth_reset(&s->hs);
 +        timer_del(s->join_timer);
 +        timer_del(s->scan_timer);
 +        break;
@@ -2121,9 +1805,9 @@ index 0000000..d722f9e
 +        break;
 +    case WLC_GET_RATESET:
 +    case WLC_GET_CURR_RATESET:
-+        if (olen >= 4 + sizeof(bcm_rates)) {    /* wl_rateset_t */
-+            stl_le_p(out, sizeof(bcm_rates));
-+            memcpy(out + 4, bcm_rates, sizeof(bcm_rates));
++        if (olen >= 4 + sizeof(wifi_ap_rates)) {    /* wl_rateset_t */
++            stl_le_p(out, sizeof(wifi_ap_rates));
++            memcpy(out + 4, wifi_ap_rates, sizeof(wifi_ap_rates));
 +        }
 +        break;
 +    case WLC_GET_BCNPRD:
@@ -2251,7 +1935,7 @@ index 0000000..d722f9e
 +        return;
 +    }
 +    if (s->aps[s->cur].psk && lduw_be_p(p + off + 12) == ETHER_TYPE_EAPOL) {
-+        bcm_eapol_rx(s, p + off + 14, len - off - 14);
++        wifi_auth_receive(&s->hs, p + off + 14, len - off - 14);
 +        return;
 +    }
 +    if (!bcm_port_open(s)) {
@@ -2383,7 +2067,7 @@ index 0000000..d722f9e
 +    s->fw_running = false;
 +    timer_del(s->scan_timer);
 +    timer_del(s->join_timer);
-+    bcm_hs_reset(s);
++    wifi_auth_reset(&s->hs);
 +    s->associated = false;
 +    s->up = false;
 +    while (!g_queue_is_empty(s->rxq)) {
@@ -2808,79 +2492,6 @@ index 0000000..d722f9e
 +    bcm_chip_reset(opaque);
 +}
 +
-+/*
-+ * The open AP from "ssid" and "channel" first, then "aps":
-+ * "SSID:channel:rssi:passphrase;..." where an empty passphrase is an open
-+ * network, "*" a WPA2 one that takes none, and anything else (8 to 63
-+ * characters, may hold ':') a WPA2-PSK one. A leading '!' hides the SSID.
-+ * BSSIDs count up from the open AP's, which is locally administered and
-+ * stable across boots.
-+ */
-+static bool bcm_add_ap(CYW43455State *s, const char *ssid, unsigned channel,
-+                       int rssi, const char *pass, Error **errp)
-+{
-+    BCMAp *ap = &s->aps[s->num_aps];
-+    size_t plen = pass ? strlen(pass) : 0;
-+    bool hidden = *ssid == '!';
-+
-+    ssid += hidden;
-+    if (s->num_aps == BCM_MAX_APS) {
-+        error_setg(errp, "cyw43455: at most %d access points", BCM_MAX_APS);
-+        return false;
-+    }
-+    if (!*ssid || strlen(ssid) > 32 || channel < 1 || channel > 13 ||
-+        rssi < -100 || rssi > -20 ||
-+        (plen && strcmp(pass, "*") && (plen < 8 || plen > 63))) {
-+        error_setg(errp, "cyw43455: bad access point \"%s\" (an SSID of 1-32 "
-+                   "bytes, channel 1-13, RSSI -100..-20, a passphrase of "
-+                   "8-63 characters, empty or *)", ssid);
-+        return false;
-+    }
-+    memset(ap, 0, sizeof(*ap));
-+    ap->hidden = hidden;
-+    pstrcpy(ap->ssid, sizeof(ap->ssid), ssid);
-+    memcpy(ap->bssid, "\x02\x43\x34\x10\x00\x01", 6);
-+    ap->bssid[5] += s->num_aps;
-+    ap->channel = channel;
-+    ap->rssi = rssi;
-+    ap->psk = plen;
-+    ap->reject = plen && !strcmp(pass, "*");
-+    if (ap->psk && !ap->reject) {
-+        bcm_psk_to_pmk(pass, ssid, ap->pmk);
-+    }
-+    s->num_aps++;
-+    return true;
-+}
-+
-+static bool bcm_parse_aps(CYW43455State *s, Error **errp)
-+{
-+    g_auto(GStrv) aps = g_strsplit(s->aps_prop ? s->aps_prop : "", ";", -1);
-+
-+    s->num_aps = 0;
-+    if (!bcm_add_ap(s, s->ssid, s->channel, -40, NULL, errp)) {
-+        return false;
-+    }
-+    for (char **a = aps; *a; a++) {
-+        g_auto(GStrv) f = g_strsplit(*a, ":", 4);
-+        int64_t ch, rssi;
-+
-+        if (!**a) {
-+            continue;
-+        }
-+        if (g_strv_length(f) < 3 || qemu_strtoi64(f[1], NULL, 10, &ch) ||
-+            qemu_strtoi64(f[2], NULL, 10, &rssi)) {
-+            error_setg(errp, "cyw43455: aps entry \"%s\" is not "
-+                       "SSID:channel:rssi[:passphrase]", *a);
-+            return false;
-+        }
-+        if (!bcm_add_ap(s, f[0], MIN(ch, 255), MAX(MIN(rssi, 0), -128),
-+                        f[3], errp)) {
-+            return false;
-+        }
-+    }
-+    return true;
-+}
-+
 +static void cyw43455_realize(DeviceState *dev, Error **errp)
 +{
 +    CYW43455State *s = CYW43455(dev);
@@ -2890,9 +2501,13 @@ index 0000000..d722f9e
 +    s->txbuf = g_byte_array_new();
 +    s->scan_timer = timer_new_ms(QEMU_CLOCK_VIRTUAL, bcm_scan_done, s);
 +    s->join_timer = timer_new_ms(QEMU_CLOCK_VIRTUAL, bcm_join_done, s);
-+    s->hs_timer = timer_new_ms(QEMU_CLOCK_VIRTUAL, bcm_hs_timeout, s);
++    wifi_auth_init(&s->hs, &bcm_hs_ops, s->mac, s);
 +    bcm_build_erom(s);
-+    if (!bcm_parse_aps(s, errp)) {
++    /* The open AP from "ssid" and "channel" first, then "aps" */
++    if (!wifi_ap_add(s->aps, &s->num_aps, TYPE_CYW43455, s->ssid, s->channel,
++                     -40, NULL, errp) ||
++        !wifi_ap_parse(s->aps, &s->num_aps, TYPE_CYW43455, s->aps_prop,
++                       errp)) {
 +        return;
 +    }
 +    qemu_macaddr_default_if_unset(&s->conf.macaddr);
@@ -2958,6 +2573,7 @@ index 0000000..d722f9e
 +    if (s->cur >= s->num_aps || s->join_ap >= (int)s->num_aps) {
 +        return -EINVAL;
 +    }
++    s->hs.ap = &s->aps[s->cur];
 +    g_clear_pointer(&s->rx_cur, g_byte_array_unref);
 +    g_clear_pointer(&s->rx_aborted, g_byte_array_unref);
 +    g_byte_array_set_size(s->txbuf, 0);
@@ -3023,13 +2639,7 @@ index 0000000..d722f9e
 +        VMSTATE_UINT8_ARRAY(eventmask, CYW43455State, WL_EVENTING_MASK_LEN),
 +        VMSTATE_BOOL(up, CYW43455State),
 +        VMSTATE_BOOL(associated, CYW43455State),
-+        VMSTATE_BOOL(authorized, CYW43455State),
-+        VMSTATE_UINT32(hs_state, CYW43455State),
-+        VMSTATE_UINT32(hs_tries, CYW43455State),
-+        VMSTATE_UINT64(replay, CYW43455State),
-+        VMSTATE_UINT8_ARRAY(anonce, CYW43455State, 32),
-+        VMSTATE_UINT8_ARRAY(ptk, CYW43455State, 48),
-+        VMSTATE_UINT8_ARRAY(gtk, CYW43455State, 16),
++        VMSTATE_STRUCT(hs, CYW43455State, 1, vmstate_wifi_auth, WifiAuth),
 +        VMSTATE_UINT32(infra, CYW43455State),
 +        VMSTATE_UINT32(auth, CYW43455State),
 +        VMSTATE_UINT32(wsec, CYW43455State),
@@ -3042,7 +2652,7 @@ index 0000000..d722f9e
 +        VMSTATE_UINT32(scan_named, CYW43455State),
 +        VMSTATE_TIMER_PTR(scan_timer, CYW43455State),
 +        VMSTATE_TIMER_PTR(join_timer, CYW43455State),
-+        VMSTATE_TIMER_PTR(hs_timer, CYW43455State),
++        VMSTATE_TIMER_PTR(hs.timer, CYW43455State),
 +        VMSTATE_END_OF_LIST()
 +    },
 +};
@@ -3070,7 +2680,7 @@ index 0000000..d722f9e
 +    CYW43455State *s = CYW43455(obj);
 +
 +    return s->fw_running && s->associated && s->aps[s->cur].psk &&
-+           s->authorized;
++           s->hs.authorized;
 +}
 +
 +static void cyw43455_instance_init(Object *obj)
@@ -3078,7 +2688,7 @@ index 0000000..d722f9e
 +    CYW43455State *s = CYW43455(obj);
 +
 +    s->ssid = g_strdup("QEMU");
-+    s->aps_prop = g_strdup(BCM_DEFAULT_APS);
++    s->aps_prop = g_strdup(WIFI_DEFAULT_APS);
 +    object_property_add_str(obj, "link-ssid", bcm_get_link_ssid, NULL);
 +    object_property_add_bool(obj, "link-secured", bcm_get_link_secured, NULL);
 +}
@@ -4268,10 +3878,10 @@ index 0000000..79dee79
 +
 +DEFINE_TYPES(bt_types)
 diff --git a/hw/net/trace-events b/hw/net/trace-events
-index 001a20b..5a52777 100644
+index 001a20b..85525f2 100644
 --- a/hw/net/trace-events
 +++ b/hw/net/trace-events
-@@ -528,3 +528,10 @@ xen_netdev_rx(int dev, int idx, int status, int flags) "vif%u idx %d status %d f
+@@ -528,3 +528,24 @@ xen_netdev_rx(int dev, int idx, int status, int flags) "vif%u idx %d status %d f
  ethlite_pkt_lost(uint32_t rx_ctrl) "rx_ctrl:0x%" PRIx32
  ethlite_pkt_size_too_big(uint64_t size) "size:0x%" PRIx64
  ethlite_pkt_tx_size_too_big(uint64_t size) "size:0x%" PRIx64
@@ -4282,6 +3892,457 @@ index 001a20b..5a52777 100644
 +
 +# cyw43455.c
 +cyw43455_wl_reg_on(int level) "WL_REG_ON %d"
++
++# wifi_ap.c
++wifi_auth_timeout(const char *ssid) "%s: 4-way handshake timed out"
++wifi_auth_stale(const char *ssid) "%s: EAPOL-Key with a stale replay counter dropped"
++wifi_auth_bad_mic(const char *ssid, unsigned msg) "%s: msg%u MIC mismatch: wrong passphrase"
++wifi_auth_accept(const char *ssid, unsigned msg) "%s: msg%u accepted"
++
++# aic8800d80.c
++aic8800d80_chip_en(int level) "CHIP_EN %d"
++aic8800d80_port(const char *what) "%s"
++aic8800d80_start(uint32_t addr, uint32_t version) "image at 0x%08x, version 0x%08x"
++aic8800d80_request(uint16_t id, unsigned len) "message 0x%04x, %u parameter bytes"
++aic8800d80_send(uint16_t id, unsigned len) "message 0x%04x, %u parameter bytes"
++aic8800d80_hci_command(uint16_t opcode, unsigned len) "HCI command 0x%04x, %u parameter bytes"
+diff --git a/hw/net/wifi_ap.c b/hw/net/wifi_ap.c
+new file mode 100644
+index 0000000..d70bc13
+--- /dev/null
++++ b/hw/net/wifi_ap.c
+@@ -0,0 +1,431 @@
++/*
++ * Simulated Wi-Fi access points
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#include "qemu/osdep.h"
++#include "qemu/bswap.h"
++#include "qemu/cutils.h"
++#include "qemu/guest-random.h"
++#include "qapi/error.h"
++#include "crypto/cipher.h"
++#include "crypto/hmac.h"
++#include "hw/net/wifi_ap.h"
++#include "trace.h"
++
++/* EAPOL-Key key information */
++#define WPA_KEY_INFO_HMAC_SHA1_AES 0x0002
++#define WPA_KEY_INFO_PAIRWISE   0x0008
++#define WPA_KEY_INFO_INSTALL    0x0040
++#define WPA_KEY_INFO_ACK        0x0080
++#define WPA_KEY_INFO_MIC        0x0100
++#define WPA_KEY_INFO_SECURE     0x0200
++#define WPA_KEY_INFO_ENC_DATA   0x1000
++/* offsets in an EAPOL-Key frame, its 4-byte EAPOL header included */
++#define EAPOL_KEY_REPLAY        9
++#define EAPOL_KEY_NONCE         17
++#define EAPOL_KEY_MIC           81
++#define EAPOL_KEY_DATA_LEN      97
++#define EAPOL_KEY_LEN           99      /* up to the key data */
++
++#define WIFI_AUTH_TRIES         3       /* msg1/msg3 sends before deauth */
++
++/* RSN: CCMP group and pairwise cipher, PSK key management */
++static const uint8_t wifi_rsn_ie[] = {
++    0x30, 20, 1, 0,
++    0x00, 0x0f, 0xac, 4,
++    1, 0, 0x00, 0x0f, 0xac, 4,
++    1, 0, 0x00, 0x0f, 0xac, 2,
++    0, 0,
++};
++
++const uint8_t wifi_ap_rates[8] = {
++    0x82, 0x84, 0x8b, 0x96, 0x0c, 0x12, 0x18, 0x24,
++};
++
++/* -- The access points ---------------------------------------------------- */
++
++static void wifi_hmac_sha1(const uint8_t *key, size_t klen,
++                           const struct iovec *iov, size_t niov,
++                           uint8_t out[20])
++{
++    g_autoptr(QCryptoHmac) h = qcrypto_hmac_new(QCRYPTO_HASH_ALGO_SHA1, key,
++                                                klen, &error_abort);
++    size_t olen = 20;
++
++    qcrypto_hmac_bytesv(h, iov, niov, &out, &olen, &error_abort);
++}
++
++/*
++ * PMK = PBKDF2-HMAC-SHA1(passphrase, ssid, 4096, 32). Built on qcrypto's
++ * HMAC, which every crypto backend has, unlike qcrypto_pbkdf2.
++ */
++static void wifi_psk_to_pmk(const char *pass, const char *ssid,
++                            uint8_t pmk[32])
++{
++    for (uint32_t blk = 1; blk <= 2; blk++) {
++        uint8_t cnt[4], u[20], t[20];
++        struct iovec iov[2] = {
++            { (void *)ssid, strlen(ssid) }, { cnt, 4 },
++        };
++
++        stl_be_p(cnt, blk);
++        wifi_hmac_sha1((const uint8_t *)pass, strlen(pass), iov, 2, u);
++        memcpy(t, u, 20);
++        for (int i = 1; i < 4096; i++) {
++            struct iovec ui = { u, 20 };
++
++            wifi_hmac_sha1((const uint8_t *)pass, strlen(pass), &ui, 1, u);
++            for (int j = 0; j < 20; j++) {
++                t[j] ^= u[j];
++            }
++        }
++        memcpy(pmk + 20 * (blk - 1), t, blk == 1 ? 20 : 12);
++    }
++}
++
++bool wifi_ap_add(WifiAP *aps, unsigned *num, const char *chip,
++                 const char *ssid, unsigned channel, int rssi,
++                 const char *pass, Error **errp)
++{
++    WifiAP *ap = &aps[*num];
++    size_t plen = pass ? strlen(pass) : 0;
++    bool hidden = *ssid == '!';
++
++    ssid += hidden;
++    if (*num == WIFI_MAX_APS) {
++        error_setg(errp, "%s: at most %d access points", chip, WIFI_MAX_APS);
++        return false;
++    }
++    if (!*ssid || strlen(ssid) > 32 || channel < 1 || channel > 13 ||
++        rssi < -100 || rssi > -20 ||
++        (plen && strcmp(pass, "*") && (plen < 8 || plen > 63))) {
++        error_setg(errp, "%s: bad access point \"%s\" (an SSID of 1-32 "
++                   "bytes, channel 1-13, RSSI -100..-20, a passphrase of "
++                   "8-63 characters, empty or *)", chip, ssid);
++        return false;
++    }
++    memset(ap, 0, sizeof(*ap));
++    ap->hidden = hidden;
++    pstrcpy(ap->ssid, sizeof(ap->ssid), ssid);
++    memcpy(ap->bssid, "\x02\x43\x34\x10\x00\x01", 6);
++    ap->bssid[5] += *num;
++    ap->channel = channel;
++    ap->rssi = rssi;
++    ap->psk = plen;
++    ap->reject = plen && !strcmp(pass, "*");
++    if (ap->psk && !ap->reject) {
++        wifi_psk_to_pmk(pass, ssid, ap->pmk);
++    }
++    (*num)++;
++    return true;
++}
++
++bool wifi_ap_parse(WifiAP *aps, unsigned *num, const char *chip,
++                   const char *list, Error **errp)
++{
++    g_auto(GStrv) entries = g_strsplit(list ? list : "", ";", -1);
++
++    for (char **a = entries; *a; a++) {
++        g_auto(GStrv) f = g_strsplit(*a, ":", 4);
++        int64_t ch, rssi;
++
++        if (!**a) {
++            continue;
++        }
++        if (g_strv_length(f) < 3 || qemu_strtoi64(f[1], NULL, 10, &ch) ||
++            qemu_strtoi64(f[2], NULL, 10, &rssi)) {
++            error_setg(errp, "%s: aps entry \"%s\" is not "
++                       "SSID:channel:rssi[:passphrase]", chip, *a);
++            return false;
++        }
++        if (!wifi_ap_add(aps, num, chip, f[0], MIN(ch, 255),
++                         MAX(MIN(rssi, 0), -128), f[3], errp)) {
++            return false;
++        }
++    }
++    return true;
++}
++
++int wifi_ap_find(const WifiAP *aps, unsigned num, const uint8_t *ssid,
++                 size_t len, const uint8_t *bssid)
++{
++    for (unsigned i = 0; i < num; i++) {
++        if (len == strlen(aps[i].ssid) && !memcmp(ssid, aps[i].ssid, len) &&
++            (!bssid || !memcmp(bssid, aps[i].bssid, 6))) {
++            return i;
++        }
++    }
++    return -1;
++}
++
++size_t wifi_ap_ies(const WifiAP *ap, bool named, uint8_t *ie)
++{
++    size_t ssid_len = ap->hidden && !named ? 0 : strlen(ap->ssid);
++    size_t len;
++
++    ie[0] = 0;                                  /* SSID */
++    ie[1] = ssid_len;
++    memcpy(ie + 2, ap->ssid, ssid_len);
++    len = 2 + ssid_len;
++    ie[len] = 1;                                /* supported rates */
++    ie[len + 1] = sizeof(wifi_ap_rates);
++    memcpy(ie + len + 2, wifi_ap_rates, sizeof(wifi_ap_rates));
++    len += 2 + sizeof(wifi_ap_rates);
++    ie[len] = 3;                                /* DS parameter set */
++    ie[len + 1] = 1;
++    ie[len + 2] = ap->channel;
++    len += 3;
++    ie[len] = 5;                                /* TIM: DTIM period 1 */
++    ie[len + 1] = 4;
++    ie[len + 2] = 0;
++    ie[len + 3] = 1;
++    ie[len + 4] = 0;
++    ie[len + 5] = 0;
++    len += 6;
++    if (ap->psk) {
++        memcpy(ie + len, wifi_rsn_ie, sizeof(wifi_rsn_ie));
++        len += sizeof(wifi_rsn_ie);
++    }
++    return len;
++}
++
++uint16_t wifi_ap_capability(const WifiAP *ap)
++{
++    /* ESS, short slot, and privacy for WPA2 */
++    return 0x0401 | (ap->psk ? 0x0010 : 0);
++}
++
++/* -- WPA2: the access point's side of the 4-way handshake ----------------- */
++
++/* PTK = PRF-384(PMK, "Pairwise key expansion", AA/SPA, ANonce/SNonce) */
++static void wifi_auth_derive_ptk(WifiAuth *a, const uint8_t *snonce)
++{
++    static const char label[] = "Pairwise key expansion";
++    const uint8_t *aa = a->ap->bssid, *spa = a->sta;
++    bool alo = memcmp(aa, spa, 6) < 0;
++    bool nlo = memcmp(a->anonce, snonce, 32) < 0;
++    uint8_t data[76], out[60], i;
++    struct iovec iov[3] = {
++        { (void *)label, sizeof(label) }, { data, sizeof(data) }, { &i, 1 },
++    };
++
++    memcpy(data, alo ? aa : spa, 6);
++    memcpy(data + 6, alo ? spa : aa, 6);
++    memcpy(data + 12, nlo ? a->anonce : snonce, 32);
++    memcpy(data + 44, nlo ? snonce : a->anonce, 32);
++    for (i = 0; i < 3; i++) {
++        wifi_hmac_sha1(a->ap->pmk, 32, iov, 3, out + 20 * i);
++    }
++    memcpy(a->ptk, out, sizeof(a->ptk));
++}
++
++/* The MIC of an EAPOL frame (EAPOL header on), with its MIC field zero. */
++static void wifi_auth_mic(WifiAuth *a, const uint8_t *f, size_t len,
++                          uint8_t mic[16])
++{
++    g_autofree uint8_t *c = g_memdup2(f, len);
++    uint8_t out[20];
++    struct iovec iov = { c, len };
++
++    memset(c + EAPOL_KEY_MIC, 0, 16);
++    wifi_hmac_sha1(a->ptk, 16, &iov, 1, out);
++    memcpy(mic, out, 16);
++}
++
++/* AES Key Wrap (RFC 3394) with the KEK; len a multiple of 8, out len + 8. */
++static void wifi_auth_aes_wrap(WifiAuth *a, const uint8_t *in, size_t len,
++                               uint8_t *out)
++{
++    g_autoptr(QCryptoCipher) c =
++        qcrypto_cipher_new(QCRYPTO_CIPHER_ALGO_AES_128,
++                           QCRYPTO_CIPHER_MODE_ECB, a->ptk + 16, 16,
++                           &error_abort);
++    size_t n = len / 8;
++    uint8_t b[16];
++
++    memset(out, 0xa6, 8);
++    memcpy(out + 8, in, len);
++    for (unsigned j = 0; j < 6; j++) {
++        for (size_t i = 1; i <= n; i++) {
++            memcpy(b, out, 8);
++            memcpy(b + 8, out + 8 * i, 8);
++            qcrypto_cipher_encrypt(c, b, b, 16, &error_abort);
++            stq_be_p(out, ldq_be_p(b) ^ (n * j + i));
++            memcpy(out + 8 * i, b + 8, 8);
++        }
++    }
++}
++
++/* An EAPOL-Key frame to the station, MIC'd with the KCK if asked. */
++static void wifi_auth_send(WifiAuth *a, uint16_t info, const uint8_t *data,
++                           size_t dlen)
++{
++    size_t len = 14 + EAPOL_KEY_LEN + dlen;
++    g_autofree uint8_t *f = g_malloc0(len);
++    uint8_t *e = f + 14;
++
++    memcpy(f, a->sta, 6);
++    memcpy(f + 6, a->ap->bssid, 6);
++    stw_be_p(f + 12, ETHER_TYPE_EAPOL);
++    e[0] = 2;                                   /* 802.1X-2004 */
++    e[1] = 3;                                   /* EAPOL-Key */
++    stw_be_p(e + 2, EAPOL_KEY_LEN - 4 + dlen);
++    e[4] = 2;                                   /* RSN key descriptor */
++    stw_be_p(e + 5, info);
++    stw_be_p(e + 7, 16);                        /* CCMP key length */
++    stq_be_p(e + EAPOL_KEY_REPLAY, a->replay);
++    memcpy(e + EAPOL_KEY_NONCE, a->anonce, 32);
++    stw_be_p(e + EAPOL_KEY_DATA_LEN, dlen);
++    memcpy(e + EAPOL_KEY_LEN, data, dlen);
++    if (info & WPA_KEY_INFO_MIC) {
++        wifi_auth_mic(a, e, EAPOL_KEY_LEN + dlen, e + EAPOL_KEY_MIC);
++    }
++    a->ops->send(a->opaque, f, len);
++}
++
++static void wifi_auth_send_msg1(WifiAuth *a)
++{
++    a->replay++;
++    wifi_auth_send(a, WPA_KEY_INFO_HMAC_SHA1_AES | WPA_KEY_INFO_PAIRWISE |
++                   WPA_KEY_INFO_ACK, NULL, 0);
++}
++
++/* msg3: the RSN IE and, AES-wrapped with the KEK, a GTK KDE. */
++static void wifi_auth_send_msg3(WifiAuth *a)
++{
++    uint8_t kd[48], wrapped[56];
++    size_t n = 0;
++
++    memcpy(kd, wifi_rsn_ie, sizeof(wifi_rsn_ie));
++    n += sizeof(wifi_rsn_ie);
++    kd[n++] = 0xdd;                             /* GTK KDE */
++    kd[n++] = 6 + sizeof(a->gtk);
++    memcpy(kd + n, "\x00\x0f\xac\x01", 4);
++    n += 4;
++    kd[n++] = WIFI_GTK_KEY_ID;
++    kd[n++] = 0;
++    memcpy(kd + n, a->gtk, sizeof(a->gtk));
++    n += sizeof(a->gtk);
++    kd[n++] = 0xdd;                             /* padding to 8 bytes */
++    kd[n++] = 0;
++    assert(n == sizeof(kd));
++    wifi_auth_aes_wrap(a, kd, n, wrapped);
++
++    a->replay++;
++    wifi_auth_send(a, WPA_KEY_INFO_HMAC_SHA1_AES | WPA_KEY_INFO_PAIRWISE |
++                   WPA_KEY_INFO_INSTALL | WPA_KEY_INFO_ACK |
++                   WPA_KEY_INFO_MIC | WPA_KEY_INFO_SECURE |
++                   WPA_KEY_INFO_ENC_DATA, wrapped, sizeof(wrapped));
++}
++
++void wifi_auth_reset(WifiAuth *a)
++{
++    timer_del(a->timer);
++    a->state = 0;
++    a->authorized = false;
++}
++
++/* Resend msg1 or msg3, or give up and deauth the station. */
++static void wifi_auth_timeout(void *opaque)
++{
++    WifiAuth *a = opaque;
++
++    if (a->tries >= WIFI_AUTH_TRIES) {
++        trace_wifi_auth_timeout(a->ap->ssid);
++        wifi_auth_reset(a);
++        a->ops->timeout(a->opaque);
++        return;
++    }
++    a->tries++;
++    if (a->state == 1) {
++        wifi_auth_send_msg1(a);
++    } else {
++        wifi_auth_send_msg3(a);
++    }
++    timer_mod(a->timer, qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL) + 1000);
++}
++
++void wifi_auth_start(WifiAuth *a, const WifiAP *ap)
++{
++    a->ap = ap;
++    qemu_guest_getrandom_nofail(a->anonce, sizeof(a->anonce));
++    qemu_guest_getrandom_nofail(a->gtk, sizeof(a->gtk));
++    a->authorized = false;
++    a->state = 1;
++    a->tries = 0;
++    /* msg1 once the host has seen the link come up */
++    timer_mod(a->timer, qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL) + 100);
++}
++
++/* msg2 or msg4 */
++void wifi_auth_receive(WifiAuth *a, const uint8_t *e, size_t len)
++{
++    uint8_t mic[16];
++    uint16_t info;
++
++    if (len < EAPOL_KEY_LEN || e[1] != 3 || e[4] != 2 || !a->state) {
++        return;
++    }
++    len = MIN(len, 4 + (size_t)lduw_be_p(e + 2));
++    if (len < EAPOL_KEY_LEN || ldq_be_p(e + EAPOL_KEY_REPLAY) != a->replay) {
++        trace_wifi_auth_stale(a->ap->ssid);
++        return;
++    }
++    info = lduw_be_p(e + 5);
++    if (!(info & WPA_KEY_INFO_MIC)) {
++        return;
++    }
++    if (a->state == 1 && !(info & WPA_KEY_INFO_SECURE)) {
++        wifi_auth_derive_ptk(a, e + EAPOL_KEY_NONCE);
++    } else if (a->state != 2 || !(info & WPA_KEY_INFO_SECURE)) {
++        return;
++    }
++    wifi_auth_mic(a, e, len, mic);
++    if (a->ap->reject || memcmp(mic, e + EAPOL_KEY_MIC, sizeof(mic))) {
++        trace_wifi_auth_bad_mic(a->ap->ssid, a->state * 2);
++        return;
++    }
++    trace_wifi_auth_accept(a->ap->ssid, a->state * 2);
++    if (a->state == 1) {
++        a->state = 2;
++        a->tries = 1;
++        wifi_auth_send_msg3(a);
++        timer_mod(a->timer, qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL) + 1000);
++    } else {
++        timer_del(a->timer);
++        a->state = 0;
++        a->authorized = true;
++        if (a->ops->done) {
++            a->ops->done(a->opaque);
++        }
++    }
++}
++
++void wifi_auth_init(WifiAuth *a, const WifiAuthOps *ops, const uint8_t *sta,
++                    void *opaque)
++{
++    a->ops = ops;
++    a->sta = sta;
++    a->opaque = opaque;
++    a->timer = timer_new_ms(QEMU_CLOCK_VIRTUAL, wifi_auth_timeout, a);
++}
++
++const VMStateDescription vmstate_wifi_auth = {
++    .name = "wifi-auth",
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .fields = (const VMStateField[]) {
++        VMSTATE_BOOL(authorized, WifiAuth),
++        VMSTATE_UINT32(state, WifiAuth),
++        VMSTATE_UINT32(tries, WifiAuth),
++        VMSTATE_UINT64(replay, WifiAuth),
++        VMSTATE_UINT8_ARRAY(anonce, WifiAuth, 32),
++        VMSTATE_UINT8_ARRAY(ptk, WifiAuth, 48),
++        VMSTATE_UINT8_ARRAY(gtk, WifiAuth, 16),
++        VMSTATE_END_OF_LIST()
++    },
++};
 diff --git a/include/hw/net/bt_gamepad.h b/include/hw/net/bt_gamepad.h
 new file mode 100644
 index 0000000..93929a6
@@ -4438,3 +4499,123 @@ index 0000000..a69fb5d
 +void cyw43455_bt_receive(CYW43455BTState *s, const uint8_t *buf, int len);
 +
 +#endif
+diff --git a/include/hw/net/wifi_ap.h b/include/hw/net/wifi_ap.h
+new file mode 100644
+index 0000000..5020135
+--- /dev/null
++++ b/include/hw/net/wifi_ap.h
+@@ -0,0 +1,114 @@
++/*
++ * Simulated Wi-Fi access points
++ *
++ * What a Wi-Fi chip's model finds on the air: access points with their
++ * beacon elements, and the WPA2-PSK authenticator behind each of them.
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#ifndef HW_NET_WIFI_AP_H
++#define HW_NET_WIFI_AP_H
++
++#include "qemu/timer.h"
++#include "migration/vmstate.h"
++
++#define WIFI_MAX_APS            8
++#define WIFI_AP_MAX_IES         96      /* what wifi_ap_ies() needs at most */
++#define WIFI_GTK_KEY_ID         1
++#define WIFI_RC_4WAY_HANDSHAKE_TIMEOUT 15
++#define ETHER_TYPE_EAPOL        0x888e
++
++#define WIFI_DEFAULT_APS \
++    "Home-WPA2:1:-55:homepassword;Neighbour:11:-78:*;" \
++    "!Attic:6:-60:atticpassword"
++
++typedef struct WifiAP {
++    char ssid[33];
++    uint8_t bssid[6];
++    uint8_t channel;
++    int8_t rssi;
++    bool psk;                   /* WPA2-PSK, else open */
++    bool reject;                /* WPA2-PSK that no passphrase joins */
++    bool hidden;                /* beacons carry an empty SSID */
++    uint8_t pmk[32];
++} WifiAP;
++
++extern const uint8_t wifi_ap_rates[8];
++
++/*
++ * Add an access point to the *num ones in aps[WIFI_MAX_APS]. An empty
++ * passphrase is an open network, "*" a WPA2 one that takes none, and
++ * anything else (8 to 63 characters) a WPA2-PSK one. A leading '!' hides
++ * the SSID. BSSIDs are locally administered and count up, so they are
++ * stable across boots. Errors start with the name of the chip.
++ */
++bool wifi_ap_add(WifiAP *aps, unsigned *num, const char *chip,
++                 const char *ssid, unsigned channel, int rssi,
++                 const char *pass, Error **errp);
++
++/*
++ * Add the access points of a chip's "aps" property,
++ * "SSID:channel:rssi:passphrase;...". The passphrase may hold ':'.
++ */
++bool wifi_ap_parse(WifiAP *aps, unsigned *num, const char *chip,
++                   const char *list, Error **errp);
++
++/* The index of the access point with that SSID and BSSID, NULL any; or -1 */
++int wifi_ap_find(const WifiAP *aps, unsigned num, const uint8_t *ssid,
++                 size_t len, const uint8_t *bssid);
++
++/*
++ * The elements of a beacon, up to WIFI_AP_MAX_IES bytes; returns their
++ * length. A hidden AP's beacons carry an empty SSID; it gives its name only
++ * in answer to a probe for it, and once joined.
++ */
++size_t wifi_ap_ies(const WifiAP *ap, bool named, uint8_t *ie);
++
++/* The capability field of a beacon */
++uint16_t wifi_ap_capability(const WifiAP *ap);
++
++typedef struct WifiAuthOps {
++    /* An Ethernet frame from the access point to the station */
++    void (*send)(void *opaque, const uint8_t *frame, size_t len);
++    /* The handshake is complete: the port is open. May be NULL */
++    void (*done)(void *opaque);
++    /* The station did not answer: the access point deauthenticates it */
++    void (*timeout)(void *opaque);
++} WifiAuthOps;
++
++/*
++ * The access point's side of the WPA2 4-way handshake: PTK, msg1 to msg4,
++ * the GTK wrapped with the KEK. A msg2 with a wrong MIC is dropped, msg1 is
++ * sent again, and after the last try the station is deauthenticated, as
++ * hostapd does.
++ */
++typedef struct WifiAuth {
++    const WifiAuthOps *ops;
++    void *opaque;
++    const uint8_t *sta;         /* the station's MAC address */
++    const WifiAP *ap;           /* the chip sets it again after a migration */
++    QEMUTimer *timer;           /* the chip migrates it next to its own */
++
++    bool authorized;            /* the handshake completed */
++    unsigned state;             /* 1: msg1 sent, 2: msg3 sent */
++    unsigned tries;
++    uint64_t replay;
++    uint8_t anonce[32];
++    uint8_t ptk[48];            /* KCK, KEK, TK */
++    uint8_t gtk[16];
++} WifiAuth;
++
++extern const VMStateDescription vmstate_wifi_auth;
++
++void wifi_auth_init(WifiAuth *a, const WifiAuthOps *ops, const uint8_t *sta,
++                    void *opaque);
++/* The station has associated with ap: msg1 follows shortly */
++void wifi_auth_start(WifiAuth *a, const WifiAP *ap);
++void wifi_auth_reset(WifiAuth *a);
++/* An EAPOL frame from the station, from its EAPOL header on */
++void wifi_auth_receive(WifiAuth *a, const uint8_t *e, size_t len);
++
++#endif /* HW_NET_WIFI_AP_H */

@@ -1,0 +1,662 @@
+hw/block: W25N02KV serial NAND flash
+
+diff --git a/hw/block/Kconfig b/hw/block/Kconfig
+index 737dbcd..d84ecbb 100644
+--- a/hw/block/Kconfig
++++ b/hw/block/Kconfig
+@@ -13,6 +13,10 @@ config FDC_SYSBUS
+ config SSI_M25P80
+     bool
+ 
++config W25N02KV
++    bool
++    select SSI
++
+ config PFLASH_CFI01
+     bool
+ 
+diff --git a/hw/block/meson.build b/hw/block/meson.build
+index d646323..fa7fa80 100644
+--- a/hw/block/meson.build
++++ b/hw/block/meson.build
+@@ -11,6 +11,7 @@ system_ss.add(when: 'CONFIG_PFLASH_CFI02', if_true: files('pflash_cfi02.c'))
+ system_ss.add(when: 'CONFIG_SSI_M25P80', if_true: files('m25p80.c'))
+ system_ss.add(when: 'CONFIG_SSI_M25P80', if_true: files('m25p80_sfdp.c'))
+ system_ss.add(when: 'CONFIG_SWIM', if_true: files('swim.c'))
++system_ss.add(when: 'CONFIG_W25N02KV', if_true: files('w25n02kv.c'))
+ system_ss.add(when: 'CONFIG_XEN_BUS', if_true: files('xen-block.c'))
+ 
+ system_ss.add(when: 'CONFIG_VIRTIO_BLK', if_true: files('virtio-blk.c'))
+diff --git a/hw/block/w25n02kv.c b/hw/block/w25n02kv.c
+new file mode 100644
+index 0000000..6ee86ac
+--- /dev/null
++++ b/hw/block/w25n02kv.c
+@@ -0,0 +1,570 @@
++/*
++ * Winbond W25N02KVxxIR: a 2 Gbit serial SLC NAND flash
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++/*
++ * Winbond's datasheet, revision M. Every operation completes at once, no
++ * bit ever flips, and the parity the chip would add to a page is left out:
++ * its bytes read as they were loaded. The -IR parts always read from the
++ * buffer (BUF is fixed at 1), so there is no sequential read.
++ */
++
++#include "qemu/osdep.h"
++#include "qemu/bswap.h"
++#include "qemu/error-report.h"
++#include "qemu/log.h"
++#include "qapi/error.h"
++#include "hw/block/w25n02kv.h"
++#include "hw/core/qdev-properties.h"
++#include "hw/core/qdev-properties-system.h"
++#include "migration/vmstate.h"
++
++enum {
++    WRITE_STATUS_ALT = 0x01,
++    LOAD = 0x02,
++    READ = 0x03,
++    WRITE_DISABLE = 0x04,
++    READ_STATUS_ALT = 0x05,
++    WRITE_ENABLE = 0x06,
++    FAST_READ = 0x0b,
++    FAST_READ_4B = 0x0c,
++    READ_STATUS = 0x0f,
++    PROGRAM_EXECUTE = 0x10,
++    PAGE_READ = 0x13,
++    WRITE_STATUS = 0x1f,
++    QUAD_LOAD = 0x32,
++    QUAD_RANDOM_LOAD = 0x34,
++    DUAL_OUTPUT = 0x3b,
++    DUAL_OUTPUT_4B = 0x3c,
++    ENABLE_RESET = 0x66,
++    QUAD_OUTPUT = 0x6b,
++    QUAD_OUTPUT_4B = 0x6c,
++    RANDOM_LOAD = 0x84,
++    RESET_DEVICE = 0x99,
++    READ_ID = 0x9f,
++    RELEASE_POWER_DOWN = 0xab,
++    POWER_DOWN = 0xb9,
++    DUAL_IO = 0xbb,
++    DUAL_IO_4B = 0xbc,
++    BLOCK_ERASE = 0xd8,
++    QUAD_IO = 0xeb,
++    QUAD_IO_4B = 0xec,
++    DEVICE_RESET = 0xff,
++};
++
++#define SR1_BP(sr1)     extract32(sr1, 3, 4)
++#define SR1_TB          BIT(2)
++#define SR1_WP_E        BIT(1)
++#define SR1_SRP         (BIT(7) | BIT(0))
++#define SR1_DEFAULT     0x7c            /* everything protected */
++#define SR2_OTP_L       BIT(7)
++#define SR2_OTP_E       BIT(6)
++#define SR2_SR1_L       BIT(5)
++#define SR2_BUF         BIT(3)
++#define SR2_DEFAULT     0x19            /* ECC-E, BUF, H-DIS */
++#define SR3_P_FAIL      BIT(3)
++#define SR3_E_FAIL      BIT(2)
++#define SR3_WEL         BIT(1)
++#define BFD_DEFAULT     0x40
++
++/* With OTP-E set, page addresses are these */
++enum { UNIQUE_ID_PAGE, PARAMETER_PAGE, FIRST_OTP_PAGE };
++
++static const uint8_t jedec_id[] = { 0xef, 0xaa, 0x22 };
++
++/* The parameter page's 256 bytes: offset and value of what is not zero */
++static const struct {
++    uint8_t offset, value;
++} parameters[] = {
++    { 0, 'O' }, { 1, 'N' }, { 2, 'F' }, { 3, 'I' },
++    { 32, 'W' }, { 33, 'I' }, { 34, 'N' }, { 35, 'B' }, { 36, 'O' },
++    { 37, 'N' }, { 38, 'D' }, { 39, ' ' }, { 40, ' ' }, { 41, ' ' },
++    { 42, ' ' }, { 43, ' ' },
++    { 44, 'W' }, { 45, '2' }, { 46, '5' }, { 47, 'N' }, { 48, '0' },
++    { 49, '2' }, { 50, 'K' }, { 51, 'V' }, { 52, ' ' }, { 53, ' ' },
++    { 54, ' ' }, { 55, ' ' }, { 56, ' ' }, { 57, ' ' }, { 58, ' ' },
++    { 59, ' ' }, { 60, ' ' }, { 61, ' ' }, { 62, ' ' }, { 63, ' ' },
++    { 64, 0xef },
++    { 81, 0x08 },                       /* bytes to a page */
++    { 84, 0x80 },                       /* spare bytes to a page */
++    { 92, 0x40 },                       /* pages to a block */
++    { 97, 0x08 },                       /* blocks */
++    { 100, 1 }, { 102, 1 },
++    { 103, 0x28 },                      /* bad blocks at most */
++    { 105, 1 }, { 106, 5 }, { 107, 1 }, { 110, 4 }, { 128, 8 },
++    { 133, 0xbc }, { 134, 0x02 },       /* page program time */
++    { 135, 0x10 }, { 136, 0x27 },       /* block erase time */
++    { 137, 0x3c },                      /* page read time */
++    { 254, 0x47 }, { 255, 0xd6 },
++};
++
++static void array_read(W25N02KVState *s, unsigned page, uint8_t *buf)
++{
++    int64_t offset = (int64_t)page * W25N02KV_PAGE_RAW;
++    const uint8_t *cells;
++
++    if (s->blk) {
++        if (blk_pread(s->blk, offset, W25N02KV_PAGE_RAW, buf, 0) < 0) {
++            error_report("w25n02kv: cannot read page %u", page);
++        }
++        return;
++    }
++    cells = memory_region_get_ram_ptr(&s->cells) + offset;
++    for (unsigned i = 0; i < W25N02KV_PAGE_RAW; i++) {
++        buf[i] = ~cells[i];
++    }
++}
++
++static bool array_write(W25N02KVState *s, unsigned page, const uint8_t *buf,
++                        unsigned pages)
++{
++    int64_t offset = (int64_t)page * W25N02KV_PAGE_RAW;
++    size_t len = pages * W25N02KV_PAGE_RAW;
++    uint8_t *cells;
++
++    if (s->blk) {
++        return blk_pwrite(s->blk, offset, len, buf, 0) >= 0;
++    }
++    cells = memory_region_get_ram_ptr(&s->cells) + offset;
++    for (size_t i = 0; i < len; i++) {
++        cells[i] = ~buf[i];
++    }
++    memory_region_set_dirty(&s->cells, offset, len);
++    return true;
++}
++
++/* Section 7.6: 4 blocks for BP = 1, twice as many for each step to 9 */
++static bool is_protected(W25N02KVState *s, unsigned block)
++{
++    unsigned bp = SR1_BP(s->sr1);
++    unsigned n = bp ? MIN(4u << (bp - 1), W25N02KV_BLOCKS) : 0;
++
++    return s->sr1 & SR1_TB ? block < n : block >= W25N02KV_BLOCKS - n;
++}
++
++static void read_special_page(W25N02KVState *s, unsigned page)
++{
++    memset(s->buffer, 0, sizeof(s->buffer));
++    switch (page) {
++    case UNIQUE_ID_PAGE:
++        /* ONFI: 16 times 16 bytes and their complement */
++        for (unsigned i = 0; i < 512; i++) {
++            s->buffer[i] = i % 32 < 16 ? 0x20 + i % 16 : ~(0x20 + i % 16);
++        }
++        break;
++    case PARAMETER_PAGE:
++        for (unsigned copy = 0; copy < 3; copy++) {
++            for (unsigned i = 0; i < ARRAY_SIZE(parameters); i++) {
++                s->buffer[copy * 256 + parameters[i].offset] =
++                    parameters[i].value;
++            }
++        }
++        break;
++    case FIRST_OTP_PAGE ... FIRST_OTP_PAGE + W25N02KV_OTP_PAGES - 1:
++        memcpy(s->buffer, s->otp[page - FIRST_OTP_PAGE], sizeof(s->buffer));
++        break;
++    }
++}
++
++static void page_read(W25N02KVState *s)
++{
++    s->sr3 = 0;                 /* no bit flips, and WEL is cleared */
++    if (s->sr2 & SR2_OTP_E) {
++        read_special_page(s, s->addr);
++    } else {
++        array_read(s, s->addr % (W25N02KV_BLOCKS * W25N02KV_PAGES), s->buffer);
++    }
++}
++
++/* Setting a lock bit takes a Program Execute in OTP mode as well */
++static bool program_locks(W25N02KVState *s)
++{
++    bool otp = (s->sr2 & SR2_OTP_L) && !s->otp_locked;
++    bool sr1 = (s->sr2 & SR2_SR1_L) && !s->sr1_locked &&
++               (s->sr1 & SR1_SRP) == SR1_SRP;
++
++    s->otp_locked |= otp;
++    s->sr1_locked |= sr1;
++    return otp || sr1;
++}
++
++/* Programming only clears bits */
++static void program_cells(W25N02KVState *s, uint8_t *cells)
++{
++    for (unsigned i = 0; i < W25N02KV_PAGE_RAW; i++) {
++        cells[i] &= s->buffer[i];
++    }
++}
++
++static bool program_otp(W25N02KVState *s)
++{
++    if (program_locks(s)) {
++        return true;
++    }
++    if (s->otp_locked || s->addr < FIRST_OTP_PAGE ||
++        s->addr >= FIRST_OTP_PAGE + W25N02KV_OTP_PAGES) {
++        return false;
++    }
++    program_cells(s, s->otp[s->addr - FIRST_OTP_PAGE]);
++    return true;
++}
++
++static bool program(W25N02KVState *s)
++{
++    unsigned page = s->addr % (W25N02KV_BLOCKS * W25N02KV_PAGES);
++    uint8_t cells[W25N02KV_PAGE_RAW];
++
++    if (s->sr2 & SR2_OTP_E) {
++        return program_otp(s);
++    }
++    if (is_protected(s, page / W25N02KV_PAGES)) {
++        return false;
++    }
++    array_read(s, page, cells);
++    program_cells(s, cells);
++    return array_write(s, page, cells, 1);
++}
++
++static bool erase(W25N02KVState *s)
++{
++    unsigned block = s->addr / W25N02KV_PAGES % W25N02KV_BLOCKS;
++    g_autofree uint8_t *blank = NULL;
++
++    if (is_protected(s, block)) {
++        return false;
++    }
++    blank = g_malloc(W25N02KV_PAGES * W25N02KV_PAGE_RAW);
++    memset(blank, 0xff, W25N02KV_PAGES * W25N02KV_PAGE_RAW);
++    return array_write(s, block * W25N02KV_PAGES, blank, W25N02KV_PAGES);
++}
++
++static uint8_t read_register(W25N02KVState *s, uint8_t addr)
++{
++    switch (addr >> 4) {
++    case 0xa:
++        return s->sr1;
++    case 0xb:
++        return s->sr2;
++    case 0xc:
++        return s->sr3;
++    case 0x1:
++        return s->bfd;
++    }
++    return 0;                   /* no bit flips to report */
++}
++
++static void write_register(W25N02KVState *s, uint8_t addr, uint8_t value)
++{
++    switch (addr >> 4) {
++    case 0xa:
++        if (!s->sr1_locked) {
++            s->sr1 = value;
++        }
++        break;
++    case 0xb:
++        s->sr2 = value | SR2_BUF | (s->otp_locked ? SR2_OTP_L : 0) |
++                 (s->sr1_locked ? SR2_SR1_L : 0);
++        break;
++    case 0x1:
++        s->bfd = value & 0xf0;
++        break;
++    }
++}
++
++static void power_up(W25N02KVState *s)
++{
++    s->sr1 = s->sr1_locked ? s->sr1 : SR1_DEFAULT;
++    s->sr2 = 0;
++    write_register(s, 0xb0, SR2_DEFAULT);
++    s->sr3 = 0;
++    s->bfd = BFD_DEFAULT;
++    s->reset_enabled = s->powered_down = false;
++}
++
++/* Bytes between the opcode and the data: address, then dummy */
++static void header(uint8_t opcode, unsigned *address, unsigned *dummy)
++{
++    *address = *dummy = 0;
++    switch (opcode) {
++    case READ_ID:
++        *dummy = 1;
++        break;
++    case READ_STATUS:
++    case READ_STATUS_ALT:
++    case WRITE_STATUS:
++    case WRITE_STATUS_ALT:
++        *address = 1;
++        break;
++    case BLOCK_ERASE:
++    case PROGRAM_EXECUTE:
++    case PAGE_READ:
++        *address = 3;
++        break;
++    case LOAD:
++    case RANDOM_LOAD:
++    case QUAD_LOAD:
++    case QUAD_RANDOM_LOAD:
++        *address = 2;
++        break;
++    case READ:
++    case FAST_READ:
++    case DUAL_OUTPUT:
++    case QUAD_OUTPUT:
++    case DUAL_IO:
++        *address = 2;
++        *dummy = 1;
++        break;
++    case QUAD_IO:
++        *address = 2;
++        *dummy = 2;
++        break;
++    case FAST_READ_4B:
++    case DUAL_OUTPUT_4B:
++    case QUAD_OUTPUT_4B:
++    case DUAL_IO_4B:
++        *address = 2;
++        *dummy = 3;
++        break;
++    case QUAD_IO_4B:
++        *address = 2;
++        *dummy = 5;
++        break;
++    }
++}
++
++static bool ignored(W25N02KVState *s, uint8_t opcode)
++{
++    if (s->powered_down) {
++        return opcode != RELEASE_POWER_DOWN && opcode != ENABLE_RESET &&
++               opcode != RESET_DEVICE && opcode != DEVICE_RESET;
++    }
++    switch (opcode) {
++    case QUAD_LOAD:
++    case QUAD_RANDOM_LOAD:
++    case QUAD_OUTPUT:
++    case QUAD_OUTPUT_4B:
++    case QUAD_IO:
++    case QUAD_IO_4B:
++        return s->sr1 & SR1_WP_E;
++    }
++    return false;
++}
++
++/* Byte n of the instruction's data: take tx, or return what the chip sends */
++static uint8_t data_byte(W25N02KVState *s, unsigned n, uint8_t tx)
++{
++    unsigned column = extract32(s->addr, 0, 12) + n;
++
++    switch (s->opcode) {
++    case READ_ID:
++        return n < sizeof(jedec_id) ? jedec_id[n] : 0xff;
++    case READ_STATUS:
++    case READ_STATUS_ALT:
++        return read_register(s, s->addr);
++    case WRITE_STATUS:
++    case WRITE_STATUS_ALT:
++        if (n == 0) {
++            write_register(s, s->addr, tx);
++        }
++        break;
++    case LOAD:
++    case QUAD_LOAD:
++    case RANDOM_LOAD:
++    case QUAD_RANDOM_LOAD:
++        if (!(s->sr3 & SR3_WEL)) {
++            break;
++        }
++        if (n == 0 && (s->opcode == LOAD || s->opcode == QUAD_LOAD)) {
++            memset(s->buffer, 0xff, sizeof(s->buffer));
++        }
++        if (column < sizeof(s->buffer)) {
++            s->buffer[column] = tx;
++        }
++        break;
++    default:                    /* the reads */
++        return column < sizeof(s->buffer) ? s->buffer[column] : 0xff;
++    }
++    return 0xff;
++}
++
++static uint32_t w25n02kv_transfer(SSIPeripheral *ss, uint32_t tx)
++{
++    W25N02KVState *s = W25N02KV(ss);
++    unsigned pos = s->pos++, address, dummy;
++
++    if (pos == 0) {
++        s->opcode = tx;
++        s->addr = 0;
++        if (s->first_page_due) {
++            s->first_page_due = false;
++            array_read(s, 0, s->buffer);
++        }
++        return 0xff;
++    }
++    if (ignored(s, s->opcode)) {
++        return 0xff;
++    }
++    header(s->opcode, &address, &dummy);
++    if (pos <= address) {
++        s->addr = s->addr << 8 | (tx & 0xff);
++        return 0xff;
++    }
++    return pos > address + dummy ?
++           data_byte(s, pos - address - dummy - 1, tx) : 0xff;
++}
++
++/* /CS rises: what has no data runs, if the instruction is complete */
++static void run(W25N02KVState *s)
++{
++    unsigned address, dummy;
++    bool reset_enabled = s->reset_enabled;
++
++    header(s->opcode, &address, &dummy);
++    if (ignored(s, s->opcode) || s->pos != 1 + address) {
++        return;
++    }
++    s->reset_enabled = false;
++    switch (s->opcode) {
++    case WRITE_ENABLE:
++        s->sr3 |= SR3_WEL;
++        break;
++    case WRITE_DISABLE:
++        s->sr3 &= ~SR3_WEL;
++        break;
++    case PAGE_READ:
++        page_read(s);
++        break;
++    case PROGRAM_EXECUTE:
++        if (s->sr3 & SR3_WEL) {
++            s->sr3 = program(s) ? 0 : SR3_P_FAIL;
++        }
++        break;
++    case BLOCK_ERASE:
++        if (s->sr3 & SR3_WEL) {
++            s->sr3 = erase(s) ? 0 : SR3_E_FAIL;
++        }
++        break;
++    case DEVICE_RESET:
++        s->sr2 &= ~SR2_OTP_E;
++        s->sr3 = 0;
++        s->powered_down = false;
++        break;
++    case ENABLE_RESET:
++        s->reset_enabled = true;
++        break;
++    case RESET_DEVICE:
++        if (reset_enabled) {
++            power_up(s);
++        }
++        break;
++    case RELEASE_POWER_DOWN:
++        power_up(s);
++        break;
++    case POWER_DOWN:
++        s->powered_down = true;
++        break;
++    default:
++        qemu_log_mask(LOG_UNIMP, "w25n02kv: instruction 0x%02x\n", s->opcode);
++    }
++}
++
++static int w25n02kv_set_cs(SSIPeripheral *ss, bool deselect)
++{
++    W25N02KVState *s = W25N02KV(ss);
++
++    if (deselect && s->pos) {
++        run(s);
++    }
++    s->pos = 0;
++    return 0;
++}
++
++static void w25n02kv_realize(SSIPeripheral *ss, Error **errp)
++{
++    W25N02KVState *s = W25N02KV(ss);
++    int64_t size = (int64_t)W25N02KV_BLOCKS * W25N02KV_PAGES *
++                   W25N02KV_PAGE_RAW;
++
++    memset(s->otp, 0xff, sizeof(s->otp));
++    if (!s->blk) {
++        memory_region_init_ram(&s->cells, OBJECT(s), "w25n02kv.cells", size,
++                               errp);
++        return;
++    }
++    if (blk_getlength(s->blk) != size) {
++        error_setg(errp, "w25n02kv: the drive must have %" PRId64 " bytes: "
++                   "%d blocks of %d pages of %d + %d", size, W25N02KV_BLOCKS,
++                   W25N02KV_PAGES, W25N02KV_PAGE, W25N02KV_SPARE);
++        return;
++    }
++    blk_set_perm(s->blk, BLK_PERM_CONSISTENT_READ | BLK_PERM_WRITE,
++                 BLK_PERM_ALL, errp);
++}
++
++static void w25n02kv_reset_hold(Object *obj, ResetType type)
++{
++    W25N02KVState *s = W25N02KV(obj);
++
++    power_up(s);
++    s->pos = 0;
++    s->first_page_due = true;   /* a reset must not wait for the drive */
++}
++
++static const VMStateDescription vmstate_w25n02kv = {
++    .name = TYPE_W25N02KV,
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .fields = (const VMStateField[]) {
++        VMSTATE_SSI_PERIPHERAL(parent_obj, W25N02KVState),
++        VMSTATE_UINT8_2DARRAY(otp, W25N02KVState, W25N02KV_OTP_PAGES,
++                              W25N02KV_PAGE_RAW),
++        VMSTATE_UINT8_ARRAY(buffer, W25N02KVState, W25N02KV_PAGE_RAW),
++        VMSTATE_UINT8(sr1, W25N02KVState),
++        VMSTATE_UINT8(sr2, W25N02KVState),
++        VMSTATE_UINT8(sr3, W25N02KVState),
++        VMSTATE_UINT8(bfd, W25N02KVState),
++        VMSTATE_BOOL(otp_locked, W25N02KVState),
++        VMSTATE_BOOL(sr1_locked, W25N02KVState),
++        VMSTATE_BOOL(reset_enabled, W25N02KVState),
++        VMSTATE_BOOL(powered_down, W25N02KVState),
++        VMSTATE_BOOL(first_page_due, W25N02KVState),
++        VMSTATE_UINT32(pos, W25N02KVState),
++        VMSTATE_UINT8(opcode, W25N02KVState),
++        VMSTATE_UINT32(addr, W25N02KVState),
++        VMSTATE_END_OF_LIST()
++    },
++};
++
++static const Property w25n02kv_properties[] = {
++    DEFINE_PROP_DRIVE("drive", W25N02KVState, blk),
++};
++
++static void w25n02kv_class_init(ObjectClass *klass, const void *data)
++{
++    DeviceClass *dc = DEVICE_CLASS(klass);
++    SSIPeripheralClass *k = SSI_PERIPHERAL_CLASS(klass);
++
++    k->realize = w25n02kv_realize;
++    k->transfer = w25n02kv_transfer;
++    k->set_cs = w25n02kv_set_cs;
++    k->cs_polarity = SSI_CS_LOW;
++    dc->desc = "Winbond W25N02KV serial NAND flash";
++    dc->vmsd = &vmstate_w25n02kv;
++    RESETTABLE_CLASS(klass)->phases.hold = w25n02kv_reset_hold;
++    device_class_set_props(dc, w25n02kv_properties);
++    set_bit(DEVICE_CATEGORY_STORAGE, dc->categories);
++}
++
++static const TypeInfo w25n02kv_types[] = {
++    {
++        .name = TYPE_W25N02KV,
++        .parent = TYPE_SSI_PERIPHERAL,
++        .instance_size = sizeof(W25N02KVState),
++        .class_init = w25n02kv_class_init,
++    },
++};
++
++DEFINE_TYPES(w25n02kv_types)
+diff --git a/include/hw/block/w25n02kv.h b/include/hw/block/w25n02kv.h
+new file mode 100644
+index 0000000..44bbed1
+--- /dev/null
++++ b/include/hw/block/w25n02kv.h
+@@ -0,0 +1,51 @@
++/*
++ * Winbond W25N02KVxxIR: a 2 Gbit serial SLC NAND flash
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#ifndef HW_BLOCK_W25N02KV_H
++#define HW_BLOCK_W25N02KV_H
++
++#include "hw/ssi/ssi.h"
++#include "qom/object.h"
++#include "system/block-backend.h"
++#include "system/memory.h"
++
++#define TYPE_W25N02KV "w25n02kv"
++OBJECT_DECLARE_SIMPLE_TYPE(W25N02KVState, W25N02KV)
++
++#define W25N02KV_PAGE       2048
++#define W25N02KV_SPARE      128
++#define W25N02KV_PAGE_RAW   (W25N02KV_PAGE + W25N02KV_SPARE)
++#define W25N02KV_PAGES      64          /* to a block */
++#define W25N02KV_BLOCKS     2048
++#define W25N02KV_OTP_PAGES  10
++
++/*
++ * The "drive" holds every page followed by its spare bytes, as nanddump
++ * --oob writes them and flash programmers take them. Without one the chip
++ * is blank and forgets what it is given.
++ */
++struct W25N02KVState {
++    SSIPeripheral parent_obj;
++
++    BlockBackend *blk;
++    MemoryRegion cells;                 /* without a drive; inverted */
++    uint8_t otp[W25N02KV_OTP_PAGES][W25N02KV_PAGE_RAW];
++
++    uint8_t buffer[W25N02KV_PAGE_RAW];
++    uint8_t sr1, sr2, sr3, bfd;
++    bool otp_locked, sr1_locked;
++    bool reset_enabled, powered_down;
++    bool first_page_due;                /* power-up loads page 0 */
++
++    /* The instruction under way: bytes seen, opcode first */
++    uint32_t pos;
++    uint8_t opcode;
++    uint32_t addr;
++};
++
++#endif

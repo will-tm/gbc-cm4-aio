@@ -353,6 +353,14 @@ def qmp_command(stream, command, **arguments):
             return reply["return"]
 
 
+def part_property(stream, part, name):
+    """A property of /machine/PART, or None where the machine has no such part."""
+    try:
+        return qmp_command(stream, "qom-get", path="/machine/" + part, property=name)
+    except RuntimeError:
+        return None
+
+
 def display_relay(board, path):
     """Only publish a QEMU console capture if PV1 has a valid panel scanout."""
     board.image = Path(path).with_name("panel.png").resolve()
@@ -380,14 +388,10 @@ def display_relay(board, path):
                                 usb = qmp_command(stream, "qom-get", path="/machine",
                                                   property="usb-vbus")
                                 leds = {name: bool(bits >> i & 1) for i, name in enumerate(LEDS)}
-                                ssid = qmp_command(stream, "qom-get", path="/machine/wlan",
-                                                   property="link-ssid")
-                                secured = qmp_command(stream, "qom-get", path="/machine/wlan",
-                                                      property="link-secured")
-                                pad = qmp_command(stream, "qom-get", path="/machine/bt",
-                                                  property="gamepad")
-                                linked = qmp_command(stream, "qom-get", path="/machine/bt",
-                                                     property="gamepad-connected")
+                                ssid = part_property(stream, "wlan", "link-ssid")
+                                secured = part_property(stream, "wlan", "link-secured")
+                                pad = bool(part_property(stream, "bt", "gamepad"))
+                                linked = bool(part_property(stream, "bt", "gamepad-connected"))
                                 now = dict(power=running, powerSwitch=switch, leds=leds,
                                            battery=battery, usb=usb, gamepad=pad,
                                            gamepadConnected=linked,
@@ -488,16 +492,16 @@ def launch(server, args):
         with panel.open('x+b') as f:
             f.truncate(4 * 1024 * 1024)
             Handler.board.mirror = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
-        # The Orange Pi CM4 has one console, UART2, from boot loader to login
-        opi = 'gbc-opi-cm4-aio' in args.launch
+        # The Rockchip machines have one console from boot loader to login
+        rockchip = 'gbc-opi-cm4-aio' in args.launch or 'gbc-rk3506-aio' in args.launch
         serials = ['-chardev', f'socket,id=mini,path={args.serial},server=on,wait=on']
-        if opi:
+        if rockchip:
             args.boot_serial = None
             serials += ['-serial', 'chardev:mini']
         else:
             serials += ['-chardev', f'socket,id=uart0,path={args.boot_serial},server=on,wait=on',
                         '-serial', 'chardev:uart0', '-serial', 'chardev:mini']
-        panel_device = 'lt031mdz4000' if opi else 'bcm2711-dsi1'
+        panel_device = 'lt031mdz4000' if rockchip else 'bcm2711-dsi1'
         cmd = [args.launch[0], '-display', 'none', '-monitor', 'none', '-no-shutdown',
                '-object', f'memory-backend-file,id=panel,mem-path={panel},size=4M,share=on',
                '-global', f'{panel_device}.mirror=panel',

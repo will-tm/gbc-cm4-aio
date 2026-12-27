@@ -1,0 +1,491 @@
+hw/display: RK3506 VOP
+
+diff --git a/hw/display/rk3506_vop.c b/hw/display/rk3506_vop.c
+new file mode 100644
+index 0000000..cac7884
+--- /dev/null
++++ b/hw/display/rk3506_vop.c
+@@ -0,0 +1,436 @@
++/*
++ * Rockchip RK3506 display controller (VOP)
++ *
++ * Registers as Linux drivers/gpu/drm/rockchip/rockchip_vop_reg.c (rk3506_vop)
++ * and rockchip_drm_vop.c use them, bit names from Rockchip's HAL (rk3506.h).
++ * It has one window, on a plain background.
++ *
++ * Not modelled: the RGB, BT.656, BT.1120 and MCU outputs, interlaced modes,
++ * the colour key and the picture controls (BCSH).
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#include "qemu/osdep.h"
++#include "qemu/log.h"
++#include "hw/core/irq.h"
++#include "hw/display/dw_mipi_dsi.h"
++#include "hw/display/rk3506_vop.h"
++#include "migration/vmstate.h"
++#include "system/dma.h"
++
++#define REG_CFG_DONE        0x000
++#define VERSION             0x004
++#define DSP_BG              0x008
++#define SYS_CTRL2           0x018
++#define CTRL2_STANDBY       BIT(1)
++#define CTRL2_OUT_ZERO      BIT(3)
++#define DSP_CTRL0           0x020
++#define CTRL0_MIPI_EN       BIT(24)
++#define DSP_CTRL2           0x028
++#define CTRL2_LUT_EN        BIT(5)
++#define CTRL2_RB_SWAP       BIT(11)
++#define CTRL2_BLANK         BIT(14)
++#define CTRL2_BLACK         BIT(15)
++#define LINE_FLAG           0x030
++#define INTR_EN             0x034
++#define INTR_CLEAR          0x038
++#define INTR_STATUS         0x03c
++#define INT_FS              BIT(0)
++#define INT_LINE_FLAG(n)    BIT(3 + (n))
++#define INT_DSP_HOLD_VALID  BIT(8)
++#define WIN1_CTRL0          0x090
++#define WIN1_VIR            0x098
++#define WIN1_MST            0x0a0
++#define WIN1_DSP_INFO       0x0a4
++#define WIN1_DSP_ST         0x0a8
++#define WIN1_COLOR_KEY      0x0ac
++#define WIN1_ALPHA_CTRL     0x0bc
++#define DSP_HTOTAL_HS_END   0x100
++#define DSP_HACT_ST_END     0x104
++#define DSP_VTOTAL_VS_END   0x108
++#define DSP_VACT_ST_END     0x10c
++#define BCSH_CTRL           0x160
++
++#define FRAME_RATE          60
++
++enum { FMT_ARGB8888, FMT_RGB888, FMT_RGB565 };
++
++static void vop_update_irq(RK3506VOPState *s)
++{
++    qemu_set_irq(s->irq, !!(s->int_raw & s->int_en));
++}
++
++static bool vop_wanted(RK3506VOPState *s)
++{
++    return !(s->regs[SYS_CTRL2 / 4] & CTRL2_STANDBY) &&
++           s->regs[DSP_HTOTAL_HS_END / 4] >> 16 &&
++           s->regs[DSP_VTOTAL_VS_END / 4] >> 16;
++}
++
++/*
++ * inferred: every mode runs at 60 Hz, the pixel clock the CRU would give is
++ * not modelled. Frames count from the start, so that a late callback does not
++ * shift the next.
++ */
++static void schedule_frame(RK3506VOPState *s, int64_t now)
++{
++    int64_t ns = (now - s->epoch) % NANOSECONDS_PER_SECOND;
++    int64_t next = ns * FRAME_RATE / NANOSECONDS_PER_SECOND + 1;
++
++    timer_mod_ns(&s->frame_timer, now - ns +
++                 DIV_ROUND_UP(next * NANOSECONDS_PER_SECOND, FRAME_RATE));
++}
++
++/* A line flag enabled during a frame rises from the next one on */
++static void schedule_lines(RK3506VOPState *s, int64_t now)
++{
++    for (int i = 0; i < ARRAY_SIZE(s->line_timer); i++) {
++        if (s->int_en & INT_LINE_FLAG(i)) {
++            int64_t line = extract32(s->regs[LINE_FLAG / 4], i * 16, 12);
++
++            timer_mod_ns(&s->line_timer[i], now +
++                         line * (NANOSECONDS_PER_SECOND / FRAME_RATE) /
++                         (s->regs[DSP_VTOTAL_VS_END / 4] >> 16));
++        }
++    }
++}
++
++static void latch(RK3506VOPState *s)
++{
++    if (s->regs[REG_CFG_DONE / 4] & 1) {
++        s->regs[REG_CFG_DONE / 4] = 0;
++        memcpy(s->active, s->regs, sizeof(s->active));
++    }
++}
++
++static void vop_frame(void *opaque)
++{
++    RK3506VOPState *s = opaque;
++    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
++
++    if (s->stopping) {
++        s->stopping = false;
++        s->int_raw |= INT_DSP_HOLD_VALID;
++    } else {
++        latch(s);
++        s->int_raw |= INT_FS;
++        schedule_frame(s, now);
++        schedule_lines(s, now);
++    }
++    vop_update_irq(s);
++    notifier_list_notify(&s->frame, s);
++}
++
++static void vop_line_flag0(void *opaque)
++{
++    RK3506VOPState *s = opaque;
++
++    s->int_raw |= INT_LINE_FLAG(0);
++    vop_update_irq(s);
++}
++
++static void vop_line_flag1(void *opaque)
++{
++    RK3506VOPState *s = opaque;
++
++    s->int_raw |= INT_LINE_FLAG(1);
++    vop_update_irq(s);
++}
++
++static uint64_t vop_read(void *opaque, hwaddr offset, unsigned size)
++{
++    RK3506VOPState *s = opaque;
++
++    switch (offset) {
++    case VERSION:
++        return 0x020e0000;      /* Linux VOP_VERSION(2, 0xe) */
++    case INTR_EN:
++        return s->int_en;
++    case INTR_CLEAR:
++        return 0;
++    case INTR_STATUS:
++        return s->int_raw & s->int_en;
++    }
++    return s->regs[offset / 4];
++}
++
++static void vop_write(void *opaque, hwaddr offset, uint64_t value,
++                      unsigned size)
++{
++    RK3506VOPState *s = opaque;
++    uint32_t mask = value >> 16;        /* of the interrupt registers */
++    bool running;
++
++    switch (offset) {
++    case VERSION:
++    case INTR_STATUS:
++        return;
++    case INTR_EN:
++        s->int_en = (s->int_en & ~mask) | (value & mask);
++        vop_update_irq(s);
++        return;
++    case INTR_CLEAR:
++        s->int_raw &= ~(value & mask);
++        vop_update_irq(s);
++        return;
++    case BCSH_CTRL:
++        if (value & 1) {
++            qemu_log_mask(LOG_UNIMP, "%s: picture controls\n",
++                          TYPE_RK3506_VOP);
++        }
++        break;
++    }
++    s->regs[offset / 4] = value;
++
++    running = timer_pending(&s->frame_timer);
++    if (vop_wanted(s)) {
++        s->stopping = false;
++        if (!running) {
++            s->epoch = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
++            schedule_frame(s, s->epoch);
++        }
++    } else if (running) {
++        s->stopping = true;
++    }
++    if (!timer_pending(&s->frame_timer)) {
++        latch(s);               /* no frame to wait for */
++    }
++}
++
++static const MemoryRegionOps vop_ops = {
++    .read = vop_read,
++    .write = vop_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++    .impl = { .min_access_size = 4, .max_access_size = 4 },
++};
++
++static uint64_t lut_read(void *opaque, hwaddr offset, unsigned size)
++{
++    return RK3506_VOP(opaque)->lut[offset / 4];
++}
++
++static void lut_write(void *opaque, hwaddr offset, uint64_t value,
++                      unsigned size)
++{
++    RK3506_VOP(opaque)->lut[offset / 4] = value;
++}
++
++static const MemoryRegionOps lut_ops = {
++    .read = lut_read,
++    .write = lut_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++    .impl = { .min_access_size = 4, .max_access_size = 4 },
++};
++
++static uint32_t swap_rb(uint32_t p)
++{
++    return (p & 0xff00ff00) | extract32(p, 0, 8) << 16 | extract32(p, 16, 8);
++}
++
++static uint32_t fetch_pixel(const uint8_t *in, unsigned format)
++{
++    uint32_t v;
++
++    switch (format) {
++    case FMT_ARGB8888:
++        return ldl_le_p(in);
++    case FMT_RGB888:
++        return 0xff000000 | in[2] << 16 | in[1] << 8 | in[0];
++    default:
++        v = lduw_le_p(in);
++        return 0xff000000 | extract32(v, 11, 5) * 255 / 31 << 16 |
++               extract32(v, 5, 6) * 255 / 63 << 8 |
++               extract32(v, 0, 5) * 255 / 31;
++    }
++}
++
++/* Alpha control: bit 1 the pixels' alpha, not the one in 11:4; 2 is in them */
++static uint32_t blend(uint32_t bg, uint32_t p, uint32_t ctrl)
++{
++    unsigned alpha = ctrl & BIT(1) ? p >> 24 : extract32(ctrl, 4, 8);
++    unsigned factor = ctrl & BIT(2) ? 255 : alpha;
++    uint32_t out = 0;
++
++    for (int i = 0; i < 24; i += 8) {
++        unsigned c = (extract32(p, i, 8) * factor +
++                      extract32(bg, i, 8) * (255 - alpha) + 127) / 255;
++
++        out |= MIN(c, 255) << i;
++    }
++    return out;
++}
++
++static void draw_window(RK3506VOPState *s, uint8_t *dst, unsigned stride,
++                        unsigned width, unsigned height, uint32_t bg)
++{
++    const uint32_t *r = s->active;
++    uint32_t ctrl = r[WIN1_CTRL0 / 4], alpha = r[WIN1_ALPHA_CTRL / 4];
++    unsigned format = extract32(ctrl, 4, 3);
++    unsigned bpp = format == FMT_ARGB8888 ? 4 : format == FMT_RGB888 ? 3 : 2;
++    unsigned w = extract32(r[WIN1_DSP_INFO / 4], 0, 12) + 1;
++    unsigned h = extract32(r[WIN1_DSP_INFO / 4], 16, 12) + 1;
++    /* The position counts from the start of the sync pulses */
++    int x0 = extract32(r[WIN1_DSP_ST / 4], 0, 12) -
++             (r[DSP_HACT_ST_END / 4] >> 16);
++    int y0 = extract32(r[WIN1_DSP_ST / 4], 16, 12) -
++             (r[DSP_VACT_ST_END / 4] >> 16);
++    g_autofree uint8_t *in = g_malloc(w * bpp);
++
++    if (format > FMT_RGB565 || (r[WIN1_COLOR_KEY / 4] & BIT(24)) ||
++        x0 < 0 || y0 < 0) {
++        qemu_log_mask(LOG_UNIMP, "%s: window, format %u, not drawn\n",
++                      TYPE_RK3506_VOP, format);
++        return;
++    }
++    for (unsigned y = 0; y < h && y0 + y < height; y++) {
++        uint32_t *out = (uint32_t *)(dst + (y0 + y) * stride) + x0;
++
++        if (dma_memory_read(&address_space_memory, r[WIN1_MST / 4] +
++                            y * extract32(r[WIN1_VIR / 4], 0, 13) * 4,
++                            in, w * bpp, MEMTXATTRS_UNSPECIFIED)) {
++            return;
++        }
++        for (unsigned x = 0; x < w && x0 + x < width; x++) {
++            uint32_t p = fetch_pixel(in + x * bpp, format);
++
++            if (ctrl & BIT(12)) {
++                p = swap_rb(p);
++            }
++            out[x] = alpha & 1 ? blend(bg, p, alpha) : p;
++        }
++    }
++}
++
++static bool vop_scanout(MIPIDSISource *src, unsigned output, uint8_t *dst,
++                        unsigned stride, unsigned width, unsigned height)
++{
++    RK3506VOPState *s = RK3506_VOP(src);
++    uint32_t hact = s->regs[DSP_HACT_ST_END / 4];
++    uint32_t vact = s->regs[DSP_VACT_ST_END / 4];
++    uint32_t ctrl2 = s->active[DSP_CTRL2 / 4];
++    bool blank = (ctrl2 & (CTRL2_BLANK | CTRL2_BLACK)) ||
++                 (s->regs[SYS_CTRL2 / 4] & CTRL2_OUT_ZERO);
++    uint32_t bg = blank ? 0 : s->active[DSP_BG / 4] & 0xffffff;
++
++    if (!timer_pending(&s->frame_timer) ||
++        !(s->regs[DSP_CTRL0 / 4] & CTRL0_MIPI_EN) ||
++        (hact & 0xffff) - (hact >> 16) != width ||
++        (vact & 0xffff) - (vact >> 16) != height) {
++        return false;
++    }
++
++    for (unsigned y = 0; y < height; y++) {
++        uint32_t *row = (uint32_t *)(dst + y * stride);
++
++        for (unsigned x = 0; x < width; x++) {
++            row[x] = bg;
++        }
++    }
++    if (!blank && (s->active[WIN1_CTRL0 / 4] & 1)) {
++        draw_window(s, dst, stride, width, height, bg);
++    }
++    if (ctrl2 & (CTRL2_LUT_EN | CTRL2_RB_SWAP)) {
++        for (unsigned y = 0; y < height; y++) {
++            uint32_t *row = (uint32_t *)(dst + y * stride);
++
++            for (unsigned x = 0; x < width; x++) {
++                uint32_t p = row[x];
++
++                if (ctrl2 & CTRL2_LUT_EN) {
++                    p = (s->lut[extract32(p, 16, 8)] & 0xff0000) |
++                        (s->lut[extract32(p, 8, 8)] & 0xff00) |
++                        (s->lut[extract32(p, 0, 8)] & 0xff);
++                }
++                row[x] = ctrl2 & CTRL2_RB_SWAP ? swap_rb(p) : p;
++            }
++        }
++    }
++    return true;
++}
++
++static void vop_add_frame_notifier(MIPIDSISource *src, Notifier *n)
++{
++    notifier_list_add(&RK3506_VOP(src)->frame, n);
++}
++
++static void vop_reset_hold(Object *obj, ResetType type)
++{
++    RK3506VOPState *s = RK3506_VOP(obj);
++
++    memset(s->regs, 0, sizeof(s->regs));
++    memset(s->lut, 0, sizeof(s->lut));
++    s->regs[SYS_CTRL2 / 4] = CTRL2_STANDBY;     /* inferred */
++    memcpy(s->active, s->regs, sizeof(s->active));
++    s->int_raw = s->int_en = 0;
++    s->epoch = 0;
++    s->stopping = false;
++    timer_del(&s->frame_timer);
++    timer_del(&s->line_timer[0]);
++    timer_del(&s->line_timer[1]);
++    vop_update_irq(s);
++}
++
++static void vop_init(Object *obj)
++{
++    RK3506VOPState *s = RK3506_VOP(obj);
++    SysBusDevice *sbd = SYS_BUS_DEVICE(obj);
++
++    memory_region_init_io(&s->iomem, obj, &vop_ops, s, TYPE_RK3506_VOP,
++                          sizeof(s->regs));
++    sysbus_init_mmio(sbd, &s->iomem);
++    memory_region_init_io(&s->lut_iomem, obj, &lut_ops, s,
++                          TYPE_RK3506_VOP ".lut", sizeof(s->lut));
++    sysbus_init_mmio(sbd, &s->lut_iomem);
++    sysbus_init_irq(sbd, &s->irq);
++    notifier_list_init(&s->frame);
++    timer_init_ns(&s->frame_timer, QEMU_CLOCK_VIRTUAL, vop_frame, s);
++    timer_init_ns(&s->line_timer[0], QEMU_CLOCK_VIRTUAL, vop_line_flag0, s);
++    timer_init_ns(&s->line_timer[1], QEMU_CLOCK_VIRTUAL, vop_line_flag1, s);
++}
++
++static const VMStateDescription vmstate_vop = {
++    .name = TYPE_RK3506_VOP,
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .fields = (const VMStateField[]) {
++        VMSTATE_UINT32_ARRAY(regs, RK3506VOPState, RK3506_VOP_REGS),
++        VMSTATE_UINT32_ARRAY(active, RK3506VOPState, RK3506_VOP_REGS),
++        VMSTATE_UINT32_ARRAY(lut, RK3506VOPState, RK3506_VOP_LUT),
++        VMSTATE_UINT32(int_raw, RK3506VOPState),
++        VMSTATE_UINT32(int_en, RK3506VOPState),
++        VMSTATE_TIMER(frame_timer, RK3506VOPState),
++        VMSTATE_TIMER_ARRAY(line_timer, RK3506VOPState, 2),
++        VMSTATE_INT64(epoch, RK3506VOPState),
++        VMSTATE_BOOL(stopping, RK3506VOPState),
++        VMSTATE_END_OF_LIST()
++    },
++};
++
++static void vop_class_init(ObjectClass *klass, const void *data)
++{
++    MIPIDSISourceClass *sc = MIPI_DSI_SOURCE_CLASS(klass);
++
++    DEVICE_CLASS(klass)->vmsd = &vmstate_vop;
++    RESETTABLE_CLASS(klass)->phases.hold = vop_reset_hold;
++    sc->add_frame_notifier = vop_add_frame_notifier;
++    sc->scanout = vop_scanout;
++}
++
++static const TypeInfo rk3506_vop_types[] = {
++    {
++        .name = TYPE_RK3506_VOP,
++        .parent = TYPE_SYS_BUS_DEVICE,
++        .instance_size = sizeof(RK3506VOPState),
++        .instance_init = vop_init,
++        .class_init = vop_class_init,
++        .interfaces = (const InterfaceInfo[]) {
++            { TYPE_MIPI_DSI_SOURCE },
++            { }
++        },
++    },
++};
++
++DEFINE_TYPES(rk3506_vop_types)
+diff --git a/include/hw/display/rk3506_vop.h b/include/hw/display/rk3506_vop.h
+new file mode 100644
+index 0000000..dbc5271
+--- /dev/null
++++ b/include/hw/display/rk3506_vop.h
+@@ -0,0 +1,41 @@
++/*
++ * Rockchip RK3506 display controller (VOP)
++ *
++ * Copyright (c) 2026 GBC CM4 AIO contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#ifndef HW_DISPLAY_RK3506_VOP_H
++#define HW_DISPLAY_RK3506_VOP_H
++
++#include "hw/core/sysbus.h"
++#include "qemu/notify.h"
++#include "qemu/timer.h"
++#include "qom/object.h"
++
++/* A MIPI DSI source, whose output 0 feeds the DSI host */
++#define TYPE_RK3506_VOP "rk3506-vop"
++OBJECT_DECLARE_SIMPLE_TYPE(RK3506VOPState, RK3506_VOP)
++
++#define RK3506_VOP_REGS     (0x200 / 4)
++#define RK3506_VOP_LUT      256
++
++struct RK3506VOPState {
++    SysBusDevice parent_obj;
++
++    MemoryRegion iomem, lut_iomem;
++    qemu_irq irq;
++
++    uint32_t regs[RK3506_VOP_REGS];     /* as written */
++    uint32_t active[RK3506_VOP_REGS];   /* as latched at a frame start */
++    uint32_t lut[RK3506_VOP_LUT];
++    uint32_t int_raw, int_en;
++    QEMUTimer frame_timer, line_timer[2];
++    int64_t epoch;
++    bool stopping;              /* standby asked for, frame still running */
++
++    NotifierList frame;
++};
++
++#endif

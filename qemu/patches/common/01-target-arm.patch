@@ -1,10 +1,18 @@
-target/arm: the BCM2711 54 MHz timer, lock-free counter reads, Cortex-A55 registers, saved EL2 timers
+target/arm: the BCM2711 54 MHz timer, lock-free counter reads, Cortex-A55 registers, saved EL2 timers and secure registers
 
 diff --git a/target/arm/cpregs.h b/target/arm/cpregs.h
-index f5ec748..b176a5b 100644
+index f5ec748..fdc22ef 100644
 --- a/target/arm/cpregs.h
 +++ b/target/arm/cpregs.h
-@@ -149,6 +149,8 @@ enum {
+@@ -23,6 +23,7 @@
+ 
+ #include "hw/core/registerfields.h"
+ #include "exec/memop.h"
++#include "system/kvm.h"
+ #include "target/arm/kvm-consts.h"
+ #include "cpu.h"
+ 
+@@ -149,6 +150,8 @@ enum {
       * should not trap to EL2 when HCR_EL2.NV is set.
       */
      ARM_CP_NV_NO_TRAP            = 1 << 22,
@@ -13,7 +21,21 @@ index f5ec748..b176a5b 100644
  };
  
  /*
-@@ -820,6 +822,7 @@ typedef enum FGTBit {
+@@ -224,9 +227,11 @@ static inline uint32_t kvm_to_cpreg_id(uint64_t kvmid)
+ 
+         /*
+          * KVM is always non-secure so add the NS flag on AArch32 register
+-         * entries.
++         * entries. Elsewhere the ID has it for the non-secure bank only.
+          */
+-         cpregid |= CP_REG_AA32_NS_MASK;
++        if (kvm_enabled()) {
++            cpregid |= CP_REG_AA32_NS_MASK;
++        }
+     }
+     return cpregid;
+ }
+@@ -820,6 +825,7 @@ typedef enum FGTBit {
      DO_BIT(HDFGRTR, OSLSR_EL1),
      DO_BIT(HDFGRTR, OSECCR_EL1),
      DO_BIT(HDFGRTR, OSDLR_EL1),

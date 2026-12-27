@@ -1,0 +1,150 @@
+hw/usb: DWC2 soft reset, a second controller, devices that leave the bus
+
+diff --git a/hw/usb/hcd-dwc2.c b/hw/usb/hcd-dwc2.c
+index cd3b611..b670c02 100644
+--- a/hw/usb/hcd-dwc2.c
++++ b/hw/usb/hcd-dwc2.c
+@@ -64,17 +64,13 @@
+ /* update irq line */
+ static inline void dwc2_update_irq(DWC2State *s)
+ {
+-    static int oldlevel;
+     int level = 0;
+ 
+     if ((s->gintsts & s->gintmsk) && (s->gahbcfg & GAHBCFG_GLBL_INTR_EN)) {
+         level = 1;
+     }
+-    if (level != oldlevel) {
+-        oldlevel = level;
+-        trace_usb_dwc2_update_irq(level);
+-        qemu_set_irq(s->irq, level);
+-    }
++    trace_usb_dwc2_update_irq(level);
++    qemu_set_irq(s->irq, level);
+ }
+ 
+ /* flag interrupt condition */
+@@ -417,7 +413,7 @@ static void dwc2_attach(USBPort *port)
+     trace_usb_dwc2_attach(port);
+     assert(port->index == 0);
+ 
+-    if (!port->dev || !port->dev->attached) {
++    if (!port->dev || !port->dev->attached || !(s->hprt0 & HPRT0_PWR)) {
+         return;
+     }
+ 
+@@ -471,9 +467,10 @@ static void dwc2_detach(USBPort *port)
+     dwc2_bus_stop(s);
+ 
+     s->hprt0 &= ~(HPRT0_SPD_MASK | HPRT0_SUSP | HPRT0_ENA | HPRT0_CONNSTS);
+-    s->hprt0 |= HPRT0_CONNDET | HPRT0_ENACHG;
++    s->hprt0 |= HPRT0_ENACHG;
+ 
+     dwc2_raise_global_irq(s, GINTSTS_PRTINT);
++    dwc2_raise_global_irq(s, GINTSTS_DISCONNINT);
+ }
+ 
+ static void dwc2_child_detach(USBPort *port, USBDevice *child)
+@@ -564,6 +561,15 @@ out:
+     return fr;
+ }
+ 
++/* Nothing answers at the address: a transaction error halts the channel */
++static void dwc2_no_device(DWC2State *s, uint32_t index)
++{
++    s->hreg1[index] &= ~HCCHAR_CHENA;
++    s->hreg1[index + 2] |= HCINTMSK_XACTERR | HCINTMSK_CHHLTD;
++    s->packet[index >> 3].needs_service = false;
++    dwc2_update_hc_irq(s, index);
++}
++
+ static void dwc2_work_bh(void *opaque)
+ {
+     DWC2State *s = opaque;
+@@ -587,9 +593,14 @@ static void dwc2_work_bh(void *opaque)
+         p = &s->packet[chan];
+         if (p->needs_service) {
+             dev = dwc2_find_device(s, p->devadr);
+-            ep = usb_ep_get(dev, p->pid, p->epnum);
+-            trace_usb_dwc2_work_bh_service(s->next_chan, chan, dev, p->epnum);
+-            dwc2_handle_packet(s, p->devadr, dev, ep, p->index, true);
++            if (dev) {
++                ep = usb_ep_get(dev, p->pid, p->epnum);
++                trace_usb_dwc2_work_bh_service(s->next_chan, chan, dev,
++                                               p->epnum);
++                dwc2_handle_packet(s, p->devadr, dev, ep, p->index, true);
++            } else {
++                dwc2_no_device(s, p->index);
++            }
+             found = true;
+         }
+         if (++chan == DWC2_NB_CHAN) {
+@@ -632,6 +643,7 @@ static void dwc2_enable_chan(DWC2State *s,  uint32_t index)
+ 
+     trace_usb_dwc2_enable_chan(index >> 3, dev, &p->packet, epnum);
+     if (dev == NULL) {
++        dwc2_no_device(s, index);
+         return;
+     }
+ 
+@@ -697,6 +709,27 @@ static uint64_t dwc2_glbreg_read(void *ptr, hwaddr addr, int index,
+     return val;
+ }
+ 
++/*
++ * The core soft reset clears the interrupts, their masks and the channels.
++ * The port loses its power: the core detects a device on it again when the
++ * driver turns the power on (Linux dwc2, _dwc2_hcd_resume()).
++ */
++static void dwc2_core_soft_reset(DWC2State *s)
++{
++    dwc2_bus_stop(s);
++    s->gahbcfg = 0;
++    s->gintsts = GINTSTS_CONIDSTSCHNG | GINTSTS_PTXFEMP | GINTSTS_NPTXFEMP |
++                 GINTSTS_CURMODE_HOST;
++    s->gintmsk = 0;
++    s->haint = 0;
++    s->haintmsk = 0;
++    s->hprt0 = 0;
++    memset(s->hreg1, 0, sizeof(s->hreg1));
++    for (int i = 0; i < DWC2_NB_CHAN; i++) {
++        s->packet[i].needs_service = false;
++    }
++}
++
+ static void dwc2_glbreg_write(void *ptr, hwaddr addr, int index, uint64_t val,
+                               unsigned size)
+ {
+@@ -761,9 +794,8 @@ static void dwc2_glbreg_write(void *ptr, hwaddr addr, int index, uint64_t val,
+                           __func__);
+         }
+         if (!(old & GRSTCTL_CSFTRST) && (val & GRSTCTL_CSFTRST)) {
+-                /* TODO - core soft reset */
+-            qemu_log_mask(LOG_UNIMP, "%s: Core soft reset not implemented\n",
+-                          __func__);
++            dwc2_core_soft_reset(s);
++            iflg = 1;
+         }
+         /* don't allow clearing of self-clearing bits */
+         val |= old & (GRSTCTL_TXFFLSH | GRSTCTL_RXFFLSH |
+@@ -942,8 +974,8 @@ static void dwc2_hreg0_write(void *ptr, hwaddr addr, int index, uint64_t val,
+     if (prst) {
+         trace_usb_dwc2_hreg0_write(addr, hreg0nm[index], orig, old,
+                                    val & ~HPRT0_CONNDET);
+-        trace_usb_dwc2_hreg0_action("call usb_port_reset");
+-        usb_port_reset(&s->uport);
++        trace_usb_dwc2_hreg0_action("call usb_device_reset");
++        usb_device_reset(dev);
+         val &= ~HPRT0_CONNDET;
+     } else {
+         trace_usb_dwc2_hreg0_write(addr, hreg0nm[index], orig, old, val);
+@@ -958,6 +990,9 @@ static void dwc2_hreg0_write(void *ptr, hwaddr addr, int index, uint64_t val,
+         trace_usb_dwc2_hreg0_action("disable PRTINT");
+         dwc2_lower_global_irq(s, GINTSTS_PRTINT);
+     }
++    if (addr == HPRT0 && (val & HPRT0_PWR) && !(old & HPRT0_PWR)) {
++        dwc2_attach(&s->uport);
++    }
+ }
+ 
+ static const char *hreg1nm[] = {
