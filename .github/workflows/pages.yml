@@ -1,6 +1,6 @@
-# The README's picture of the mainboard on GitHub Pages, as pcb-3d.png.
-# CircleCI renders it and sends the number of the job that holds it
-# (pcb-publish in hardware/.circleci/config.yml).
+# The README's pictures of the mainboards on GitHub Pages, as pcb-3d.png and
+# pcb-3d-rk3506.png. CircleCI renders them and sends the number of the job that
+# holds them (pcb-publish in hardware/.circleci/config.yml).
 name: pages
 
 on:
@@ -20,15 +20,18 @@ jobs:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}pcb-3d.png
     steps:
-      - name: Fetch the render
+      - name: Fetch the renders
         env:
           JOB: ${{ github.event.client_payload.job }}
         run: |
           mkdir site
-          url=$(curl -fsS "https://circleci.com/api/v2/project/gh/$GITHUB_REPOSITORY/$JOB/artifacts" |
-              jq -er '.items[] | select(.path | endswith("/pcb-3d.png")) | .url')
-          curl -fsSL -o site/pcb-3d.png "$url"
-          file site/pcb-3d.png | grep 'PNG image'
+          artifacts=$(curl -fsS "https://circleci.com/api/v2/project/gh/$GITHUB_REPOSITORY/$JOB/artifacts")
+          for board in mainboard mainboard-rk3506; do
+              url=$(jq -er --arg file "$board/pcb-3d.png" \
+                  '.items[] | select(.path | endswith($file)) | .url' <<< "$artifacts")
+              curl -fsSL -o "site/pcb-3d${board#mainboard}.png" "$url"
+              file "site/pcb-3d${board#mainboard}.png" | grep 'PNG image'
+          done
       - uses: actions/upload-pages-artifact@v5
         with:
           path: site

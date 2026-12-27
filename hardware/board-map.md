@@ -1,7 +1,8 @@
 # Board map
 
-Two mainboards: [v2.0](#mainboard-v20-rk3506g2) carries an RK3506G2 and is the KiCad project in `mainboard/`;
-[v1.2](#mainboard-v12-compute-module-4) carries a Compute Module 4 and is what the images and QEMU machines are for.
+Two mainboards: [v2.0](#mainboard-v20-rk3506g2) carries an RK3506G2 and is the KiCad project in `mainboard-rk3506/`;
+[v1.2](#mainboard-v12-compute-module-4) carries a Compute Module 4, is the project in `mainboard/` and what the images are
+for.
 
 ## Mainboard v2.0 (RK3506G2)
 

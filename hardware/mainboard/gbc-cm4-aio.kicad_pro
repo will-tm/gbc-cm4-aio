@@ -150,7 +150,7 @@
         "allow_blind_buried_vias": false,
         "allow_microvias": false,
         "max_error": 0.005,
-        "min_clearance": 0.1,
+        "min_clearance": 0.0889,
         "min_connection": 0.0,
         "min_copper_edge_clearance": 0.2,
         "min_groove_width": 0.0,
@@ -162,10 +162,10 @@
         "min_silk_clearance": 0.0,
         "min_text_height": 1.0,
         "min_text_thickness": 0.15,
-        "min_through_hole_diameter": 0.2,
-        "min_track_width": 0.1,
+        "min_through_hole_diameter": 0.15,
+        "min_track_width": 0.0889,
         "min_via_annular_width": 0.05,
-        "min_via_diameter": 0.45,
+        "min_via_diameter": 0.25,
         "solder_mask_clearance": 0.0,
         "solder_mask_min_width": 0.0,
         "solder_mask_to_copper_clearance": 0.0,
@@ -551,18 +551,18 @@
       {
         "bus_width": 6,
         "clearance": 0.127,
-        "diff_pair_gap": 0.22,
+        "diff_pair_gap": 0.2,
         "diff_pair_via_gap": 0.25,
-        "diff_pair_width": 0.13,
+        "diff_pair_width": 0.22,
         "line_style": 0,
         "microvia_diameter": 0.3,
         "microvia_drill": 0.1,
-        "name": "DSI100",
+        "name": "ETH100",
         "pcb_color": "rgba(0, 0, 0, 0.000)",
         "priority": 0,
         "schematic_color": "rgba(0, 0, 0, 0.000)",
-        "track_width": 0.13,
-        "tuning_profile": "DSI100",
+        "track_width": 0.22,
+        "tuning_profile": "",
         "via_diameter": 0.5,
         "via_drill": 0.25,
         "wire_width": 6
@@ -570,17 +570,17 @@
       {
         "bus_width": 6,
         "clearance": 0.127,
-        "diff_pair_gap": 0.2,
+        "diff_pair_gap": 0.25,
         "diff_pair_via_gap": 0.25,
-        "diff_pair_width": 0.16,
+        "diff_pair_width": 0.2,
         "line_style": 0,
         "microvia_diameter": 0.3,
         "microvia_drill": 0.1,
-        "name": "RF50",
+        "name": "InnerPower",
         "pcb_color": "rgba(0, 0, 0, 0.000)",
-        "priority": 2,
+        "priority": 1,
         "schematic_color": "rgba(0, 0, 0, 0.000)",
-        "track_width": 0.16,
+        "track_width": 0.5,
         "tuning_profile": "",
         "via_diameter": 0.5,
         "via_drill": 0.25,
@@ -591,35 +591,16 @@
         "clearance": 0.127,
         "diff_pair_gap": 0.2,
         "diff_pair_via_gap": 0.25,
-        "diff_pair_width": 0.16,
+        "diff_pair_width": 0.27,
         "line_style": 0,
         "microvia_diameter": 0.3,
         "microvia_drill": 0.1,
-        "name": "SE50",
+        "name": "USBPCIE90",
         "pcb_color": "rgba(0, 0, 0, 0.000)",
-        "priority": 3,
+        "priority": 2,
         "schematic_color": "rgba(0, 0, 0, 0.000)",
-        "track_width": 0.16,
-        "tuning_profile": "SE50",
-        "via_diameter": 0.5,
-        "via_drill": 0.25,
-        "wire_width": 6
-      },
-      {
-        "bus_width": 6,
-        "clearance": 0.127,
-        "diff_pair_gap": 0.19,
-        "diff_pair_via_gap": 0.25,
-        "diff_pair_width": 0.16,
-        "line_style": 0,
-        "microvia_diameter": 0.3,
-        "microvia_drill": 0.1,
-        "name": "USB90",
-        "pcb_color": "rgba(0, 0, 0, 0.000)",
-        "priority": 1,
-        "schematic_color": "rgba(0, 0, 0, 0.000)",
-        "track_width": 0.16,
-        "tuning_profile": "USB90",
+        "track_width": 0.27,
+        "tuning_profile": "",
         "via_diameter": 0.5,
         "via_drill": 0.25,
         "wire_width": 6
@@ -632,48 +613,12 @@
     "netclass_assignments": {},
     "netclass_patterns": [
       {
-        "netclass": "DSI100",
-        "pattern": "/DSI1_CLK_*"
+        "netclass": "Default",
+        "pattern": "+3V3"
       },
       {
-        "netclass": "DSI100",
-        "pattern": "/DSI1_D*_*"
-      },
-      {
-        "netclass": "USB90",
-        "pattern": "/USB_*"
-      },
-      {
-        "netclass": "USB90",
-        "pattern": "/WIFI_USB_*"
-      },
-      {
-        "netclass": "USB90",
-        "pattern": "/SoC/USB*_*"
-      },
-      {
-        "netclass": "RF50",
-        "pattern": "/Wireless/RF"
-      },
-      {
-        "netclass": "RF50",
-        "pattern": "/Wireless/ANT_FEED"
-      },
-      {
-        "netclass": "SE50",
-        "pattern": "/SD_*"
-      },
-      {
-        "netclass": "SE50",
-        "pattern": "/FSPI_*"
-      },
-      {
-        "netclass": "SE50",
-        "pattern": "/SoC/SD_CLK_S"
-      },
-      {
-        "netclass": "SE50",
-        "pattern": "/SoC/FSPI_CLK_S"
+        "netclass": "Default",
+        "pattern": ""
       }
     ]
   },
@@ -830,20 +775,8 @@
       "Power"
     ],
     [
-      "9920bd6e-354e-5108-9a45-6800624660d5",
-      "SoC"
-    ],
-    [
-      "f050b530-5aa4-5e31-89ee-e98276485cc1",
-      "SoC supplies"
-    ],
-    [
-      "5fde2b4c-300a-5dc8-a575-803e53bb58fd",
-      "Storage"
-    ],
-    [
-      "4b803d21-f587-5e13-aaf9-6e945e69a7f2",
-      "Wireless"
+      "0e572c4a-da6f-5bc1-95c7-97561b774fc1",
+      "CM4"
     ],
     [
       "f32a1d24-76b8-5721-ac62-4adb74c34f04",
@@ -860,75 +793,12 @@
   ],
   "text_variables": {
     "DrawnBy": "Cezar Chirila",
-    "RevNum": "2.0"
+    "RevNum": "1.2"
   },
   "tuning_profiles": {
     "meta": {
       "version": 0
     },
-    "tuning_profiles_impedance_geometric": [
-      {
-        "enable_time_domain_tuning": true,
-        "layer_entries": [
-          {
-            "bottom_reference_layer": "UNDEFINED",
-            "delay": 5770000,
-            "diff_pair_gap": 220000,
-            "signal_layer": "B.Cu",
-            "top_reference_layer": "In2.Cu",
-            "width": 130000
-          }
-        ],
-        "profile_name": "DSI100",
-        "target_impedance": 100.0,
-        "type": 1,
-        "via_overrides": [],
-        "via_prop_delay": 7900000
-      },
-      {
-        "enable_time_domain_tuning": true,
-        "layer_entries": [
-          {
-            "bottom_reference_layer": "UNDEFINED",
-            "delay": 5780000,
-            "diff_pair_gap": 190000,
-            "signal_layer": "B.Cu",
-            "top_reference_layer": "In2.Cu",
-            "width": 160000
-          }
-        ],
-        "profile_name": "USB90",
-        "target_impedance": 90.0,
-        "type": 1,
-        "via_overrides": [],
-        "via_prop_delay": 7900000
-      },
-      {
-        "enable_time_domain_tuning": true,
-        "layer_entries": [
-          {
-            "bottom_reference_layer": "In1.Cu",
-            "delay": 5960000,
-            "diff_pair_gap": 0,
-            "signal_layer": "F.Cu",
-            "top_reference_layer": "UNDEFINED",
-            "width": 160000
-          },
-          {
-            "bottom_reference_layer": "UNDEFINED",
-            "delay": 5960000,
-            "diff_pair_gap": 0,
-            "signal_layer": "B.Cu",
-            "top_reference_layer": "In2.Cu",
-            "width": 160000
-          }
-        ],
-        "profile_name": "SE50",
-        "target_impedance": 50.0,
-        "type": 0,
-        "via_overrides": [],
-        "via_prop_delay": 7900000
-      }
-    ]
+    "tuning_profiles_impedance_geometric": []
   }
 }

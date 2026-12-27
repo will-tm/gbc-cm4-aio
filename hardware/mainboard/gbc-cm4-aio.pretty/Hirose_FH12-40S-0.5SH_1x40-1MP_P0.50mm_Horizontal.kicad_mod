@@ -348,6 +348,7 @@
 		(at -9.75 -1.85)
 		(size 0.3 1.3)
 		(layers "F.Cu" "F.Mask" "F.Paste")
+		(solder_mask_margin 0.2)
 		(clearance 0.2)
 		(uuid "db64d5ca-e2c8-4920-96c0-f3b2e22bdbc1")
 	)

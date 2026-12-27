@@ -206,7 +206,7 @@
 		(uuid "e132d567-5071-4973-b0cb-3b3fc38ae089")
 	)
 	(embedded_fonts no)
-	(model "${KIPRJMOD}/3d/SOT-23-5_HandSoldering.step"
+	(model "${KICAD10_3DMODEL_DIR}/Package_TO_SOT_SMD.3dshapes/SOT-23-5.step"
 		(offset
 			(xyz 0 0 0)
 		)

@@ -493,37 +493,7 @@
 		)
 		(polygon
 			(pts
-				(xy -1.975 -3.725) (xy 0.525 -3.725) (xy 0.525 -5.725) (xy -1.975 -5.725)
-			)
-		)
-	)
-	(zone
-		(layer "F.Cu")
-		(uuid "038118f4-6a9a-51c2-8bef-2f1963eb0e62")
-		(hatch full 0.508)
-		(connect_pads
-			(clearance 0)
-		)
-		(min_thickness 0.254)
-		(keepout
-			(tracks not_allowed)
-			(vias not_allowed)
-			(pads not_allowed)
-			(copperpour not_allowed)
-			(footprints not_allowed)
-		)
-		(placement
-			(enabled no)
-			(sheetname "")
-		)
-		(fill
-			(thermal_gap 0.508)
-			(thermal_bridge_width 0.508)
-			(island_removal_mode 0)
-		)
-		(polygon
-			(pts
-				(xy -4.925 -1.525) (xy 3.575 -1.525) (xy 3.575 0.475) (xy -4.925 0.475)
+				(xy -1.975 -3.875) (xy 0.525 -3.875) (xy 0.525 -5.725) (xy -1.975 -5.725)
 			)
 		)
 	)
@@ -541,7 +511,7 @@
 	)
 	(model "${KIPRJMOD}/3d/MicroSD.STEP"
 		(offset
-			(xyz -0.025 -2.625 1.05)
+			(xyz 0 -3 1.5)
 		)
 		(scale
 			(xyz 1 1 1)

@@ -364,7 +364,7 @@
 		(uuid "d9f5f73c-6cc0-4af5-9e4c-84e80a274be8")
 	)
 	(embedded_fonts no)
-	(model "${KIPRJMOD}/3d/SK-1391L.step"
+	(model "${KICAD10_3DMODEL_DIR}/Button_Switch_SMD.3dshapes/SW_SP3T_PCM13.step"
 		(offset
 			(xyz 0 0 0)
 		)

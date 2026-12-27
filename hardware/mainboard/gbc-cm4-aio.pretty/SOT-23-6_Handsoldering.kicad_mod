@@ -54,17 +54,6 @@
 	(clearance 0.3)
 	(attr smd)
 	(duplicate_pad_numbers_are_jumpers no)
-	(fp_circle
-		(center -2.45 -0.95)
-		(end -2.38 -0.95)
-		(stroke
-			(width 0.14)
-			(type solid)
-		)
-		(fill yes)
-		(layer "F.SilkS")
-		(uuid "94568676-9772-56b6-be28-0a7261f4f911")
-	)
 	(fp_line
 		(start -0.9 1.61)
 		(end 0.9 1.61)
@@ -223,7 +212,7 @@
 		(uuid "f5539cb7-9a91-471f-8ab0-737c892154cc")
 	)
 	(embedded_fonts no)
-	(model "${KIPRJMOD}/3d/SOT-23-6_Handsoldering.step"
+	(model "${KICAD10_3DMODEL_DIR}/Package_TO_SOT_SMD.3dshapes/SOT-23-6.step"
 		(offset
 			(xyz 0 0 0)
 		)
