@@ -1,0 +1,223 @@
+(footprint "LED_Kingbright_APA2107"
+	(version 20260206)
+	(generator "pcbnew")
+	(generator_version "10.0")
+	(layer "F.Cu")
+	(descr "Kingbright APA2107, right angle LED, 2.1x1.0x0.6mm, land pattern of the datasheet")
+	(tags "LED right angle")
+	(property "Reference" "REF**"
+		(at 0 -1.43 0)
+		(layer "F.SilkS")
+		(uuid "7b76a133-9905-426b-a321-eb866cc3803c")
+		(effects
+			(font
+				(size 1 1)
+				(thickness 0.15)
+			)
+		)
+	)
+	(property "Value" "LED_Kingbright_APA2107"
+		(at 0 1.43 0)
+		(layer "F.Fab")
+		(uuid "674476c0-722c-41af-b68e-c451ef8bbf36")
+		(effects
+			(font
+				(size 1 1)
+				(thickness 0.15)
+			)
+		)
+	)
+	(property "Datasheet" ""
+		(at 0 0 0)
+		(layer "F.Fab")
+		(hide yes)
+		(uuid "22621692-21bd-4ffc-b7b9-fb58bafa8246")
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+		)
+	)
+	(property "Description" ""
+		(at 0 0 0)
+		(layer "F.Fab")
+		(hide yes)
+		(uuid "13f5e281-e3dd-49e3-a08c-e12191217a13")
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+		)
+	)
+	(property "KiLib_Generator" "SMD_2terminal_chip_molded"
+		(at 0 0 0)
+		(layer "F.SilkS")
+		(hide yes)
+		(uuid "6a36915b-bf75-4134-a96b-7521c43210c3")
+		(effects
+			(font
+				(size 1 1)
+				(thickness 0.15)
+			)
+		)
+	)
+	(attr smd)
+	(duplicate_pad_numbers_are_jumpers no)
+	(fp_line
+		(start -1.91 -0.76)
+		(end -1.91 0.76)
+		(stroke
+			(width 0.12)
+			(type default)
+		)
+		(layer "F.SilkS")
+		(uuid "9d01a6ec-1583-4536-9f30-4622f4f5165a")
+	)
+	(fp_line
+		(start -1.91 0.76)
+		(end 0.5 0.76)
+		(stroke
+			(width 0.12)
+			(type default)
+		)
+		(layer "F.SilkS")
+		(uuid "b038a022-6f26-4a06-8e2a-067b8c9b6c6c")
+	)
+	(fp_line
+		(start 0.5 -0.76)
+		(end -1.91 -0.76)
+		(stroke
+			(width 0.12)
+			(type default)
+		)
+		(layer "F.SilkS")
+		(uuid "fe88b8e4-01f3-4c54-83c9-794dc82a7fc3")
+	)
+	(fp_line
+		(start -1.9 -0.75)
+		(end 1.9 -0.75)
+		(stroke
+			(width 0.05)
+			(type default)
+		)
+		(layer "F.CrtYd")
+		(uuid "d83d6fd8-ad32-448a-8b9e-783fd31322df")
+	)
+	(fp_line
+		(start -1.9 0.75)
+		(end -1.9 -0.75)
+		(stroke
+			(width 0.05)
+			(type default)
+		)
+		(layer "F.CrtYd")
+		(uuid "35c75158-0381-411f-8c0a-85f40cc36706")
+	)
+	(fp_line
+		(start 1.9 -0.75)
+		(end 1.9 0.75)
+		(stroke
+			(width 0.05)
+			(type default)
+		)
+		(layer "F.CrtYd")
+		(uuid "56bf79f5-0951-4566-96f3-b3b3cba32a51")
+	)
+	(fp_line
+		(start 1.9 0.75)
+		(end -1.9 0.75)
+		(stroke
+			(width 0.05)
+			(type default)
+		)
+		(layer "F.CrtYd")
+		(uuid "b7a1a5d8-1966-4656-89a9-2ea85e6b9041")
+	)
+	(fp_line
+		(start -1.05 -0.5)
+		(end 1.05 -0.5)
+		(stroke
+			(width 0.1)
+			(type default)
+		)
+		(layer "F.Fab")
+		(uuid "0255276f-c7be-498d-b0f9-64b2d5b3c62d")
+	)
+	(fp_line
+		(start -1.05 0.5)
+		(end -1.05 -0.5)
+		(stroke
+			(width 0.1)
+			(type default)
+		)
+		(layer "F.Fab")
+		(uuid "fea3a3c0-3956-4396-b2fa-23410306a0ee")
+	)
+	(fp_line
+		(start -0.65 -0.5)
+		(end -0.65 0.5)
+		(stroke
+			(width 0.1)
+			(type default)
+		)
+		(layer "F.Fab")
+		(uuid "0f973440-d014-4563-9db6-9bb60946703f")
+	)
+	(fp_line
+		(start 1.05 -0.5)
+		(end 1.05 0.5)
+		(stroke
+			(width 0.1)
+			(type default)
+		)
+		(layer "F.Fab")
+		(uuid "66c2c519-0d98-4be0-8929-a820a38863eb")
+	)
+	(fp_line
+		(start 1.05 0.5)
+		(end -1.05 0.5)
+		(stroke
+			(width 0.1)
+			(type default)
+		)
+		(layer "F.Fab")
+		(uuid "9581c887-1cea-497a-bda0-d8e58caf73d1")
+	)
+	(fp_text user "${REFERENCE}"
+		(at 0 0 0)
+		(layer "F.Fab")
+		(uuid "84a62524-b7b6-43cd-96c8-767b7a25b664")
+		(effects
+			(font
+				(size 0.4 0.4)
+				(thickness 0.06)
+			)
+		)
+	)
+	(pad "1" smd roundrect
+		(at -1.2 0)
+		(size 0.9 1)
+		(layers "F.Cu" "F.Mask" "F.Paste")
+		(roundrect_rratio 0.1)
+		(uuid "d44e947d-86ab-42d7-90b6-0901d17b7525")
+	)
+	(pad "2" smd roundrect
+		(at 1.2 0)
+		(size 0.9 1)
+		(layers "F.Cu" "F.Mask" "F.Paste")
+		(roundrect_rratio 0.1)
+		(uuid "5554a4da-2a20-4e3e-86e3-379a9b8fff0c")
+	)
+	(embedded_fonts no)
+	(model "${KIPRJMOD}/3d/APA2107SECK.step"
+		(offset
+			(xyz 0 0.43 0)
+		)
+		(scale
+			(xyz 1.1 1 1.5)
+		)
+		(rotate
+			(xyz -90 0 0)
+		)
+	)
+)

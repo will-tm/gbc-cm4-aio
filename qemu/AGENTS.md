@@ -15,8 +15,8 @@ hand-off state is reproduced (`bcm2711_boot_rom`). Roadmap: `TODO.md`
 flash, eMMC or the microSD card, in that order; they start BL31, U-Boot and
 Linux.
 
-`-M gbc-rk3506-aio` is mainboard v2.0 (`hardware/` on the branch
-`feature/rk3506`), which has a Rockchip RK3506G2 (three Cortex-A7, 128 MB of
+`-M gbc-rk3506-aio` is mainboard v2.0 (`hardware/mainboard-rk3506/`), which
+has a Rockchip RK3506G2 (three Cortex-A7, 128 MB of
 RAM inside) instead of a module, a W25N02KVZEIR NAND flash and an AIC8800D80
 for Wi-Fi. Its boot ROM loads the DRAM blob and U-Boot SPL from the flash, or
 from the microSD card when the flash has none or the BOOT button is held

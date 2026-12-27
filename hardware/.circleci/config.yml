@@ -1,12 +1,12 @@
 version: 2.1
 
-# The boards: on main the README's render of the mainboard, and on a v* tag every
-# board's fabrication files, published as the tag's GitHub release. Merged into
-# the pipelines that change hardware/ (.circleci/config.yml).
+# The boards: on main the README's renders of the mainboards, and on a v* tag
+# every board's fabrication files, published as the tag's GitHub release. Merged
+# into the pipelines that change hardware/ (.circleci/config.yml).
 #
 # Context (will-tm organization):
 #   github  GITHUB_TOKEN (contents: write on this repository): have the
-#           render published, and publish the release on a v* tag
+#           renders published, and publish the release on a v* tag
 
 executors:
   kicad:
@@ -16,7 +16,7 @@ executors:
     resource_class: will-tm/artemis
 
 jobs:
-  # A 3D render of the mainboard with hardware/render.sh.
+  # 3D renders of the mainboards with hardware/render.sh.
   pcb-render:
     executor: kicad
     steps:
@@ -26,15 +26,17 @@ jobs:
           command: KICAD_CLI=kicad-cli hardware/render.sh
       - store_artifacts:
           path: hardware/mainboard/pcb-3d.png
+      - store_artifacts:
+          path: hardware/mainboard-rk3506/pcb-3d.png
       - run:
-          name: Note the job that holds the render
+          name: Note the job that holds the renders
           command: echo "$CIRCLE_BUILD_NUM" > render-job
       - persist_to_workspace:
           root: .
           paths: [render-job]
 
-  # Has GitHub put the render on GitHub Pages (.github/workflows/pages.yml),
-  # where the README shows it from.
+  # Has GitHub put the renders on GitHub Pages (.github/workflows/pages.yml),
+  # where the README shows them from.
   pcb-publish:
     docker:
       - image: cimg/base:current
@@ -43,7 +45,7 @@ jobs:
       - attach_workspace:
           at: .
       - run:
-          name: Publish the render
+          name: Publish the renders
           command: |
             curl -fsS -H "Authorization: Bearer $GITHUB_TOKEN" \
               "https://api.github.com/repos/$CIRCLE_PROJECT_USERNAME/$CIRCLE_PROJECT_REPONAME/dispatches" \

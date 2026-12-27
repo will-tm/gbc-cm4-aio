@@ -44,20 +44,31 @@ The diagram shows the Raspberry Pi CM4; the Orange Pi CM4 takes its place on the
 
 ## Hardware
 
-<p align="center"><img src="https://will-tm.github.io/gbc-cm4-aio/pcb-3d.png" alt="3D render of the GBC CM4 AIO mainboard's back, with the CM4, display connector, USB-C and audio parts" width="80%"></p>
+<p align="center">
+  <img src="https://will-tm.github.io/gbc-cm4-aio/pcb-3d.png" alt="3D render of the back of mainboard v1.2, with the CM4, display connector, USB-C and audio parts" width="49%">
+  <img src="https://will-tm.github.io/gbc-cm4-aio/pcb-3d-rk3506.png" alt="3D render of the back of mainboard v2.0, with the RK3506G2, Wi-Fi module and antenna, display connector, USB-C and audio parts" width="49%">
+</p>
+
+There are two mainboards. v1.2, on the left, takes a Compute Module, and the images below are for it. v2.0 carries its
+own SoC, memory and radio instead.
+
+| Part    | v1.2                                                                    | v2.0                                                                   |
+| ------- | ----------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| Compute | Raspberry Pi CM4 Lite, 4 GB, wireless (rev 1.1), or Orange Pi CM4, 4 GB | Rockchip RK3506G2: three Cortex-A7 cores, 128 MB DDR3L in the package  |
+| Storage | microSD (J4)                                                            | 256 MB SPI NAND flash (U13), microSD (J4)                              |
+| Radio   | The CM4's Wi-Fi and Bluetooth                                           | FCU760K module (U20, AIC8800D80): Wi-Fi 6, Bluetooth 5.4, chip antenna |
+| USB     | USB-C (P1): charging and the CM4's USB 2.0                              | USB-C (P1): charging and the SoC's USB 2.0                             |
+
+Both have:
 
 | Part    | Detail                                                                                   |
 | ------- | ---------------------------------------------------------------------------------------- |
-| Module  | Raspberry Pi CM4 Lite, 4 GB, wireless (rev 1.1), or Orange Pi CM4, 4 GB                  |
-| Storage | microSD (J4)                                                                             |
 | Display | JDI LT031MDZ4000, 720 × 720 IPS, DSI1, on its adapter board                              |
 | Input   | D-pad, A, B, Start, Select, a three-way navigation switch (SW3), extra X/Y contacts (J6) |
-| Sound   | PCM5102A DAC (U5), PAM8302A amplifier, speaker and headphone jack (J2)                   |
+| Sound   | PCM5102A or, on v2.0, PCM5100A DAC (U5), PAM8302A amplifier, speaker, headphone jack     |
 | Power   | MCP73871 charger (U9), TPS61022 boost, MAX17048G fuel gauge (U4), GPIO power latch (Q3)  |
-| USB     | USB-C (P1): charging and the CM4's USB 2.0                                               |
-| Radio   | The CM4's Wi-Fi and Bluetooth                                                            |
 
-Each module has its own image and its own QEMU machine:
+Each Compute Module has its own image and its own QEMU machine:
 
 |                 | Raspberry Pi CM4 Lite | Orange Pi CM4                     |
 | --------------- | --------------------- | --------------------------------- |
@@ -70,14 +81,16 @@ Each module has its own image and its own QEMU machine:
 
 On the Orange Pi CM4, a bootloader in the module's SPI flash or eMMC runs instead of the card's.
 
-The KiCad projects are in [`hardware/`](hardware/), the mainboard in KiCad 10 and the adapters in KiCad 8:
+The KiCad projects are in [`hardware/`](hardware/), the mainboards in KiCad 10 and the adapters in KiCad 8:
 
 - [`mainboard`](hardware/mainboard/gbc-cm4-aio.kicad_pro): the GBC mainboard, v1.2. Its schematic is a block
   diagram over five sheets: power, compute module, display, audio and controls.
+- [`mainboard-rk3506`](hardware/mainboard-rk3506/gbc-cm4-aio.kicad_pro): the mainboard with an RK3506G2, v2.0. Its
+  eight sheets are power, SoC, the SoC's supplies, storage, wireless, display, audio and controls.
 - [`lt031mdz4000-adapter`](hardware/lt031mdz4000-adapter/gbc-cm4-aio-flex.kicad_pro): the DSI adapter for the
   LT031MDZ4000 panel.
 - [`ls029b3sx02-adapter`](hardware/ls029b3sx02-adapter/gbc-cm4-aio-flex.kicad_pro): an evaluation adapter for the Sharp
-  LS029B3SX02.
+  LS029B3SX02, on v1.2 only: the panel takes four DSI lanes and the RK3506G2 has two.
 
 Which GPIO drives what is in the [board map](hardware/board-map.md).
 
@@ -152,8 +165,9 @@ hotkey. On PaperPlane the navigation switch's click is the Menu button and the h
 - [`AGENTS.md`](AGENTS.md): the repository layout, and what to regenerate after a change.
 - [`qemu/AGENTS.md`](qemu/AGENTS.md): the emulator's patch series and device models.
 
-CircleCI renders the mainboard in 3D on board changes and commits the picture above on `main`. A `v*` tag on `main`
-builds every image, exports every board's Gerbers and drill files, and publishes them as the tag's GitHub release.
+CircleCI renders the mainboards in 3D on board changes and, on `main`, publishes the pictures above. A `v*` tag on
+`main` builds every image, exports every board's Gerbers and drill files, and publishes them as the tag's GitHub
+release.
 
 ## Disclaimers
 

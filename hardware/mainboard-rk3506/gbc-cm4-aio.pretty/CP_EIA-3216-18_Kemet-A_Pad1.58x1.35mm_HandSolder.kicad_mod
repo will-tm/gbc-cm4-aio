@@ -1,0 +1,214 @@
+(footprint "CP_EIA-3216-18_Kemet-A_Pad1.58x1.35mm_HandSolder"
+	(version 20260206)
+	(generator "pcbnew")
+	(generator_version "10.0")
+	(layer "F.Cu")
+	(descr "Tantalum Capacitor SMD Kemet-A (3216-18 Metric), IPC_7351 nominal, (Body size from: http://www.kemet.com/Lists/ProductCatalog/Attachments/253/KEM_TC101_STD.pdf), generated with kicad-footprint-generator")
+	(tags "capacitor tantalum")
+	(property "Reference" "REF**"
+		(at -4.3325 -0.01 0)
+		(layer "F.SilkS")
+		(uuid "d892af25-ede2-49b3-86fc-b7a9b8a4e72c")
+		(effects
+			(font
+				(size 1 1)
+				(thickness 0.15)
+			)
+		)
+	)
+	(property "Value" "CP_EIA-3216-18_Kemet-A_Pad1.58x1.35mm_HandSolder"
+		(at 0 1.75 0)
+		(layer "F.Fab")
+		(uuid "960e443c-482c-4df1-aa5a-88f732fdb633")
+		(effects
+			(font
+				(size 1 1)
+				(thickness 0.15)
+			)
+		)
+	)
+	(property "Datasheet" ""
+		(at 0 0 0)
+		(unlocked yes)
+		(layer "F.Fab")
+		(hide yes)
+		(uuid "ee05fe80-5539-4773-92ad-849b2794fbfa")
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+		)
+	)
+	(property "Description" ""
+		(at 0 0 0)
+		(unlocked yes)
+		(layer "F.Fab")
+		(hide yes)
+		(uuid "c2a5baba-9056-4f8f-885e-564899bbd42e")
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+		)
+	)
+	(attr smd)
+	(duplicate_pad_numbers_are_jumpers no)
+	(fp_line
+		(start -2.485 -0.935)
+		(end -2.485 0.935)
+		(stroke
+			(width 0.12)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "b6c98225-8bf7-4d58-8f9f-f392a86147fd")
+	)
+	(fp_line
+		(start -2.485 0.935)
+		(end 1.6 0.935)
+		(stroke
+			(width 0.12)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "4d79892e-3fb9-427d-9866-ea3b6536cb44")
+	)
+	(fp_line
+		(start 1.6 -0.935)
+		(end -2.485 -0.935)
+		(stroke
+			(width 0.12)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "69f75528-80ee-42e1-9335-b3162fdb1b57")
+	)
+	(fp_line
+		(start -2.48 -1.05)
+		(end 2.48 -1.05)
+		(stroke
+			(width 0.05)
+			(type solid)
+		)
+		(layer "F.CrtYd")
+		(uuid "ee70d67a-4f1a-4453-9c04-a02b8c6c17bb")
+	)
+	(fp_line
+		(start -2.48 1.05)
+		(end -2.48 -1.05)
+		(stroke
+			(width 0.05)
+			(type solid)
+		)
+		(layer "F.CrtYd")
+		(uuid "33eaf41c-0bc1-4517-a42c-81c03c630b2b")
+	)
+	(fp_line
+		(start 2.48 -1.05)
+		(end 2.48 1.05)
+		(stroke
+			(width 0.05)
+			(type solid)
+		)
+		(layer "F.CrtYd")
+		(uuid "53c5133e-74b2-4e07-af5f-27f5273bed47")
+	)
+	(fp_line
+		(start 2.48 1.05)
+		(end -2.48 1.05)
+		(stroke
+			(width 0.05)
+			(type solid)
+		)
+		(layer "F.CrtYd")
+		(uuid "58bfbfc2-0114-4448-9aa5-68026ec874aa")
+	)
+	(fp_line
+		(start -1.6 -0.4)
+		(end -1.6 0.8)
+		(stroke
+			(width 0.1)
+			(type solid)
+		)
+		(layer "F.Fab")
+		(uuid "5457d3b6-cd39-4731-a7fb-907c230f3a34")
+	)
+	(fp_line
+		(start -1.6 0.8)
+		(end 1.6 0.8)
+		(stroke
+			(width 0.1)
+			(type solid)
+		)
+		(layer "F.Fab")
+		(uuid "bdfd0ca7-8100-4d7f-8fb3-86cd7ec018af")
+	)
+	(fp_line
+		(start -1.2 -0.8)
+		(end -1.6 -0.4)
+		(stroke
+			(width 0.1)
+			(type solid)
+		)
+		(layer "F.Fab")
+		(uuid "dfa5d7ec-0e11-4259-8665-431676d41beb")
+	)
+	(fp_line
+		(start 1.6 -0.8)
+		(end -1.2 -0.8)
+		(stroke
+			(width 0.1)
+			(type solid)
+		)
+		(layer "F.Fab")
+		(uuid "c41299b4-61fc-4e42-b2a0-6897857b20ef")
+	)
+	(fp_line
+		(start 1.6 0.8)
+		(end 1.6 -0.8)
+		(stroke
+			(width 0.1)
+			(type solid)
+		)
+		(layer "F.Fab")
+		(uuid "bbb3b9f8-703e-44ab-9f44-f323979b98ce")
+	)
+	(fp_text user "${REFERENCE}"
+		(at 0 0 0)
+		(layer "F.Fab")
+		(uuid "cd7629be-929a-4c9f-9054-1ed50e56292e")
+		(effects
+			(font
+				(size 0.8 0.8)
+				(thickness 0.12)
+			)
+		)
+	)
+	(pad "1" smd roundrect
+		(at -1.4375 0)
+		(size 1.575 1.35)
+		(layers "F.Cu" "F.Mask" "F.Paste")
+		(roundrect_rratio 0.1851851852)
+		(zone_connect 2)
+		(uuid "a5a6eca8-532e-4451-a30c-a7cdbe632091")
+	)
+	(pad "2" smd roundrect
+		(at 1.4375 0)
+		(size 1.575 1.35)
+		(layers "F.Cu" "F.Mask" "F.Paste")
+		(roundrect_rratio 0.1851851852)
+		(uuid "acc810bd-f43f-4b13-b3ca-7334e6e38c35")
+	)
+	(embedded_fonts no)
+	(model "${KICAD10_3DMODEL_DIR}/Capacitor_Tantalum_SMD.3dshapes/CP_EIA-3216-18_Kemet-A.step"
+		(offset
+			(xyz 0 0 0)
+		)
+		(scale
+			(xyz 1 1 1)
+		)
+		(rotate
+			(xyz 0 0 0)
+		)
+	)
+)

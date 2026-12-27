@@ -15,7 +15,7 @@ for pcb in hardware/*/*.kicad_pcb; do
     board=$(basename "$(dirname "$pcb")")
     dir=$(mktemp -d)
     "$cli" pcb export gerbers --board-plot-params --output "$dir/" "$pcb"
-    "$cli" pcb export drill --format excellon --output "$dir/" "$pcb"
+    "$cli" pcb export drill --format excellon --excellon-separate-th --output "$dir/" "$pcb"
     (cd "$dir" && python3 -m zipfile -c "$out/$board-$tag.zip" *)
     rm -rf "$dir"
     echo "$out/$board-$tag.zip"
