@@ -1,0 +1,1011 @@
+frontend: the Compute Module chips
+
+The build takes rk3566 and bcm2711 as platforms and packs a folder for each.
+The mainboard's settings are the same with both, so bcm2711.json takes them
+from rk3566.json: Menu, the navigation switch's click, is the hotkey, and as
+there are no shoulder buttons its other combinations are on the D-pad, the
+face buttons and Select.
+
+diff --git a/frontend/chips/h700.json b/frontend/chips/h700.json
+index 07dd5f81def3184773c8923b3f15eaf171569c11..ff5b1ddd13db3795ef91d6bc547c9c15f52bd5cb 100644
+--- a/frontend/chips/h700.json
++++ b/frontend/chips/h700.json
+@@ -85,6 +85,7 @@
+       "# read after this and can still change any of them, on purpose. The V4's list, with this device's",
+       "# rotation and refresh rate."
+     ],
++    "gpu_driver": "Panfrost",
+     "display_heading": "no rotation",
+     "buttons_heading": "; Bluetooth controllers by autodetect",
+     "autoconfig_protected": [
+@@ -114,6 +115,8 @@
+       "\t\tdefault \"pp_mix\"",
+       "\t}"
+     ],
++    "asound_volume": [],
++    "asound_direct_slave": "hw:0,0",
+     "asound_tv": [
+       "# pp_hdmi: the TV's sound (HDMI), the card whose id is HDMI (the audio hub's machine driver,",
+       "# \"soundcard-mach,name\"; card 1 on the RG SP), by name so that its number does not matter.",
+@@ -177,6 +180,19 @@
+       "  Tailscale the tailnet address works too. User paperplane, password paperplane: change it on the",
+       "  web page. Folders a computer shares appear on Folders as New."
+     ],
++    "menu_buttons": [
++      "  A open or play, B back, L/R a page, L2/R2 next letter. Start: Settings."
++    ],
++    "menu_power": [
++      "  Tap Power: sleep. Press Power again to wake."
++    ],
++    "menu_power_off": [
++      "  Hold Power for a second: power off (Settings can make it ask first)."
++    ],
++    "menu_timers": [
++      "  Settings has three more timers: Screen off delay (counted from the screensaver's start when",
++      "  it plays), then Sleep delay, then Power off delay (15 m at first)."
++    ],
+     "lid_menu": [
+       "  Close the lid: sleep. Open it to wake."
+     ],
+@@ -192,6 +208,9 @@
+       "  Menu+X RetroArch's menu (Menu+X again, or Resume, to go back to the game). Settings changed",
+       "  there are kept only after Main Menu > Configuration File > Save Current Configuration."
+     ],
++    "game_power_off": [
++      "  Hold Power for a second: power off. The game resumes at the next start (Settings, Resume game)."
++    ],
+     "game_sleep": [
+       "  Tap Power or close the lid: sleep, and the game carries on when you wake it."
+     ]
+diff --git a/frontend/chips/rk3326.json b/frontend/chips/rk3326.json
+index bea5fd713f964bb5a3e2005d800c6879ebfa9856..f17c14f2066060a835b1151799eb25c64d85d52b 100644
+--- a/frontend/chips/rk3326.json
++++ b/frontend/chips/rk3326.json
+@@ -69,6 +69,7 @@
+       "# this file (a host test checks). PaperPlane/retroarch-append.cfg on GAMES is read after this and",
+       "# can still change any of them, on purpose."
+     ],
++    "gpu_driver": "Panfrost",
+     "display_heading": "the panel's mounting",
+     "buttons_heading": "",
+     "autoconfig_protected": [],
+@@ -86,6 +87,8 @@
+     "asound_default_slave": [
+       "\tslave.pcm \"pp_mix\""
+     ],
++    "asound_volume": [],
++    "asound_direct_slave": "hw:0,0",
+     "asound_tv": [],
+     "asound_bt": [],
+     "boxart_size": "300 x 416",
+@@ -105,6 +108,19 @@
+       "  Tailscale the tailnet address works too. User paperplane, password paperplane: change it on the",
+       "  web page. Folders a computer shares appear on Folders as New."
+     ],
++    "menu_buttons": [
++      "  A open or play, B back, L/R a page, L2/R2 next letter. Start: Settings."
++    ],
++    "menu_power": [
++      "  Tap Power: sleep. Press Power again to wake."
++    ],
++    "menu_power_off": [
++      "  Hold Power for a second: power off (Settings can make it ask first)."
++    ],
++    "menu_timers": [
++      "  Settings has three more timers: Screen off delay (counted from the screensaver's start when",
++      "  it plays), then Sleep delay, then Power off delay (15 m at first)."
++    ],
+     "lid_menu": [],
+     "charger_menu": [
+       "  On the charger it never sleeps: the screen only goes off. Unplugged after a Power tap,",
+@@ -119,6 +135,9 @@
+       "  F+X RetroArch's menu (F+X again, or Resume, to go back to the game). Settings changed",
+       "  there are kept only after Main Menu > Configuration File > Save Current Configuration."
+     ],
++    "game_power_off": [
++      "  Hold Power for a second: power off. The game resumes at the next start (Settings, Resume game)."
++    ],
+     "game_sleep": [
+       "  Tap Power: sleep, and the game carries on when you wake it (not on the charger)."
+     ]
+diff --git a/frontend/chips/rk3566.json b/frontend/chips/rk3566.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..d22d7b153df0d848c49eb46ad2ffdd7f56321e29
+--- /dev/null
++++ b/frontend/chips/rk3566.json
+@@ -0,0 +1,175 @@
++{
++  "comment": "The RK3566's values for the frontend's templates (frontend/templates/*.in, scripts/render_frontend.py): the GBC CM4 AIO with an Orange Pi CM4. Text lines are lists; buttons are [name, joydev number] in the order of their retroarch.cfg lines.",
++  "values": {
++    "header": [
++      "# PaperPlane: RetroArch settings for the GBC CM4 AIO (platforms rk3566 and bcm2711). On the",
++      "# read-only root. RetroArch reads, in order: this file, then on GAMES PaperPlane/retroarch.cfg",
++      "# (written by RetroArch's own \"Save Current Configuration\", only once saved), then",
++      "# retroarch-protected.cfg beside this file (only with that saved file), then the menu's runtime",
++      "# file, then PaperPlane/retroarch-append.cfg on GAMES, which can still change anything."
++    ],
++    "refresh_why": [
++      "# Fallback only (RetroArch's own default). The menu writes the refresh rate of the mode on",
++      "# screen into /run/paperplane/retroarch-runtime.cfg, read after this file."
++    ],
++    "refresh_rate": "60",
++    "autoswitch_why": [
++      "# launch, once at start and once at exit."
++    ],
++    "rotation_why": [
++      "# The panel scans the way the menu draws (the menu runs with no rotation here)."
++    ],
++    "rotation": "0",
++    "rate_skew_why": [
++      "# A 59.73 Hz game runs about 0.5% fast on the 60 Hz panel, resampled to stay in sync: within the",
++      "# 5% skew below."
++    ],
++    "buttons_why": [
++      "# ---- Buttons: /dev/input/js0 (GBC AIO Gamepad). No udev on this system, so the udev joypad driver",
++      "# sees nothing. Numbers are joydev's order of the gamepad's key codes, ascending (Linux 7.2",
++      "# drivers/input/joydev.c:953-965), from the codes its device tree gives: B 304, A 305, X 307, Y 308,",
++      "# Select 314, Start 315, Menu 316 (the navigation switch pressed), Up 544, Down 545, Left 546,",
++      "# Right 547. There are no shoulder buttons."
++    ],
++    "autodetect": "false",
++    "max_users": "1",
++    "autoconfig_cfg": [],
++    "buttons": [
++      ["b", "0"],
++      ["a", "1"],
++      ["x", "2"],
++      ["y", "3"],
++      ["select", "4"],
++      ["start", "5"],
++      ["up", "7"],
++      ["down", "8"],
++      ["left", "9"],
++      ["right", "10"]
++    ],
++    "sticks_why": [
++      "# No sticks: joydev axes 0 X and 1 Y are the D-pad while D-pad as stick (Settings > Hotkeys) is on, + right",
++      "# and down."
++    ],
++    "axes": [
++      ["l_x_plus", "+0"],
++      ["l_x_minus", "-0"],
++      ["l_y_plus", "+1"],
++      ["l_y_minus", "-1"]
++    ],
++    "hotkey_why": [
++      "# Menu is the hotkey. With it held: Start back to the menu, Up save state, Down load state, Left and",
++      "# Right the state slot, B fast forward on or off, Y the FPS, X RetroArch's menu (RGUI), Select and A",
++      "# the menu's Switch game and D-pad as stick (input_switch_game_btn and input_dpad_stick_btn, which",
++      "# RetroArch does nothing with);",
++      "# Screenshot has no button. The menu's Settings > Hotkeys changes them in the saved settings on GAMES."
++    ],
++    "hotkey_btn": "6",
++    "protected_header": [
++      "# PaperPlane: settings that games need on this device (the GBC CM4 AIO, platforms rk3566 and",
++      "# bcm2711), applied again at every launch after the settings saved from RetroArch's menu",
++      "# (GAMES/PaperPlane/retroarch.cfg), so that no choice made there can stop games from starting,",
++      "# showing, sounding, taking the buttons or finding their files. Read only when that saved file",
++      "# exists. Each value is the same as in retroarch.cfg beside this file (a host test checks).",
++      "# PaperPlane/retroarch-append.cfg on GAMES is read after this and can still change any of them, on",
++      "# purpose."
++    ],
++    "gpu_driver": "Panfrost",
++    "display_heading": "no rotation",
++    "buttons_heading": "",
++    "autoconfig_protected": [],
++    "asound_header": [
++      "# PaperPlane on the GBC CM4 AIO (platforms rk3566 and bcm2711). PaperPlane supplies no ALSA",
++      "# configuration; alsa-lib's own files are PaperPlane's (/usr/share/alsa)."
++    ],
++    "asound_default_why": [
++      "# default: software mixing on card 0, the PCM5102A, at rate 44100 and 16 periods of 512 frames, within",
++      "# the I2S controllers' and their DMA's limits (Linux 7.2 rockchip_i2s_tdm.c, pl330.c",
++      "# pl330_prep_dma_cyclic(); bcm2835-i2s.c, bcm2835-dma.c bcm2835_dma_prep_dma_cyclic();",
++      "# soc-generic-dmaengine-pcm.c:123-129). A program's period is the mixer's.",
++      "# The DAC has no volume: pp_vol scales a program's sound by the menu's volume before it is mixed.",
++      "# direct: no mixing, for a test of lower latency. To try it, add"
++    ],
++    "asound_env_why": [],
++    "asound_default_slave": [
++      "\tslave.pcm \"pp_vol\""
++    ],
++    "asound_volume": [
++      "# The volume (the menu's src/core/softvol.h): a mixer control on card 0 that the menu makes and writes, 0 to 20;",
++      "# 0 is silence, the rest -47.5 dB to 0 dB.",
++      "pcm.pp_vol {",
++      "\ttype softvol",
++      "\tslave.pcm \"pp_mix\"",
++      "\tcontrol {",
++      "\t\tname \"PaperPlane Playback Volume\"",
++      "\t\tcard 0",
++      "\t}",
++      "\tmin_dB -50.0",
++      "\tmax_dB 0.0",
++      "\tresolution 21",
++      "}",
++      "pcm.pp_direct_vol {",
++      "\ttype softvol",
++      "\tslave.pcm \"hw:0,0\"",
++      "\tcontrol {",
++      "\t\tname \"PaperPlane Playback Volume\"",
++      "\t\tcard 0",
++      "\t}",
++      "\tmin_dB -50.0",
++      "\tmax_dB 0.0",
++      "\tresolution 21",
++      "}"
++    ],
++    "asound_direct_slave": "pp_direct_vol",
++    "asound_tv": [],
++    "asound_bt": [],
++    "boxart_size": "300 x 416",
++    "hotkey_name": "Menu",
++    "network_files": [
++      "PaperPlane/tailscale/                Tailscale's sign-in (Settings > Network > Tailscale).",
++      "PaperPlane/sync/                     Syncthing's settings, keys and database (Settings > Network > Syncthing)."
++    ],
++    "network_help": [
++      "",
++      "Tailscale and Syncthing: off until switched on in Settings > Network. They run while Wi-Fi is",
++      "connected and are paused during games.",
++      "  Tailscale: sign in with the QR code on Settings > Network > Tailscale, or put an auth key in",
++      "  PaperPlane/tailscale/authkey. Turn off key expiry for the handheld in Tailscale's admin console.",
++      "  SSH works over the tailnet.",
++      "  Syncthing: the web page's address is on Settings > Network > Syncthing > Web page; over",
++      "  Tailscale the tailnet address works too. User paperplane, password paperplane: change it on the",
++      "  web page. Folders a computer shares appear on Folders as New."
++    ],
++    "menu_buttons": [
++      "  A open or play, B back, Left/Right a page. Start: Settings, where Y goes to the next tab.",
++      "  Menu is the navigation switch pressed; pushed up or down, it is the volume keys."
++    ],
++    "menu_power": [
++      "  Power switch off: the device shuts down, in a game too."
++    ],
++    "menu_power_off": [],
++    "menu_timers": [
++      "  Settings has one more timer: Screen off delay (counted from the screensaver's start when it",
++      "  plays)."
++    ],
++    "lid_menu": [],
++    "charger_menu": [],
++    "game_buttons": [
++      "  Menu+Start back to the menu. Menu+Up save state. Menu+Down load state.",
++      "  Menu+Select pause and switch between recent games (B goes back to the game).",
++      "  Menu+B fast forward on or off. Menu+Left/Right state slot.",
++      "  Menu+A D-pad as left stick, on or off (N64, Dreamcast, PSP, PS1, Ports).",
++      "  Menu+Y FPS on or off. Settings, Hotkeys changes these buttons.",
++      "  Menu+X RetroArch's menu (Menu+X again, or Resume, to go back to the game). Settings changed",
++      "  there are kept only after Main Menu > Configuration File > Save Current Configuration.",
++      "  Game Boy Advance: Y is L and X is R.",
++      "  Nintendo 64: Y is Z and X is R. Hold Select for the C buttons: A right, B down, Y left, X up.",
++      "  Z or R with a C button: hold Y or X first, then Select. The D-pad is the stick; Menu+A makes it",
++      "  the D-pad.",
++      "  Other systems' L and R have no button."
++    ],
++    "game_power_off": [
++      "  Power switch off: the device shuts down. The game resumes at the next start (Settings, Resume game)."
++    ],
++    "game_sleep": []
++  }
++}
+diff --git a/frontend/templates/asound.conf.in b/frontend/templates/asound.conf.in
+index 260f1e7ffccaf4c3407633230ec7c83bd3dbb814..dac16b998cb61484817d30943b7305fed6c4cde0 100644
+--- a/frontend/templates/asound.conf.in
++++ b/frontend/templates/asound.conf.in
+@@ -32,8 +32,9 @@ pcm.pp_mix {
+ }
+ pcm.direct {
+ 	type plug
+-	slave.pcm "hw:0,0"
++	slave.pcm "@asound_direct_slave@"
+ }
++@asound_volume@
+ @asound_tv@
+ @asound_bt@
+ ctl.!default {
+diff --git a/frontend/templates/games-readme.txt.in b/frontend/templates/games-readme.txt.in
+index ea3285be42fb4742b6594a7fef1d0abd38618411..dfac73647a9ae93999090b57f64b684103f96c6a 100644
+--- a/frontend/templates/games-readme.txt.in
++++ b/frontend/templates/games-readme.txt.in
+@@ -93,23 +93,22 @@ PaperPlane/recent/                   Recent games: the list and each game's last
+ @network_help@
+ 
+ Buttons in the menu:
+-  A open or play, B back, L/R a page, L2/R2 next letter. Start: Settings.
++@menu_buttons@
+   Volume keys: volume. @hotkey_name@ with the volume keys: brightness.
+   @hotkey_name@ alone: Recent games (Settings, Recent games).
+-  Tap Power: sleep. Press Power again to wake.
++@menu_power@
+ @lid_menu@
+-  Hold Power for a second: power off (Settings can make it ask first).
++@menu_power_off@
+   Screensaver: after Screensaver delay (2 m at first) with no key, the games' clips play full
+   screen. A plays the game shown, any other key goes back. Its sound: Screensaver sound.
+   When the screen has gone off, any key turns it on and does nothing else.
+-  Settings has three more timers: Screen off delay (counted from the screensaver's start when
+-  it plays), then Sleep delay, then Power off delay (15 m at first).
++@menu_timers@
+   Settings, "RetroArch settings": RetroArch's own menu with no game. Quit it to come back.
+ @charger_menu@
+ 
+ Buttons in a game:
+ @game_buttons@
+ @game_sleep@
+-  Hold Power for a second: power off. The game resumes at the next start (Settings, Resume game).
++@game_power_off@
+ 
+ Eject this volume before removing the card.
+diff --git a/frontend/templates/retroarch-protected.cfg.in b/frontend/templates/retroarch-protected.cfg.in
+index a7bb2e3e429fed069ed8664527a7fecee22e3074..f5c57bd035a66281c30106e5c54541fdb60840ce 100644
+--- a/frontend/templates/retroarch-protected.cfg.in
++++ b/frontend/templates/retroarch-protected.cfg.in
+@@ -1,6 +1,6 @@
+ @protected_header@
+ 
+-# ---- Display: KMS, GLES on Mesa's Panfrost, the panel's own mode, @display_heading@
++# ---- Display: KMS, GLES on Mesa's @gpu_driver@, the panel's own mode, @display_heading@
+ video_driver = "gl"
+ video_context_driver = "kms"
+ video_fullscreen = "true"
+diff --git a/frontend/templates/retroarch.cfg.in b/frontend/templates/retroarch.cfg.in
+index 197c8f4cd211ec51aaf5ce2654b68b309311f564..c20f05618f02896f89016499183bacbf30550c43 100644
+--- a/frontend/templates/retroarch.cfg.in
++++ b/frontend/templates/retroarch.cfg.in
+@@ -1,6 +1,6 @@
+ @header@
+ 
+-# ---- Display: KMS, GLES on Mesa's Panfrost
++# ---- Display: KMS, GLES on Mesa's @gpu_driver@
+ video_driver = "gl"
+ video_context_driver = "kms"
+ video_fullscreen = "true"
+diff --git a/scripts/build_media.sh b/scripts/build_media.sh
+index 7770acfdc08b029e6ae86e44d7df50690eb15925..50bbd34f12b7c68f0627baae3c149565441d3759 100644
+--- a/scripts/build_media.sh
++++ b/scripts/build_media.sh
+@@ -5,7 +5,8 @@
+ # ffmpeg is built once into out/ffmpeg (about 5 minutes) and kept while its stamp (scripts/buildstamp.py) matches: a
+ # changed pin, SDK or scripts/build_media_inner.sh builds it again. pp-media, ffmpeg and tinyalsa each get their stamp.
+ # PLATFORM=h700 sh scripts/build_media.sh: the RG SP's build (Cortex-A53, the same source and sound), from the
+-# same pinned archives, into out/ffmpeg-a53, out/tinyalsa-a53 and out/device-h700/pp-media.
++# same pinned archives, into out/ffmpeg-a53, out/tinyalsa-a53 and out/device-h700/pp-media. PLATFORM=rk3566 (Cortex-A55)
++# and bcm2711 (Cortex-A72): the same way, into the folders with -a55 and -a72 and out/device-<chip>/pp-media.
+ set -eu
+ cd "$(dirname "$0")/.."
+ PLATFORM=${PLATFORM:-rk3326}
+@@ -21,4 +22,4 @@ docker run --rm --name pp-menu-build-media-$PLATFORM --platform linux/arm64 --ne
+   -e FF_TARBALL="/src/$ff" -e TA_TARBALL="/src/$ta" -e PP_VERSION="$ver" -e PLATFORM="$PLATFORM" \
+   "$IMG" sh scripts/build_media_inner.sh
+ python3 -I scripts/buildstamp.py done "media-$PLATFORM"
+-if [ "$PLATFORM" = h700 ]; then ls -l out/device-h700/pp-media; else ls -l out/device/pp-media; fi
++if [ "$PLATFORM" = rk3326 ]; then ls -l out/device/pp-media; else ls -l "out/device-$PLATFORM/pp-media"; fi
+diff --git a/scripts/build_media_inner.sh b/scripts/build_media_inner.sh
+index 4400e8bbda91c666c3e1658f32ea19929d9f4c5a..8a9dab7e16ca00bb0bd0ab1103226e7365eff875 100644
+--- a/scripts/build_media_inner.sh
++++ b/scripts/build_media_inner.sh
+@@ -2,16 +2,18 @@
+ # Inside PaperPlane's musl SDK, set media (scripts/build_media.sh). Builds ffmpeg (decode only, LGPL: no --enable-gpl, no
+ # --enable-nonfree) into out/ffmpeg, tinyalsa into out/tinyalsa, then pp-media.
+ # PLATFORM=h700 (the RG SP): the same archives and options for the Cortex-A53, into out/ffmpeg-a53 and
+-# out/tinyalsa-a53, then `make media PLATFORM=h700` (out/device-h700/pp-media). The V4's
+-# folders, options and output are unchanged.
++# out/tinyalsa-a53, then `make media PLATFORM=h700` (out/device-h700/pp-media). PLATFORM=rk3566 (Cortex-A55) and bcm2711
++# (Cortex-A72): the same way. The V4's folders, options and output are unchanged.
+ set -eu
+ J=$(nproc)
+ PLATFORM=${PLATFORM:-rk3326}
+-if [ "$PLATFORM" = h700 ]; then
+-  CPU=cortex-a53; FFO=out/ffmpeg-a53; TAO=out/tinyalsa-a53; LOG=out/ffmpeg-a53
+-else
+-  CPU=cortex-a35; FFO=out/ffmpeg; TAO=out/tinyalsa; LOG=out/ffmpeg
+-fi
++case $PLATFORM in
++  h700) core=a53 ;;
++  rk3566) core=a55 ;;
++  bcm2711) core=a72 ;;
++  *) core= ;;
++esac
++CPU=cortex-${core:-a35}; FFO=out/ffmpeg${core:+-$core}; TAO=out/tinyalsa${core:+-$core}; LOG=$FFO
+ if [ ! -f $FFO/lib/libavcodec.a ]; then
+   rm -rf /tmp/ff && mkdir -p /tmp/ff && tar -xJf "$FF_TARBALL" -C /tmp/ff --strip-components=1
+   cd /tmp/ff
+@@ -43,8 +45,4 @@ if [ ! -f $TAO/lib/libtinyalsa.a ]; then
+   ar rcs $TAO/lib/libtinyalsa.a /tmp/ta/*.o
+   cp /tmp/ta/include/tinyalsa/*.h $TAO/include/tinyalsa/
+ fi
+-if [ "$PLATFORM" = h700 ]; then
+-  make media PLATFORM=h700 PP_VERSION="$PP_VERSION"
+-else
+-  make media PP_VERSION="$PP_VERSION"
+-fi
++make media PLATFORM="$PLATFORM" PP_VERSION="$PP_VERSION"
+diff --git a/scripts/build_menu.sh b/scripts/build_menu.sh
+index 6bd86b47786caaf6099c9604a066d6facf0a6d27..8d988c9c386ba8c7d2f5ecb5732dce5d3151a5de 100755
+--- a/scripts/build_menu.sh
++++ b/scripts/build_menu.sh
+@@ -3,12 +3,12 @@
+ # src/core/chip.h; Makefile MCPU), the theme converter ppthemec, the scraper pp-scrape and RetroAchievements' pp-raproxy beside it (Makefile
+ # themec-device, scrape-device, raproxy-device). The scraper's developer key is read here, on the host, from the key file outside every
+ # repository (scripts/ss_key.py: out/gen/ss_key.h, scrambled; without the file, a build without a key). Each is built
+-# once into out/device/ and copied to the H700's folder, out/device-h700/ (the names the scripts read; the binaries
+-# take any screen size), so both chips' frontend folders carry the same files. PLATFORM changes nothing here (kept for
+-# the callers).
++# once into out/device/ and copied to the other chips' folders, out/device-<chip>/ (the names the scripts read; the
++# binaries take any screen size), so every chip's frontend folder carries the same files. PLATFORM changes nothing here
++# (kept for the callers).
+ # PP_VERSION: the version the binary reports (default: the commit's hash and -dirty, never a tag name, so a release's
+ # tag changes no built byte; as scripts/build_media.sh and the Makefile). No network.
+-# Both copies get their stamp (scripts/buildstamp.py): what they were built from, checked before they are packed.
++# Every copy gets its stamp (scripts/buildstamp.py): what they were built from, checked before they are packed.
+ # PAPERPLANE_BASE: the PaperPlane checkout (its build SDKs; default ../paperplane).
+ set -eu
+ cd "$(dirname "$0")/.."
+@@ -24,11 +24,9 @@ ver=${PP_VERSION:-$(git describe --always --dirty --exclude='*' --abbrev=12 2>/d
+ PAPERPLANE_BASE=$BASE PP_VERSION=$ver python3 -I scripts/buildstamp.py start menu
+ docker run --rm --name pp-menu-build-menu --platform linux/arm64 --network none -v "$PWD":/w -w /w "$IMG" \
+   make device themec-device scrape-device raproxy-device PP_VERSION="$ver" PLATFORM=rk3326
+-mkdir -p out/device-h700
+-cp out/device/pp-menu out/device-h700/pp-menu
+-cp out/device/ppthemec out/device-h700/ppthemec
+-cp out/device/pp-scrape out/device-h700/pp-scrape
+-cp out/device/pp-raproxy out/device-h700/pp-raproxy
++for chip in h700 rk3566 bcm2711; do
++  mkdir -p out/device-$chip
++  for f in pp-menu ppthemec pp-scrape pp-raproxy; do cp out/device/$f out/device-$chip/$f; done
++done
+ python3 -I scripts/buildstamp.py done menu
+-ls -l out/device/pp-menu out/device-h700/pp-menu out/device/ppthemec out/device-h700/ppthemec out/device/pp-scrape \
+-  out/device-h700/pp-scrape out/device/pp-raproxy out/device-h700/pp-raproxy
++for f in pp-menu ppthemec pp-scrape pp-raproxy; do ls -l out/device/$f out/device-*/$f; done
+diff --git a/scripts/build_previews.py b/scripts/build_previews.py
+index 56ef24adc35e5de8c7088433962a4f39267277e5..d6efbd0a8b149edd30f9c4055010831939375e63 100644
+--- a/scripts/build_previews.py
++++ b/scripts/build_previews.py
+@@ -6,7 +6,7 @@ to the picker's size for that screen (the menu's own sum: PP_PICKER_SIZE) and wr
+ (PPIMGZ1, by the theme converter: ppthemec --picture, tools/themec). Build tool only: it runs on the Mac with the host's
+ compiler. Run with python3 -I.
+ 
+-  python3 -I scripts/build_previews.py --platform rk3326|h700 [--no-art-book-next] [--no-pixel]
++  python3 -I scripts/build_previews.py --platform rk3326|h700|rk3566|bcm2711 [--no-art-book-next] [--no-pixel]
+ 
+ Writes out/previews/<platform>/<W>x<H>/<theme>.ppz (and <theme>.png, the screen as drawn, to look at). A carousel
+ theme's needs its folder (out/theme/<theme>, scripts/build_theme.py); --no-<theme> leaves it out.
+@@ -37,6 +37,8 @@ SCREENS = {
+     "h700": {None: ["720x480"], "rg34xx": ["720x480"], "rg40xxh": ["640x480"], "rg35xx-plus": ["640x480"],
+              "rg35xx-sp": ["640x480"], "rg40xxv": ["640x480"], "rgcubexx": ["720x720"], "rg35xx-h": ["640x480"],
+              "rg35xx-pro": ["640x480"], "rg34xx-sp": ["720x480"], "rg28xx": ["640x480"]},
++    "rk3566": {None: ["640x576"]},
++    "bcm2711": {None: ["640x576"]},
+ }
+ # The themes, by their word in settings.txt (src/core/settings.c): the picker's items, in its order; CAROUSEL those
+ # drawn from a folder of their own (scripts/build_theme.py), OPTIONAL those of them a build may leave out (each with
+diff --git a/scripts/build_theme.py b/scripts/build_theme.py
+index 8291dbe50b699edd8e7133df70078e98f5795709..c7c4cbc01c31c9911f7393efc7cfc0607d7f6d44 100644
+--- a/scripts/build_theme.py
++++ b/scripts/build_theme.py
+@@ -49,10 +49,12 @@ TMP = os.path.join(ROOT, "out", "theme-tmp")
+ 
+ # The screen sizes per platform (Makefile PLATFORM): the H700 frontend serves every H700 panel size
+ # (src/core/ui.c pp_ui_layout_check's seven); rk3326 the V4 (720x540), the R36S (640x480) and the R36H Pro Max
+-# (1024x768).
++# (1024x768); rk3566 and bcm2711 the GBC CM4 AIO.
+ SIZES = {
+     "rk3326": [(720, 540), (640, 480), (1024, 768)],
+     "h700": [(720, 540), (720, 480), (640, 480), (720, 720), (854, 480), (960, 720), (1024, 768)],
++    "rk3566": [(640, 576)],
++    "bcm2711": [(640, 576)],
+ }
+ # Built and checked (the menu's layout check and the references cover every H700 panel size) but not shipped: no
+ # device has this size. A screen without its theme's pack shows Hangar (the theme is refused: there is no nearest-size
+diff --git a/scripts/buildstamp.py b/scripts/buildstamp.py
+index 8aa5ae6c7214ea8dc1c5e703c75cec9f426a2e86..bd2f909c009d854aff12e5f92663f774428ac2a6 100644
+--- a/scripts/buildstamp.py
++++ b/scripts/buildstamp.py
+@@ -58,7 +58,7 @@ VERSION_PREFIX = b"pp-version="  # src/core/version.h PP_VERSION_PREFIX
+ # packs (PaperPlane's tools/locks.py HOST_FILES, the same name).
+ SKIP = (".DS_Store",)
+ SKIP_DIRS = ("__pycache__",)
+-CHIPS = ("rk3326", "h700")
++CHIPS = ("rk3326", "h700", "rk3566", "bcm2711")
+ # The menu's own sources: every program built from src/ takes all of it, with the Makefile.
+ SRC = ["src", "Makefile"]
+ 
+@@ -73,19 +73,20 @@ def _outputs():
+         # build makes both.
+         # The scraper, pp-scrape, too: its developer key's file (scripts/ss_key.py state: there or not, its size and
+         # time, never its contents) is part of what it is built from, so a key added or changed is a new build.
+-        "menu": {"paths": ["out/device/pp-menu", "out/device-h700/pp-menu", "out/device/ppthemec", "out/device-h700/ppthemec",
+-                           "out/device/pp-scrape", "out/device-h700/pp-scrape",
+-                           "out/device/pp-raproxy", "out/device-h700/pp-raproxy"],
++        "menu": {"paths": [f"out/device{chip}/{name}" for name in ("pp-menu", "ppthemec", "pp-scrape", "pp-raproxy")
++                           for chip in ("", "-h700", "-rk3566", "-bcm2711")],
+                  "inputs": SRC + ["tools/themec", "third_party", "scripts/build_menu.sh", "scripts/sdk_env.sh", "scripts/ss_key.py"],
+                  "sdk": ("musl", "menu"), "version": True, "ss_key": True, "build": "sh scripts/build_menu.sh"},
+         "assets": {"paths": ["out/assets"], "inputs": ["scripts/stage_assets.py"], "pins": ["retroarch_assets"],
+                    "build": "sh scripts/fetch_sources.sh && python3 -I scripts/stage_assets.py"},
+     }
+-    for chip, dev, a53, ra in (("rk3326", "out/device", "", "out/retroarch"),
+-                               ("h700", "out/device-h700", "-a53", "out/h700-retroarch")):
++    for chip, dev, core, ra in (("rk3326", "out/device", "", "out/retroarch"),
++                                ("h700", "out/device-h700", "-a53", "out/h700-retroarch"),
++                                ("rk3566", "out/device-rk3566", "-a55", "out/rk3566-retroarch"),
++                                ("bcm2711", "out/device-bcm2711", "-a72", "out/bcm2711-retroarch")):
+         media = f"sh scripts/fetch_sources.sh && PLATFORM={chip} sh scripts/build_media.sh"
+         for lib in ("ffmpeg", "tinyalsa"):
+-            out[f"{lib}-{chip}"] = {"paths": [f"out/{lib}{a53}"], "inputs": ["scripts/build_media_inner.sh"],
++            out[f"{lib}-{chip}"] = {"paths": [f"out/{lib}{core}"], "inputs": ["scripts/build_media_inner.sh"],
+                                     "sdk": ("musl", "media"), "pins": [lib], "env": {"PLATFORM": chip}, "build": media}
+         out[f"media-{chip}"] = {
+             "paths": [f"{dev}/pp-media"],
+diff --git a/scripts/frontend.sh b/scripts/frontend.sh
+index 9dc1fa1255d391e295fe28cb7d649bb137e8a82c..c1c70ca00fd4d5bfe2f504d717199e1a64784320 100755
+--- a/scripts/frontend.sh
++++ b/scripts/frontend.sh
+@@ -30,7 +30,8 @@
+ # (out/frontend-h700; with DEVICE=rg34xx out/frontend-h700-rg34xx, the same files with the RG34XX's GAMES README;
+ # DEVICE=rg40xxh: the RG40XXH's GAMES README and retroarch.cfg buttons and sticks; the other models, rg35xx-plus,
+ # rg35xx-sp, rg40xxv, rgcubexx, rg35xx-h, rg35xx-pro, rg34xx-sp and rg28xx, the same way with their values in
+-# frontend/chips/h700.json).
++# frontend/chips/h700.json), rk3566 or bcm2711 (the GBC CM4 AIO with an Orange Pi CM4 or a Raspberry Pi CM4,
++# out/frontend-<chip>).
+ # PP_ART_BOOK_NEXT=0 leaves the Art Book Next theme out (CC BY-NC-SA 2.0, non-commercial). PP_PIXEL=0 leaves the Pixel
+ # theme out (Pixel theme's console icons: from Pixel Perfect, permission requested). PP_NONCOMMERCIAL=0 leaves every
+ # non-commercial part out: both themes and the Snes9x, PicoDrive, FinalBurn Neo and ParaLLEl N64 cores. By default all
+@@ -56,8 +57,13 @@ h700)
+ 	dev=out/device-h700 ra=out/h700-retroarch cores=out/h700-cores
+ 	folder=out/frontend-h700${DEVICE:+-$DEVICE}
+ 	;;
++rk3566 | bcm2711)
++	dev=out/device-$CHIP ra=out/$CHIP-retroarch cores=out/$CHIP-cores
++	[ -z "${DEVICE:-}" ] || { echo "frontend.sh: DEVICE goes with PLATFORM=h700" >&2; exit 2; }
++	folder=out/frontend-$CHIP
++	;;
+ *)
+-	echo "frontend.sh: PLATFORM must be rk3326 (the A10 Mini V4 and the R36S) or h700" >&2
++	echo "frontend.sh: PLATFORM must be rk3326 (the A10 Mini V4 and the R36S), h700, rk3566 or bcm2711" >&2
+ 	exit 2
+ 	;;
+ esac
+diff --git a/scripts/gen_device_facts.py b/scripts/gen_device_facts.py
+index ae12b43d48c1a7c315ab6b61fb8f34ab0d87ef48..2b4cd216c7f5864587f891145e6ef08e7f514cc0 100644
+--- a/scripts/gen_device_facts.py
++++ b/scripts/gen_device_facts.py
+@@ -19,11 +19,13 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ HEADER = os.path.join(ROOT, "src", "core", "device_facts_default.h")
+ # Each chip's built-in device (src/core/chip.h: one pp-menu for every chip; its panel and keys are this
+ # device's), by the macro its table is named with.
+-PLATFORMS = (("PP_FACTS_DEFAULT_H700", "h700", "rg-sp"), ("PP_FACTS_DEFAULT_RK3326", "rk3326", "a10mini-v4"))
++PLATFORMS = (("PP_FACTS_DEFAULT_H700", "h700", "rg-sp"), ("PP_FACTS_DEFAULT_RK3326", "rk3326", "a10mini-v4"),
++             ("PP_FACTS_DEFAULT_RK3566", "rk3566", "gbc-opi-cm4-aio"),
++             ("PP_FACTS_DEFAULT_BCM2711", "bcm2711", "gbc-rpi-cm4-aio"))
+ FLAGS = (("lid", "PP_CAP_LID"), ("jack_speaker", "PP_CAP_JACK_SPEAKER"), ("sleep_on_charger", "PP_CAP_SLEEP_ON_CHARGER"),
+          ("readahead", "PP_CAP_READAHEAD"), ("speaker_warmup", "PP_CAP_SPEAKER_WARMUP"),
+          ("text_menu", "PP_CAP_TEXT_MENU"), ("wifi", "PP_CAP_WIFI"), ("hdmi", "PP_CAP_HDMI"),
+-         ("bluetooth", "PP_CAP_BLUETOOTH"))
++         ("bluetooth", "PP_CAP_BLUETOOTH"), ("power_switch", "PP_CAP_POWER_SWITCH"))
+ 
+ 
+ def base() -> str:
+diff --git a/scripts/make_frontend.py b/scripts/make_frontend.py
+index 337766a483f8118d6f73b6d824863434048bc64a..5aff62599491171e2c349d6ffac270dad6d22de8 100755
+--- a/scripts/make_frontend.py
++++ b/scripts/make_frontend.py
+@@ -1,6 +1,6 @@
+ #!/usr/bin/env python3
+ """Assembles a chip's frontend folder for PaperPlane's image builder. Run with:
+-python3 -I scripts/make_frontend.py [--platform rk3326|h700] [--device NAME]
++python3 -I scripts/make_frontend.py [--platform rk3326|h700|rk3566|bcm2711] [--device NAME]
+ 
+ The builder takes a release zip and an overlay. The zip, with fixed dates so that the same binaries give the same zip:
+ the menu, the media helper, the theme converter (bin/ppthemec) , the scraper (bin/pp-scrape) and RetroAchievements' helper (bin/pp-raproxy; all static), RetroArch and its retroarch-defaults.cfg, the cores of the chip's systems
+@@ -15,6 +15,8 @@ out/ by scripts/stage_packages.py and checked here against PaperPlane's locks.
+ 
+   --platform rk3326  the A10 Mini V4 and the R36S (one folder for both), out/frontend-rk3326. The default.
+   --platform h700    the H700 handhelds, out/frontend-h700.
++  --platform rk3566  the GBC CM4 AIO with an Orange Pi CM4, out/frontend-rk3566; bcm2711: with a Raspberry Pi CM4,
++                     out/frontend-bcm2711.
+   --device rg34xx    with --platform h700: out/frontend-h700-rg34xx, the same files with GAMES's README rendered with
+                      the RG34XX's values (frontend/chips/h700.json devices.rg34xx).
+   --device rg40xxh   with --platform h700: out/frontend-h700-rg40xxh, with the RG40XXH's values (devices.rg40xxh:
+@@ -188,6 +190,23 @@ CHIPS = {
+                                "model": "RG28XX"}},
+     },
+ }
++for _chip, _module in (("rk3566", "an Orange Pi CM4"), ("bcm2711", "a Raspberry Pi CM4")):  # the GBC CM4 AIO with each
++    CHIPS[_chip] = {
++        "out": f"out/frontend-{_chip}", "zip": f"paperplane-menu-{_chip}.zip",
++        "binary": f"out/device-{_chip}/pp-menu", "media": f"out/device-{_chip}/pp-media",
++        "themec": f"out/device-{_chip}/ppthemec",
++        "scrape": f"out/device-{_chip}/pp-scrape",
++        "raproxy": f"out/device-{_chip}/pp-raproxy",
++        "retroarch": f"out/{_chip}-retroarch", "cores": f"out/{_chip}-cores",
++        "overlay": None,
++        "headers": ["src/chip/cm4/kernel_cm4_mainline.h", "src/chip/mainline/kernel_mainline.h"],
++        "build": {"menu": "sh scripts/build_menu.sh", "media": f"PLATFORM={_chip} sh scripts/build_media.sh",
++                  "packages": f"python3 -I scripts/stage_packages.py --platform {_chip}"},
++        "status": f"Host-checked only: this exact build has not been booted. GBC CM4 AIO with {_module}: the menu, "
++                  "RetroArch and {cores} cores; needs a PaperPlane image with its library set, Mesa and the 7.2 modules. "
++                  "Some cores are non-commercial (NONCOMMERCIAL.txt).",
++        "devices": {},
++    }
+ # bin/ppthemec: the theme converter (tools/themec), for community themes (/frontend/paperplane/bin/ppthemec).
+ # bin/pp-scrape: the scraper (src/scrape/pp_scrape.c), Settings > Apps > Scraper (/frontend/paperplane/bin/pp-scrape).
+ # bin/pp-raproxy: RetroAchievements' helper (src/raproxy/pp_raproxy.c), Settings > Apps > RetroAchievements.
+diff --git a/scripts/make_ra_defaults.sh b/scripts/make_ra_defaults.sh
+index 0bdb38834f99931f62213c894a361ff89f11f2f5..da62909c12861c54d71776f8125df6d991a6445c 100755
+--- a/scripts/make_ra_defaults.sh
++++ b/scripts/make_ra_defaults.sh
+@@ -8,6 +8,7 @@
+ # file. scripts/frontend.sh calls it after scripts/stage_packages.py (RetroArch from PaperPlane's build cache).
+ #   CHIP=rk3326  out/retroarch (the default)
+ #   CHIP=h700    out/h700-retroarch
++#   CHIP=rk3566, bcm2711  out/<chip>-retroarch
+ # The file gets its stamp (scripts/buildstamp.py): what it was made from, checked before it is packed.
+ # Environment: PAPERPLANE_BASE, MESA_TARBALL, GLVND_DIR, GL_BUILD_DIR (scripts/trixie_env.sh), RA_DIR (the build's
+ # folder: retroarch in, the defaults file out).
+@@ -17,8 +18,8 @@ cd "$(dirname "$0")/.."
+ CHIP=${CHIP:-rk3326}
+ case $CHIP in
+   rk3326) RA_DIR=${RA_DIR:-out/retroarch} ;;
+-  h700) RA_DIR=${RA_DIR:-out/h700-retroarch} ;;
+-  *) echo "make_ra_defaults.sh: CHIP must be rk3326 or h700" >&2; exit 2 ;;
++  h700 | rk3566 | bcm2711) RA_DIR=${RA_DIR:-out/$CHIP-retroarch} ;;
++  *) echo "make_ra_defaults.sh: CHIP must be rk3326, h700, rk3566 or bcm2711" >&2; exit 2 ;;
+ esac
+ CFG=$(python3 -I scripts/render_frontend.py --platform "$CHIP")/overlay/frontend/paperplane/retroarch.cfg
+ [ -f "$RA_DIR/retroarch" ] || { echo "no $RA_DIR/retroarch: python3 -I scripts/stage_packages.py --platform $CHIP"; exit 1; }
+@@ -26,7 +27,7 @@ mesa_ready >/dev/null
+ sdk_image glibc retroarch >/dev/null
+ # The chip's own folder gets the stamp; another RA_DIR is a test's.
+ stamp=
+-case $CHIP:$RA_DIR in rk3326:out/retroarch | h700:out/h700-retroarch) stamp=ra-defaults-$CHIP ;; esac
++case $CHIP:$RA_DIR in rk3326:out/retroarch | *:out/$CHIP-retroarch) stamp=ra-defaults-$CHIP ;; esac
+ [ -z "$stamp" ] || PAPERPLANE_BASE=$BASE python3 -I scripts/buildstamp.py start "$stamp"
+ docker run --rm --name "pp-menu-ra-defaults-$CHIP-$$" --platform linux/arm64 --pull=never --network none \
+   -e TZ=UTC -e LC_ALL=C -e CHIP="$CHIP" \
+diff --git a/scripts/render_frontend.py b/scripts/render_frontend.py
+index a17997b53ebb028e2a702b355a1260f757d1b591..0c63839dc1ebce12b33a6308fe8b70425a9ccba2 100644
+--- a/scripts/render_frontend.py
++++ b/scripts/render_frontend.py
+@@ -1,7 +1,7 @@
+ #!/usr/bin/env python3
+ """A chip's frontend files from the templates: frontend/templates/*.in with the chip's values
+ (frontend/chips/<chip>.json, a device's own values over them under "devices"). Run with:
+-python3 -I scripts/render_frontend.py [--platform rk3326|h700] [--device NAME] [--out DIR]
++python3 -I scripts/render_frontend.py [--platform rk3326|h700|rk3566|bcm2711] [--device NAME] [--out DIR]
+ 
+ Files (TEMPLATES): retroarch.cfg, retroarch-protected.cfg, etc/asound.conf and GAMES's README.txt (games-readme.txt).
+ The packer (scripts/make_frontend.py) renders them into the chip's folder; make_ra_defaults.sh and the tests take them
+@@ -22,7 +22,7 @@ TEMPLATES = {"retroarch.cfg.in": "overlay/frontend/paperplane/retroarch.cfg",
+              "retroarch-protected.cfg.in": "overlay/frontend/paperplane/retroarch-protected.cfg",
+              "asound.conf.in": "overlay/etc/asound.conf",
+              "games-readme.txt.in": "games-readme.txt"}
+-CHIPS = ("rk3326", "h700")
++CHIPS = ("rk3326", "h700", "rk3566", "bcm2711")
+ NAME = re.compile(r"@([a-z0-9_]+)@")
+ 
+ 
+@@ -31,11 +31,13 @@ class RenderError(Exception):
+ 
+ 
+ def values(chip, device=None):
+-    """The chip's values with the device's over them, and the ones made from them. A device with "like" takes that
+-    device's values first (one level: the device it names has no "like" of its own), then its own."""
+-    with open(os.path.join(ROOT, "frontend", "chips", chip + ".json")) as fh:
+-        doc = json.load(fh)
+-    v = dict(doc["values"])
++    """The chip's values with the device's over them, and the ones made from them. A chip or a device with "like" takes
++    that chip's or device's values first (one level: the one it names has no "like" of its own), then its own."""
++    def read(name):
++        with open(os.path.join(ROOT, "frontend", "chips", name + ".json")) as fh:
++            return json.load(fh)
++    doc = read(chip)
++    v = {**(read(doc["like"])["values"] if "like" in doc else {}), **doc["values"]}
+     if device:
+         devices = doc.get("devices", {})
+         if device not in devices:
+@@ -58,13 +60,15 @@ def values(chip, device=None):
+ def hotkey_lines(v):
+     """RetroArch's hotkeys after the hotkey button, as Settings > Hotkeys shows them (the menu's src/features/hotkeys.h):
+     the buttons by name (RetroArch's l and r are L1 and R1). A device without L2 and R2: save and load state on R1 and L1
+-    and no fast forward; any button a device does not have: "nul". Switch game and D-pad as stick are the menu's own:
+-    RetroArch does nothing with their lines."""
++    and no fast forward; one without L1 and R1 either: save and load state on Up and Down, fast forward on or off on B;
++    any button a device does not have: "nul". Switch game and D-pad as stick are the menu's own: RetroArch does nothing
++    with their lines."""
+     have = {name for name, _ in v.get("buttons", [])}
+     shoulders2 = {"l2", "r2"} <= have
+-    want = [("exit_emulator", "start"), ("hold_fast_forward", "r" if shoulders2 else None),
+-            ("toggle_fast_forward", "l" if shoulders2 else None), ("save_state", "l2" if shoulders2 else "r"),
+-            ("load_state", "r2" if shoulders2 else "l"), ("state_slot_decrease", "left"), ("state_slot_increase", "right"),
++    hold, toggle, save, load = (("r", "l", "l2", "r2") if shoulders2 else (None, None, "r", "l") if {"l", "r"} <= have
++                                else (None, "b", "up", "down"))
++    want = [("exit_emulator", "start"), ("hold_fast_forward", hold), ("toggle_fast_forward", toggle), ("save_state", save),
++            ("load_state", load), ("state_slot_decrease", "left"), ("state_slot_increase", "right"),
+             ("fps_toggle", "y"), ("screenshot", None), ("menu_toggle", "x"),
+             ("switch_game", "select"), ("dpad_stick", "a")]
+     return [f'input_{key}_btn = "{v[name + "_btn"] if name in have else "nul"}"' for key, name in want]
+diff --git a/scripts/stage_packages.py b/scripts/stage_packages.py
+index 1a4d5cda8a8f40938e113ea10b2c55c95b817534..fb8500459ddecdbcbc91e961944a7a7b4bdc580d 100644
+--- a/scripts/stage_packages.py
++++ b/scripts/stage_packages.py
+@@ -1,16 +1,17 @@
+ #!/usr/bin/env python3
+ """RetroArch and the libretro cores of a chip from PaperPlane's build cache into this repository's out/, where the
+ packer (scripts/make_frontend.py), scripts/make_ra_defaults.sh and the tests take them. Run with:
+-python3 -I scripts/stage_packages.py [--platform rk3326|h700] [--only retroarch|cores]
++python3 -I scripts/stage_packages.py [--platform rk3326|h700|rk3566|bcm2711] [--only retroarch|cores]
+ 
+ They are PaperPlane's packages (its packages/retroarch, packages/libretro-*), built per chip by its tools/pkg.py. Each
+ output is copied into out/ (an APFS clone), built first when the cache lacks it, and refused unless it is as its lock
+ in PaperPlane's locks/ says:
+   --platform rk3326  out/retroarch/retroarch and out/cores/*.so (the A10 Mini V4 and the R36S; the default)
+   --platform h700    out/h700-retroarch/retroarch and out/h700-cores/*.so (every H700 handheld)
+-with a core's files for the image's system folder (SYSTEM_FILES) in out/system-files or out/h700-system-files,
++  --platform rk3566, bcm2711  the same with rk3566- and bcm2711- (the GBC CM4 AIO with each module)
++with a core's files for the image's system folder (SYSTEM_FILES) in out/system-files or out/<chip>-system-files,
+ and a system's standalone emulator (STANDALONE: PPSSPP's, PaperPlane's ppsspp-standalone) in out/standalone or
+-out/h700-standalone.
++out/<chip>-standalone.
+ The cores are those of the chip's systems (src/core/systems.h). Environment: PAPERPLANE_BASE (default ../paperplane),
+ and PaperPlane's PP_CACHE, PP_DL and PP_OFFLINE."""
+ import argparse
+@@ -25,7 +26,8 @@ from systems_list import chip_cores  # noqa: E402  the chips' lists (src/core/sy
+ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ BASE = os.path.abspath(os.environ.get("PAPERPLANE_BASE") or os.path.join(ROOT, "..", "paperplane"))
+ # Where each chip's RetroArch and cores go in out/ (the folders the packer and the tests read).
+-OUT = {"rk3326": ("out/retroarch", "out/cores"), "h700": ("out/h700-retroarch", "out/h700-cores")}
++OUT = {"rk3326": ("out/retroarch", "out/cores"), "h700": ("out/h700-retroarch", "out/h700-cores"),
++       "rk3566": ("out/rk3566-retroarch", "out/rk3566-cores"), "bcm2711": ("out/bcm2711-retroarch", "out/bcm2711-cores")}
+ # Each core file and PaperPlane's package that builds it, in the order the packer puts them in a zip.
+ CORES = [("gpsp_libretro.so", "libretro-gpsp"), ("gambatte_libretro.so", "libretro-gambatte"),
+          ("fceumm_libretro.so", "libretro-fceumm"), ("snes9x_libretro.so", "libretro-snes9x"),
+@@ -56,14 +58,16 @@ CORE_LIBRARY_NAME = {"gpsp_libretro.so": "gpSP", "gambatte_libretro.so": "Gambat
+ # high score file (the menu's setnames.c, main.c hiscore_file); PPSSPP's: RetroArch's system folder for PSP (systems.c
+ # pp_system_dir).
+ SYSTEM_FILES = {"fbneo_libretro.so": "fbneo-system.tar", "ppsspp_libretro.so": "ppsspp-system.tar"}
+-SYSTEM_OUT = {"rk3326": "out/system-files", "h700": "out/h700-system-files"}
++SYSTEM_OUT = {"rk3326": "out/system-files", "h700": "out/h700-system-files", "rk3566": "out/rk3566-system-files",
++              "bcm2711": "out/bcm2711-system-files"}
+ # A system's standalone emulator, by the core of that system: its package and its archive, staged into the chip's
+ # STANDALONE_OUT, whose files the packer puts under its folder (ppsspp-standalone/: /frontend/paperplane/ppsspp-standalone
+ # on the image; the menu's src/features/psp_sa.h). The program in it is executable. Not ppsspp/: RetroArch's PPSSPP core
+ # has its preset folder PPSSPP/ beside it (make_frontend.py), the same name to a case-insensitive build host.
+ STANDALONE = {"ppsspp_libretro.so": ("ppsspp-standalone", "ppsspp-standalone.tar", "ppsspp-standalone/",
+                                     "ppsspp-standalone/PPSSPPSDL")}
+-STANDALONE_OUT = {"rk3326": "out/standalone", "h700": "out/h700-standalone"}
++STANDALONE_OUT = {"rk3326": "out/standalone", "h700": "out/h700-standalone", "rk3566": "out/rk3566-standalone",
++                  "bcm2711": "out/bcm2711-standalone"}
+ 
+ 
+ class StageError(Exception):
+diff --git a/scripts/systems_list.py b/scripts/systems_list.py
+index 2a508f3c802649c463e995ec57b5acf2a16d16e1..8e6a0187d9ec856dda6e53d9666cfab336f41b5b 100644
+--- a/scripts/systems_list.py
++++ b/scripts/systems_list.py
+@@ -14,7 +14,7 @@ import os
+ import re
+ 
+ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+-CHIPS = ("rk3326", "h700")  # Makefile PLATFORM rk3326; h700
++CHIPS = ("rk3326", "h700", "rk3566", "bcm2711")  # Makefile PLATFORM
+ 
+ 
+ def _read(rel):
+diff --git a/scripts/trixie_env.sh b/scripts/trixie_env.sh
+index 2b0a4a8d6d8547986bce08d29f1bf460a2f5883d..4663b1b052c03327506963a17898f2b9991f23db 100644
+--- a/scripts/trixie_env.sh
++++ b/scripts/trixie_env.sh
+@@ -1,7 +1,7 @@
+ # Sourced (POSIX sh) by the scripts that build in the shared build environment, from the
+ # repository's root: PaperPlane's glibc SDK with the set retroarch (scripts/sdk_env.sh; Debian trixie at its snapshot)
+ # and PaperPlane's pinned Mesa install.
+-# The menu's scripts that run RetroArch (make_ra_defaults.sh; CHIP=rk3326|h700, the _h700.sh script is CHIP=h700) and
++# The menu's scripts that run RetroArch (make_ra_defaults.sh; CHIP=rk3326|h700|rk3566|bcm2711, the _h700.sh script is CHIP=h700) and
+ # the test harnesses that run RetroArch and the cores (tests/run_*.sh). RetroArch and the cores themselves are built by
+ # PaperPlane's tools/pkg.py in the same SDK (its packages/retroarch, packages/libretro-*; scripts/stage_packages.py).
+ # Environment: PAPERPLANE_BASE (the PaperPlane checkout, default ../paperplane beside this one); MESA_TARBALL,
+@@ -9,7 +9,7 @@
+ # "Build"): mesa_ready stops when one is unset.
+ . scripts/sdk_env.sh
+ TRIXIE_IMG="$(sdk_tag glibc retroarch)"
+-# One Mesa for both chips: PaperPlane's packages/mesa/pins.json, install.tarball.sha256 (Mesa 26.2.4 with
++# One Mesa for every chip: PaperPlane's packages/mesa/pins.json, install.tarball.sha256 (Mesa 26.2.4 with
+ # PaperPlane's patches, built with glvnd): the Mesa on every chip's root. With glvnd, Mesa installs no
+ # EGL or OpenGL ES headers, no egl.pc or glesv2.pc and no libEGL or libGLESv2. The builds add glvnd's run-time
+ # libraries (PaperPlane's
+@@ -17,7 +17,7 @@ TRIXIE_IMG="$(sdk_tag glibc retroarch)"
+ # link names: packages/debian-sets/gl-build-debs.json). Each tree is checked by its listing's SHA-256 (the manifest's
+ # tree.listing_sha256), and GLVND_MOUNTS mounts its root at /mesa/glvnd or /mesa/gl-build.
+ MESA_TARBALL=${MESA_TARBALL:-}
+-MESA_SHA256=be65df5adb1ae8dd8988f23cf608db769cf3e6344c0cc2c3bba38df8a5c0779c
++MESA_SHA256=1153b0ea7636eb63adc73f94bad330cb5f7f915219ed8616752f07491ccd1ce6
+ GLVND_DIR=${GLVND_DIR:-}
+ GLVND_LISTING=cc4fddc54f627a548e7462a1d9692dd9d83bd3335eba6704e455a04bfb35408d
+ GL_BUILD_DIR=${GL_BUILD_DIR:-}
+@@ -42,7 +42,7 @@ built() {
+   [ $_built = 0 ] || exit 1
+ }
+ 
+-# The Mesa and glvnd's two trees, checked (one set for both chips).
++# The Mesa and glvnd's two trees, checked (one set for every chip).
+ mesa_ready() {
+   [ -n "$MESA_TARBALL" ] && [ -n "$GLVND_DIR" ] && [ -n "$GL_BUILD_DIR" ] \
+     || { echo "set MESA_TARBALL, GLVND_DIR and GL_BUILD_DIR: PaperPlane's Mesa install and glvnd trees (README.md, \"Build\")" >&2; exit 1; }
+diff --git a/themes/art-book-next.json b/themes/art-book-next.json
+index f8f7aa5c44006e97df5f2f6333426c21c641233a..4d729687db8096040449127500ca20451bb0460c 100644
+--- a/themes/art-book-next.json
++++ b/themes/art-book-next.json
+@@ -3,7 +3,7 @@
+  "source": "Art Book Next for ES-DE, https://github.com/anthonycaccese/art-book-next-es-de (vendored: themes/art-book-next/upstream, PP_ABN_SRC)",
+  "tools": {
+   "ppthemec": "ppthemec 1",
+-  "rsvg-convert": "rsvg-convert version 2.63.0"
++  "rsvg-convert": "rsvg-convert version 2.63.5"
+  },
+  "inputs": {
+   "_inc/fonts/ChangaOne-Italic.ttf": "6a7ca380551345683faeda840cda48426fbedafcec2077c3f74575890e52726c",
+@@ -72,12 +72,13 @@
+   "themes/art-book-next/OFL-ChangaOne.txt": "67261c7ceb3e627da5c94d6617dac6da29bf36b910bee304a7680ad62e2c8b46",
+   "themes/art-book-next/OFL-Mulish.txt": "097e9ac414d9251c8580c073a13f8899798c66db746de60662148789ca693f19",
+   "themes/art-book-next/README.txt": "c69b6e9ecd2b88aedaabe9ad04e18e9d59f1f3554817181173304e3c879b6f07",
+-  "themes/art-book-next/theme.txt": "a15e1ea83d31fcd9972d99a9acc4ca1da495b69005f64d8c5f2cf72a0eb3dadb",
++  "themes/art-book-next/theme.txt": "7163fa596faccf4a9b2c85831f857c1cd724b58c984d9a4ad3514226af993c41",
+   "NotoSansSC-Medium.otf": "7633f5a016d4dd95e685a69633d818aabc4644c4b08e26bd35b1b30c45ed5dda"
+  },
+  "outputs": {
+   "1024x768.pack": "37849b9d084ae1317fabcb1ab1d97d1b08dbf8469e089db5e0d7f59cc39fe26a",
+   "640x480.pack": "c5412f4c855b3dbd9d3d98df6f374b31f3de07d3a2da7242f1d156388b67e6d8",
++  "640x576.pack": "c86271998fed12f2be4d4a771c0bfd745ac21b67a3c9d2add4dbf6c8ba5c6eda",
+   "720x480.pack": "d4f27f066c6b02235497b2ae109e429f89bf80414217f187dea61277e5332e27",
+   "720x540.pack": "377e1c24adc73f64ef772658c530952b1e109fdd006fdcb020274c47b00efadf",
+   "720x720.pack": "ae7196ea02598379fce5ce7e03beb4c82922e971c767471222dfaa529ce3cc12",
+@@ -87,6 +88,6 @@
+   "OFL-Mulish.txt": "097e9ac414d9251c8580c073a13f8899798c66db746de60662148789ca693f19",
+   "OFL-NotoSansSC.txt": "169e18e91aa954e80fac2377a7752374b5163c983c8bb833dffbe19f450e579b",
+   "README.txt": "c69b6e9ecd2b88aedaabe9ad04e18e9d59f1f3554817181173304e3c879b6f07",
+-  "theme.txt": "a15e1ea83d31fcd9972d99a9acc4ca1da495b69005f64d8c5f2cf72a0eb3dadb"
++  "theme.txt": "7163fa596faccf4a9b2c85831f857c1cd724b58c984d9a4ad3514226af993c41"
+  }
+ }
+diff --git a/themes/art-book-next/theme.txt b/themes/art-book-next/theme.txt
+index bcc8a5d325444ea3991ad7cd5c97f6ad33803cae..ce58a9261f5f44295c7aaa059874598f8e2544d4 100644
+--- a/themes/art-book-next/theme.txt
++++ b/themes/art-book-next/theme.txt
+@@ -174,6 +174,7 @@ home.help.pad = 0.02083333 0.01458333
+ home.stripes.visible = 3.55
+ home.logo.w = 0.65
+ home.logo.h = 0.4
++home.info.pos = 0.5 0.7208
+ home.clock.pos = 0.04189435 0.04791667
+ home.clock.pad = 0.0109375 0.01666667
+ home.status.pos = 0.96875 0.0625
+diff --git a/themes/cart.json b/themes/cart.json
+index d6986e2b172e53ff3f5a98b0c02c6fda1b0d530d..bed52bd62ebf5c3cb129b2682047fbf529ed813a 100644
+--- a/themes/cart.json
++++ b/themes/cart.json
+@@ -53,12 +53,13 @@
+   "themes/cart/slot/720/slot_back.png": "201bf434e2d699ec8089aafcd62bf8ee177bb9262a040a65c8ae85d4e69ed8f0",
+   "themes/cart/slot/720/slot_front.png": "c498222258d62ea4fbd26106b78dfb386d36cb3d75c5752692ee08f3a2a8af72",
+   "themes/cart/slot/720/slot_plugged.png": "116777150a33472e528e89526bd915eba247d7f7ccc5bc6afe51bdd66f2e1e8b",
+-  "themes/cart/theme.txt": "f63331711cc31b5400bc45f2537a7fdf52260c98c96f1b4f6943a4b01b7e2693",
++  "themes/cart/theme.txt": "3b0ef514e8a512d898ad38e5c931b1a6b18c68361ded70db8a4ebb4a02de3aee",
+   "NotoSansSC-Medium.otf": "7633f5a016d4dd95e685a69633d818aabc4644c4b08e26bd35b1b30c45ed5dda"
+  },
+  "outputs": {
+   "1024x768.pack": "7c3193fa16e80eaea6eed2b52f32a72c8df378ab05de445d1ee6642e8e353692",
+   "640x480.pack": "f36307d4ba93d0d5ed784d52ab61ddc195d1ced63500f0ee509bfb85dce80e08",
++  "640x576.pack": "ecea1a6cc5e11c8b290bdd794e33eef3f8723c9fbd93e074825f5cc0f9b9307c",
+   "720x480.pack": "7805d9bc14d687a22ba8aa2012c3c92443bf46098850fa08a2a5d3fe3e1c5cdc",
+   "720x540.pack": "67c36f5da259068201f3b739b40f820bd19b3a9a4040e6fbd80580eb7e08302f",
+   "720x720.pack": "4cf2dea991d0f7b141fc3670bb767414c69f5d9d2b1c561fb75f5ebb05b2dd00",
+@@ -67,6 +68,6 @@
+   "OFL-ChangaOne.txt": "67261c7ceb3e627da5c94d6617dac6da29bf36b910bee304a7680ad62e2c8b46",
+   "OFL-NotoSansSC.txt": "169e18e91aa954e80fac2377a7752374b5163c983c8bb833dffbe19f450e579b",
+   "README.txt": "71066caf286e7bb980145fcc033e9fb680e2e288260c3f022b2b6ffb7feb7a14",
+-  "theme.txt": "f63331711cc31b5400bc45f2537a7fdf52260c98c96f1b4f6943a4b01b7e2693"
++  "theme.txt": "3b0ef514e8a512d898ad38e5c931b1a6b18c68361ded70db8a4ebb4a02de3aee"
+  }
+ }
+diff --git a/themes/cart/theme.txt b/themes/cart/theme.txt
+index 3dbcd92b2365a0f668ff07ed330a1da1d85cf657..598f2e6440bf86e7e95fdbfc6e958cab79b3b2ff 100644
+--- a/themes/cart/theme.txt
++++ b/themes/cart/theme.txt
+@@ -386,6 +386,18 @@ home.row.step = 180px
+ home.icon.size = 124px
+ home.icon.size_selected = 206px
+ 
++# 10:9 (GBC CM4 AIO): as 640x480, the box and everything on the home screen taller.
++[size 640x576]
++like = 640x480
++shelf.frame.h = 324px
++shelf.cover.h = 324px
++home.name.pos = 55px 108px
++home.count.pos = 55px 160px
++home.row.y = 354px
++home.row.step = 196px
++home.icon.size = 140px
++home.icon.size_selected = 230px
++
+ # 16:9 at 480 lines: the 720 strip scaled up is 77 high, so the box is lower.
+ [size 854x480]
+ like = 720x480
+diff --git a/themes/pixel.json b/themes/pixel.json
+index cfc915b5ee75120a026e3079a121f0fe117df554..2d575c02e21a0fd2c50780f47ea771ab1cf4642d 100644
+--- a/themes/pixel.json
++++ b/themes/pixel.json
+@@ -11,7 +11,7 @@
+   "themes/pixel/art-src/bubble.png": "0fdf60fefd64792095afcce96d380613e3e6e195b6d4bfb8cc02a00f6a66ac4d",
+   "themes/pixel/art-src/dinos.png": "f43fe8d4e400134bd3e94df6a0d980cb3a958aa7e367f17778822372e42f7d4c",
+   "themes/pixel/art-src/speckles.png": "96e81bab8960189d057e8bb00bf83a0b4abc0c2103250b39fc376eea236b9f5d",
+-  "themes/pixel/art.json": "74d346aeb45d8de72c59d276a98ca8eec0aa3e6f7218350377524cf6e8a0fe08",
++  "themes/pixel/art.json": "298e7f3eaa5a5fe2f4a7ee8dac587e88ad29e02c6b4e934eb1c7c10706b48a58",
+   "themes/pixel/fonts/Jersey10-Regular.ttf": "db9cbd091617048a145d249daa2b815fe7083be6ab66ac26626e21a4e01c3e82",
+   "themes/pixel/fonts/VT323-Regular.ttf": "cf4de751ada78ceac033dbe16a687742939995b77bc2a052ae17a4957958594d",
+   "themes/pixel/icons-src/dreamcast.png": "958ebe6203b354deb0e96d634996d56e07530f9c23a2dc78bf9f7bb171fbf701",
+@@ -36,12 +36,13 @@
+   "themes/pixel/icons-src/snes.png": "0baec76b9d18e7b07d6d8033a6614b046a5eb7e3e757662e8865a96e297a902b",
+   "themes/pixel/icons-src/tools.png": "71a2c0a5c6d9f337d37a6cff16dfc380766e9047150258003ee51779875f3e7e",
+   "themes/pixel/icons-src/wonderswancolor.png": "f82e85bc64d840ae722650d84b52b8374113dc8f1fdff00941187b6076787a96",
+-  "themes/pixel/theme.txt": "394384702035b63fed645eb905d392834647bc4d9478da6f35e47f3f8c657ff1",
++  "themes/pixel/theme.txt": "99c45cb26e8625ab734c01fb5616197d48e12a58e5e13585e13afec4c2ea5c9e",
+   "NotoSansSC-Medium.otf": "7633f5a016d4dd95e685a69633d818aabc4644c4b08e26bd35b1b30c45ed5dda"
+  },
+  "outputs": {
+   "1024x768.pack": "a6863f0e6a7e528d7995bb45e375eb449312ac0f01d1f288d42db9a47826e88c",
+   "640x480.pack": "dc189cc7a817f89cead919df8688b67408de2626122dd348e8fddbc7bc9fba5b",
++  "640x576.pack": "ed323a8286fbe43000ad2f37e928f08f354f29e817c3eeab68782789d62c278e",
+   "720x480.pack": "e99ebb6dde09a40ba71a19e207304e051130262e5c6110f13c658e8df6ced896",
+   "720x540.pack": "55a244b4fe8cd5ae3feef9e3d7e95e0438b894873d6fbdcfda500ba039e2150f",
+   "720x720.pack": "650eb92cc246d06a67756dea10f63de56689280990aa392acdae312dd07728f7",
+@@ -51,6 +52,6 @@
+   "OFL-NotoSansSC.txt": "169e18e91aa954e80fac2377a7752374b5163c983c8bb833dffbe19f450e579b",
+   "OFL-VT323.txt": "27d9af34210253e7ca1251fbace86c6f65b40031d6ce1a75493a1b2093631298",
+   "README.txt": "f088c87cc01f1ba3dc90f38584e2df64dae558160c047f660cc524ee76821c20",
+-  "theme.txt": "394384702035b63fed645eb905d392834647bc4d9478da6f35e47f3f8c657ff1"
++  "theme.txt": "99c45cb26e8625ab734c01fb5616197d48e12a58e5e13585e13afec4c2ea5c9e"
+  }
+ }
+diff --git a/themes/pixel/art.json b/themes/pixel/art.json
+index b084e4b53841717bafe71a9ec3acfe22daea1724..d6ff51fadaa6744b97d5b34896380516641a98ef 100644
+--- a/themes/pixel/art.json
++++ b/themes/pixel/art.json
+@@ -14,6 +14,11 @@
+     "scale": 2,
+     "dinos_scale": 3
+    },
++   "640x576": {
++    "top": 48,
++    "scale": 2,
++    "dinos_scale": 3
++   },
+    "720x480": {
+     "top": 0,
+     "scale": 2,
+diff --git a/themes/pixel/theme.txt b/themes/pixel/theme.txt
+index cb0dccd51292e21a4b0b443e4cca89a167e7ccec..8e92f25dd894230df13f0f758305978a9476d893 100644
+--- a/themes/pixel/theme.txt
++++ b/themes/pixel/theme.txt
+@@ -170,6 +170,20 @@ shelf.cover.h = 264px
+ shelf.gap = 16px
+ shelf.y = 76px
+ 
++# 10:9 (GBC CM4 AIO): the banner as at 640x480, 48 px down; the icons a step larger, lower.
++[size 640x576]
++like = 640x480
++home.background.picture = art/home-640x576.png
++home.name.pos = 52px 226px
++home.count.pos = 52px 266px
++home.row.y = 426px
++home.row.step = 190px
++home.icon.size = 140px
++home.icon.size_selected = 196px
++home.help.pos = 12px 568px
++shelf.cover.h = 340px
++shelf.y = 82px
++
+ # 3:2: the same heights; the bubble as wide as the screen, the dinosaurs in the middle.
+ [size 720x480]
+ like = 640x480

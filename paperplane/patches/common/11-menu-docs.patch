@@ -1,0 +1,137 @@
+docs: the Compute Module chips
+
+The lists of chips and platforms have the two modules'.
+
+diff --git a/docs/architecture.md b/docs/architecture.md
+index 50610df13fbb00e5387aeeaad9a287731f26884b..0e33613e4eb2e6f26b990110890f947b1051273b 100644
+--- a/docs/architecture.md
++++ b/docs/architecture.md
+@@ -15,7 +15,7 @@ in PaperPlane's [architecture.md](https://github.com/PaperPlaneOS/paperplane/blo
+ | `src/features/` | One module per feature: themes and their views, box art and clips, Wi-Fi, Files, File transfer, Update, the Scraper screen, Recent games, Resume game, and others |
+ | `src/platform/linux/` | The device side: display through fb0 or KMS, evdev input, hardware control |
+ | `src/platform/host/` | The host side: fake display, scripted input, stand-ins for the hardware |
+-| `src/chip/` | Each chip's table and driver code (`rk3326/`, `h700/`) and the code both share on PaperPlane's mainline kernel (`mainline/`) |
++| `src/chip/` | Each chip's table (`rk3326/`, `h700/`, `rk3566/`, `bcm2711/`) and driver code (`cm4/` for the last two), and the code the chips share on PaperPlane's mainline kernel (`mainline/`) |
+ | `src/helper/` | `pp-media`, the media helper |
+ | `src/scrape/` | `pp-scrape`, the scraper, and the `gamelist.xml` code the menu shares with it |
+ | `src/raproxy/` | `pp-raproxy`, RetroAchievements' login, local server and offline unlocks |
+@@ -145,7 +145,8 @@ settings, the menu's file for the launch and the user's `GAMES/PaperPlane/retroa
+ `src/platform/linux/input_evdev.c` opens every input device that has a button the menu knows and maps key codes to
+ buttons (`enum pp_btn` in `src/core/pp.h`) through the chip's key table. Device numbers are never assumed. On devices
+ with Bluetooth, `/dev/input` is watched so that controllers can come and go. A left stick moves the selection as the
+-D-pad does (`src/core/stick.h`). Settings > Apps > Input test shows every button and stick. During a game the menu
++D-pad does (`src/core/stick.h`). Without shoulder buttons, Y goes to Settings' next tab in place of L1 and R1.
++Settings > Apps > Input test shows every button and stick. During a game the menu
+ leaves the joypad to the game; Settings > Hotkeys sets RetroArch's hotkeys and the menu's own, Switch game and D-pad as
+ stick (`src/features/hotkeys.c`).
+ 
+@@ -164,6 +165,16 @@ generated from PaperPlane's device data by `scripts/gen_device_facts.py`). The p
+ line (`pp_screen=WxH`, with `pp_rotate`). Adding a device is described in PaperPlane's
+ [porting.md](https://github.com/PaperPlaneOS/paperplane/blob/main/docs/porting.md).
+ 
++`PP_CAP_POWER_SWITCH` says that the power key is a slide switch, pressed for as long as it is off. The device then
++shuts down at once, on every screen and in a game, and Settings has no sleep rows.
++
++The RK3566 and the BCM2711 are the two chips of the GBC CM4 AIO, a mainboard for a Compute Module 4, so they share the
++board's buttons, sound and battery (`src/chip/cm4/`). Its sound chip has no volume: the menu makes a mixer control,
++`/etc/asound.conf` scales what RetroArch and the other programs play by it, and the button sounds and `pp-media`
++scale their own (`src/core/softvol.h`). It has no shoulder buttons: in Game Boy Advance games Y is L and X is R
++(`ra_gba` in the chips' tables), and Nintendo 64's buttons are the core's own layout. Nintendo 64 draws with Glide64
++there (`n64_options`).
++
+ ## Helper processes
+ 
+ | Program | Role |
+@@ -262,7 +273,7 @@ PPSSPP and ports all see a stick; the menu writes `/sys/module/pp_dpad/parameter
+ held the D-pad is a D-pad. It is off again when the game ends, and off while Recent games is over the game. Nintendo 64
+ starts with it on where the device has no stick.
+ 
+-Holding Power in a game saves a resume
++Holding Power in a game, or sliding a power switch off, saves a resume
+ state and powers off; with Resume game on, the next start goes straight back into the game (`src/features/resume.h`).
+ 
+ A state holds the game's save memory too, so resuming it after a newer in-game save has come from another device or a
+diff --git a/docs/building.md b/docs/building.md
+index de474e12c558514bbfadb80cf6f431f60410daa4..5a7cf737bd8d0bf967014bc431e193f1f99665cf 100644
+--- a/docs/building.md
++++ b/docs/building.md
+@@ -41,8 +41,9 @@ sanitizers. It replaces the display with memory written to files on request and
+ | `make lang` | `out/lang/<code>.mo`, the catalogues, from `lang/<code>.po` |
+ | `make themec` | `out/themec/ppthemec`, the theme converter |
+ 
+-`PLATFORM` selects the chip the host build acts as: `rk3326` (the default) builds into `out/host/`, `h700` into
+-`out/host-h700/`, for example `make PLATFORM=h700 host media-host`. `make unit` runs with `rk3326` only.
++`PLATFORM` selects the chip the host build acts as: `rk3326` (the default) builds into `out/host/`; `h700`, `rk3566`
++and `bcm2711` build into `out/host-<chip>/`, for example `make PLATFORM=h700 host media-host`. `make unit` runs with
++`rk3326` only.
+ 
+ ## Device build
+ 
+@@ -72,7 +73,7 @@ helper `pp-media` is built once per chip.
+ 
+ | Setting | Values |
+ | --- | --- |
+-| `PLATFORM` | `rk3326` (the default): the A10 Mini V4 and the R36S, into `out/frontend-rk3326/`. `h700`: the Anbernic H700 handhelds, into `out/frontend-h700/` |
++| `PLATFORM` | `rk3326` (the default): the A10 Mini V4 and the R36S, into `out/frontend-rk3326/`. `h700`: the Anbernic H700 handhelds, into `out/frontend-h700/`. `rk3566` and `bcm2711`: the GBC CM4 AIO with an Orange Pi CM4 or a Raspberry Pi CM4, into `out/frontend-<chip>/` |
+ | `DEVICE` | With `PLATFORM=h700` only: one model's folder, `out/frontend-h700-<device>/`, with that model's GAMES README and RetroArch button values. The models are listed in `frontend/chips/h700.json` |
+ | `PP_NONCOMMERCIAL=0` | Leaves out the Art Book Next and Pixel themes and the Snes9x, PicoDrive, FinalBurn Neo and ParaLLEl N64 cores |
+ | `PP_ART_BOOK_NEXT=0` | Leaves out the Art Book Next theme |
+@@ -106,10 +107,10 @@ tag name), shown in Settings > General > About as Menu.
+ 
+ | Path | Contents |
+ | --- | --- |
+-| `out/host/`, `out/host-h700/` | Host programs |
+-| `out/device/`, `out/device-h700/` | Device programs: `pp-menu`, `pp-media`, `ppthemec`, `pp-scrape`, `pp-raproxy` |
+-| `out/frontend-rk3326/`, `out/frontend-h700/`, `out/frontend-h700-<device>/` | Frontend folders for PaperPlane's image builder |
+-| `out/retroarch/`, `out/cores/`, `out/h700-retroarch/`, `out/h700-cores/` | RetroArch and the cores, staged from PaperPlane |
++| `out/host/`, `out/host-<chip>/` | Host programs: the RK3326's, the other chips' |
++| `out/device/`, `out/device-<chip>/` | Device programs: `pp-menu`, `pp-media`, `ppthemec`, `pp-scrape`, `pp-raproxy` |
++| `out/frontend-<chip>/`, `out/frontend-h700-<device>/` | Frontend folders for PaperPlane's image builder |
++| `out/retroarch/`, `out/cores/`, `out/<chip>-retroarch/`, `out/<chip>-cores/` | RetroArch and the cores, staged from PaperPlane |
+ | `out/theme/<id>/` | Built-in themes |
+ | `out/fonts/` | Glyph files |
+ | `out/lang/` | Catalogues for the host tests |
+@@ -156,7 +157,8 @@ python3 tools/theme_preview.py kit/starter
+ 
+ `tests/layout_tour.py --tour PLATFORM` runs every scene, or those named with `--only`, and writes to
+ `out/layout/tour/<platform>/` (`--out DIR` to change it); with `--png` the pictures and `index.html` are in its `png/`
+-folder. The platforms are `rk3326` (720x540, mounted as on the A10 Mini V4), `h700` (720x480) and `r36s` (640x480).
++folder. The platforms are `rk3326` (720x540, mounted as on the A10 Mini V4), `h700` (720x480), `r36s` (640x480) and
++`rk3566` (640x576, the GBC CM4 AIO with either module).
+ `--size WxH`, `--text large`, `--lang es|pt|zh` and `--font` change the screen size, text size, language and font;
+ `--sheet` adds one picture of every frame. The tour builds the host programs itself. It reads the built-in themes and
+ fonts (`python3 -I tests/run_build_theme.py`, which needs the sources from `sh scripts/fetch_sources.sh`), the
+diff --git a/docs/testing.md b/docs/testing.md
+index b87cd103095982b4bd9dc57d336c59003845822f..87cbe20ae2a38ead7cfe7b00b5cd2b75022133c0 100644
+--- a/docs/testing.md
++++ b/docs/testing.md
+@@ -39,8 +39,9 @@ The exit status is 0 only if every step and job passed.
+ 
+ ## Preparing the full tier
+ 
+-The full tier reads built files that are not in git: test media, both chips' RetroArch, cores and media helpers, the
+-frontend folders (`tests/suites.json`, `"inputs"`), and PaperPlane's Mesa and library builds through the five settings
++The full tier reads built files that are not in git: test media, the RK3326's and the H700's RetroArch, cores and
++media helpers, the frontend folders (`tests/suites.json`, `"inputs"`), and PaperPlane's Mesa and library builds
++through the five settings
+ in [building.md](building.md#mesa-and-library-settings), given as absolute paths. Before anything runs, the preflight
+ checks them. A missing input stops the run with exit status 3, listing each missing path and the command that builds
+ it. With `PP_TEST_NEED_BUILDS=1` an input whose tests would otherwise skip also stops the run.
+@@ -83,13 +84,13 @@ tests (`tests/run_smoke_*.sh`, `tests/run_core_names.sh`) run the real RetroArch
+ 
+ ### Layout references
+ 
+-`tests/layout_ref/` holds the SHA-256 of every frame the layout tour draws: `rk3326.sha256`, `h700.sha256` and
+-`r36s.sha256` for the three platforms, `h700-<W>x<H>-<text>.sha256` for the other screen sizes in Normal and Large
+-text, and `h700-font-<font>.sha256` for the fonts. The full tier checks them.
++`tests/layout_ref/` holds the SHA-256 of every frame the layout tour draws: `rk3326.sha256`, `h700.sha256`,
++`r36s.sha256` and `rk3566.sha256` for the four platforms, `h700-<W>x<H>-<text>.sha256` for the other screen sizes in
++Normal and Large text, and `h700-font-<font>.sha256` for the fonts. The full tier checks them.
+ 
+ | Command | Effect |
+ | --- | --- |
+-| `python3 -I tests/layout_tour.py --check all` | Draws the three platforms and compares with the references |
++| `python3 -I tests/layout_tour.py --check all` | Draws the four platforms and compares with the references |
+ | `python3 -I tests/layout_tour.py --check sizes` | The same for the other screen sizes |
+ | `python3 -I tests/layout_tour.py --check all --ref-rev HEAD` | On a difference, pictures of each changed frame against the committed screens |
+ | `python3 -I tests/layout_tour.py --update rk3326` | Writes one platform's reference |

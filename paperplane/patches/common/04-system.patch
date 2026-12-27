@@ -1,0 +1,91 @@
+system: a power switch in the text menu
+
+Switched off, the mainboard's power switch shuts down, so no screen uses the
+power key as a button.
+
+diff --git a/system/lib/paperplane/menu.sh b/system/lib/paperplane/menu.sh
+index 18123624af16b31fd58d397c4c00625141f7990b..161cf50e65dc983faca95fd27048ab8ea6aab6bc 100755
+--- a/system/lib/paperplane/menu.sh
++++ b/system/lib/paperplane/menu.sh
+@@ -3,7 +3,8 @@
+ # through fbcon=rotate:2). Blocks in `read` on the input FIFO, so a key is handled
+ # as soon as it arrives; the one-second timeout only refreshes the uptime.
+ #
+-# The power key alone can drive every screen; a short press never powers off.
++# The power key alone can drive every screen; a short press never powers off. A power switch
++# (PP_CAP_POWER_SWITCH) drives nothing: switched off, it shuts down.
+ 
+ LIB=${PAPERPLANE_LIB:-/lib/paperplane}
+ . "$LIB/common.sh"
+@@ -11,6 +12,9 @@ LIB=${PAPERPLANE_LIB:-/lib/paperplane}
+ exec 2>>"$RUN_DIR/menu.err"
+ # Before the first frame (the title is on it): one small read, no fork.
+ device_facts
++# Empty with a power switch: the power key drives no screen, and no hint names it.
++POWER_KEY=1
++[ "${PP_CAP_POWER_SWITCH:-0}" = 1 ] && POWER_KEY=
+ 
+ ESC=$(printf '\033')
+ RST="$ESC[0m"
+@@ -188,11 +192,13 @@ draw_main() {
+     items_rows
+     row 14 " ${BOLD}How to use this menu${RST}"
+     row 15 "   D-pad: move     A or START: select     B: back"
+-    row 16 "   If those do nothing, use POWER alone:"
+-    row 17 "     tap POWER = next item"
+-    row 18 "     hold POWER for over 1 second, then release = select or back"
++    if [ -n "$POWER_KEY" ]; then
++        row 16 "   If those do nothing, use POWER alone:"
++        row 17 "     tap POWER = next item"
++        row 18 "     hold POWER for over 1 second, then release = select or back"
++    fi
+     last_key_rows
+-    row 23 " A tap of POWER never turns the device off."
++    row 23 " ${POWER_KEY:+A tap of POWER never turns the device off.}"
+     flush_frame
+ }
+ 
+@@ -201,7 +207,7 @@ draw_input_screen() {
+     F="$RST$ESC[r$ESC[2J"
+     row 1 "$BAR  INPUT TEST   BUILD: $BUILD_ID  $ESC[K$RST"
+     row 2 " Press every button. Every event is listed below."
+-    row 3 " ${ACCENT}Exit: hold POWER for over 1 second and release, or press SELECT + START together${RST}"
++    row 3 " ${ACCENT}Exit: ${POWER_KEY:+hold POWER for over 1 second and release, or }press SELECT + START together${RST}"
+     row 4 " Joypad: ${JOY_NODE:-NOT FOUND}   Power key: ${PWR_NODE:-NOT FOUND}"
+     row 5 " uptime   node     type code label      value device"
+     row 6 " -------- -------- ---- ---- ---------- ----- ----------------------"
+@@ -266,7 +272,11 @@ wifi_status_rows() {
+ draw_wifi_screen() {
+     F="$RST$ESC[r$ESC[2J"
+     row 1 "$BAR  WI-FI   BUILD: $BUILD_ID  $ESC[K$RST"
+-    row 2 " ${ACCENT}A, START or a tap of POWER: turn Wi-Fi on or off.   B, or hold POWER: back${RST}"
++    if [ -n "$POWER_KEY" ]; then
++        row 2 " ${ACCENT}A, START or a tap of POWER: turn Wi-Fi on or off.   B, or hold POWER: back${RST}"
++    else
++        row 2 " ${ACCENT}A or START: turn Wi-Fi on or off.   B: back${RST}"
++    fi
+     wifi_status_rows
+     row 22 " The choice is kept on GAMES (PaperPlane/wifi/). Results also go to the card log."
+     flush_frame
+@@ -296,8 +306,8 @@ draw_confirm_screen() {
+     F="$RST$ESC[r$ESC[2J"
+     row 1 "$BAR  CONFIRM $what   BUILD: $BUILD_ID  $ESC[K$RST"
+     row 4 " ${WARN}$what the device?${RST}"
+-    row 6 "   Confirm: press A or START, or hold POWER for over 1 second and release"
+-    row 7 "   Cancel:  any other button, or a tap of POWER"
++    row 6 "   Confirm: press A or START${POWER_KEY:+, or hold POWER for over 1 second and release}"
++    row 7 "   Cancel:  any other button${POWER_KEY:+, or a tap of POWER}"
+     flush_frame
+ }
+ 
+@@ -454,6 +464,10 @@ on_event() {
+         return 0
+     fi
+ 
++    if [ "$4" -eq "$KEY_POWER" ] && [ -z "$POWER_KEY" ]; then
++        [ "$5" -ne 1 ] || run_shutdown poweroff
++        return 0
++    fi
+     if [ "$4" -eq "$KEY_POWER" ]; then
+         ev_ms=$(( $1 * 1000 + $2 / 1000 ))
+         if [ "$5" -eq 1 ]; then

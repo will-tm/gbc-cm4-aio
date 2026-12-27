@@ -1,0 +1,23 @@
+version: 2.1
+
+# The PaperPlane series. Merged into the pipelines that change paperplane/
+# (.circleci/config.yml).
+
+jobs:
+  # The series on fresh clones of PaperPlane and its menu, and PaperPlane's
+  # tests of what it changes (paperplane/ci.sh). No image: PaperPlane builds
+  # them only on a Mac with Apple silicon.
+  paperplane:
+    docker:
+      - image: cimg/base:current
+    resource_class: will-tm/artemis
+    steps:
+      - checkout
+      - run:
+          name: Check the series
+          command: paperplane/ci.sh
+
+workflows:
+  paperplane:
+    jobs:
+      - paperplane

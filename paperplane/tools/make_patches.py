@@ -1,0 +1,288 @@
+#!/usr/bin/env python3
+"""Write the changes to PaperPlane and its menu v0.2.0 as patches/CPU/, one per subsystem.
+
+patches/common/ has what both Compute Modules use; the other directories have
+what only the one with that CPU uses. Every file that paperplane-src and
+paperplane-menu change, add or delete belongs to exactly one group below, so
+no two patches touch the same file and they apply in any order. Groups named
+menu-* are paperplane-menu's, the others paperplane-src's; what the clones'
+.gitignore names is left out.
+
+The script replaces patches/*/*.patch with one NN-NAME.patch per group that
+has changes. It writes nothing if a changed file belongs to no group (add it
+to one), or if a file of the present series is unchanged in the clones, as it
+is in a clone without the patches: --drop leaves such files out.
+
+    python3 -I tools/make_patches.py [--drop]
+"""
+
+import argparse
+import glob
+import os
+import re
+import subprocess
+import sys
+import tempfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+PATCHES = os.path.join(ROOT, "patches")
+BASE = "v0.2.0"
+
+# Per directory, (name, message, prefixes): a group has the files whose path
+# starts with one of its prefixes, and the longest prefix that matches
+# decides. The message, a subject line and a description, starts the patch.
+GROUPS = {
+    "common": [
+        ("image", """\
+image: the Compute Module 4 family
+
+cm4-extlinux is the family of both modules' chips. An image has the chip's
+kernel and device tree in the system partition's /boot, where U-Boot finds
+them by an extlinux.conf. In front of it the loader is raw sectors, where the
+RK3566's boot ROM looks, or files on BOOT, where the BCM2711's does.
+
+A device can say that its power key is a slide switch, pressed while it is
+off: the menus then shut down at once. The ID of an SDIO Wi-Fi chip can name
+the vendor alone, as Broadcom gives one chip several device IDs.
+""",
+         ["image/", "schema/", "manifest/", "locks/"]),
+        ("mesa", """\
+mesa: V3D beside Panfrost
+
+One Mesa build serves both modules: Panfrost for the RK3566's Mali-G52, V3D
+for the BCM2711's VideoCore VI, and vc4, the driver of the BCM2711's display
+device, which hands a program that opens that device to V3D.
+""",
+         ["packages/mesa/", "locks/packages/mesa/", "tools/build_mesa.sh"]),
+        ("packages", """\
+packages: RetroArch, the cores and PPSSPP for both modules
+
+PaperPlane builds them once per chip, with its CPU's flags: the RK3566 has
+the Cortex-A55, the BCM2711 the Cortex-A72. For both, ParaLLEl N64 has a patch
+that puts the Nintendo 64's buttons on a pad without shoulder buttons.
+""",
+         ["packages/", "locks/packages/", "tools/pkg.py", "sdk/"]),
+        ("system", """\
+system: a power switch in the text menu
+
+Switched off, the mainboard's power switch shuts down, so no screen uses the
+power key as a button.
+""",
+         ["system/"]),
+        ("tools", """\
+tools: the Compute Module chips' builds and locks
+
+The full build and the tests' inputs have both chips' kernels and loaders. The
+RK3566's kernel patches are numbered from 3001, the BCM2711's from 4001.
+lock_cm4.py writes the hashes that the image builder expects of a chip's
+kernel and loader.
+""",
+         ["tools/"]),
+        ("tests", """\
+tests: the Compute Module devices
+
+The tests name every device, chip, patch series and package build.
+""",
+         ["tests/"]),
+        ("docs", """\
+docs: the Compute Module devices
+
+The lists of devices, chips and builds have the two modules'.
+""",
+         ["docs/", "README.md", "CHANGELOG.md", "CONTRIBUTING.md", "THIRD_PARTY.md", "LICENSES/"]),
+        ("menu-src", """\
+menu: the mainboard with either Compute Module
+
+src/chip/cm4/ has what is the same with both: the buttons, the battery and the
+sound. The DAC has no volume control, so the menu makes a mixer control that
+alsa-lib's softvol scales every program's sound by. The DAC also powers down
+when its clocks stop, so the stream of the button sounds runs on with silence.
+The power switch shuts down at once, in a game too, and there is no sleep.
+""",
+         ["src/", "Makefile"]),
+        ("menu-frontend", """\
+frontend: the Compute Module chips
+
+The build takes rk3566 and bcm2711 as platforms and packs a folder for each.
+The mainboard's settings are the same with both, so bcm2711.json takes them
+from rk3566.json: Menu, the navigation switch's click, is the hotkey, and as
+there are no shoulder buttons its other combinations are on the D-pad, the
+face buttons and Select.
+""",
+         ["frontend/", "scripts/", "themes/", "fonts/", "lang/", "third_party/"]),
+        ("menu-tests", """\
+tests: the Compute Module chips
+
+The tests run for the two chips too.
+""",
+         ["tests/"]),
+        ("menu-docs", """\
+docs: the Compute Module chips
+
+The lists of chips and platforms have the two modules'.
+""",
+         ["docs/", "README.md", "CHANGELOG.md", "THIRD_PARTY.md"]),
+    ],
+    "bcm2711": [
+        ("kernel", """\
+bcm2711: the kernel
+
+Linux 7.2 with the mainboard's device tree, which includes Linux's own for
+the CM4. The patches add the JDI LT031MDZ4000 panel and, in vc4, the part of
+it that the shell's lens shows; the MAX17048's charge status; the D-pad as the
+left stick; and brcmfmac's vendor code in the module itself, as there is no
+/sbin/modprobe for the kernel to load it with. Six more are for vc4: a 32-bit
+framebuffer device, which the menus draw on, and five from Raspberry Pi's
+kernel, four for the DSI host and one for fewer clock requests to the
+firmware.
+""",
+         ["chips/bcm2711/kernel/", "locks/chips/bcm2711/kernel/"]),
+        ("loader", """\
+bcm2711: the boot loader
+
+The Raspberry Pi firmware and the U-Boot it loads, both files on the BOOT
+partition. U-Boot starts the system partition that the boot control record
+names. It has no USB, so it leaves the controller's power off, as Linux
+expects it.
+""",
+         ["chips/bcm2711/loader/", "locks/chips/bcm2711/loader/", "tools/build_loader_bcm2711.sh",
+          "packages/raspberrypi-firmware/"]),
+        ("firmware", """\
+bcm2711: the Wi-Fi firmware
+
+The files of the Raspberry Pi CM4's CYW43455, from linux-firmware.
+""",
+         ["manifest/bcm2711-firmware.json", "packages/linux-firmware/"]),
+        ("device", """\
+bcm2711: the gbc-rpi-cm4-aio device
+
+The chip's data, its locks and the device: the mainboard with a Raspberry Pi
+CM4.
+""",
+         ["chips/bcm2711/", "locks/chips/bcm2711/", "devices/gbc-rpi-cm4-aio/", "manifest/gbc-rpi-cm4-aio",
+          "locks/manifest/gbc-rpi-cm4-aio"]),
+        ("menu-chip", """\
+bcm2711: the menu's data for the chip
+
+The names Linux has for its display (vc4), its GPU (V3D) and its I2S
+controller.
+""",
+         ["src/chip/bcm2711/", "frontend/chips/bcm2711.json", "frontend/bcm2711/"]),
+    ],
+    "rk3566": [
+        ("kernel", """\
+rk3566: the kernel
+
+Linux 7.2 with device trees for the module and the mainboard. The patches add
+the JDI LT031MDZ4000 panel and, in the DSI host and the VOP2, the part of it
+that the shell's lens shows; the MAX17048's charge status; the D-pad as the
+left stick; and brcmfmac's vendor code in the module itself, as there is no
+/sbin/modprobe for the kernel to load it with.
+""",
+         ["chips/rk3566/kernel/", "locks/chips/rk3566/kernel/"]),
+        ("loader", """\
+rk3566: the boot loader
+
+U-Boot's generic RK3568 build with Rockchip's memory setup and secure monitor.
+It starts the system partition that the boot control record names, and gives
+Linux a Bluetooth address made from the SoC's serial number: the module's chip
+has the same default one on every board.
+""",
+         ["chips/rk3566/loader/", "locks/chips/rk3566/loader/", "tools/build_loader_rk3566.sh"]),
+        ("firmware", """\
+rk3566: the Wi-Fi firmware
+
+The files of the Orange Pi CM4's AP6256, from Radxa's firmware package.
+""",
+         ["manifest/rk3566-firmware.json", "packages/radxa-firmware/"]),
+        ("device", """\
+rk3566: the gbc-opi-cm4-aio device
+
+The chip's data, its locks and the device: the mainboard with an Orange Pi
+CM4.
+""",
+         ["chips/rk3566/", "locks/chips/rk3566/", "devices/gbc-opi-cm4-aio/", "manifest/gbc-opi-cm4-aio",
+          "locks/manifest/gbc-opi-cm4-aio"]),
+        ("menu-chip", """\
+rk3566: the menu's data for the chip
+
+The names Linux has for its display (rockchip), its GPU (Panfrost) and its I2S
+controller.
+""",
+         ["src/chip/rk3566/", "frontend/rk3566/"]),
+    ],
+}
+
+
+def clone_of(name):
+    """The clone a group or a patch file belongs to."""
+    return "paperplane-menu" if re.match(r"(\d\d-)?menu-", name) else "paperplane-src"
+
+
+def git(clone, tmp, *args):
+    """git's output in the clone, with the index and new objects in tmp: nothing is written to the clone."""
+    cwd = os.path.join(ROOT, clone)
+    env = dict(os.environ, GIT_INDEX_FILE=os.path.join(tmp, clone), GIT_OBJECT_DIRECTORY=tmp,
+               GIT_ALTERNATE_OBJECT_DIRECTORIES=os.path.join(cwd, ".git", "objects"))
+    return subprocess.run(["git", *args], cwd=cwd, env=env, check=True, stdout=subprocess.PIPE).stdout
+
+
+def diff(clone, tmp, *args):
+    return git(clone, tmp, "diff-index", "--cached", "--no-renames", *args)
+
+
+def group_of(clone, rel):
+    """The (directory, group name) the clone's file belongs to, or None."""
+    found = [(len(p), cpu, name) for cpu, groups in GROUPS.items()
+             for name, _, prefixes in groups if clone_of(name) == clone
+             for p in prefixes if rel.startswith(p)]
+    return max(found)[1:] if found else None
+
+
+def series():
+    """The (clone, file) pairs of the patches in patches/."""
+    for path in glob.glob(os.path.join(PATCHES, "*", "*.patch")):
+        with open(path, "rb") as f:
+            for rel in re.findall(rb"^diff --git a/(.*) b/\1$", f.read(), re.M):
+                yield clone_of(os.path.basename(path)), rel.decode()
+
+
+def stop_if(files, why):
+    if files:
+        sys.exit(f"{why}:\n  " + "\n  ".join(sorted("/".join(f) for f in files)))
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--drop", action="store_true", help="leave out the series' files that are unchanged now")
+    drop = parser.parse_args().drop
+    with tempfile.TemporaryDirectory() as tmp:
+        files, out = [], []
+        for clone in ("paperplane-src", "paperplane-menu"):
+            git(clone, tmp, "read-tree", BASE)
+            git(clone, tmp, "add", "-A")
+            files += [(clone, rel) for rel in diff(clone, tmp, "--name-only", "-z", BASE).decode().split("\0")[:-1]]
+        stop_if([f for f in files if not group_of(*f)], "no group for")
+        if not drop:
+            stop_if(set(series()) - set(files), "in the series but unchanged now (--drop leaves them out)")
+        for cpu, groups in GROUPS.items():
+            n = 0
+            for name, message, _ in groups:
+                mine = [rel for clone, rel in files if group_of(clone, rel) == (cpu, name)]
+                if not mine:
+                    continue
+                n += 1
+                out.append((f"{cpu}/{n:02d}-{name}.patch", message.encode() + b"\n"
+                            + diff(clone_of(name), tmp, "--binary", "--full-index", BASE, "--", *mine)))
+    for path in glob.glob(os.path.join(PATCHES, "*", "*.patch")):
+        os.remove(path)
+    for name, text in out:
+        path = os.path.join(PATCHES, name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(text)
+        print(path)
+
+
+if __name__ == "__main__":
+    main()

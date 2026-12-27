@@ -1,0 +1,55 @@
+rk3566: the menu's data for the chip
+
+The names Linux has for its display (rockchip), its GPU (Panfrost) and its I2S
+controller.
+
+diff --git a/src/chip/rk3566/chip_rk3566.c b/src/chip/rk3566/chip_rk3566.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..deaaadc57b6a79c266575c014732414c8f66489b
+--- /dev/null
++++ b/src/chip/rk3566/chip_rk3566.c
+@@ -0,0 +1,44 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++/* PaperPlane menu: the RK3566's table (chip.h): the GBC CM4 AIO with an Orange Pi CM4 on PaperPlane's Linux 7.2. The
++ * board's values and their evidence are in kernel_cm4_mainline.h. */
++#include "chip.h"
++#include "input.h"
++#include "kernel_cm4_mainline.h"
++
++static const struct pp_keymap g_keys[] = { PP_CM4_KEYS };
++
++const struct pp_chip pp_chip_rk3566 = {
++	.id = PP_CHIP_ID_RK3566,
++	.name = "rk3566",
++	.compatible = "rockchip,rk3566",
++	.panel_w = PP_CM4_PANEL_W, .panel_h = PP_CM4_PANEL_H,
++	.rot180 = 0,
++	.fb_alpha = 0,
++	.kms_driver = "rockchip", /* drivers/gpu/drm/rockchip/rockchip_drm_drv.c */
++	.kms_early = 1, /* fb0 is a shadow of the picture on this driver too (kernel_rk3326_mainline.h PP_KMS_EARLY) */
++	.fb0_black = 1,
++	.keys = g_keys, .nkeys = (int)(sizeof g_keys / sizeof g_keys[0]),
++	.key_a = 305, /* BTN_EAST, the A button */
++	.f_name = "Menu",
++	.thumbs = 0,
++	.hwtest = 0,
++	.gpu_device = "fde60000.gpu", /* the Mali-G52: arch/arm64/boot/dts/rockchip/rk356x-base.dtsi */
++	.gpu_module = "panfrost",
++	.i2s_module = "snd_soc_rockchip_i2s_tdm",
++	.cpu_max_khz = 0,
++	.ra_log_keep = 12,
++	.ra_log_mesa = 1,
++	.ra_gba = PP_CM4_RA_GBA,
++	.n64_options = PP_CM4_N64_OPTIONS,
++	.game_wake_light_first = 0,
++	.wake_alarm_rtc1 = 0,
++	.sleep_tests = 0,
++	.hdmi = 0,
++	.bluetooth = 0,
++	.card_waiting = NULL,
++	.sound_lead_ms = 0,
++	.sound_runs_on = 1,
++	.rot180_env = NULL,
++	.bat_capacity = PP_CM4_BAT_CAPACITY, .bat_status = PP_CM4_BAT_STATUS, .bat_voltage = PP_CM4_BAT_VOLTAGE,
++	.bat_usb_online = PP_CM4_BAT_USB_ONLINE, .bat_ac_online = NULL,
++};

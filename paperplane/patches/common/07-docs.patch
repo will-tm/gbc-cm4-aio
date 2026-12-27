@@ -1,0 +1,49 @@
+docs: the Compute Module devices
+
+The lists of devices, chips and builds have the two modules'.
+
+diff --git a/THIRD_PARTY.md b/THIRD_PARTY.md
+index ca5e5fb84363744310fd76a2702f38eb68d14cdc..8285dea587b4257cb783cf9ee355a5e258fd5cca 100644
+--- a/THIRD_PARTY.md
++++ b/THIRD_PARTY.md
+@@ -21,8 +21,10 @@ forbids asking for donations for a project that uses it.
+ | Component | Licence | Source |
+ | --- | --- | --- |
+ | Rockchip DDR init, miniloader and BL31 (RK3326), `prebuilt/bootloader/` | Rockchip binary licence, `prebuilt/bootloader/LICENSE.rkbin` | https://github.com/rockchip-linux/rkbin |
++| Rockchip DDR init and BL31 (RK3566), pinned in `chips/rk3566/loader/loader.json` | Rockchip binary licence, its `LICENSE` | https://github.com/rockchip-linux/rkbin |
++| Raspberry Pi boot firmware (BCM2711: `start4.elf`, `fixup4.dat`, `bcm2711-rpi-cm4.dtb`), `packages/raspberrypi-firmware/` | `LICENCE.broadcom`, for use with Raspberry Pi devices only; the device tree GPL-2.0 | https://github.com/raspberrypi/firmware |
+ | Empty FAT sectors, `prebuilt/bootloader/` | No copyrightable content | — |
+-| U-Boot 2026.01 (H700 and RK3326 loaders; its LZ4 decoder in `tools/uboot-lz4-host/u-boot/` for host checks) | GPL-2.0-or-later; `lib/lz4.c` GPL-2.0-or-later OR BSD-2-Clause, `lib/lz4_wrapper.c` GPL-2.0-or-later OR BSD-3-Clause | https://github.com/u-boot/u-boot |
++| U-Boot 2026.01 (H700, RK3326, RK3566 and BCM2711 loaders; its LZ4 decoder in `tools/uboot-lz4-host/u-boot/` for host checks) | GPL-2.0-or-later; `lib/lz4.c` GPL-2.0-or-later OR BSD-2-Clause, `lib/lz4_wrapper.c` GPL-2.0-or-later OR BSD-3-Clause | https://github.com/u-boot/u-boot |
+ | RK3326 U-Boot device tree written from ROCKNIX's `rk3326-common-handheld.dts`, `chips/rk3326/loader-mainline/` | GPL-2.0-or-later OR MIT | https://github.com/ROCKNIX/distribution |
+ | Trusted Firmware-A 2.12 (H700) | BSD-3-Clause | https://github.com/TrustedFirmware-A/trusted-firmware-a |
+ | h700-suspend-stub | GPL-2.0-or-later | https://github.com/MagnominusGit/h700-suspend-stub |
+@@ -30,8 +32,9 @@ forbids asking for donations for a project that uses it.
+ 
+ The U-Boot in every image is built from the U-Boot 2026.01 source archive pinned by SHA-256 in
+ `packages/u-boot-sunxi/package.json`, with the patches, configurations and files in `packages/u-boot-sunxi/`,
+-`chips/h700/loader/` and `chips/rk3326/loader-mainline/`, by `tools/build_loader_h700.sh` and
+-`tools/build_loader_rk3326.sh`. That archive and this repository at the image's commit are its complete source.
++`chips/h700/loader/`, `chips/rk3326/loader-mainline/`, `chips/rk3566/loader/` and `chips/bcm2711/loader/`, by
++`tools/build_loader_h700.sh`, `tools/build_loader_rk3326.sh`, `tools/build_loader_rk3566.sh` and
++`tools/build_loader_bcm2711.sh`. That archive and this repository at the image's commit are its complete source.
+ 
+ ## Kernel
+ 
+@@ -40,6 +43,7 @@ The U-Boot in every image is built from the U-Boot 2026.01 source archive pinned
+ | Linux 7.2 | GPL-2.0 WITH Linux-syscall-note | https://www.kernel.org |
+ | ROCKNIX patches, drivers, device trees and kernel configurations | GPL-2.0; device trees as marked | https://github.com/ROCKNIX/distribution |
+ | Batocera patches: Allwinner audio hub driver and device-tree nodes | GPL-2.0-or-later | https://github.com/batocera-linux/batocera.linux |
++| Raspberry Pi patches: the BCM2711's DSI host and display clock requests, `chips/bcm2711/kernel/patches/` | GPL-2.0 | https://github.com/raspberrypi/linux |
+ | ROCKNIX single-ADC joypad driver (H700 stick models) | GPL-2.0-or-later | https://github.com/ROCKNIX/rocknix-joypad |
+ | Linux 4.4 BSP joypad driver (RK3326) | GPL-2.0-or-later | https://github.com/lcdyk0517/arkos.bsp.4.4 |
+ | Panel initialisation tables from ROCKNIX, with changed waits, `devices/*/firmware/panels/` | GPL-2.0 | https://github.com/ROCKNIX/distribution |
+@@ -49,6 +53,8 @@ The U-Boot in every image is built from the U-Boot 2026.01 source archive pinned
+ | Component | Licence | Source |
+ | --- | --- | --- |
+ | Realtek Wi-Fi and Bluetooth firmware | Redistributable, `LICENCE.rtlwifi_firmware.txt` | https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git |
++| Cypress CYW43455 Wi-Fi firmware (BCM2711) | Redistributable, `LICENCE.cypress`; its NVRAM file GPL-2.0 | https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git |
++| AMPAK AP6256 Wi-Fi and Bluetooth firmware (RK3566), `packages/radxa-firmware/` | GPL-3.0, as its repository states | https://github.com/radxa-pkg/radxa-firmware |
+ 
+ ## Root file system
+ 

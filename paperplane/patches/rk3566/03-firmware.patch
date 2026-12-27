@@ -1,0 +1,123 @@
+rk3566: the Wi-Fi firmware
+
+The files of the Orange Pi CM4's AP6256, from Radxa's firmware package.
+
+diff --git a/manifest/rk3566-firmware.json b/manifest/rk3566-firmware.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..29ba27ffab80a8a572a3d715f4d1afae9fe7cb66
+--- /dev/null
++++ b/manifest/rk3566-firmware.json
+@@ -0,0 +1,61 @@
++{
++ "note": "Firmware for the RK3566 images: the AP6256's Wi-Fi files from radxa-firmware at the commit pinned in packages/radxa-firmware/package.json, with the licence the repository names beside them; the builder checks sha256 and bytes (image/wireless.py load_firmware). BCM4345C5.hcd goes only into images with Bluetooth.",
++ "source": {
++  "name": "radxa-firmware",
++  "repository": "https://github.com/radxa-pkg/radxa-firmware",
++  "tag": "0.2.43",
++  "commit": "330b4bf933b927f9a6f3383dd57d28f6c652810c",
++  "checked": "The tag's commit read with git ls-remote; each file fetched at the commit."
++ },
++ "files": [
++  {
++   "name": "brcm/brcmfmac43456-sdio.bin",
++   "package": "radxa-firmware",
++   "file": "radxa-firmware/lib/firmware/brcm/brcmfmac43456-sdio.bin",
++   "image_path": "/lib/firmware/brcm/brcmfmac43456-sdio.bin",
++   "sha256": "7978727a783db09f44de2e87b3348adf0fa0b1c6f85ee093545f94f0e57f180f",
++   "bytes": 585884,
++   "licence": "LICENSE.radxa-firmware",
++   "for": "brcmfmac, the BCM43456 Wi-Fi chip on SDIO (the AP6256)"
++  },
++  {
++   "name": "brcm/brcmfmac43456-sdio.clm_blob",
++   "package": "radxa-firmware",
++   "file": "radxa-firmware/lib/firmware/brcm/brcmfmac43456-sdio.clm_blob",
++   "image_path": "/lib/firmware/brcm/brcmfmac43456-sdio.clm_blob",
++   "sha256": "2dbd7d22fc9af0eb560ceab45b19646d211bc7b34a1dd00c6bfac5dd6ba25e8a",
++   "bytes": 7163,
++   "licence": "LICENSE.radxa-firmware",
++   "for": "brcmfmac, the BCM43456 Wi-Fi chip on SDIO (the AP6256)"
++  },
++  {
++   "name": "brcm/brcmfmac43456-sdio.txt",
++   "package": "radxa-firmware",
++   "file": "radxa-firmware/lib/firmware/brcm/brcmfmac43456-sdio.txt",
++   "image_path": "/lib/firmware/brcm/brcmfmac43456-sdio.txt",
++   "sha256": "66c71eb53b47c49d42386b66735134578640b0946f3f46e44f384fef5aacfd9e",
++   "bytes": 2099,
++   "licence": "LICENSE.radxa-firmware",
++   "for": "brcmfmac, the BCM43456 Wi-Fi chip on SDIO (the AP6256)"
++  },
++  {
++   "name": "brcm/BCM4345C5.hcd",
++   "package": "radxa-firmware",
++   "file": "radxa-firmware/lib/firmware/brcm/BCM4345C5.hcd",
++   "image_path": "/lib/firmware/brcm/BCM4345C5.hcd",
++   "sha256": "6b2412c3ebf0a3dfad1b7169cf92c7a5fde8fab407b3dd74bc18f74a3efb6a3a",
++   "bytes": 59756,
++   "licence": "LICENSE.radxa-firmware",
++   "for": "hci_uart's BCM part, the BCM4345C5 Bluetooth controller (the AP6256)"
++  },
++  {
++   "name": "LICENSE.radxa-firmware",
++   "package": "radxa-firmware",
++   "file": "LICENSE",
++   "image_path": "/lib/firmware/brcm/LICENSE.radxa-firmware",
++   "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
++   "bytes": 35149,
++   "for": "radxa-firmware's stated licence, beside the files it ships."
++  }
++ ]
++}
+diff --git a/packages/radxa-firmware/package.json b/packages/radxa-firmware/package.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..2a6001357f7d14ca54088a56be99c32ce4735e1b
+--- /dev/null
++++ b/packages/radxa-firmware/package.json
+@@ -0,0 +1,46 @@
++{
++  "comment": "radxa-firmware: the AP6256's firmware (the Orange Pi CM4's Wi-Fi and Bluetooth, a BCM43456 and its BCM4345C5), which linux-firmware does not carry; the files Batocera's firmware-radxa package installs. No build: each file is a download pin (GitHub's raw view at the tag's commit), in the download cache (tools/fetch.py), read as data. manifest/rk3566-firmware.json names them with their image paths. Licence: the repository's LICENSE (GPL-3.0, its stated licence), carried beside the files.",
++  "format": 1,
++  "name": "radxa-firmware",
++  "version": "0.2.43",
++  "licence": "the repository's LICENSE (GPL-3.0)",
++  "source": {
++    "name": "radxa-firmware",
++    "repository": "https://github.com/radxa-pkg/radxa-firmware",
++    "tag": "0.2.43",
++    "commit": "330b4bf933b927f9a6f3383dd57d28f6c652810c",
++    "checked": "The tag's commit read with git ls-remote; each file fetched at the commit."
++  },
++  "files": [
++    {
++      "path": "radxa-firmware/lib/firmware/brcm/brcmfmac43456-sdio.bin",
++      "url": "https://raw.githubusercontent.com/radxa-pkg/radxa-firmware/330b4bf933b927f9a6f3383dd57d28f6c652810c/radxa-firmware/lib/firmware/brcm/brcmfmac43456-sdio.bin",
++      "sha256": "7978727a783db09f44de2e87b3348adf0fa0b1c6f85ee093545f94f0e57f180f",
++      "bytes": 585884
++    },
++    {
++      "path": "radxa-firmware/lib/firmware/brcm/brcmfmac43456-sdio.clm_blob",
++      "url": "https://raw.githubusercontent.com/radxa-pkg/radxa-firmware/330b4bf933b927f9a6f3383dd57d28f6c652810c/radxa-firmware/lib/firmware/brcm/brcmfmac43456-sdio.clm_blob",
++      "sha256": "2dbd7d22fc9af0eb560ceab45b19646d211bc7b34a1dd00c6bfac5dd6ba25e8a",
++      "bytes": 7163
++    },
++    {
++      "path": "radxa-firmware/lib/firmware/brcm/brcmfmac43456-sdio.txt",
++      "url": "https://raw.githubusercontent.com/radxa-pkg/radxa-firmware/330b4bf933b927f9a6f3383dd57d28f6c652810c/radxa-firmware/lib/firmware/brcm/brcmfmac43456-sdio.txt",
++      "sha256": "66c71eb53b47c49d42386b66735134578640b0946f3f46e44f384fef5aacfd9e",
++      "bytes": 2099
++    },
++    {
++      "path": "radxa-firmware/lib/firmware/brcm/BCM4345C5.hcd",
++      "url": "https://raw.githubusercontent.com/radxa-pkg/radxa-firmware/330b4bf933b927f9a6f3383dd57d28f6c652810c/radxa-firmware/lib/firmware/brcm/BCM4345C5.hcd",
++      "sha256": "6b2412c3ebf0a3dfad1b7169cf92c7a5fde8fab407b3dd74bc18f74a3efb6a3a",
++      "bytes": 59756
++    },
++    {
++      "path": "LICENSE",
++      "url": "https://raw.githubusercontent.com/radxa-pkg/radxa-firmware/330b4bf933b927f9a6f3383dd57d28f6c652810c/LICENSE",
++      "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
++      "bytes": 35149
++    }
++  ]
++}

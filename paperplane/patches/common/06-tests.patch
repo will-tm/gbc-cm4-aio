@@ -1,0 +1,400 @@
+tests: the Compute Module devices
+
+The tests name every device, chip, patch series and package build.
+
+diff --git a/tests/behaviour/test_fat_repair.py b/tests/behaviour/test_fat_repair.py
+index 8a99497598ef376ea1316c10729329e2ab3c4203..b5beb34b6d8964dc80dac3662dfbf70c7bf6321e 100644
+--- a/tests/behaviour/test_fat_repair.py
++++ b/tests/behaviour/test_fat_repair.py
+@@ -33,6 +33,7 @@ import fat_volume  # noqa: E402
+ 
+ LIB = os.path.join(ROOT, "system", "lib", "paperplane")
+ TEST_IMAGE = "a10cfw-gamestest:trixie-1"
++CHIPS = tuple(f"chips/{chip}/chip.json" for chip in ("rk3326", "h700", "rk3566", "bcm2711"))
+ 
+ 
+ def pinned(name: str) -> str:
+@@ -223,7 +224,7 @@ class Static(unittest.TestCase):
+ 
+     def test_the_builder_puts_both_checkers_on_every_root(self):
+         """common.stage_games_setup, which every device's builder calls: the pinned static programs, 0755."""
+-        for manifest in ("chips/rk3326/chip.json", "chips/h700/chip.json"):
++        for manifest in CHIPS:
+             with self.subTest(manifest=manifest):
+                 pins = locks.read(ROOT, manifest)
+                 stage = tempfile.mkdtemp(prefix="pp-fat-stage-")
+@@ -238,11 +239,12 @@ class Static(unittest.TestCase):
+                     self.assertEqual(report[key], at)
+ 
+     def test_the_pins_agree(self):
+-        """Both chips pin the same builds, and the build cache's files are they."""
++        """Every chip pins the same builds, and the build cache's files are they."""
+         for name, package, output in (("fsck_fat", "dosfstools", "fsck.fat"), ("fsck_exfat", "exfatprogs", "fsck.exfat")):
+             pins = [locks.read(ROOT, manifest)["fat_repair"]["binaries"][name]
+-                    for manifest in ("chips/rk3326/chip.json", "chips/h700/chip.json")]
+-            self.assertEqual(pins[0], pins[1])
++                    for manifest in CHIPS]
++            for other in pins[1:]:
++                self.assertEqual(pins[0], other)
+             self.assertEqual((pins[0]["package"], pins[0]["output"]), (package, output))
+             with open(pinned(name), "rb") as fh:
+                 data = fh.read()
+diff --git a/tests/behaviour/test_netapps.py b/tests/behaviour/test_netapps.py
+index 33890c89adfce84ff7a6431f4e2c26a998222f30..b8c723e5eb7d0fcd1bd9b79a1ee18bb4d26defbd 100644
+--- a/tests/behaviour/test_netapps.py
++++ b/tests/behaviour/test_netapps.py
+@@ -32,7 +32,7 @@ from image import common  # noqa: E402
+ from image import netapps as netapps_lib  # noqa: E402
+ 
+ SYSTEM = os.path.join(ROOT, "system")
+-PINS = {chip: locks.read(ROOT, f"chips/{chip}/chip.json") for chip in ("h700", "rk3326")}
++PINS = {chip: locks.read(ROOT, f"chips/{chip}/chip.json") for chip in ("h700", "rk3326", "rk3566", "bcm2711")}
+ IMAGE_TAG = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "tools", "sdk.py"), "tag", "musl"],
+                            capture_output=True, text=True, check=True).stdout.strip()
+ 
+@@ -54,11 +54,12 @@ def have_tarballs():
+ 
+ 
+ class Pins(unittest.TestCase):
+-    def test_both_chips_take_the_same_programs(self):
+-        self.assertEqual(PINS["h700"]["netapps"]["binaries"], PINS["rk3326"]["netapps"]["binaries"])
++    def test_every_chip_takes_the_same_programs(self):
++        for chip, pins in PINS.items():
++            self.assertEqual(pins["netapps"]["binaries"], PINS["h700"]["netapps"]["binaries"], chip)
+ 
+     def test_each_chip_has_tun_for_its_default_kernel_build(self):
+-        for chip, build in (("h700", "h1"), ("rk3326", "g7")):
++        for chip, build in (("h700", "h1"), ("rk3326", "g7"), ("rk3566", "opi"), ("bcm2711", "rpi")):
+             pins = netapps_lib.load_pins(PINS[chip], chip)
+             self.assertEqual(list(pins["modules"][build]), ["kernel/drivers/net/tun.ko"], chip)
+             self.assertIn(build, PINS[chip]["games"]["modules"], chip)
+diff --git a/tests/behaviour/test_wifi.py b/tests/behaviour/test_wifi.py
+index 6d611f6f632511b8568d32b77750746cc935dd4d..7ff1b40e586d3f4f92ff0b2e4fcc8d95a2457f75 100755
+--- a/tests/behaviour/test_wifi.py
++++ b/tests/behaviour/test_wifi.py
+@@ -2850,7 +2850,7 @@ NO_WIFI = {"rg28xx"}
+ class WifiParametersByChip(unittest.TestCase):
+     """Every device's Wi-Fi load parameters as its builder writes them into device.conf: on each H700 device (RTL8821CS,
+     rtw88) rtw88_core gets disable_lps_deep=y and no other module gets anything; on each RK3326 device (RTL8188F,
+-    rtl8xxxu) no module gets a parameter."""
++    rtl8xxxu) and on each CM4 (BCM4345, brcmfmac) no module gets a parameter."""
+ 
+     def conf_params(self, record):
+         text = wireless_lib.device_conf(record, {}, False)
+@@ -2877,10 +2877,9 @@ class WifiParametersByChip(unittest.TestCase):
+                     self.assertEqual(params, dict({m["name"]: "" for m in record["modules"]},
+                                                   rtw88_core="disable_lps_deep=y"))
+                 else:
+-                    self.assertEqual(chip, "rk3326")
+-                    self.assertEqual(record["modules"][-1]["name"], "rtl8xxxu")
++                    self.assertEqual(record["modules"][-1]["name"], "rtl8xxxu" if chip == "rk3326" else "brcmfmac")
+                     self.assertEqual(set(params.values()), {""})
+-        self.assertEqual(sorted(chips), ["h700", "rk3326"])
++        self.assertEqual(sorted(chips), ["bcm2711", "h700", "rk3326", "rk3566"])
+ 
+ 
+ class WirelessStaging(unittest.TestCase):
+diff --git a/tests/fixtures/first-frame/budget.json b/tests/fixtures/first-frame/budget.json
+index a66a44b99df8e8b0e1d869dcebe97684bbed30de..53a961e74a9353543ea716046157a7712630997c 100644
+--- a/tests/fixtures/first-frame/budget.json
++++ b/tests/fixtures/first-frame/budget.json
+@@ -5,7 +5,7 @@
+   "init": 2770,
+   "lib/paperplane/boot.sh": 24496,
+   "lib/paperplane/common.sh": 12328,
+-  "lib/paperplane/menu.sh": 16076,
++  "lib/paperplane/menu.sh": 16676,
+   "lib/paperplane/inputd.sh": 2824
+  }
+ }
+diff --git a/tests/integration/test_diag_image.py b/tests/integration/test_diag_image.py
+index dbbb431a4a535855734f216c6d75712032b10d5c..e6c270cd0adcc9383654cca3282aabf21a30bfd5 100644
+--- a/tests/integration/test_diag_image.py
++++ b/tests/integration/test_diag_image.py
+@@ -778,7 +778,7 @@ class DeviceFactsOnRoot(ImageCase):
+             self.assertEqual(self.fs.read(self.tree[path]).decode(), text, path)
+             self.assertEqual(self.fs.inode(self.tree[path])["mode"] & 0o777, 0o644, path)
+         self.assertEqual((report["keys"], report["hooks"]["functions"]),
+-                         (48, ["pp_dev_test_registers", "pp_dev_reset_reason", "pp_dev_pmic_source"]))  # +HDMI, +BT, +sticks, +hold
++                         (49, ["pp_dev_test_registers", "pp_dev_reset_reason", "pp_dev_pmic_source"]))  # +HDMI, +BT, +sticks, +hold, +power switch
+         self.assertEqual(report["sha256"], hashlib.sha256(facts["text"].encode()).hexdigest())
+ 
+ 
+@@ -998,7 +998,7 @@ class DeviceFactsRecord(unittest.TestCase):
+         stage = tempfile.mkdtemp(prefix="pp-stage-")
+         self.addCleanup(shutil.rmtree, stage, True)
+         report = common.stage_device_facts(stage, facts)
+-        self.assertEqual(report["keys"], 48)  # with PP_CAP_HDMI, PP_CAP_BLUETOOTH, PP_CAP_STICKS, PP_POWER_ON_HOLD_MS
++        self.assertEqual(report["keys"], 49)  # with PP_CAP_HDMI, PP_CAP_BLUETOOTH, PP_CAP_STICKS, PP_POWER_ON_HOLD_MS, PP_CAP_POWER_SWITCH
+         for rel in (common.DEVICE_FACTS_CONF, common.DEVICE_HOOKS_PATH):
+             self.assertEqual(os.stat(os.path.join(stage, rel)).st_mode & 0o777, 0o644)
+         for name in ("paperplane-device", "device-hooks.sh"):
+diff --git a/tests/integration/test_h700_image.py b/tests/integration/test_h700_image.py
+index 25e0af0ebda92c359c874e8802dde29790f3daa1..25ebc399dd5888ee69a959a201520afeae292ee5 100644
+--- a/tests/integration/test_h700_image.py
++++ b/tests/integration/test_h700_image.py
+@@ -846,7 +846,7 @@ class BuiltImage(unittest.TestCase):
+         self.assertEqual(self.fs.inode(self.tree["/etc/paperplane-device"])["mode"] & 0o777, 0o644)
+         self.assertNotIn("/lib/paperplane/device-hooks.sh", self.tree)
+         report = self.manifest["root"]["device_facts"]
+-        self.assertEqual((report["file"], report["keys"], report["hooks"]), ("/etc/paperplane-device", 48, None))  # with PP_CAP_HDMI, PP_CAP_BLUETOOTH, PP_CAP_STICKS, PP_POWER_ON_HOLD_MS
++        self.assertEqual((report["file"], report["keys"], report["hooks"]), ("/etc/paperplane-device", 49, None))  # with PP_CAP_HDMI, PP_CAP_BLUETOOTH, PP_CAP_STICKS, PP_POWER_ON_HOLD_MS, PP_CAP_POWER_SWITCH
+         self.assertIn("PP_RESTART_WORD='Restarting'\n", facts["text"])
+ 
+     def test_overlay_names_and_modes(self):
+diff --git a/tests/suites.json b/tests/suites.json
+index 7df2c5dac952af48b17987042456567a1b483a58..e30723cb702e733d7c488854f82c3792c21cc0cd 100644
+--- a/tests/suites.json
++++ b/tests/suites.json
+@@ -34,6 +34,34 @@
+    ],
+    "build": "tools/build_loader_h700.sh"
+   },
++  "kernel-rk3566": {
++   "paths": [
++    "work/kernel-build/rk3566/opi/Image",
++    "work/kernel-build/rk3566/opi/modules.tgz",
++    "work/kernel-build/rk3566/opi/gbc-opi-cm4-aio.dtb"
++   ],
++   "build": "tools/build_kernel.sh rk3566 opi"
++  },
++  "kernel-bcm2711": {
++   "paths": [
++    "work/kernel-build/bcm2711/rpi/Image",
++    "work/kernel-build/bcm2711/rpi/modules.tgz",
++    "work/kernel-build/bcm2711/rpi/gbc-rpi-cm4-aio.dtb"
++   ],
++   "build": "tools/build_kernel.sh bcm2711 rpi"
++  },
++  "loader-rk3566": {
++   "paths": [
++    "work/loader-build/rk3566"
++   ],
++   "build": "tools/build_loader_rk3566.sh"
++  },
++  "loader-bcm2711": {
++   "paths": [
++    "work/loader-build/bcm2711"
++   ],
++   "build": "tools/build_loader_bcm2711.sh"
++  },
+   "mesa": {
+    "paths": [
+     "work/mesa-build/h700/install",
+diff --git a/tests/unit/test_build_code.py b/tests/unit/test_build_code.py
+index 661d8acbbd10e982cdccf0e407c7b54820b77928..15463d5362ab27c0301c76f0b04bb113533c0874 100644
+--- a/tests/unit/test_build_code.py
++++ b/tests/unit/test_build_code.py
+@@ -25,7 +25,8 @@ TOOLS = os.path.join(ROOT, "tools")
+ sys.path.insert(0, TOOLS)
+ import locks  # noqa: E402  (tools/locks.py: a pins file with its lock)
+ # image/common.py FAMILIES: each family's boot module (image/boot/).
+-FAMILIES = {"rk3326-extlinux": "image/boot/rockchip.py", "h700-extlinux": "image/boot/extlinux.py"}
++FAMILIES = {"rk3326-extlinux": "image/boot/rockchip.py", "h700-extlinux": "image/boot/extlinux.py",
++            "cm4-extlinux": "image/boot/cm4.py"}
+ 
+ # In the build's own process: build, then name the repository's Python files it imported and what the id covers.
+ PROBE = """
+@@ -49,6 +50,7 @@ def builds(tmp: str) -> dict:
+         "a10mini-v4": ["--out", os.path.join(tmp, "v4", "out"), "--work-dir", os.path.join(tmp, "v4", "work")],
+         "r36s": ["--out", os.path.join(tmp, "r36s", "out"), "--work-dir", os.path.join(tmp, "r36s", "work")],
+         "rg-sp": ["--out", os.path.join(tmp, "rg-sp", "out"), "--work-dir", os.path.join(tmp, "rg-sp", "work")],
++        "gbc-opi-cm4-aio": ["--out", os.path.join(tmp, "opi", "out"), "--work-dir", os.path.join(tmp, "opi", "work")],
+     }
+ 
+ 
+diff --git a/tests/unit/test_device_data.py b/tests/unit/test_device_data.py
+index 0ed564198c69f87d8dffa16c91860ca986a30e20..2a07ff4defae2ecc935c9b3f8d74a5630c736676 100644
+--- a/tests/unit/test_device_data.py
++++ b/tests/unit/test_device_data.py
+@@ -26,7 +26,7 @@ import scratch_data  # noqa: E402
+ DEVICES = {"a10mini-v4": "rk3326", "r36s": "rk3326", "r36s-universal": "rk3326", "r36h-promax": "rk3326",
+            "rg-sp": "h700", "rg34xx": "h700", "rg40xxh": "h700", "rg35xx-plus": "h700", "rg35xx-sp": "h700",
+            "rg40xxv": "h700", "rgcubexx": "h700", "rg35xx-h": "h700", "rg35xx-pro": "h700", "rg34xx-sp": "h700",
+-           "rg28xx": "h700"}
++           "rg28xx": "h700", "gbc-opi-cm4-aio": "rk3566", "gbc-rpi-cm4-aio": "bcm2711"}
+ SCHEMAS = schema.Schemas(os.path.join(ROOT, "schema"))
+ 
+ 
+@@ -137,7 +137,8 @@ class Facts(unittest.TestCase):
+         self.assertEqual({d: devicedata.load(ROOT, d)["facts"]["PP_CAP_STICKS"] for d in DEVICES},
+                          {"a10mini-v4": "0", "r36s": "2", "r36s-universal": "2", "r36h-promax": "2", "rg-sp": "0",
+                           "rg34xx": "0", "rg40xxh": "2", "rg35xx-plus": "0", "rg35xx-sp": "0", "rg40xxv": "1",
+-                          "rgcubexx": "2", "rg35xx-h": "2", "rg35xx-pro": "2", "rg34xx-sp": "2", "rg28xx": "0"})
++                          "rgcubexx": "2", "rg35xx-h": "2", "rg35xx-pro": "2", "rg34xx-sp": "2", "rg28xx": "0",
++                          "gbc-opi-cm4-aio": "0", "gbc-rpi-cm4-aio": "0"})
+         one = copy.deepcopy(devicedata.load(ROOT, "rg40xxh")["data"])
+         one["capabilities"]["sticks"] = 1
+         self.assertEqual(devicedata.facts("rgone", one)["PP_CAP_STICKS"], "1")
+@@ -157,7 +158,8 @@ class Facts(unittest.TestCase):
+                           "r36h-promax": "R36H PRO MAX", "rg-sp": "RG SP", "rg34xx": "RG34XX", "rg40xxh": "RG40XXH",
+                           "rg35xx-plus": "RG35XX PLUS", "rg35xx-sp": "RG35XX SP", "rg40xxv": "RG40XXV",
+                           "rgcubexx": "RG CUBEXX", "rg35xx-h": "RG35XX H", "rg35xx-pro": "RG35XX PRO",
+-                          "rg34xx-sp": "RG34XX SP", "rg28xx": "RG28XX"})
++                          "rg34xx-sp": "RG34XX SP", "rg28xx": "RG28XX", "gbc-opi-cm4-aio": "GBC CM4 AIO",
++                          "gbc-rpi-cm4-aio": "GBC CM4 AIO"})
+ 
+     def test_a_wifi_host_goes_with_sdio_wifi(self):
+         """A device without Wi-Fi keeps no Wi-Fi host (PP_CAP_WIFI_HOST): refused unless it removes both."""
+diff --git a/tests/unit/test_kernels.py b/tests/unit/test_kernels.py
+index 5117539974d0afd889700e05cf8b96bfb9827f5f..7d0286312737bf865e6812c64dffa5d59b152ef0 100644
+--- a/tests/unit/test_kernels.py
++++ b/tests/unit/test_kernels.py
+@@ -28,7 +28,7 @@ sys.path.insert(0, os.path.join(ROOT, "tests", "lib"))
+ import needs  # noqa: E402  (a missing build output: a skip, or a failure in CI)
+ import kernel_recipe as kr  # noqa: E402
+ 
+-CHIPS = {"rk3326": "g7", "h700": "h1"}
++CHIPS = {"rk3326": "g7", "h700": "h1", "rk3566": "opi", "bcm2711": "rpi"}
+ 
+ 
+ def read(*parts):
+@@ -100,7 +100,7 @@ class Recipes(unittest.TestCase):
+             own = [e["file"] for e in load("chips", chip, "kernel", "kernels.json")["patches"]]
+             self.assertEqual(patches, [("shared", n) for n in shared] + [("chip", n) for n in own], chip)
+             self.assertEqual(own, sorted(own), chip)
+-            first = {"rk3326": 1001, "h700": 2001}[chip]
++            first = {"rk3326": 1001, "h700": 2001, "rk3566": 3001, "bcm2711": 4001}[chip]
+             self.assertTrue(all(first <= int(n[:4]) < first + 999 for n in own), chip)
+ 
+     def test_fuzz_only_for_imported_patches(self):
+@@ -270,7 +270,7 @@ class Recipes(unittest.TestCase):
+                 self.assertRegex(pins.get(f"{t}.dtb", ("",))[0], r"^[0-9a-f]{64}$", (chip, t))
+             self.assertRegex(pins["Image"][0], r"^[0-9a-f]{64}$", chip)
+             self.assertRegex(pins["modules.tgz"][0], r"^[0-9a-f]{64}$", chip)
+-            for dev in family_devices(chip):
++            for dev in family_devices(chip) if chip in ("h700", "rk3326") else ():   # a CM4 has one pair, no default.json
+                 # A device with no boot record yet: its candidate pair.
+                 spec = load("devices", dev, "default.json")
+                 slot = spec["default"] or spec["candidate"]
+diff --git a/tests/unit/test_mbr.py b/tests/unit/test_mbr.py
+index 82a73dbe60ad56f9e32473904289abd02a894d24..7a3590c85f66461c3372e7e081abf142410d3f47 100644
+--- a/tests/unit/test_mbr.py
++++ b/tests/unit/test_mbr.py
+@@ -36,8 +36,9 @@ def load(name, rel):
+ 
+ rockchip = load("image.boot.rockchip", "image/boot/rockchip.py")
+ extlinux = load("image.boot.extlinux", "image/boot/extlinux.py")
++cm4 = load("image.boot.cm4", "image/boot/cm4.py")
+ common = sys.modules["image.common"]
+-FAMILIES = {"rk3326-extlinux": rockchip, "h700-extlinux": extlinux}
++FAMILIES = {"rk3326-extlinux": rockchip, "h700-extlinux": extlinux, "cm4-extlinux": cm4}
+ BSDTAR = shutil.which("bsdtar")
+ OCTAL = set(b"01234567 \0")
+ 
+@@ -151,7 +152,7 @@ class NotAnArchive(unittest.TestCase):
+         bad = [(n, hex(s), rc, out.strip()) for n, s, rc, out in results
+                if rc == 0 or "Unrecognized archive format" not in out]
+         self.assertEqual(bad, [])
+-        self.assertEqual(len(results), 2 * len(signatures()))
++        self.assertEqual(len(results), len(FAMILIES) * len(signatures()))
+ 
+ 
+ if __name__ == "__main__":
+diff --git a/tests/unit/test_patch_series.py b/tests/unit/test_patch_series.py
+index c27aea717eb9a4b40826626b47e4fe758cd25400..a76456c850f646d8242cc4bbebdf90733f7fafe3 100644
+--- a/tests/unit/test_patch_series.py
++++ b/tests/unit/test_patch_series.py
+@@ -26,9 +26,13 @@ SERIES = (
+     ("packages/linux/patches", "packages/linux/package.json", 1, 999),
+     ("chips/rk3326/kernel/patches", "chips/rk3326/kernel/kernels.json", 1001, 1999),
+     ("chips/h700/kernel/patches", "chips/h700/kernel/kernels.json", 2001, 2999),
++    ("chips/rk3566/kernel/patches", "chips/rk3566/kernel/kernels.json", 3001, 3999),
++    ("chips/bcm2711/kernel/patches", "chips/bcm2711/kernel/kernels.json", 4001, 4999),
+     ("packages/u-boot-sunxi/patches", "packages/u-boot-sunxi/package.json", 1, 999),
+     ("packages/tf-a/patches", "packages/tf-a/package.json", 1, 999),
+     ("chips/h700/loader/patches", "chips/h700/loader/loader.json", 2001, 2999),
++    ("chips/rk3566/loader/patches", "chips/rk3566/loader/loader.json", 3001, 3999),
++    ("chips/bcm2711/loader/patches", "chips/bcm2711/loader/loader.json", 4001, 4999),
+     ("chips/rk3326/loader-mainline/patches", "chips/rk3326/loader-mainline/loader.json", 1001, 1999),
+     ("packages/sdl2/patches", "packages/sdl2/package.json", 1, 999),
+     ("packages/mesa/patches", "packages/mesa/package.json", 1, 999),
+@@ -36,6 +40,7 @@ SERIES = (
+     ("packages/libretro-flycastvl/patches", "packages/libretro-flycastvl/package.json", 1, 999),
+     ("packages/libretro-ppsspp/patches", "packages/libretro-ppsspp/package.json", 1, 999),
+     ("packages/libretro-stella/patches", "packages/libretro-stella/package.json", 1, 999),
++    ("packages/libretro-parallel-n64/patches", "packages/libretro-parallel-n64/package.json", 1, 999),
+     ("packages/dosfstools/patches", "packages/dosfstools/package.json", 1, 999),
+     ("packages/ppsspp-standalone/patches", "packages/ppsspp-standalone/package.json", 1, 999),
+ )
+@@ -96,7 +101,7 @@ class Series(unittest.TestCase):
+                     o = e["origin"]
+                     self.assertNotIn("url", o, "an origin record has no url (tools/fetch.py would take it as a download)")
+                     if o["by"] == "ours":
+-                        self.assertTrue(first.startswith("Origin: ours (PaperPlane)"), first)
++                        self.assertRegex(first, r"^Origin: ours \((PaperPlane|GBC CM4 AIO)\)")
+                         self.assertEqual(e.get("fuzz", 0), 0)
+                         continue
+                     imported += 1
+@@ -104,7 +109,7 @@ class Series(unittest.TestCase):
+                     self.assertTrue(o["path"].split("/")[-1] in first or o["path"] in first, first)
+                     if "sha256_as_published" in o:
+                         self.assertEqual(sha(rest), o["sha256_as_published"])
+-        self.assertEqual(imported, 25)
++        self.assertEqual(imported, 31)
+ 
+     def test_imported_patches_name_their_licence_and_project(self):
+         """Every imported patch's Origin: line names its licence, and THIRD_PARTY.md names every project patches are
+@@ -139,7 +144,7 @@ class SourcePins(unittest.TestCase):
+     def test_linux(self):
+         src = load("packages/linux/package.json")["source"]
+         self.assertEqual(src["sha256"], "f9fef3d14c0df53819026f4be74459835c2a0b0dcbf5b5bbd9ea19f0829402b3")
+-        for chip in ("rk3326", "h700"):
++        for chip in ("rk3326", "h700", "rk3566", "bcm2711"):
+             self.assertNotIn("linux_source", load(f"chips/{chip}/chip.json")["kernel"], "one pin: the package's")
+ 
+     def test_u_boot_tf_a_and_the_stub(self):
+diff --git a/tests/unit/test_pkg.py b/tests/unit/test_pkg.py
+index d1076dce754f2e10140a245862bbe60b93f46c1d..1a2fa18b32dc05e49f9411c02f9a15106d6b35e2 100644
+--- a/tests/unit/test_pkg.py
++++ b/tests/unit/test_pkg.py
+@@ -47,7 +47,7 @@ PER_CHIP = {"retroarch": ["retroarch"], **{name: [out] for name, out in CORES.it
+             "libretro-fbneo": ["fbneo_libretro.so", "fbneo-system.tar"],
+             "libretro-ppsspp": ["ppsspp_libretro.so", "ppsspp-system.tar"],
+             "ppsspp-standalone": ["ppsspp-standalone.tar"]}
+-CHIPS = ["h700", "rk3326"]
++CHIPS = ["bcm2711", "h700", "rk3326", "rk3566"]
+ 
+ 
+ def load(rel):
+@@ -296,8 +296,12 @@ class FrontendPackages(unittest.TestCase):
+         flag = {"retroarch": "CPU", "ppsspp-standalone": "PP_CPU", **{n: "PP_CPU" for n in CORES}}
+         for name, outputs in PER_CHIP.items():
+             recipe = pkg.load(f"{name}:h700")
++            # The CM4 chips' board has no shoulder buttons.
++            cm4 = {"PP_NO_SHOULDERS": "1"} if name == "libretro-parallel-n64" else {}
+             self.assertEqual(recipe["build"]["chips"], {"rk3326": {flag[name]: "-mcpu=cortex-a35"},
+-                                                        "h700": {flag[name]: "-mcpu=cortex-a53"}}, name)
++                                                        "h700": {flag[name]: "-mcpu=cortex-a53"},
++                                                        "rk3566": {flag[name]: "-mcpu=cortex-a55", **cm4},
++                                                        "bcm2711": {flag[name]: "-mcpu=cortex-a72", **cm4}}, name)
+             gl = name in ("retroarch", "libretro-parallel-n64", "libretro-flycastvl", "libretro-ppsspp", "ppsspp-standalone")
+             self.assertEqual([d["as"] for d in recipe["build"].get("deps", [])],
+                              ["mesa-install.tar.gz", "glvnd", "gl-build"] if gl else [], name)
+diff --git a/tests/unit/test_prepare_tests.py b/tests/unit/test_prepare_tests.py
+index 6078aac7f5ef8f28dd069cbad433a709ed1566cb..4564d6183f5dd32d77070c7344fc9fd01975198b 100644
+--- a/tests/unit/test_prepare_tests.py
++++ b/tests/unit/test_prepare_tests.py
+@@ -43,7 +43,7 @@ class Coverage(unittest.TestCase):
+ 
+     def test_every_current_kernel_and_loader_is_checked_by_its_pins(self):
+         pinned = {inp.name: inp for inp in prepare_tests.pinned_builds(ROOT)}
+-        for chip in ("rk3326", "h700"):
++        for chip in ("rk3326", "h700", "rk3566", "bcm2711"):
+             with open(os.path.join(ROOT, "chips", chip, "kernel", "kernels.json")) as fh:
+                 for kernel in json.load(fh)["kernels"]:
+                     self.assertTrue(pinned[f"kernel-{chip}-{kernel}"].pins, kernel)
+diff --git a/tests/unit/test_repo.py b/tests/unit/test_repo.py
+index cf056ffb0b30beab7919673d1c4dc2302a79dc92..4af9f30d5c3838c290f305ee9d43caaf1274b0e5 100644
+--- a/tests/unit/test_repo.py
++++ b/tests/unit/test_repo.py
+@@ -38,6 +38,9 @@ AUTHORS_KEPT = (
+     "packages/linux/patches/0005-regulator-core-use-system_freezable_wq-for-init-complete-work.patch",
+     "chips/h700/kernel/patches/",
+     "chips/rk3326/kernel/patches/",
++    "chips/bcm2711/kernel/patches/",
++    # The panel driver has its author's MODULE_AUTHOR line.
++    "chips/rk3566/kernel/patches/3001-drm-panel-add-the-jdi-lt031mdz4000-driver.patch",
+     "devices/rg-sp/dts/",
+     "packages/u-boot-sunxi/patches/",
+     "packages/tf-a/patches/",

@@ -1,0 +1,63 @@
+#!/bin/sh
+# Build the image of one device into images/, with PaperPlane's own tools: the
+# steps of its tools/clean_build.sh that these devices need, then the menu and
+# the image. Clones PaperPlane first if setup.sh has not run.
+#
+#   ./build.sh                    # gbc-rpi-cm4-aio
+#   ./build.sh gbc-opi-cm4-aio
+#
+# A step is skipped when its output is in paperplane-src/work/: remove the
+# output to run the step again. The image is built every time; packages come
+# from PaperPlane's build cache while their recipes are unchanged.
+set -eu
+
+here=$(cd "$(dirname "$0")" && pwd)
+src=$here/paperplane-src
+device=${1:-gbc-rpi-cm4-aio}
+
+case $device in
+    gbc-rpi-cm4-aio) chip=bcm2711 kernel=rpi ;;
+    gbc-opi-cm4-aio) chip=rk3566 kernel=opi ;;
+    *) echo "unknown device $device" >&2; exit 1 ;;
+esac
+
+[ -e "$src" ] || "$here/setup.sh"
+cd "$src"
+
+# The package builds mount their temporary folders into containers, and Colima
+# shares only the home folder with them.
+export TMPDIR="$src/work/tmp"
+mkdir -p "$TMPDIR"
+
+# step OUTPUT COMMAND...: run COMMAND unless OUTPUT, the last thing it writes,
+# is there.
+step() {
+    output=$1
+    shift
+    if [ -e "$output" ]; then
+        echo ">>> $output is there"
+    else
+        echo ">>> $*"
+        "$@"
+    fi
+}
+
+# debs LIST FOLDER: the Debian packages of LIST, unpacked into FOLDER.
+debs() {
+    step "$2/run/manifest.json" \
+        env LIBS_MANIFEST="$src/$1" OUT_ROOT="$src/$2" tools/fetch_debian_set.sh
+}
+
+debs packages/debian-sets/games-libs.json work/h700-libs
+debs packages/debian-sets/games-glvnd.json work/h700-glvnd
+debs packages/debian-sets/ports-libs.json work/h700-ports-libs
+debs packages/mesa/build-debs.json work/mesa-build-debs
+debs packages/debian-sets/gl-build-debs.json work/gl-build-debs
+step "work/kernel-build/$chip/$kernel/pins.json" tools/build_kernel.sh "$chip" "$kernel"
+step "work/loader-build/$chip/pins.json" "tools/build_loader_$chip.sh"
+step work/mesa-build/h700/mesa-install.tar.gz tools/build_mesa.sh
+step work/portlibs-build/h700/install tools/build_portlibs.sh
+step work/ports-build/aarch64/install tools/build_ports.sh
+
+echo ">>> the menu and the $device image"
+tools/make_image.sh --device "$device" paperplane --rebuild full --out "$here/images"

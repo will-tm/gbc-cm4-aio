@@ -5,12 +5,13 @@
 # GBC CM4 AIO
 
 **A Raspberry Pi or Orange Pi Compute Module 4 inside a Game Boy Color: a drop-in mainboard for the original shell,
-Batocera and Recalbox images for it, and QEMU machines that emulate the whole board.**
+Batocera, Recalbox and PaperPlane images for it, and QEMU machines that emulate the whole board.**
 
 [![KiCad](https://img.shields.io/badge/KiCad-10-314cb0?logo=kicad&logoColor=white)](hardware/mainboard/gbc-cm4-aio.kicad_pro)
 [![QEMU](https://img.shields.io/badge/QEMU-v11.0.0-ff6600)](qemu/)
 [![Batocera](https://img.shields.io/badge/Batocera-44-3f8ad8)](batocera/)
 [![Recalbox](https://img.shields.io/badge/Recalbox-10.1.2-3f8ad8)](recalbox/)
+[![PaperPlane](https://img.shields.io/badge/PaperPlane-0.2.0-3f8ad8)](paperplane/)
 
 **[Hardware](#hardware) · [Software](#software) · [Emulator](#emulator) · [Controls](#controls)**
 
@@ -27,7 +28,8 @@ Batocera and Recalbox images for it, and QEMU machines that emulate the whole bo
 - **Sound:** a PCM5102A I2S DAC into a PAM8302A speaker amplifier and a headphone jack.
 - **Power:** an 1800 mAh cell with an MCP73871 charger on USB-C, a MAX17048 fuel gauge, and a latching power switch
   that shuts Linux down cleanly.
-- **Software:** Batocera or Recalbox, with the board's display, buttons, audio and power switch configured.
+- **Software:** Batocera, Recalbox or PaperPlane, with the board's display, buttons, audio and power switch
+  configured.
 
 ## How it works
 
@@ -81,9 +83,9 @@ Which GPIO drives what is in the [board map](hardware/board-map.md).
 
 ## Software
 
-[`batocera/`](batocera/) is a patch series on Batocera 44 and [`recalbox/`](recalbox/) one on Recalbox 10.1.2, both
-with a target for each module. Each configures the LT031MDZ4000 panel, the I2S DAC, the gamepad, the fuel gauge, and
-the power switch and latch.
+[`batocera/`](batocera/) is a patch series on Batocera 44, [`recalbox/`](recalbox/) one on Recalbox 10.1.2 and
+[`paperplane/`](paperplane/) one on PaperPlane 0.2.0, each with a target for each module. Each configures the
+LT031MDZ4000 panel, the I2S DAC, the gamepad, the fuel gauge, and the power switch and latch.
 
 ```sh
 cd batocera
@@ -98,6 +100,16 @@ cd recalbox
 ./build.sh gbc-rpi-cm4-aio         # Raspberry Pi CM4
 ./build.sh gbc-opi-cm4-aio         # Orange Pi CM4
 ```
+
+```sh
+cd paperplane
+./setup.sh                         # clone PaperPlane 0.2.0 and its menu, apply the patch series
+./build.sh gbc-rpi-cm4-aio         # Raspberry Pi CM4
+./build.sh gbc-opi-cm4-aio         # Orange Pi CM4
+```
+
+PaperPlane builds only on a Mac with Apple silicon, and its Orange Pi CM4 image goes on the module's eMMC
+([installing](paperplane/README.md#installing)).
 
 ## Emulator
 
@@ -130,7 +142,7 @@ mouse or keyboard. [`qemu/AGENTS.md`](qemu/AGENTS.md) covers the layout and conv
 | Power switch              | Power on; off shuts Linux down |
 
 The D-pad and face buttons form one gamepad, so the usual hotkeys of Batocera and Recalbox apply, with SELECT as the
-hotkey.
+hotkey. On PaperPlane the navigation switch's click is the Menu button and the hotkey: Menu + START quits the game.
 
 ## Development
 

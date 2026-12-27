@@ -12,6 +12,8 @@ has its own guide in `qemu/AGENTS.md`.
   images, a patch series on Batocera 44 (`batocera/README.md`).
 - `recalbox/`: the same two boards' Recalbox images, a patch series on
   Recalbox 10.1.2 (`recalbox/README.md`).
+- `paperplane/`: the same two boards' PaperPlane images, a patch series on
+  PaperPlane 0.2.0 and its menu (`paperplane/README.md`).
 - `assets/hero.png`: the README's device picture, rendered from the web UI.
 - `<module>/.circleci/config.yml`: the module's CI jobs and workflows, on the
   self-hosted runner `will-tm/artemis`. `.circleci/config.yml` merges those of

@@ -1,0 +1,148 @@
+mesa: V3D beside Panfrost
+
+One Mesa build serves both modules: Panfrost for the RK3566's Mali-G52, V3D
+for the BCM2711's VideoCore VI, and vc4, the driver of the BCM2711's display
+device, which hands a program that opens that device to V3D.
+
+diff --git a/locks/packages/mesa/pins.json b/locks/packages/mesa/pins.json
+index eeb3370b8b183e77c80b596ef940e739db0cf425..8faefe81e0a7caf75e9fd4017d2c79ce0fd449ac 100644
+--- a/locks/packages/mesa/pins.json
++++ b/locks/packages/mesa/pins.json
+@@ -7,8 +7,8 @@
+    "tree": "work/mesa-build/h700/install",
+    "tarball": {
+     "path": "work/mesa-build/h700/mesa-install.tar.gz",
+-    "sha256": "be65df5adb1ae8dd8988f23cf608db769cf3e6344c0cc2c3bba38df8a5c0779c",
+-    "size": 5137126
++    "sha256": "1153b0ea7636eb63adc73f94bad330cb5f7f915219ed8616752f07491ccd1ce6",
++    "size": 5469354
+    },
+    "files": [
+     {
+@@ -39,17 +39,17 @@
+     {
+      "path": "usr/lib/aarch64-linux-gnu/gbm/dri_gbm.so",
+      "size": 133680,
+-     "sha256": "d75b04ca1af47c8ede16d5d674a95c20a68946e34185ce814ee335b89e92b525"
++     "sha256": "13f650866d6ecb102526c4ae66732b3b5965bcfcd1e0419c8067512ab1b1a35e"
+     },
+     {
+      "path": "usr/lib/aarch64-linux-gnu/libEGL_mesa.so.0.0.0",
+-     "size": 396768,
+-     "sha256": "4790e6cb8c51fce4b6ca1937b7d6468299c2e17683a8ec0c6835b17e20149391"
++     "size": 331232,
++     "sha256": "38eed674e91f3072c0a48e12260bccab47f45374bcbd47acf0295f14a61d283c"
+     },
+     {
+      "path": "usr/lib/aarch64-linux-gnu/libgallium-26.2.4.so",
+-     "size": 20690832,
+-     "sha256": "6d655c1073f065fef98986c4665a5fec98730e88507af8638c103de12d90d2d5"
++     "size": 21346560,
++     "sha256": "c5455ebc7f327d5719e3ca11da13dfd87f09149cb2f73885288332781365a630"
+     },
+     {
+      "path": "usr/lib/aarch64-linux-gnu/libgbm.so.1.0.0",
+@@ -90,7 +90,7 @@
+      "target": "libgbm.so.1.0.0"
+     }
+    ],
+-   "total_bytes": 21424724,
++   "total_bytes": 22014916,
+    "elf": {
+     "usr/lib/aarch64-linux-gnu/gbm/dri_gbm.so": {
+      "needed": [
+@@ -105,7 +105,7 @@
+      "size": 133680,
+      "type": "ELF 64-bit LSB shared object, ARM aarch64, version 1 (SYSV)",
+      "soname": "dri_gbm.so",
+-     "build_id": "4652e33723d5d681715c9e7701b1fe629efe2372"
++     "build_id": "0892a5d9bdd6306ec94dd9ae26ddfd8c92b17565"
+     },
+     "usr/lib/aarch64-linux-gnu/libEGL_mesa.so.0.0.0": {
+      "needed": [
+@@ -118,10 +118,10 @@
+      "newest": [
+       "GLIBC_2.38"
+      ],
+-     "size": 396768,
++     "size": 331232,
+      "type": "ELF 64-bit LSB shared object, ARM aarch64, version 1 (SYSV)",
+      "soname": "libEGL_mesa.so.0",
+-     "build_id": "614c35949c264ffa20714f89237dc099128b5ef7"
++     "build_id": "1c82a33bbcb2a7726466611f96287c2e33c69ac0"
+     },
+     "usr/lib/aarch64-linux-gnu/libgallium-26.2.4.so": {
+      "needed": [
+@@ -138,10 +138,10 @@
+       "GLIBCXX_3.4.29",
+       "GLIBC_2.38"
+      ],
+-     "size": 20690832,
++     "size": 21346560,
+      "type": "ELF 64-bit LSB shared object, ARM aarch64, version 1 (SYSV)",
+      "soname": "libgallium-26.2.4.so",
+-     "build_id": "97108837feba01666e0ab084be548b27fb03ce4b"
++     "build_id": "52987b6bdd5a650616c84f145a753305efa8074d"
+     },
+     "usr/lib/aarch64-linux-gnu/libgbm.so.1.0.0": {
+      "needed": [
+diff --git a/packages/mesa/package.json b/packages/mesa/package.json
+index ccc96f1ba8899ac0d3eeb49710389f6aeeffa25d..31947c41332308b5345a1d1af646abe810414a0a 100644
+--- a/packages/mesa/package.json
++++ b/packages/mesa/package.json
+@@ -1,5 +1,5 @@
+ {
+-  "comment": "Mesa for every device (Panfrost, with glvnd): the source and PaperPlane's patches (packages/mesa/patches, applied in number order, exactly, by tools/build_mesa.sh's own applier). tools/build_mesa.sh reads its source pins here (the tarball; the signature and GitLab's archive of the tag that its compare-sources mode checks the tarball with) and writes packages/mesa/pins.json (the build's record: options, install tree). Each patch's origin is in its entry and its first line (Origin:).",
++  "comment": "Mesa for every device (Panfrost and v3d, with glvnd): the source and PaperPlane's patches (packages/mesa/patches, applied in number order, exactly, by tools/build_mesa.sh's own applier). tools/build_mesa.sh reads its source pins here (the tarball; the signature and GitLab's archive of the tag that its compare-sources mode checks the tarball with) and writes packages/mesa/pins.json (the build's record: options, install tree). Each patch's origin is in its entry and its first line (Origin:).",
+   "format": 1,
+   "name": "mesa",
+   "version": "26.2.4",
+diff --git a/packages/mesa/pins.json b/packages/mesa/pins.json
+index 504aff82f1ca3d621d9ad63eb39ed3f5e9a4be7e..4588a12722bcc77c5a6b1623a6549e2d960edd2e 100644
+--- a/packages/mesa/pins.json
++++ b/packages/mesa/pins.json
+@@ -85,7 +85,7 @@
+       "--wrap-mode=nodownload",
+       "-Dc_args=-O2 -mcpu=cortex-a53",
+       "-Dcpp_args=-O2 -mcpu=cortex-a53",
+-      "-Dgallium-drivers=panfrost",
++      "-Dgallium-drivers=panfrost,v3d,vc4",
+       "-Dvulkan-drivers=",
+       "-Dplatforms=",
+       "-Degl=enabled",
+diff --git a/tools/build_mesa.sh b/tools/build_mesa.sh
+index 53551ee0881cf965f86573323c20463daf5b9f6a..e4f7a508f6b61b057ea7ee12905762376653dbe1 100755
+--- a/tools/build_mesa.sh
++++ b/tools/build_mesa.sh
+@@ -1,6 +1,6 @@
+ #!/bin/bash
+-# Build Mesa (Panfrost) inside throwaway arm64 Docker containers (the glibc SDK, set games). The output is an install
+-# tree for the image builder and for RetroArch's build.
++# Build Mesa (Panfrost, and v3d for the BCM2711) inside throwaway arm64 Docker containers (the glibc SDK, set games).
++# The output is an install tree for the image builder and for RetroArch's build.
+ #
+ #   tools/build_mesa.sh                  # build twice, compare, write the manifest
+ #   tools/build_mesa.sh once             # build once (no comparison, no manifest)
+@@ -9,9 +9,10 @@
+ # Source: Mesa's release tarball, pinned in packages/mesa/package.json; compare-sources also checks its OpenPGP
+ # signature against a pinned key and compares its tree with GitLab's archive of the tag (ROCKNIX's pin).
+ # Two stages, as ROCKNIX builds Panfrost: the host tools that compile Panfrost's internal shaders (never shipped), then
+-# Panfrost only, with EGL, GLES, desktop GL and GBM through glvnd (Debian's glvnd libraries); no X11, Wayland, Vulkan
+-# or LLVM. packages/mesa/patches/*.patch are applied exactly (no offset, no fuzz) by a short Python step, since the
+-# SDK image has no patch(1). glvnd's build headers come from packages/mesa/build-debs.json (GLVND_DEV).
++# Panfrost, v3d and vc4 (the BCM2711's display device: Mesa's vc4 driver hands it to v3d), with EGL, GLES, desktop GL
++# and GBM through glvnd (Debian's glvnd libraries); no X11, Wayland, Vulkan or LLVM. packages/mesa/patches/*.patch are
++# applied exactly (no offset, no fuzz) by a short Python step, since the SDK image has no patch(1). glvnd's build
++# headers come from packages/mesa/build-debs.json (GLVND_DEV).
+ #
+ # The containers run with --rm, --network none and a name starting pp-h700-mesa-; nothing else is touched. Build
+ # path, time, TZ and locale are fixed. Output: work/mesa-build/h700/ (OUT_ROOT): a/ and b/ (the two builds), then
+@@ -121,7 +122,7 @@ TARGET_OPTS=(
+   --prefix=/usr --libdir=lib/aarch64-linux-gnu --buildtype=plain -Db_ndebug=true
+   --wrap-mode=nodownload
+   "-Dc_args=$CPU_FLAGS" "-Dcpp_args=$CPU_FLAGS"
+-  -Dgallium-drivers=panfrost -Dvulkan-drivers= -Dplatforms=
++  -Dgallium-drivers=panfrost,v3d,vc4 -Dvulkan-drivers= -Dplatforms=
+   -Degl=enabled -Dgbm=enabled -Dgles2=enabled -Dgles1=enabled -Dopengl=true
+   -Dglx=disabled -Dglvnd=enabled
+   -Dllvm=disabled -Dmesa-clc=system -Dprecomp-compiler=system -Dspirv-tools=disabled

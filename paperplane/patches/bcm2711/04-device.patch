@@ -1,0 +1,601 @@
+bcm2711: the gbc-rpi-cm4-aio device
+
+The chip's data, its locks and the device: the mainboard with a Raspberry Pi
+CM4.
+
+diff --git a/chips/bcm2711/chip.json b/chips/bcm2711/chip.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..85f0ed2186bffc206f113e06db64fe08d1b9033a
+--- /dev/null
++++ b/chips/bcm2711/chip.json
+@@ -0,0 +1,394 @@
++{
++ "comment": "The BCM2711 (the Raspberry Pi CM4 on the GBC CM4 AIO): the chip-wide part of the image builder's pins (image/boot/cm4.py) and the device data's defaults (device_defaults). The packages' binaries are the H700's (static AArch64, chip-independent).",
++ "format": 1,
++ "family": "cm4-extlinux",
++ "device_defaults": {
++  "input": {
++   "joypad": "GBC AIO Gamepad",
++   "power_key": "GBC AIO Power Switch",
++   "select_code": 314,
++   "start_code": 315,
++   "x_code": 307,
++   "y_code": 308,
++   "gamepad": {
++    "comment": "The gamepad as SDL sees it (Linux's gpio-keys defaults: bus 0x19, vendor 0x0001, product 0x0001, version 0x0100) and each button by its printed label with the code it sends (the device tree's gamepad node); image/ports.py gamepad_line makes gamecontrollerdb.txt from it.",
++    "bus": "0x0019",
++    "vendor": "0x0001",
++    "product": "0x0001",
++    "version": "0x0100",
++    "buttons": {
++     "a": 305,
++     "b": 304,
++     "x": 307,
++     "y": 308,
++     "back": 314,
++     "start": 315,
++     "guide": 316,
++     "dpup": 544,
++     "dpdown": 545,
++     "dpleft": 546,
++     "dpright": 547
++    },
++    "axes": {
++     "leftx": 0,
++     "lefty": 1
++    }
++   }
++  },
++  "display": {
++   "text_size": 1
++  },
++  "restart_word": "Restarting",
++  "capabilities": {
++   "jack_speaker": false,
++   "sleep_on_charger": false,
++   "power_switch": true,
++   "readahead": true,
++   "speaker_warmup": false,
++   "text_menu": false,
++   "sd_tuning_cache": false,
++   "reboot_test": false,
++   "hdmi": false,
++   "lid": false,
++   "sticks": 0,
++   "rumble": false
++  },
++  "wifi": {
++   "keep_lease": true,
++   "ask_address": true,
++   "channel_first": true,
++   "sdio_host_node": "soc/mmc@7e300000"
++  },
++  "gpu_modules": [
++   "v3d",
++   "gpu_sched",
++   "drm_shmem_helper"
++  ],
++  "sleep_stub_regs": [],
++  "record": {
++   "devfreq": [],
++   "mixer_libpath": [],
++   "nodes": [],
++   "regulators": [],
++   "supplies": [
++    "battery/capacity",
++    "battery/status",
++    "battery/voltage_now"
++   ],
++   "always": [
++    "backlight"
++   ]
++  },
++  "boot": {
++   "kernel_formats": [
++    "raw"
++   ],
++   "kernel_args": [
++    "root=/dev/mmcblk0p2",
++    "rootfstype=ext4",
++    "rootwait",
++    "ro",
++    "init=/init",
++    "fbcon=logo-pos:center,logo-count:1",
++    "console=ttyS1,115200n8",
++    "console=tty0",
++    "quiet",
++    "loglevel=3",
++    "print-fatal-signals=1",
++    "consoleblank=0",
++    "vt.global_cursor_default=0"
++   ]
++  },
++  "wireless": {
++   "chip": "CYW43455",
++   "bus": "sdio",
++   "sdio_id": "02d0:*",
++   "host": "fe300000.mmc",
++   "host_alias": "mmc1",
++   "bluetooth": false,
++   "interface": "wlan0",
++   "wpa_driver": "nl80211",
++   "modules": [
++    {
++     "name": "rfkill",
++     "path": "kernel/net/rfkill/rfkill.ko"
++    },
++    {
++     "name": "cfg80211",
++     "path": "kernel/net/wireless/cfg80211.ko"
++    },
++    {
++     "name": "brcmutil",
++     "path": "kernel/drivers/net/wireless/broadcom/brcm80211/brcmutil/brcmutil.ko"
++    },
++    {
++     "name": "brcmfmac",
++     "path": "kernel/drivers/net/wireless/broadcom/brcm80211/brcmfmac/brcmfmac.ko"
++    }
++   ],
++   "module_parameters": {},
++   "firmware_files": [
++    "brcm/brcmfmac43455-sdio.bin",
++    "brcm/brcmfmac43455-sdio.clm_blob",
++    "brcm/brcmfmac43455-sdio.txt"
++   ]
++  }
++ },
++ "system": "system",
++ "busybox": {
++  "package": "busybox-static",
++  "version": "1:1.37.0-6+b9",
++  "suite": "Debian 13.7 (trixie) main, arm64",
++  "url": "https://deb.debian.org/debian/pool/main/b/busybox/busybox-static_1.37.0-6+b9_arm64.deb",
++  "deb_sha256": "c833be48abfa16bc19c4966ec93e289ff1ce5d2f1476cad3a57bd105378cd15c",
++  "deb_member": "./usr/bin/busybox",
++  "binary_sha256": "7d93682be37cf6ed46699f6fff546b80bf133cf8ec342c2d04bc23387f78bc34",
++  "version_string": "BusyBox v1.37.0 (Debian 1:1.37.0-6+b9)",
++  "provenance": "SHA-256 matches the busybox-static stanza in the cached Packages.xz, whose hash matches the cached InRelease (its signature not checked)."
++ },
++ "busybox_boot": {
++  "comment": "The small musl start-up BusyBox (packages/busybox), installed as /bin/busybox-boot for the start-up scripts' #! lines; /bin/busybox and /bin/sh stay the full BusyBox.",
++  "package": "busybox",
++  "output": "busybox-boot",
++  "variant": "musl",
++  "pins_file": "packages/busybox/pins.json"
++ },
++ "games_setup": {
++  "comment": "Copied from chips/h700/chip.json games_setup: the static AArch64 ppgrow, used unchanged.",
++  "binaries": {
++   "ppgrow": {
++    "package": "ppgrow",
++    "output": "ppgrow"
++   }
++  }
++ },
++ "boot_control": {
++  "comment": "Copied from chips/h700/chip.json boot_control: the static AArch64 ppbootctl, used unchanged.",
++  "binaries": {
++   "ppbootctl": {
++    "package": "ppbootctl",
++    "output": "ppbootctl"
++   }
++  }
++ },
++ "update": {
++  "comment": "Copied from chips/h700/chip.json update: the static AArch64 ppupdate, used unchanged.",
++  "binaries": {
++   "ppupdate": {
++    "package": "ppupdate",
++    "output": "ppupdate"
++   }
++  }
++ },
++ "fat_repair": {
++  "comment": "Copied from chips/h700/chip.json fat_repair: the static AArch64 fsck.fat and fsck.exfat, used unchanged.",
++  "binaries": {
++   "fsck_fat": {
++    "package": "dosfstools",
++    "output": "fsck.fat"
++   },
++   "fsck_exfat": {
++    "package": "exfatprogs",
++    "output": "fsck.exfat"
++   }
++  }
++ },
++ "frontend_static": [
++  {
++   "path": "/frontend/paperplane/pp-media",
++   "why": "The menu's box art and clip helper, kept static so that it starts with no library lookups; checked as the Wi-Fi tools are (check_static_program)."
++  }
++ ],
++ "loader": {
++  "comment": "On BOOT, where the bootloader in the module's SPI flash looks: the Raspberry Pi firmware (packages/raspberrypi-firmware) with its config.txt, and U-Boot v2026.01 (rpi_arm64 with ppslot), built by tools/build_loader_bcm2711.sh. start4.elf patches the module's memory and addresses into bcm2711-rpi-cm4.dtb and starts U-Boot with it.",
++  "kind": "boot_files",
++  "pins_file": "chips/bcm2711/loader/pins.json",
++  "default_dir": "work/loader-build/bcm2711",
++  "variant": "r1",
++  "boot_files": {
++   "start4.elf": {
++    "package": "raspberrypi-firmware",
++    "file": "boot/start4.elf",
++    "sha256": "560ead37044d849325755d3684ac1f74654b3ce6450604a42df6dd832cda9ede",
++    "bytes": 2298912
++   },
++   "fixup4.dat": {
++    "package": "raspberrypi-firmware",
++    "file": "boot/fixup4.dat",
++    "sha256": "d181d5055daebac22513d6904fa9ce21d1e99b852cc391af095ade6f0b45c400",
++    "bytes": 5510
++   },
++   "bcm2711-rpi-cm4.dtb": {
++    "package": "raspberrypi-firmware",
++    "file": "boot/bcm2711-rpi-cm4.dtb",
++    "sha256": "dda5429988864e911304acae4c60c9866628bf8175fb6361ccbaceafedcd1c75",
++    "bytes": 56928
++   },
++   "LICENCE.broadcom": {
++    "package": "raspberrypi-firmware",
++    "file": "boot/LICENCE.broadcom",
++    "sha256": "c7283ff51f863d93a275c66e3b4cb08021a5dd4d8c1e7acc47d872fbe52d3d6b",
++    "bytes": 1594
++   },
++   "config.txt": {
++    "path": "chips/bcm2711/loader/config.txt",
++    "sha256": "9c06f397c737e86668c7f669a83678b2445e66b90dc7d0e637c44e60ca560218",
++    "bytes": 379
++   },
++   "u-boot.bin": {
++    "built": "u-boot.bin"
++   }
++  },
++  "env": "chips/bcm2711/loader/paperplane.env",
++  "built_by": "tools/build_loader_bcm2711.sh"
++ },
++ "kernel": {
++  "default_dir": "work/kernel-build/bcm2711",
++  "image": "rpi/Image",
++  "tree": "rpi/gbc-rpi-cm4-aio.dtb",
++  "config": "chips/bcm2711/kernel/linux.config",
++  "uname_r": {
++   "rpi/Image": "7.2.0-pp1-rpi"
++  },
++  "required_strings": [
++   "pp_boot: cntfrq="
++  ],
++  "required_strings_why": "The shared stamp patch (packages/linux/patches/0001): without it a boot record measures nothing.",
++  "built_by": "tools/build_kernel.sh bcm2711 rpi (recipes: packages/linux/package.json, chips/bcm2711/kernel/kernels.json)"
++ },
++ "games": {
++  "comment": "Games: what image/games.py stages with --libs: the pinned Debian trixie libraries, Mesa's run-time files and each kernel build's GPU modules, every file checked against its manifest.",
++  "libs": {
++   "manifest": "packages/debian-sets/games-libs.json",
++   "default_dir": "work/h700-libs/root"
++  },
++  "glvnd": {
++   "manifest": "packages/debian-sets/games-glvnd.json",
++   "default_dir": "work/h700-glvnd/root",
++   "why": "glvnd's run-time libraries, a set of their own so that packages/debian-sets/games-libs.json, which the RK3326 pins name by hash, stays as it is."
++  },
++  "mesa": {
++   "manifest": "packages/mesa/pins.json",
++   "default_dir": "work/mesa-build/h700/install",
++   "device_files": [
++    "usr/lib/aarch64-linux-gnu/libgallium-26.2.4.so",
++    "usr/lib/aarch64-linux-gnu/libEGL_mesa.so.0.0.0",
++    "usr/lib/aarch64-linux-gnu/libgbm.so.1.0.0",
++    "usr/lib/aarch64-linux-gnu/gbm/dri_gbm.so",
++    "usr/share/glvnd/egl_vendor.d/50_mesa.json"
++   ],
++   "why": "Run-time files only; Mesa is built with glvnd, whose libEGL.so.1 finds libEGL_mesa.so.0 by usr/share/glvnd/egl_vendor.d/50_mesa.json."
++  },
++  "modules": {
++   "rpi": {
++    "archive": "rpi/modules.tgz",
++    "kernel_raw": "rpi/Image",
++    "uname_r": "7.2.0-pp1-rpi",
++    "vermagic": "7.2.0-pp1-rpi SMP preempt pp1 mod_unload modversions aarch64",
++    "load": "v3d",
++    "sets": {
++     "sound": {
++      "load": [
++       "snd_soc_bcm2835_i2s",
++       "snd_soc_pcm5102a",
++       "snd_soc_simple_card"
++      ],
++      "why": "The PCM5102A on the I2S pins: its controller, codec and card drivers, loaded by the menu after its first frame."
++     },
++     "games_card": {
++      "load": [
++       "exfat"
++      ],
++      "why": "A second card's exFAT, loaded by the menu when it finds one."
++     }
++    }
++   }
++  }
++ },
++ "wireless": {
++  "bus": "sdio",
++  "bus_evidence": "The Raspberry Pi CM4's CYW43455 is on the SDHCI host (mmc1), brcmfmac.",
++  "comment": "Wi-Fi: what image/wireless.py stages for an image with the device data's wireless section: the kernel build's Wi-Fi modules, and the static tools and CA bundle copied from chips/h700/chip.json; ppwifi loads the modules when asked.",
++  "tools": {
++   "comment": "Copies of the RK3326 chip's pins (wpa_supplicant 2.12 and wpa_cli: packages/wpa-supplicant, musl static, nl80211 and wext; ppsntp, ppxferd, dropbear and sftp-server: packages/ppsntp, ppxferd, dropbear and openssh-sftp, musl static; all from the build cache).",
++   "binaries": {
++    "wpa_supplicant": {
++     "package": "wpa-supplicant",
++     "output": "wpa_supplicant"
++    },
++    "wpa_cli": {
++     "package": "wpa-supplicant",
++     "output": "wpa_cli"
++    },
++    "ppsntp": {
++     "package": "ppsntp",
++     "output": "ppsntp"
++    },
++    "ppxferd": {
++     "package": "ppxferd",
++     "output": "ppxferd"
++    },
++    "dropbear": {
++     "package": "dropbear",
++     "output": "dropbear"
++    },
++    "sftp-server": {
++     "package": "openssh-sftp",
++     "output": "sftp-server"
++    }
++   }
++  },
++  "ca_bundle": {
++   "installed_as": "/etc/ssl/certs/ca-certificates.crt",
++   "in_images": "With Wi-Fi (the device data's wireless section)",
++   "sha256": "427c064216761a1e72a8b30f0d954d08cb6e4435a82091fb865afd20c8497285",
++   "bytes": 200116,
++   "certificates": 118,
++   "mozilla_as_of": "2026-11-05",
++   "url": "https://curl.se/ca/cacert-2026-11-05.pem",
++   "published_sha256": "https://curl.se/ca/cacert-2026-11-05.pem.sha256",
++   "downloaded": "2026-11-10",
++   "refresh": "With the RK3326's two ca_bundle pins (chips/rk3326/chip.json tls and wireless): curl's newest dated bundle and its .sha256, its roots counted by image/common.py parse_ca_bundle (80 to 400)."
++  },
++  "modules_evidence": "Each set read from its kernel build's modules.tgz, in the order of the archive's modules.dep."
++ },
++ "netapps": {
++  "comment": "Tailscale and Syncthing: the upstream static programs and each kernel build's tun.ko, staged by image/netapps.py on every root with Wi-Fi; ppts loads tun.ko at Tailscale's first start.",
++  "binaries": {
++   "tailscaled": {
++    "package": "tailscale",
++    "file": "tailscale_1.106.4_arm64.tgz",
++    "member": "tailscale_1.106.4_arm64/tailscaled",
++    "installed_as": "/usr/sbin/tailscaled"
++   },
++   "tailscale": {
++    "package": "tailscale",
++    "file": "tailscale_1.106.4_arm64.tgz",
++    "member": "tailscale_1.106.4_arm64/tailscale",
++    "installed_as": "/usr/sbin/tailscale"
++   },
++   "syncthing": {
++    "package": "syncthing",
++    "file": "syncthing-linux-arm64-v2.1.7.tar.gz",
++    "member": "syncthing-linux-arm64-v2.1.7/syncthing",
++    "installed_as": "/usr/sbin/syncthing"
++   }
++  },
++  "modules_evidence": "rpi: tun.ko read from work/kernel-build/bcm2711/rpi/modules.tgz, with no dependencies."
++ },
++ "ports": {
++  "comment": "PortMaster: what image/ports.py stages when the frontend asks for Ports: Debian's bash, Python and tools, the SDL2 build, the extra port libraries and the loop and squashfs modules, which the menu loads before the first port.",
++  "libs": {
++   "manifest": "packages/debian-sets/ports-libs.json",
++   "default_dir": "work/h700-ports-libs/root"
++  },
++  "build": {
++   "manifest": "manifest/ports-build.json",
++   "default_dir": "work/ports-build/aarch64/install"
++  },
++  "extra": {
++   "manifest": "manifest/portlibs-build.json",
++   "default_dir": "work/portlibs-build/h700/install"
++  }
++ }
++}
+diff --git a/devices/gbc-rpi-cm4-aio/device.json b/devices/gbc-rpi-cm4-aio/device.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..6637f98271d07a5200ab3642e0084a13eb8ee35d
+--- /dev/null
++++ b/devices/gbc-rpi-cm4-aio/device.json
+@@ -0,0 +1,12 @@
++{
++  "format": 2,
++  "chip": "bcm2711",
++  "name": "GBC CM4 AIO Raspberry Pi CM4",
++  "title": "GBC CM4 AIO",
++  "pins": "manifest/gbc-rpi-cm4-aio-image-inputs.json",
++  "display": {
++    "backlight_fallback": 100,
++    "width_px": 640,
++    "height_px": 576
++  }
++}
+diff --git a/locks/chips/bcm2711/chip.json b/locks/chips/bcm2711/chip.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..7213ff7482049ae1d5d3bc619c16a87d2ea15e77
+--- /dev/null
++++ b/locks/chips/bcm2711/chip.json
+@@ -0,0 +1,154 @@
++{
++ "format": 1,
++ "of": "chips/bcm2711/chip.json",
++ "comment": "The expected outputs of chips/bcm2711/chip.json's builds (tools/lock_cm4.py, tools/locks.py)",
++ "locked": {
++  "kernel": {
++   "pins": {
++    "rpi/Image": "68800d5afbfbce693ec2a625c17bdc5e183e144db538e9a51fa4d2064c6eac83",
++    "rpi/gbc-rpi-cm4-aio.dtb": "765859c275ed7e06e62439c402bb9d2d85ac5e72488b68dad5b79250fc08ed1e"
++   },
++   "config_sha256": "ad065e336d66fb1ede260f77ad300a64fc34670c859cdbf17ef6996f1ac554a4"
++  },
++  "busybox_boot": {
++   "sha256": "b16c83fb72202dd0f7223d97cc5bf61954355732b16027ac481de07e1c714e6f",
++   "bytes": 394976
++  },
++  "games_setup": {
++   "binaries": {
++    "ppgrow": {
++     "sha256": "d2417aa391e6bfbc84db2d41b87d97e63c61c79c537e53491c6a56e6ac02c4ea",
++     "bytes": 67088
++    }
++   }
++  },
++  "boot_control": {
++   "binaries": {
++    "ppbootctl": {
++     "sha256": "7330f0e3c3bcc5fe8f647c057a992c1964dfe0c4589ee04302ce15392512456c",
++     "bytes": 67080
++    }
++   }
++  },
++  "update": {
++   "binaries": {
++    "ppupdate": {
++     "sha256": "dc4484de7bf6788b527ad4772a2fdd2a722b2d1417f7d22f27204a75e760f6c1",
++     "bytes": 198176
++    }
++   }
++  },
++  "fat_repair": {
++   "binaries": {
++    "fsck_fat": {
++     "sha256": "4353e10edc2873300d204667e2958ce09082a260abf292b3dcb17105497ce8d8",
++     "bytes": 132896
++    },
++    "fsck_exfat": {
++     "sha256": "1621540fb00e0cf5e26289487318b35e1b859ba0892c1c3f097cbd2c3eed8ef8",
++     "bytes": 133968
++    }
++   }
++  },
++  "games": {
++   "modules": {
++    "rpi": {
++     "archive_sha256": "6ed40bf2a4a93759b4ed647ded8d69aa1d13e70d650a976f7860acfbd240c1d9",
++     "files": {
++      "kernel/drivers/gpu/drm/drm_shmem_helper.ko": "bed97641b17d49b03c8846edba3ea862e4918a73625e8b0775dd13e87cf3e977",
++      "kernel/drivers/gpu/drm/scheduler/gpu-sched.ko": "04e5712fc6537d4aaf15e9c35bf9ad601e6b9d1cd8875154ed0b1930f210d26a",
++      "kernel/drivers/gpu/drm/v3d/v3d.ko": "8882f0ddbe184dfd6ceddef82188b8e35d4e2bea98e4242a0039e1d489c5c091"
++     },
++     "sets": {
++      "sound": {
++       "files": {
++        "kernel/sound/soc/bcm/snd-soc-bcm2835-i2s.ko": "011590ecb77b257c8e16f8476d8a6618206f34ab1695f8c2d5b36ce45bedf0cc",
++        "kernel/sound/soc/codecs/snd-soc-pcm5102a.ko": "9b0e9e1d035c928c38664068857134b0668317bf7743ba6af7bb2ddd9db7cb7e",
++        "kernel/sound/soc/generic/snd-soc-simple-card-utils.ko": "b4ba8483c557560928bff371f5c8bc483b65ed929ec8fb60e11df005c2780ef4",
++        "kernel/sound/soc/generic/snd-soc-simple-card.ko": "81efa76f7cba3502af8c6291fc74fdc3053c026de4782a97cd7f1a8d5cb8b2f9"
++       }
++      },
++      "games_card": {
++       "files": {
++        "kernel/fs/exfat/exfat.ko": "4f0486e22ac2c60e7bf94813f5507d82f253b3c518829ff0b70c713802b73128"
++       }
++      }
++     }
++    }
++   }
++  },
++  "wireless": {
++   "modules": {
++    "rpi": {
++     "kernel/net/rfkill/rfkill.ko": "7a77d544972eb6c6c0ad087f3723b920932350493346df02e1f6faf26d6206a1",
++     "kernel/net/wireless/cfg80211.ko": "26178f5c8d1f4f1b2bdd5fdb76afb0a1e4c867d9f8b2357b9354830ccaa7e87a",
++     "kernel/drivers/net/wireless/broadcom/brcm80211/brcmutil/brcmutil.ko": "49eee21d43eb6480c43a52964fd11967223da68fb69c7a3c24e29f7889e497d3",
++     "kernel/drivers/net/wireless/broadcom/brcm80211/brcmfmac/brcmfmac.ko": "bdca1d5c82cb6c7a36b7a5aa5f20b4fb9bfe48d960c7d6bb997fc102514f1cc7"
++    }
++   },
++   "tools": {
++    "binaries": {
++     "wpa_supplicant": {
++      "sha256": "367e015459b20e90344324215a372d2ece693893a1adc712b2e2f507fe969930",
++      "bytes": 859056
++     },
++     "wpa_cli": {
++      "sha256": "ae15696da65828593ec1c0b7dba96af8b7ba0932e6bb6bbf839ecfffe7aa73a5",
++      "bytes": 132912
++     },
++     "ppsntp": {
++      "sha256": "daa0dfbef8e272c0660876129c2efc59f66293e77fa97650355d3d220b6c894b",
++      "bytes": 132632
++     },
++     "ppxferd": {
++      "sha256": "d3072081f0e0546d086929e5236f3b37d1ee36171a316cae2ea575841f69da72",
++      "bytes": 198008
++     },
++     "dropbear": {
++      "sha256": "d8d93dca7ac835282704e488647fd72684a062c63484554a0dd1d02fd7046042",
++      "bytes": 461680
++     },
++     "sftp-server": {
++      "sha256": "a03fe56602224884195ff49ea827f5f9f4277986f4165fec5f1414270bd85206",
++      "bytes": 132688
++     }
++    }
++   }
++  },
++  "ports": {
++   "modules": {
++    "rpi": {
++     "kernel/drivers/block/loop.ko": "27176237319a3bd41b0c259d2686c85a979e388fa549d430bebe4e5bf3abce4c",
++     "kernel/fs/squashfs/squashfs.ko": "c5bae6102d150044757ffe0c065d12c275b25fa9781b09e76f7fdf0f2b0cab36",
++     "kernel/lib/lz4/lz4_decompress.ko": "5841f3e3e949e75522341d56dc71f3931ab2a209a51204edc35ca6cf6259ea47",
++     "kernel/lib/lzo/lzo_decompress.ko": "00bad21f9982772a8f82102fcf9059af8274cc8aa62436f453cfb31ca8d92c46",
++     "kernel/lib/xxhash.ko": "82f504aad54562d318db1e5f414c39419aca1a775c44a74c5a7a0d13eea4b982",
++     "kernel/lib/zlib_inflate/zlib_inflate.ko": "d63c9daf77c4230c0dc0effaab3a61a5097932ce9544c2ab7a3df4e2ec9e4995",
++     "kernel/lib/zstd/zstd_common.ko": "e34f3b62ffeac396eb755c2e117e1e3fcf66e56c010706c847a61cd89fdc41e6",
++     "kernel/lib/zstd/zstd_decompress.ko": "96769591837e160b69b30d4c101d36a7600936a36e50d7feae315feb8efde9fb"
++    }
++   }
++  },
++  "netapps": {
++   "binaries": {
++    "tailscaled": {
++     "sha256": "809ee38942ec903502357dc664d34c62258c5589456cbb939aa715b0a08203c3",
++     "bytes": 41497793
++    },
++    "tailscale": {
++     "sha256": "701dfbd9be1a5170423bd5b01a6e8d21d27cfc692915b5bc28d0557dc8320629",
++     "bytes": 32075908
++    },
++    "syncthing": {
++     "sha256": "3381c439af70c31db557d02581d0665d279f9efac1d0ea6806835a5b80dc65c7",
++     "bytes": 31767992
++    }
++   },
++   "modules": {
++    "rpi": {
++     "kernel/drivers/net/tun.ko": "9f73653c6b6e0224b8460ccaff22b11ce025e49d0e8480ffa0ece349d34f0d74"
++    }
++   }
++  }
++ }
++}
+diff --git a/manifest/gbc-rpi-cm4-aio-image-inputs.json b/manifest/gbc-rpi-cm4-aio-image-inputs.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..e71af64b34e648040cbceea03a8f96e47f5062d7
+--- /dev/null
++++ b/manifest/gbc-rpi-cm4-aio-image-inputs.json
+@@ -0,0 +1,12 @@
++{
++ "comment": "The GBC CM4 AIO with a Raspberry Pi CM4: its own part of the CM4 image builder's pins (devices/gbc-rpi-cm4-aio/device.json \"pins\"); the loader, kernel and module sets are chip-wide (chips/bcm2711/chip.json, merged by load_pins).",
++ "format": 1,
++ "chip": "chips/bcm2711/chip.json",
++ "image_prefix": "gbcrpi",
++ "device": {
++  "path": "devices/gbc-rpi-cm4-aio",
++  "files": [
++   "device.json"
++  ]
++ }
++}

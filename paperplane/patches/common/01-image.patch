@@ -1,0 +1,538 @@
+image: the Compute Module 4 family
+
+cm4-extlinux is the family of both modules' chips. An image has the chip's
+kernel and device tree in the system partition's /boot, where U-Boot finds
+them by an extlinux.conf. In front of it the loader is raw sectors, where the
+RK3566's boot ROM looks, or files on BOOT, where the BCM2711's does.
+
+A device can say that its power key is a slide switch, pressed while it is
+off: the menus then shut down at once. The ID of an SDIO Wi-Fi chip can name
+the vendor alone, as Broadcom gives one chip several device IDs.
+
+diff --git a/image/bluetooth.py b/image/bluetooth.py
+index 620ac7291a61366d06d11b21f358f7a05ce443db..d41931dbf3ded9e20575a74e52d0687955087190 100644
+--- a/image/bluetooth.py
++++ b/image/bluetooth.py
+@@ -173,7 +173,7 @@ def device_conf(wifi_record: dict, bt: dict, trees: dict) -> str:
+         f"PPBT_UART={rec['uart']}",
+         "# The Wi-Fi host (the wireless section's host): it powers the chip, Bluetooth too. ppbt binds it while Bluetooth is on.",
+         f"PPBT_HOST={wifi_record['host']}",
+-        "PPBT_HOST_MATCH=v{}d{}".format(*wifi_record["sdio_id"].upper().split(":")),
++        "PPBT_HOST_MATCH=v{}d{}".format(*wifi_record["sdio_id"].upper().split(":")).rstrip("*"),
+         "# BT_EN: held low before the radio module's load.",
+         f"PPBT_ENABLE_CHIP={rec['enable']['chip']}",
+         f"PPBT_ENABLE_OFFSET={rec['enable']['offset']}",
+diff --git a/image/boot/cm4.py b/image/boot/cm4.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..e19ae1a4496b57a1c9ef1712382a74424a36944f
+--- /dev/null
++++ b/image/boot/cm4.py
+@@ -0,0 +1,397 @@
++#!/usr/bin/env python3
++"""The Compute Module 4 boot module (family cm4-extlinux: the GBC CM4 AIO with an Orange Pi CM4, RK3566, or a
++Raspberry Pi CM4, BCM2711): the loader range and BOOT of the device's image, Linux 7.2 started by U-Boot's
++extlinux.conf in the system partition. Run through tools/build_image.py --device gbc-opi-cm4-aio|gbc-rpi-cm4-aio.
++
++One plain image per device, no test kits: the chip's pinned loader, kernel and tree (chips/<chip>/chip.json loader and
++kernel), one extlinux entry in the system's /boot. The loader is either raw bytes at LOADER_FIRST_SECTOR, where the
++RK3566's boot ROM looks (u-boot-rockchip.bin), or files on BOOT, where the bootloader in the BCM2711 module's SPI flash
++looks (the Raspberry Pi firmware, its config.txt and U-Boot), with the loader range left empty. Either U-Boot runs
++ppslot and boots the system partition the boot control record names, as the RK3326's does.
++"""
++
++from __future__ import annotations
++
++import os
++import re
++import sys
++
++sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
++sys.dont_write_bytecode = True
++from image import common  # noqa: E402  (the code every builder shares)
++from image import pipeline  # noqa: E402  (the build's one sequence)
++from image import release as release_lib  # noqa: E402  (BOOT's card.txt)
++from image import testkit  # noqa: E402  (the kernel word pattern, the test words a plain image refuses)
++from image import wireless as wireless_lib  # noqa: E402  (WIRELESS_KEY, PAGE_SIZE_SYMBOLS)
++
++FAMILY = "cm4-extlinux"
++
++BuildError = common.BuildError
++sha256_bytes = common.sha256_bytes
++REPO_ROOT = common.REPO_ROOT
++SECTOR = common.SECTOR
++# The pins of the device being built: the file its devices/<name>/device.json names ("pins"), set by
++# tools/build_image.py. This default is the Orange Pi CM4 board's, for code that imports the module.
++MANIFEST = os.path.join("manifest", "gbc-opi-cm4-aio-image-inputs.json")
++DEVICE_PART_KEYS = {"comment", "format", common.CHIP_KEY, "image_prefix", "device"}
++
++LAYOUT = common.LAYOUT
++# The RK3566's boot ROM reads the loader from sector 64 (U-Boot doc/board/rockchip/rockchip.rst); u-boot-rockchip.bin
++# holds the TPL and SPL there and U-Boot's FIT at sector 16384.
++LOADER_FIRST_SECTOR = 64
++LOADER_END_SECTOR = 32768  # exclusive: p1 starts here
++LOADER_RANGE_BYTES = (LOADER_END_SECTOR - LOADER_FIRST_SECTOR) * SECTOR
++LOADER_KINDS = ("raw", "boot_files")
++# For the logger (system/lib/paperplane/boot-record.sh, PP_LOADER_KIND sha256): the raw loader's place and hash.
++LOADER_CONF = "etc/paperplane-loader"
++
++BOOT_RECORD_KEY = "boot"
++BOOT_README_NAME = "README.txt"
++BOOT_README = """PaperPlane
++
++The system is on the card's second partition. This partition holds the card's notes{firmware}.
++Games go on the GAMES partition the first start makes.
++"""
++KERNEL_NAME = "Image"
++EXTLINUX_NAME = "extlinux/extlinux.conf"
++EXTLINUX_LABEL = "paperplane"
++# U-Boot copies APPEND into a CONFIG_SYS_CBSIZE buffer (1024 with its NUL); the loader's root words expand in it.
++APPEND_MAX = 1023 - 64
++# Set by the builder only (frontend=, pp_screen=): never a word of the device's boot section.
++ARG_RESERVED = ("frontend", "pp_screen", "pp_entry", "pp_rotate", "pp_panel")
++REQUIRED_KERNEL_STRING = b"pp_boot:"
++ARM64_IMAGE_MAGIC = b"ARM\x64"
++DTB_MAGIC = b"\xd0\x0d\xfe\xed"
++
++TEST_WORD_NAMES = tuple(sorted(common.test_word_names(common.load_test_words(), FAMILY)))
++
++
++# ------------------------------------------------------------------ pins ---
++
++def check_device_part(part: dict, where: str) -> None:
++    """The device part's own keys: chip (the chip-wide pins file), image_prefix, device. The loader and the kernel are
++    the chip's: one device per chip."""
++    extra = sorted(set(part) - DEVICE_PART_KEYS)
++    if extra:
++        raise BuildError(f"{where}: {', '.join(extra)}: not a key of a device part ({', '.join(sorted(DEVICE_PART_KEYS))})")
++    chip = part.get(common.CHIP_KEY)
++    if not (isinstance(chip, str) and common.CHIP_FILE.fullmatch(chip)):
++        raise BuildError(f"{where}: chip must name the chip-wide pins file, chips/<chip>/chip.json")
++    for key in ("image_prefix", "device"):
++        if key not in part:
++            raise BuildError(f"{where}: a device part has its own {key}")
++
++
++def load_pins() -> dict:
++    """The device's pins: its own part (MANIFEST) merged with the chip part it names (common.load_pins_parts, under
++    REPO_ROOT), and PaperPlane's test words."""
++    pins = common.load_pins_parts(REPO_ROOT, MANIFEST, check_device_part)
++    loader = pins.get("loader")
++    if not isinstance(loader, dict) or loader.get("kind") not in LOADER_KINDS:
++        raise BuildError(f"{pins[common.CHIP_KEY]}: loader.kind must be one of {', '.join(LOADER_KINDS)}")
++    pins["test_words"] = common.load_test_words()
++    return pins
++
++
++# --------------------------------------------------------------- loader ---
++
++def built_loader(pins: dict, name: str) -> tuple:
++    """(bytes, report) of one file of the chip's loader build (loader.default_dir/<variant>/<name>), checked against
++    the loader's pins file (loader.pins_file, with its lock: outputs.<variant>.<name> sha256 and size)."""
++    spec = pins["loader"]
++    record = common.read_locked(REPO_ROOT, spec["pins_file"])
++    pin = ((record.get("outputs") or {}).get(spec["variant"]) or {}).get(name)
++    if not (isinstance(pin, dict) and isinstance(pin.get("sha256"), str)):
++        raise BuildError(f"loader: {spec['pins_file']} pins no {spec['variant']}/{name}")
++    path = os.path.join(REPO_ROOT, spec["default_dir"], spec["variant"], name)
++    if not os.path.isfile(path):
++        raise BuildError(f"loader: {path} is missing: run {spec['built_by']}")
++    with open(path, "rb") as fh:
++        data = fh.read()
++    if sha256_bytes(data) != pin["sha256"] or len(data) != pin.get("size", len(data)):
++        raise BuildError(f"loader: {path} is {sha256_bytes(data)[:12]} ({len(data)} bytes), pinned "
++                         f"{pin['sha256'][:12]} ({pin.get('size')} bytes) in {spec['pins_file']}")
++    return data, {"file": f"{spec['variant']}/{name}", "sha256": pin["sha256"], "bytes": len(data)}
++
++
++def load_loader(pins: dict) -> dict:
++    """The loader as the card holds it. raw: the build's file at LOADER_FIRST_SECTOR, zeros after it up to
++    LOADER_END_SECTOR. boot_files: files for BOOT, each from the loader build or a pin (a package's file or one of this
++    repository), and no bytes in the loader range."""
++    spec = pins["loader"]
++    if spec["kind"] == "raw":
++        data, report = built_loader(pins, spec["file"])
++        if len(data) > LOADER_RANGE_BYTES:
++            raise BuildError(f"loader: {spec['file']} is {len(data)} bytes; sectors {LOADER_FIRST_SECTOR}-"
++                             f"{LOADER_END_SECTOR - 1} hold {LOADER_RANGE_BYTES}")
++        sectors = (len(data) + SECTOR - 1) // SECTOR
++        padded = data + bytes(LOADER_RANGE_BYTES - len(data))
++        return {"kind": "raw", "data": padded, "files": {}, "sectors": sectors, "report": report,
++                "logger_sha256": sha256_bytes(padded[:sectors * SECTOR])}
++    files, reports = {}, {}
++    for target, item in spec["boot_files"].items():
++        if "built" in item:
++            data, report = built_loader(pins, item["built"])
++        else:
++            data = common.read_pinned(REPO_ROOT, item, f"loader: {target}")
++            report = {"file": common.pin_label(item), "sha256": item["sha256"], "bytes": len(data)}
++        files[target] = data
++        reports[target] = report
++    return {"kind": "boot_files", "data": b"", "files": files, "sectors": 0, "report": reports}
++
++
++def loader_conf(loader: dict) -> str:
++    return ("# Written by tools/build_image.py: the loader on this card, for logger.sh.\n"
++            f"LOADER_FIRST_SECTOR={LOADER_FIRST_SECTOR}\nLOADER_SECTORS={loader['sectors']}\n"
++            f"LOADER_SHA256={loader['logger_sha256']}\n")
++
++
++# --------------------------------------------------------------- kernel ---
++
++def kernel_page_size(config_path: str) -> int:
++    """The kernel's page size from its .config (CONFIG_ARM64_<n>K_PAGES=y)."""
++    with open(config_path) as fh:
++        text = fh.read()
++    found = [size for symbol, size in wireless_lib.PAGE_SIZE_SYMBOLS.items() if f"\n{symbol}=y\n" in f"\n{text}"]
++    if len(found) != 1:
++        raise BuildError(f"{config_path}: no single CONFIG_ARM64_*K_PAGES=y")
++    return found[0]
++
++
++def load_kernel(pins: dict, kernel_dir: str) -> dict:
++    """The pinned Image and the device's tree from kernel_dir (default the pins' kernel.default_dir), each its pin;
++    the Image's banner names the release the pins give (uname_r), it holds the required strings, and its .config
++    (kernel.config, its hash pinned) gives the page size. Returns {blob, tree, release, banner, kernels} (kernels: the
++    shared code's view, {"Image": {report, raw, page_size}})."""
++    kp = pins["kernel"]
++    out = {}
++    for key, rel in (("image", kp["image"]), ("tree", kp["tree"])):
++        path = os.path.join(kernel_dir, *rel.split("/"))
++        if not os.path.isfile(path):
++            raise BuildError(f"{path} is missing: run {kp['built_by']}")
++        with open(path, "rb") as fh:
++            blob = fh.read()
++        if sha256_bytes(blob) != kp["pins"].get(rel):
++            raise BuildError(f"{rel}: hash {sha256_bytes(blob)}, not the pinned {kp['pins'].get(rel)} "
++                             f"({pins[common.CHIP_KEY]} kernel.pins)")
++        out[key] = blob
++    image, tree = out["image"], out["tree"]
++    if image[56:60] != ARM64_IMAGE_MAGIC:
++        raise BuildError(f"{kp['image']}: not an arm64 Image (no ARM\\x64 at byte 56)")
++    if tree[:4] != DTB_MAGIC:
++        raise BuildError(f"{kp['tree']}: not a flattened device tree")
++    for wanted in kp["required_strings"]:
++        if wanted.encode() not in image:
++            raise BuildError(f"{kp['image']}: no {wanted!r} in the Image ({kp['required_strings_why']})")
++    config = os.path.join(REPO_ROOT, kp["config"])
++    if common.sha256_file(config) != kp["config_sha256"]:
++        raise BuildError(f"{kp['config']}: hash does not match the pins' kernel.config_sha256")
++    banner = re.search(rb"Linux version [^\0\n]*", image)
++    release = kp["uname_r"][kp["image"]]
++    if not banner or banner.group(0).decode("ascii", "replace").split()[2] != release:
++        raise BuildError(f"{kp['image']}: its banner does not name {release}")
++    banner = banner.group(0).decode("ascii", "replace")
++    kernels = {KERNEL_NAME: {"report": {"sha256": kp["pins"][kp["image"]], "banner": banner, "source": kp["image"]},
++                             "raw": image, "page_size": kernel_page_size(config)}}
++    return {"blob": image, "tree": tree, "tree_name": os.path.basename(kp["tree"]), "release": release,
++            "banner": banner, "kernels": kernels}
++
++
++def check_kernel_args(words: list, where: str) -> list:
++    """The boot section's kernel_args: plain words (testkit.ARG_WORD), each once, the root word once (the loader
++    replaces it, common.system_root_words), none the builder sets (ARG_RESERVED) and no test word."""
++    if not isinstance(words, list) or not words or len(set(words)) != len(words):
++        raise BuildError(f"{where}: kernel_args must be a list of distinct words")
++    for w in words:
++        if not isinstance(w, str) or not testkit.ARG_WORD.fullmatch(w):
++            raise BuildError(f"{where}: kernel_args: {w!r} is not a plain kernel word")
++        if w.split("=", 1)[0] in ARG_RESERVED + TEST_WORD_NAMES:
++            raise BuildError(f"{where}: kernel_args: {w} is the builder's or a test word")
++    if words.count(common.ROOT_WORD) != 1:
++        raise BuildError(f"{where}: kernel_args must have {common.ROOT_WORD} once")
++    return list(words)
++
++
++def extlinux_conf(append: str, tree_name: str) -> bytes:
++    """The system's one extlinux entry: the Image and the tree in /boot, APPEND with the loader's root words (the
++    only words U-Boot expands: the rest has no "$", quote or backslash)."""
++    own = " ".join(w for w in append.split(" ") if w not in common.SYSTEM_ROOT_WORDS)
++    if re.search(r"[$\"'\\\n\r\t]", own) or any(append.split().count(w) != 1 for w in common.SYSTEM_ROOT_WORDS):
++        raise BuildError("APPEND has a character U-Boot would expand or split, or not the loader's root words once")
++    if len(append) > APPEND_MAX:
++        raise BuildError(f"extlinux APPEND is {len(append)} characters, over {APPEND_MAX}")
++    if not re.fullmatch(r"[A-Za-z0-9._-]+", tree_name):
++        raise BuildError(f"{tree_name}: not a plain file name for extlinux")
++    boot = common.SYSTEM_BOOT_DIR
++    return (f"LABEL {EXTLINUX_LABEL}\n  LINUX /{boot}/{KERNEL_NAME}\n  FDT /{boot}/{tree_name}\n"
++            f"  APPEND {append}\n").encode("ascii")
++
++
++# ---------------------------------------------------------------- steps ---
++
++def load_boot(*, candidate, device_facts, frontend, kernel_dir, kit, pins, warnings, **_):
++    """BOOT's and the loader range's inputs, all checked before anything is written: the device's boot section and
++    display size, the loader, the kernel and its tree. For the root (image/root.py): the kernel (kernels, kernel_dir),
++    and Wi-Fi whenever the device's data has a wireless section, with its Bluetooth when that names one."""
++    if kit is not None or candidate:
++        raise BuildError("a CM4 image is the device's plain image: no test kit and no candidate")
++    if frontend and frontend.get("logo") == "on":
++        warnings.append("frontend.json asks for the U-Boot logo: the CM4 boards' U-Boot shows none; ignored")
++    data = device_facts["data"]["data"]
++    record = data[BOOT_RECORD_KEY]
++    where = f"{device_facts['source']} {BOOT_RECORD_KEY}"
++    kernel_args = check_kernel_args(record.get("kernel_args"), where)
++    screen = common.check_display_size_record(data.get("display", {}), f"{device_facts['source']} display")
++    loader = load_loader(pins)
++    # The loader's name on BOOT's card.txt (release.card_text): the U-Boot build's variant.
++    loader_name = pins["loader"]["variant"]
++    kernel_dir = kernel_dir or os.path.join(REPO_ROOT, pins["kernel"]["default_dir"])
++    kernel = load_kernel(pins, kernel_dir)
++    kernels = kernel["kernels"]
++    wireless = data.get(wireless_lib.WIRELESS_KEY)
++    wireless_on = wireless is not None
++    bluetooth_on = bool(wireless and wireless.get("bluetooth"))
++    bluetooth_where = where
++    # The GAMES README's device name (root.games_readme_text): the device's title.
++    games_readme_name = device_facts["facts"]["PP_TITLE"]
++    return locals()
++
++
++def kernel_words(*, kernel, kernel_args, screen, word, **_):
++    """The kernel's command line: the device's words with the loader's root words in place of the root word, then
++    frontend=<word> and the panel's size (common.SCREEN_WORD); the system's /boot: the Image, the tree and
++    extlinux.conf."""
++    words = common.system_root_words(kernel_args) + [f"frontend={word}", common.SCREEN_WORD.format(*screen)]
++    bootargs = " ".join(words)
++    extlinux = extlinux_conf(bootargs, kernel["tree_name"])
++    system_boot = {KERNEL_NAME: kernel["blob"], kernel["tree_name"]: kernel["tree"], EXTLINUX_NAME: extlinux}
++    return locals()
++
++
++def identify(*, loader, name, system_boot, **_):
++    """The boot module's part of the build id: the system's /boot files and the loader's; the image's label: the
++    frontend's name."""
++    boot_identity = {"extlinux": True, "system_boot": {rel: sha256_bytes(d) for rel, d in system_boot.items()},
++                     "loader": sha256_bytes(loader["data"]) if loader["kind"] == "raw" else
++                     {t: sha256_bytes(d) for t, d in loader["files"].items()}}
++    return {"boot_identity": boot_identity, "image_label": name}
++
++
++def root_files(*, loader, stage, system_boot, **_):
++    """The boot module's files on the root: the system's /boot, and for a raw loader the logger's record of it
++    (LOADER_CONF)."""
++    test_words_in_system = testkit.check_test_words(system_boot, False, TEST_WORD_NAMES)
++    system_boot_report = common.stage_system_boot(stage, system_boot)
++    if loader["kind"] == "raw":
++        target = os.path.join(stage, LOADER_CONF)
++        if os.path.lexists(target):
++            raise BuildError(f"{LOADER_CONF} is already on the root: only the builder writes it")
++        with open(target, "w") as fh:
++            fh.write(loader_conf(loader))
++        os.chmod(target, 0o644)
++    return {"system_boot_report": system_boot_report, "test_words_in_system": test_words_in_system}
++
++
++def check_root(**_):
++    """Nothing beyond the root's own checks."""
++    return {}
++
++
++def boot_files(*, boot_stage, loader, release, **_):
++    """BOOT's files in the order they go on the FAT: the loader's (boot_files kind), README.txt and card.txt
++    (release.card_text). The kernel and extlinux are in the system's /boot."""
++    os.makedirs(boot_stage)
++    firmware = " and the Raspberry Pi firmware with U-Boot" if loader["files"] else ""
++    files = list(loader["files"].items())
++    files.append((BOOT_README_NAME, BOOT_README.format(firmware=firmware).encode()))
++    files.append((release_lib.CARD_FILE, release["card_text"].encode()))
++    fat_files, on_boot, dirs = [], {}, set()
++    for target_name, data in files:
++        target = os.path.join(boot_stage, *target_name.split("/"))
++        if "/" in target_name:
++            os.makedirs(os.path.dirname(target), exist_ok=True)
++            dirs.add(target_name.rsplit("/", 1)[0])
++        with open(target, "wb") as fh:
++            fh.write(data)
++        fat_files.append((target, target_name))
++        on_boot[target_name] = data
++    test_words_on_boot = testkit.check_test_words(on_boot, False, TEST_WORD_NAMES)
++    fat_dirs = tuple(sorted(dirs))
++    return locals()
++
++
++def manifest_part(*, bootargs, extlinux, frontend, kernel, kernel_dir, loader, on_boot, pins, system_boot_report,
++                  **_):
++    """The boot module's part of the manifest."""
++    kp = pins["kernel"]
++    return {
++        "status": frontend.get("image_status", "Host-checked only: this exact build has not been booted.")
++        if frontend else "Host-checked only. Text menu, with no game frontend and no libraries.",
++        "kernel": {
++            "release": kernel["release"],
++            "banner": kernel["banner"],
++            "file": kp["image"],
++            "image_sha256": kp["pins"][kp["image"]],
++            "dir": os.path.relpath(kernel_dir, REPO_ROOT) if os.path.realpath(kernel_dir).startswith(
++                os.path.realpath(REPO_ROOT) + os.sep) else kernel_dir,
++            "built_by": kp["built_by"],
++            "config": kp["config"],
++            "config_sha256": kp["config_sha256"],
++            "device_tree": {"file": kernel["tree_name"], "from": kp["tree"], "sha256": kp["pins"][kp["tree"]],
++                            "bytes": len(kernel["tree"])},
++        },
++        "loader": {"kind": loader["kind"], "variant": pins["loader"]["variant"], "pins_file": pins["loader"]["pins_file"],
++                   "sectors": [LOADER_FIRST_SECTOR, LOADER_FIRST_SECTOR + loader["sectors"] - 1] if loader["sectors"]
++                   else None, "files": loader["report"]},
++        "bootargs": bootargs,
++        "extlinux": {"file": f"/{common.SYSTEM_BOOT_DIR}/{EXTLINUX_NAME}", "text": extlinux.decode("ascii"),
++                     "read_by": f"U-Boot's boot command ({pins['loader']['env']}), from /boot in the system partition "
++                                "the boot control record names"},
++        "system_boot": system_boot_report,
++        "boot_files": {n: {"sha256": sha256_bytes(d), "bytes": len(d)} for n, d in on_boot.items()},
++    }
++
++
++def loader_bytes(*, loader, **_):
++    """The bytes written at LOADER_FIRST_SECTOR: a raw loader padded to the range, or none."""
++    return loader["data"]
++
++
++def check_written(**_):
++    """Nothing to check after the write."""
++    return {}
++
++
++def build(out_dir: str, work_dir: str, frontend_dir: str = None, kernel_dir: str = None, libs_dir: str = None,
++          mesa_dir: str = None, kit_dir: str = None, dev_version: int = None, update_url: str = None,
++          built_from: dict = None, candidate: bool = False) -> dict:
++    """frontend_dir: an external frontend; without one the image has the text menu only, and no libraries.
++    kernel_dir: the kernel folder (default the pins' kernel.default_dir); libs_dir, mesa_dir: the library set and
++    Mesa's install tree when not at the pins' default_dir. built_from: the commits the build came from
++    (tools/build_image.py), recorded in the manifest only. kit_dir and candidate are refused (load_boot)."""
++    return pipeline.build(sys.modules[__name__], locals())
++
++
++DEFAULT_WORK = os.path.join("work", "cm4-build")
++
++
++def default_out(device: str) -> str:
++    """tools/build_image.py --out for a CM4 device."""
++    return os.path.join("work", f"images-{device}")
++
++
++def cli_build(out_dir: str, work_dir: str, frontend_dir: str = None, kit_dir: str = None,
++              dev_version: int = None, update_url: str = None, built_from: dict = None,
++              candidate: bool = False) -> dict:
++    """tools/build_image.py's build: the device's plain image, with a frontend or the text menu's."""
++    return build(out_dir, work_dir, frontend_dir, kit_dir=kit_dir, dev_version=dev_version, update_url=update_url,
++                 built_from=built_from, candidate=candidate)
++
++
++def summary_lines(manifest: dict) -> list:
++    """The boot module's lines of the build's summary: the kernel and the loader."""
++    loader = manifest["loader"]
++    where = (f"sectors {loader['sectors'][0]}-{loader['sectors'][1]}" if loader["sectors"] else
++             f"{len(loader['files'])} files on BOOT")
++    return [f"Kernel:   Linux {manifest['kernel']['release']}; tree {manifest['kernel']['device_tree']['file']}",
++            f"Loader:   {loader['variant']} ({loader['kind']}, {where})"]
+diff --git a/image/common.py b/image/common.py
+index c9b71565939e7efa21c38e70211596fc3b817f36..80b714cb1b571156cc8309e142e6b4876fa8d7de 100644
+--- a/image/common.py
++++ b/image/common.py
+@@ -766,7 +766,7 @@ DEVICE_FACTS_CONF = "etc/paperplane-device"
+ DEVICE_HOOKS_PATH = "lib/paperplane/device-hooks.sh"
+ # chips/<chip>/chip.json's "family" (the chip device.json names): the boot module of image/boot/ that writes the
+ # device's BOOT and loader range (tools/build_image.py).
+-FAMILIES = {"rk3326-extlinux": "rockchip", "h700-extlinux": "extlinux"}
++FAMILIES = {"rk3326-extlinux": "rockchip", "h700-extlinux": "extlinux", "cm4-extlinux": "cm4"}
+ # device.json's "pins": the device's own pins file, a .json file of manifest/
+ # (manifest/a10mini-v4-image-inputs.json for the A10 Mini V4, manifest/rg-sp-image-inputs.json for the RG SP). Its
+ # device.path must be the device's folder. A family builds any device that names its own pins, and refuses one
+@@ -943,6 +943,8 @@ DEVICE_FACT_KEYS = {
+     "PP_GPU_MODULES": r"(?:[a-z0-9_]{1,40}(?: [a-z0-9_]{1,40}){0,15})?",
+     "PP_SLEEP_STUB_REGS": r"(?:0x[0-9a-f]{8}(?: 0x[0-9a-f]{8}){0,31})?",
+     "PP_WIFI_HOST_NODE": r"(?:[a-z0-9_][A-Za-z0-9_,.@-]{0,63}(?:/[A-Za-z0-9_][A-Za-z0-9_,.@-]{0,63}){0,7})?",
++    # The power key is a slide switch, pressed while it is off: a press shuts down at once (menu.sh, the custom menu).
++    "PP_CAP_POWER_SWITCH": _FACT_FLAG,
+     # What the custom menu does on the device, for the menu to read after its first frame (a missing file or key is
+     # the menu's built-in value for its platform). No script in system/ reads them. The lid; the headphone jack
+     # switching the speaker; a Power tap or the lid sleeping on the charger; the first game's read-ahead; the
+diff --git a/image/devicedata.py b/image/devicedata.py
+index 49f5d085625a2fda61bf18f18e19f681d0b2e12b..8a5984ce018863b1611efb3ec98c094be601d183 100644
+--- a/image/devicedata.py
++++ b/image/devicedata.py
+@@ -205,6 +205,7 @@ FACT_SOURCES = (
+     ("PP_GPU_MODULES", ("gpu_modules", _words)),
+     ("PP_SLEEP_STUB_REGS", ("sleep_stub_regs", _words)),
+     ("PP_WIFI_HOST_NODE", ("wifi.sdio_host_node", str)),
++    ("PP_CAP_POWER_SWITCH", lambda dev, d: _flag(_get(d, "capabilities.power_switch"))),
+     ("PP_CAP_LID", ("capabilities.lid", _flag)),
+     ("PP_CAP_JACK_SPEAKER", ("capabilities.jack_speaker", _flag)),
+     ("PP_CAP_SLEEP_ON_CHARGER", ("capabilities.sleep_on_charger", _flag)),
+diff --git a/image/wireless.py b/image/wireless.py
+index 4c33cc82dc36df8793319e9c25245d331b04dd5f..586ff45e837c1e2d7ae64485c83e24aeca5547ea 100644
+--- a/image/wireless.py
++++ b/image/wireless.py
+@@ -218,7 +218,7 @@ def device_conf(record: dict, trees: dict, sleep_hook: bool,
+             f"PPWIFI_SDIO_ID={record['sdio_id']}",
+             "# The shared ppwifi's probe retry: the function's modalias holds this (sdio:c<class>v<VVVV>d<DDDD>,",
+             "# Linux 7.2 drivers/mmc/core/sdio_bus.c), and this driver (the last module) binds it.",
+-            "PPWIFI_SDIO_MATCH=v{}d{}".format(*record["sdio_id"].upper().split(":")),
++            "PPWIFI_SDIO_MATCH=v{}d{}".format(*record["sdio_id"].upper().split(":")).rstrip("*"),
+             f"PPWIFI_SDIO_DRIVER={record['modules'][-1]['name']}",
+             "# The Wi-Fi host's platform device (the wireless section's host), which the shared ppwifi unbinds",
+             "# while Wi-Fi is off and binds again at on (/sys/bus/platform/devices/<host>).",
+@@ -326,7 +326,8 @@ USB_PATH = re.compile(r"[0-9]{1,2}-[0-9]{1,2}(\.[0-9]{1,2}){0,3}")
+ USB_HOST = re.compile(r"[0-9a-f]{1,16}\.usb")
+ CHIP_NAME = re.compile(r"[A-Za-z0-9_.-]{1,32}")
+ PARAM_INT_TYPES = {"int", "uint", "short", "ushort", "long", "ulong", "byte"}
+-SDIO_ID = re.compile(r"[0-9a-f]{4}:[0-9a-f]{4}")
++# A device of "*" is any of the vendor's: Broadcom gives one chip several.
++SDIO_ID = re.compile(r"[0-9a-f]{4}:(?:[0-9a-f]{4}|\*)")
+ SDIO_HOST = re.compile(r"[0-9a-f]{1,8}\.mmc")
+ MMC_ALIAS = re.compile(r"mmc[0-9]")
+ WIRELESS_KEY = "wireless"
+@@ -419,7 +420,7 @@ def check_sdio_record(record: dict, bad) -> None:
+     """An SDIO chip's own keys (the H700 devices' RTL8821CS): sdio_id, host (like 4021000.mmc) and host_alias, chip,
+     and bluetooth (false or the Bluetooth block, image/bluetooth.py load_record)."""
+     if not SDIO_ID.fullmatch(str(record.get("sdio_id", ""))):
+-        bad("this builder takes an SDIO chip with an sdio_id like 024c:c821 (vendor:device, lower-case hex)")
++        bad("this builder takes an SDIO chip with an sdio_id like 024c:c821 or 02d0:* (vendor:device, lower-case hex)")
+     if not SDIO_HOST.fullmatch(str(record.get("host", ""))) or not MMC_ALIAS.fullmatch(str(record.get("host_alias", ""))):
+         bad("host (like 4021000.mmc) and host_alias (like mmc2) are needed")
+     if record.get("bluetooth") is not False and not isinstance(record.get("bluetooth"), dict):
+diff --git a/schema/chip.schema.json b/schema/chip.schema.json
+index db775129d9fcb63320881126fd492c6b023fd7ef..7c3f5e80c72aa8e08c45b425bffbefeff80967a8 100644
+--- a/schema/chip.schema.json
++++ b/schema/chip.schema.json
+@@ -9,8 +9,8 @@
+   "properties": {
+     "comment": {"type": "string"},
+     "format": {"const": 1},
+-    "family": {"enum": ["rk3326-extlinux", "h700-extlinux"],
+-               "description": "The boot module of image/boot/ that writes this chip's BOOT and loader range (image/boot/rockchip.py, image/boot/extlinux.py; common.FAMILIES)."},
++    "family": {"enum": ["rk3326-extlinux", "h700-extlinux", "cm4-extlinux"],
++               "description": "The boot module of image/boot/ that writes this chip's BOOT and loader range (image/boot/rockchip.py, image/boot/extlinux.py, image/boot/cm4.py; common.FAMILIES)."},
+     "device_defaults": {
+       "type": "object", "additionalProperties": false,
+       "properties": {
+diff --git a/schema/device.schema.json b/schema/device.schema.json
+index 7dc8106cd12a806f1727bfc8009c4f2d3fbc8ceb..ab752bd4bdcb80238f3755ccf34cf23240d989ff 100644
+--- a/schema/device.schema.json
++++ b/schema/device.schema.json
+@@ -34,7 +34,7 @@
+   "$defs": {
+     "complete": {
+       "description": "What the merged view (the chip's defaults with the device's values) must hold.",
+-      "required": ["input", "display", "restart_word", "loader", "capabilities", "wifi", "gpu_modules",
++      "required": ["input", "display", "restart_word", "capabilities", "wifi", "gpu_modules",
+                    "sleep_stub_regs", "record", "boot"],
+       "properties": {
+         "input": {"required": ["joypad", "power_key", "select_code", "start_code", "x_code", "y_code"]},
+@@ -139,6 +139,7 @@
+         "lid": {"type": "boolean"},
+         "jack_speaker": {"type": "boolean", "description": "The headphone jack switches the speaker."},
+         "sleep_on_charger": {"type": "boolean"},
++        "power_switch": {"type": "boolean", "description": "The power key is a slide switch, pressed while it is off: a press shuts down at once."},
+         "readahead": {"type": "boolean", "description": "The menu reads the first game ahead."},
+         "speaker_warmup": {"type": "boolean"},
+         "text_menu": {"type": "boolean", "description": "F+Start opens the text menu."},
+@@ -261,7 +262,7 @@
+         "bus": {"enum": ["usb", "sdio"]},
+         "usb_id": {"type": "string", "pattern": "^[0-9a-f]{4}:[0-9a-f]{4}$"},
+         "usb_path": {"type": "string", "pattern": "^[0-9]{1,2}-[0-9]{1,2}(\\.[0-9]{1,2}){0,3}$"},
+-        "sdio_id": {"type": "string", "pattern": "^[0-9a-f]{4}:[0-9a-f]{4}$"},
++        "sdio_id": {"type": "string", "pattern": "^[0-9a-f]{4}:([0-9a-f]{4}|\\*)$"},
+         "host": {"type": "string", "pattern": "^[0-9a-f]{1,16}\\.[a-z]{2,8}$"},
+         "host_alias": {"type": "string", "pattern": "^mmc[0-9]$"},
+         "driver": {"type": "string", "pattern": "^[A-Za-z0-9_]{1,56}$"},

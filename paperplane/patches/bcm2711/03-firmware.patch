@@ -1,0 +1,128 @@
+bcm2711: the Wi-Fi firmware
+
+The files of the Raspberry Pi CM4's CYW43455, from linux-firmware.
+
+diff --git a/manifest/bcm2711-firmware.json b/manifest/bcm2711-firmware.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..560f3269f18ea49d5c83fe16193e5e55c2bd47ab
+--- /dev/null
++++ b/manifest/bcm2711-firmware.json
+@@ -0,0 +1,60 @@
++{
++ "note": "Firmware for the BCM2711 images: the CYW43455's Wi-Fi files from linux-firmware at the commit pinned in packages/linux-firmware/package.json, each with its licence beside it; the builder checks sha256 and bytes (image/wireless.py load_firmware). They have brcmfmac's generic names: the driver first asks for names with the board's compatible in them (brcmfmac43455-sdio.will-tm,gbc-rpi-cm4-aio.*), which no image has. The NVRAM file is the Raspberry Pi 4 Model B's, which linux-firmware also gives the Compute Module 4 (WHENCE).",
++ "source": {
++  "name": "linux-firmware",
++  "repository": "https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git",
++  "tag": "20261019",
++  "commit": "a2dcb924f0897368b0b4f305cbf9808cdda90ce0",
++  "whence_sha256": "0dd59e46f1e5d33d112236b17cb6de9d8f46fbf8fd09685cb474eb70a55f4da1"
++ },
++ "files": [
++  {
++   "name": "brcm/brcmfmac43455-sdio.bin",
++   "package": "linux-firmware",
++   "file": "cypress/cyfmac43455-sdio.bin",
++   "image_path": "/lib/firmware/brcm/brcmfmac43455-sdio.bin",
++   "sha256": "eaff8d2b6d2501bb5c477ba343900c7487af915898eac13bc91b33b1285dadce",
++   "bytes": 616233,
++   "licence": "LICENCE.cypress",
++   "for": "brcmfmac, the CYW43455 Wi-Fi chip on SDIO (the Raspberry Pi CM4)"
++  },
++  {
++   "name": "brcm/brcmfmac43455-sdio.clm_blob",
++   "package": "linux-firmware",
++   "file": "cypress/cyfmac43455-sdio.clm_blob",
++   "image_path": "/lib/firmware/brcm/brcmfmac43455-sdio.clm_blob",
++   "sha256": "8fbe9fc2952e2fbab062a142c1ea3e261cd74604761e12f304781b911df4a328",
++   "bytes": 4733,
++   "licence": "LICENCE.cypress",
++   "for": "brcmfmac, the CYW43455 Wi-Fi chip on SDIO (the Raspberry Pi CM4)"
++  },
++  {
++   "name": "brcm/brcmfmac43455-sdio.txt",
++   "package": "linux-firmware",
++   "file": "brcm/brcmfmac43455-sdio.raspberrypi,4-model-b.txt",
++   "image_path": "/lib/firmware/brcm/brcmfmac43455-sdio.txt",
++   "sha256": "edb6f4e4fb19e18940004124feb4ffe160d72fc607243a07a4480338a28b2748",
++   "bytes": 1883,
++   "licence": "GPL-2.0",
++   "for": "brcmfmac, the CYW43455 Wi-Fi chip on SDIO (the Raspberry Pi CM4)"
++  },
++  {
++   "name": "LICENCE.cypress",
++   "package": "linux-firmware",
++   "file": "LICENSES/LICENCE.cypress",
++   "image_path": "/lib/firmware/brcm/LICENCE.cypress",
++   "sha256": "ae0db6cc4db33941148df0f67de53e76a77b1b5a46b3165edb7040aa2750015f",
++   "bytes": 8914,
++   "for": "The Wi-Fi firmware's and CLM blob's licence, beside them."
++  },
++  {
++   "name": "GPL-2.0",
++   "package": "linux-firmware",
++   "file": "LICENSES/GPL-2.0",
++   "image_path": "/lib/firmware/brcm/GPL-2.0",
++   "sha256": "edaef632cbb643e4e7a221717a6c441a4c1a7c918e6e4d56debc3d8739b233f6",
++   "bytes": 17984,
++   "for": "The NVRAM file's licence, beside it."
++  }
++ ]
++}
+diff --git a/packages/linux-firmware/package.json b/packages/linux-firmware/package.json
+index f32caf2440b8f3cbf9d199eb66e85f4c7812b2cc..d695de01d4ea63a461bb309428bea7a9f7afee9d 100644
+--- a/packages/linux-firmware/package.json
++++ b/packages/linux-firmware/package.json
+@@ -1,9 +1,9 @@
+ {
+-  "comment": "linux-firmware: the firmware files every image takes from it, at one pinned commit (tag 20261019). No build: each file is a download pin (git.kernel.org's plain view at the commit, GitLab's mirror the same bytes), in the download cache (tools/fetch.py), read as data and never run on the host. The images' firmware lists name a file here by its path in linux-firmware (package and file): manifest/h700-firmware.json (the RG SP's and RG34XX's Wi-Fi and Bluetooth) and manifest/rk3326-firmware.json (the A10 Mini V4's and R36S's Wi-Fi), each with the image path, its expected hash and its licence. Licence: each file's WHENCE entry names LICENSES/LICENCE.rtlwifi_firmware.txt (Realtek's redistribution terms), which goes beside the files in every image.",
++  "comment": "linux-firmware: the firmware files every image takes from it, at one pinned commit (tag 20261019). No build: each file is a download pin (git.kernel.org's plain view at the commit, GitLab's mirror the same bytes), in the download cache (tools/fetch.py), read as data and never run on the host. The images' firmware lists name a file here by its path in linux-firmware (package and file): manifest/h700-firmware.json (the RG SP's and RG34XX's Wi-Fi and Bluetooth) manifest/rk3326-firmware.json (the A10 Mini V4's and R36S's Wi-Fi) and manifest/bcm2711-firmware.json (the Raspberry Pi CM4's Wi-Fi), each with the image path, its expected hash and its licence. Licence: each file's WHENCE entry names it: LICENSES/LICENCE.rtlwifi_firmware.txt (Realtek's redistribution terms), LICENSES/LICENCE.cypress for the CYW43455's firmware and CLM blob, GPL-2.0 for its NVRAM file. It goes beside the files in every image.",
+   "format": 1,
+   "name": "linux-firmware",
+   "version": "20261019",
+-  "licence": "per file, as WHENCE says: Realtek's redistribution terms (LICENSES/LICENCE.rtlwifi_firmware.txt) for every file here",
++  "licence": "per file, as WHENCE says: Realtek's redistribution terms (LICENSES/LICENCE.rtlwifi_firmware.txt) for rtw88/, rtl_bt/ and rtlwifi/; Cypress's (LICENSES/LICENCE.cypress) for cypress/; GPL-2.0 for brcm/'s NVRAM file",
+   "source": {
+     "name": "linux-firmware",
+     "repository": "https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git",
+@@ -59,6 +59,41 @@
+       "mirror_url": "https://gitlab.com/kernel-firmware/linux-firmware/-/raw/a2dcb924f0897368b0b4f305cbf9808cdda90ce0/rtlwifi/rtl8188eufw.bin",
+       "sha256": "2ff74315287529dec2e50eb57d6e0c97d2116f28ae166773ccdf93b6360000c4",
+       "bytes": 15262
++    },
++    {
++      "path": "cypress/cyfmac43455-sdio.bin",
++      "url": "https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/plain/cypress/cyfmac43455-sdio.bin?id=a2dcb924f0897368b0b4f305cbf9808cdda90ce0",
++      "mirror_url": "https://gitlab.com/kernel-firmware/linux-firmware/-/raw/a2dcb924f0897368b0b4f305cbf9808cdda90ce0/cypress/cyfmac43455-sdio.bin",
++      "sha256": "eaff8d2b6d2501bb5c477ba343900c7487af915898eac13bc91b33b1285dadce",
++      "bytes": 616233
++    },
++    {
++      "path": "cypress/cyfmac43455-sdio.clm_blob",
++      "url": "https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/plain/cypress/cyfmac43455-sdio.clm_blob?id=a2dcb924f0897368b0b4f305cbf9808cdda90ce0",
++      "mirror_url": "https://gitlab.com/kernel-firmware/linux-firmware/-/raw/a2dcb924f0897368b0b4f305cbf9808cdda90ce0/cypress/cyfmac43455-sdio.clm_blob",
++      "sha256": "8fbe9fc2952e2fbab062a142c1ea3e261cd74604761e12f304781b911df4a328",
++      "bytes": 4733
++    },
++    {
++      "path": "brcm/brcmfmac43455-sdio.raspberrypi,4-model-b.txt",
++      "url": "https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/plain/brcm/brcmfmac43455-sdio.raspberrypi,4-model-b.txt?id=a2dcb924f0897368b0b4f305cbf9808cdda90ce0",
++      "mirror_url": "https://gitlab.com/kernel-firmware/linux-firmware/-/raw/a2dcb924f0897368b0b4f305cbf9808cdda90ce0/brcm/brcmfmac43455-sdio.raspberrypi,4-model-b.txt",
++      "sha256": "edb6f4e4fb19e18940004124feb4ffe160d72fc607243a07a4480338a28b2748",
++      "bytes": 1883
++    },
++    {
++      "path": "LICENSES/LICENCE.cypress",
++      "url": "https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/plain/LICENSES/LICENCE.cypress?id=a2dcb924f0897368b0b4f305cbf9808cdda90ce0",
++      "mirror_url": "https://gitlab.com/kernel-firmware/linux-firmware/-/raw/a2dcb924f0897368b0b4f305cbf9808cdda90ce0/LICENSES/LICENCE.cypress",
++      "sha256": "ae0db6cc4db33941148df0f67de53e76a77b1b5a46b3165edb7040aa2750015f",
++      "bytes": 8914
++    },
++    {
++      "path": "LICENSES/GPL-2.0",
++      "url": "https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/plain/LICENSES/GPL-2.0?id=a2dcb924f0897368b0b4f305cbf9808cdda90ce0",
++      "mirror_url": "https://gitlab.com/kernel-firmware/linux-firmware/-/raw/a2dcb924f0897368b0b4f305cbf9808cdda90ce0/LICENSES/GPL-2.0",
++      "sha256": "edaef632cbb643e4e7a221717a6c441a4c1a7c918e6e4d56debc3d8739b233f6",
++      "bytes": 17984
+     }
+   ]
+ }

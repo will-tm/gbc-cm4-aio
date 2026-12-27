@@ -1,0 +1,1551 @@
+menu: the mainboard with either Compute Module
+
+src/chip/cm4/ has what is the same with both: the buttons, the battery and the
+sound. The DAC has no volume control, so the menu makes a mixer control that
+alsa-lib's softvol scales every program's sound by. The DAC also powers down
+when its clocks stop, so the stream of the button sounds runs on with silence.
+The power switch shuts down at once, in a game too, and there is no sleep.
+
+diff --git a/Makefile b/Makefile
+index 58d865e4125b789ddec8b34c7f914b1ae71ebbd6..01e59a985a0e3c34e6913ab3c4742ac0cd927821 100644
+--- a/Makefile
++++ b/Makefile
+@@ -11,18 +11,22 @@
+ #   rk3326   the A10 Mini V4 and the R36S: out/device/ and out/host/. The default.
+ #   h700     the Anbernic H700 handhelds: out/device-h700/ and out/host-h700/ (the names the scripts
+ #            and tests read; the binaries take any size).
++#   rk3566   the GBC CM4 AIO with an Orange Pi CM4, and
++#   bcm2711  with a Raspberry Pi CM4: out/device-<chip>/ and out/host-<chip>/.
+ PLATFORM ?= rk3326
+ CHIP_SRC = src/core/chip.c src/chip/mainline/kernel_mainline.c src/chip/rk3326/chip_rk3326.c src/chip/rk3326/kernel_rk3326_mainline.c \
+   src/chip/h700/chip_h700.c src/chip/h700/kernel_h700_mainline.c src/chip/h700/readahead.c src/chip/h700/sleep_h700.c \
++  src/chip/rk3566/chip_rk3566.c src/chip/bcm2711/chip_bcm2711.c src/chip/cm4/kernel_cm4_mainline.c \
+   src/features/bt.c src/features/bt_screen.c src/chip/h700/hdmi_h700.c src/features/ports.c src/features/port_mounts.c
+ CHIP_HOOKS = src/core/chip_hooks.c
+ PLAT_SRC_DEVICE = $(CHIP_SRC) $(CHIP_HOOKS)
+ PLAT_SRC_HOST = $(CHIP_SRC) $(CHIP_HOOKS)
+ # The chip tables, for the unit tests and the checks that link only some of the code.
+-CHIP_TABLES = src/core/chip.c src/chip/rk3326/chip_rk3326.c src/chip/h700/chip_h700.c
+-# One CPU flag for the menu on both chips: the H700's Cortex-A53 (CPU part 0xd03 in /proc/cpuinfo);
+-# the RK3326's Cortex-A35 runs the same ARMv8.0-A code (with CRC, as both flags set). The media helper (below) stays
+-# one build per chip, with the chip's own flag (MEDIA_MCPU).
++CHIP_TABLES = src/core/chip.c src/chip/rk3326/chip_rk3326.c src/chip/h700/chip_h700.c src/chip/rk3566/chip_rk3566.c \
++  src/chip/bcm2711/chip_bcm2711.c
++# One CPU flag for the menu on every chip: the H700's Cortex-A53 (CPU part 0xd03 in /proc/cpuinfo);
++# the RK3326's Cortex-A35, the RK3566's Cortex-A55 and the BCM2711's Cortex-A72 run the same ARMv8.0-A code (with CRC,
++# as their flags set). The media helper (below) stays one build per chip, with the chip's own flag (MEDIA_MCPU).
+ MCPU = -mcpu=cortex-a53
+ ifeq ($(PLATFORM),rk3326)
+ HOST_CHIP = -DPP_HOST_CHIP=pp_chip_rk3326
+@@ -34,8 +38,21 @@ HOST_CHIP = -DPP_HOST_CHIP=pp_chip_h700
+ DEVOUT = out/device-$(PLATFORM)
+ HOSTOUT ?= out/host-$(PLATFORM)
+ MEDIA_MCPU = -mcpu=cortex-a53
++MEDIA_CORE = -a53
++else ifeq ($(PLATFORM),rk3566)
++HOST_CHIP = -DPP_HOST_CHIP=pp_chip_rk3566
++DEVOUT = out/device-$(PLATFORM)
++HOSTOUT ?= out/host-$(PLATFORM)
++MEDIA_MCPU = -mcpu=cortex-a55
++MEDIA_CORE = -a55
++else ifeq ($(PLATFORM),bcm2711)
++HOST_CHIP = -DPP_HOST_CHIP=pp_chip_bcm2711
++DEVOUT = out/device-$(PLATFORM)
++HOSTOUT ?= out/host-$(PLATFORM)
++MEDIA_MCPU = -mcpu=cortex-a72
++MEDIA_CORE = -a72
+ else
+-$(error PLATFORM must be rk3326 (the A10 Mini V4 and the R36S) or h700)
++$(error PLATFORM must be rk3326 (the A10 Mini V4 and the R36S), h700, rk3566 or bcm2711)
+ endif
+ # testlog.c: the test boot's word, pp_testlog=1 (src/core/testlog.h), every platform; read after the first frame.
+ # device_facts.c: the device's facts file (src/core/device_facts.h), every platform; read after the first frame.
+@@ -131,7 +148,7 @@ SRC_UNIT = $(UNIT_TESTS) src/core/settings.c src/core/lang.c src/core/tz.c src/c
+ HDR = $(wildcard src/*/*.h src/*/*/*.h src/*/*.inc src/*/*.pin)
+ # src/'s folders on the include path (above).
+ INC = -Isrc/core -Isrc/features -Isrc/platform/linux -Isrc/platform/host -Isrc/chip/mainline -Isrc/chip/rk3326 \
+-  -Isrc/chip/h700 -Isrc/scrape -Isrc/raproxy
++  -Isrc/chip/h700 -Isrc/chip/cm4 -Isrc/scrape -Isrc/raproxy
+ 
+ WARN = -Wall -Wextra -Wno-unused-parameter
+ # The commit the menu is built from, shown in Settings and logged: its hash (12 digits) and -dirty, never a tag
+@@ -243,27 +260,20 @@ h700-mainline-check:
+ # fact PP_CAP_SPEAKER_WARMUP: not the V4). Its test-boot lines are logged only with pp_testlog=1
+ # (src/helper/pp_media.c says which). PLATFORM=h700: for the Cortex-A53, against ffmpeg and
+ # tinyalsa built for it from the same pinned archives (scripts/build_media.sh: out/ffmpeg-a53,
+-# out/tinyalsa-a53), into out/device-h700/pp-media. The cover cache's files are LZ4 HC compressed with the vendored
+-# LZ4 (third_party/lz4, as the theme converter).
++# out/tinyalsa-a53), into out/device-h700/pp-media; rk3566 (-a55) and bcm2711 (-a72) the same way. The cover cache's
++# files are LZ4 HC compressed with the vendored LZ4 (third_party/lz4, as the theme converter).
+ MEDIA_SRC = src/helper/pp_media.c third_party/lz4/lz4.c third_party/lz4/lz4hc.c
+-MEDIA_HDR = src/features/media_proto.h src/features/ppc.h src/core/version.h third_party/lz4/lz4.h third_party/lz4/lz4hc.h
+-ifeq ($(PLATFORM),h700)
+-MEDIA_OUT = $(DEVOUT)
+-FF ?= out/ffmpeg-a53
+-TA ?= out/tinyalsa-a53
+-else
+-MEDIA_OUT = out/device
+-FF ?= out/ffmpeg
+-TA ?= out/tinyalsa
+-endif
++MEDIA_HDR = src/features/media_proto.h src/features/ppc.h src/core/softvol.h src/core/version.h third_party/lz4/lz4.h third_party/lz4/lz4hc.h
++FF ?= out/ffmpeg$(MEDIA_CORE)
++TA ?= out/tinyalsa$(MEDIA_CORE)
+ FF_HOST ?= /opt/homebrew/opt/ffmpeg
+ FF_LIBS = -lavformat -lavcodec -lswscale -lswresample -lavutil
+ 
+ media:
+-	mkdir -p $(MEDIA_OUT)
++	mkdir -p $(DEVOUT)
+ 	$(CC) -std=gnu11 -O2 $(MEDIA_MCPU) $(WARN) $(VER) -DPP_MEDIA_TINYALSA -Ithird_party/lz4 -I$(FF)/include -I$(TA)/include \
+ 	  -static -no-pie -fno-pie -ffunction-sections -fdata-sections -Wl,--gc-sections -Wl,-z,norelro \
+-	  -Wl,--build-id=none -s -pthread -o $(MEDIA_OUT)/pp-media $(MEDIA_SRC) -L$(FF)/lib -L$(TA)/lib $(FF_LIBS) -ltinyalsa -lz -lm
++	  -Wl,--build-id=none -s -pthread -o $(DEVOUT)/pp-media $(MEDIA_SRC) -L$(FF)/lib -L$(TA)/lib $(FF_LIBS) -ltinyalsa -lz -lm
+ 
+ $(HOSTOUT)/pp-media-host: $(MEDIA_SRC) $(MEDIA_HDR)
+ 	mkdir -p $(HOSTOUT)
+diff --git a/src/chip/cm4/kernel_cm4_mainline.c b/src/chip/cm4/kernel_cm4_mainline.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..6342e28312ca97049da9349f6e21f6a4efc086d1
+--- /dev/null
++++ b/src/chip/cm4/kernel_cm4_mainline.c
+@@ -0,0 +1,108 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++/* PaperPlane menu: the Linux 7.2 side of the GBC CM4 AIO with either module (kernel_cm4_mainline.h): the sound's and the
++ * GPU's modules and the volume. Nothing here runs before the first frame. On the host the volume is only logged, and no
++ * modprobe is run without $PP_GPU_MODPROBE (kernel_mainline.h). */
++#include <errno.h>
++#include <fcntl.h>
++#include <pthread.h>
++#include <stdio.h>
++#include <string.h>
++#include <sys/ioctl.h>
++#include <unistd.h>
++#ifndef PP_HOST
++#include <sound/asound.h>
++#include <sound/tlv.h>
++#endif
++
++#include "kernel_cm4_mainline.h"
++#include "platform.h"
++#include "softvol.h"
++
++/* ---- the GPU's thread (kernel_mainline.h) ---- */
++
++int pp_cm4_gpu_load(void)
++{
++	char dev[64];
++	int rc = pp_module_set("gpu", &pp_chip->gpu_module, 1);
++	snprintf(dev, sizeof dev, "class/devfreq/%s", pp_chip->gpu_device);
++	pp_devfreq_performance(dev);
++	return rc;
++}
++
++void pp_cm4_gpu_after(void) { pp_random_pool_fill(); }
++
++/* ---- sound ---- */
++
++/* Once: a later call finds the card there. */
++static void sound_modules(void)
++{
++	const char *const set[] = { pp_chip->i2s_module, PP_CM4_SOUND_MODULES };
++	pp_module_set("sound", set, (int)(sizeof set / sizeof set[0]));
++}
++
++#ifndef PP_HOST
++static int ctl_open(void) { return open("/dev/snd/controlC0", O_RDWR | O_CLOEXEC); }
++
++static void ctl_id(struct snd_ctl_elem_id *id)
++{
++	id->iface = SNDRV_CTL_ELEM_IFACE_MIXER;
++	snprintf((char *)id->name, sizeof id->name, "%s", PP_SOFTVOL_CTL);
++}
++#endif
++
++int pp_cm4_audio_setup(void)
++{
++	static pthread_once_t once = PTHREAD_ONCE_INIT;
++	pthread_once(&once, sound_modules);
++#ifdef PP_HOST
++	pp_log("host audio_setup");
++	return 0;
++#else
++	/* As alsa-lib's softvol makes it (pcm_softvol.c softvol_load_control): an integer from 0 for each channel, with
++	 * asound.conf's dB scale. One that differs or has no scale it replaces by its own, at full level, which the menu
++	 * cannot write while the program plays. The control stays when the file is closed, and every program may then write
++	 * it. */
++	struct snd_ctl_elem_info info;
++	memset(&info, 0, sizeof info);
++	ctl_id(&info.id);
++	info.type = SNDRV_CTL_ELEM_TYPE_INTEGER;
++	info.access = SNDRV_CTL_ELEM_ACCESS_READWRITE | SNDRV_CTL_ELEM_ACCESS_TLV_WRITE;
++	info.count = 2;
++	info.value.integer.max = PP_SOFTVOL_MAX;
++	info.value.integer.step = 1;
++	int fd = ctl_open();
++	if (fd < 0) { pp_log("audio: no control device: %s", strerror(errno)); return -1; }
++	int rc = ioctl(fd, SNDRV_CTL_IOCTL_ELEM_ADD, &info);
++	if (rc == 0) { /* struct snd_ctl_tlv; from -50 dB in steps of 2.5 dB, in 0.01 dB */
++		unsigned scale[] = { info.id.numid, 4 * sizeof(unsigned), SNDRV_CTL_TLVT_DB_SCALE, 2 * sizeof(unsigned),
++		                     (unsigned)-5000, 250 };
++		rc = ioctl(fd, SNDRV_CTL_IOCTL_TLV_WRITE, scale);
++	} else if (errno == EBUSY) {
++		rc = 0; /* there already */
++	}
++	if (rc < 0) pp_log("audio: no volume control: %s", strerror(errno));
++	close(fd);
++	return rc;
++#endif
++}
++
++int pp_cm4_volume_set(int level)
++{
++	if (level < 0) level = 0;
++	if (level > PP_SOFTVOL_MAX) level = PP_SOFTVOL_MAX;
++#ifdef PP_HOST
++	pp_log("host volume level=%d", level);
++	return 0;
++#else
++	struct snd_ctl_elem_value val;
++	memset(&val, 0, sizeof val);
++	ctl_id(&val.id);
++	val.value.integer.value[0] = val.value.integer.value[1] = level;
++	int fd = ctl_open();
++	if (fd < 0) return -1;
++	int rc = ioctl(fd, SNDRV_CTL_IOCTL_ELEM_WRITE, &val);
++	if (rc < 0) pp_log("volume: %s", strerror(errno));
++	close(fd);
++	return rc < 0 ? -1 : 0;
++#endif
++}
+diff --git a/src/chip/cm4/kernel_cm4_mainline.h b/src/chip/cm4/kernel_cm4_mainline.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..da3e11b4cb0137047dc1cac2924b34cf0065843a
+--- /dev/null
++++ b/src/chip/cm4/kernel_cm4_mainline.h
+@@ -0,0 +1,78 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++/* PaperPlane menu: what Linux 7.2 gives the GBC CM4 AIO, a mainboard for a Compute Module 4 in a Game Boy Color shell,
++ * with an Orange Pi CM4 (RK3566, Makefile PLATFORM=rk3566) or a Raspberry Pi CM4 (BCM2711, PLATFORM=bcm2711). The board
++ * and so its buttons, sound, light and battery are the same with both: they are here and in kernel_cm4_mainline.c. What
++ * differs, the display's DRM driver, the GPU and the I2S controller's module, is in the chips' tables (chip_rk3566.c,
++ * chip_bcm2711.c). The light, the CPU and rtc0's alarm are platform_linux.c's code, as the RK3326's.
++ *
++ * Kernel facts are from the pinned linux-7.2 tree and PaperPlane's device trees and kernels for the two chips
++ * (chips/<chip>/kernel/). */
++#ifndef PP_KERNEL_CM4_MAINLINE_H
++#define PP_KERNEL_CM4_MAINLINE_H
++
++#include "kernel_mainline.h"
++
++/* ---- the panel ---- */
++
++/* The part of the panel the shell's lens shows (pp_screen=640x576 on the command line), four times the Game Boy's
++ * 160x144, mounted the right way up. */
++#define PP_CM4_PANEL_W 640
++#define PP_CM4_PANEL_H 576
++
++/* ---- the buttons ---- */
++
++/* The device trees' codes: "GBC AIO Gamepad" has the D-pad, A, B, X, Y, Start, Select and Menu, "GBC AIO Navigation"
++ * the volume keys (the navigation switch pushed up or down; pressed, it is Menu), "GBC AIO Power Switch" Power. There
++ * are no shoulder buttons and no sticks. */
++#define PP_CM4_KEYS \
++	{ 544, B_UP }, { 545, B_DOWN }, { 546, B_LEFT }, { 547, B_RIGHT }, \
++	{ 305, B_A }, { 304, B_B }, { 307, B_X }, { 308, B_Y }, \
++	{ 314, B_SELECT }, { 315, B_START }, { 316, B_F }, \
++	{ 115, B_VOLUP }, { 114, B_VOLDOWN }, { 116, B_POWER }
++
++/* Game Boy Advance's L and R (chip.h ra_gba): Y and X, which the console does not have, by RetroArch's joypad numbers
++ * (retroarch.cfg). gpSP's own use of the two, turbo, goes. */
++#define PP_CM4_RA_GBA \
++	"input_player1_l_btn = \"3\"\n" \
++	"input_player1_r_btn = \"2\"\n" \
++	"input_player1_x_btn = \"nul\"\n" \
++	"input_player1_y_btn = \"nul\"\n"
++
++/* ---- Nintendo 64 ---- */
++
++/* ParaLLEl N64's options (chip.h n64_options), systems.c's but for the plugin that draws: gln64 draws Diddy Kong Racing
++ * without its 3D scenes and with white boxes for its text, Glide64 draws it whole. Its accuracy "medium" costs the CPU
++ * less than "veryhigh". */
++#define PP_CM4_N64_OPTIONS \
++	"parallel-n64-gfxplugin = \"glide64\"\n" \
++	"parallel-n64-screensize = \"640x480\"\n" \
++	"parallel-n64-gfxplugin-accuracy = \"medium\"\n" \
++	"parallel-n64-pak1 = \"memory\"\n"
++
++/* ---- the GPU ---- */
++
++/* The GPU's thread (kernel_mainline.h): modprobe of the chip's GPU module, then its devfreq governor to "performance".
++ * The RK3566's Mali-G52 (Panfrost) has one; the BCM2711's V3D has none, its clock is the firmware's. Then the random
++ * pool, for the shader cache. */
++
++/* ---- sound ---- */
++
++/* A PCM5102A on I2S, a DAC with neither a control bus nor a volume, as an ALSA simple card. All its drivers are modules:
++ * the first sound set-up (worker.c hardware_setup, after the first frame) loads them, once, before it opens the card:
++ * modprobe -a <the chip's i2s_module> snd_soc_pcm5102a snd_soc_simple_card.
++ * The volume is softvol.h's: pp_audio_setup makes the control, at level 0, and pp_volume_set writes the level.
++ * The DAC and its line driver power down as soon as its bit and word clocks stop, and power up again only once they have
++ * run for a while (TI SLAS859C, 11.5.2): a tick of the menu's would be over by then, so the button sounds' stream runs
++ * on with silence while the menu is in front (chip.h sound_runs_on). */
++#define PP_CM4_SOUND_MODULES "snd_soc_pcm5102a", "snd_soc_simple_card"
++
++/* ---- the battery ---- */
++
++/* A MAX17048 fuel gauge (Linux's max17040 driver, its supply named "battery"): the charge, the voltage, and charging or
++ * not from its charge rate. Nothing reports the charger: usb/online does not exist. */
++#define PP_CM4_BAT_CAPACITY "battery/capacity"
++#define PP_CM4_BAT_STATUS "battery/status"
++#define PP_CM4_BAT_VOLTAGE "battery/voltage_now"
++#define PP_CM4_BAT_USB_ONLINE "usb/online"
++
++#endif
+diff --git a/src/chip/h700/readahead.c b/src/chip/h700/readahead.c
+index 88f1d8d7737af85572fb8cf39ad1261984647b9b..00442beb93ab23b3b256da460118d53a39d61e7b 100644
+--- a/src/chip/h700/readahead.c
++++ b/src/chip/h700/readahead.c
+@@ -1,6 +1,6 @@
+ /* SPDX-License-Identifier: GPL-3.0-or-later */
+-/* PaperPlane menu: read-ahead for the first game after a boot (readahead.h), run on the H700 only (the device's fact
+- * PP_CAP_READAHEAD).
++/* PaperPlane menu: read-ahead for the first game after a boot (readahead.h), run on the H700 and the CM4 chips, whose
++ * images have the same libraries (the device's fact PP_CAP_READAHEAD).
+  *
+  * Why: the first launch after a boot reads its programs from the card, about 2 s more than a later launch.
+  * Those files are read here first,
+@@ -78,7 +78,7 @@ static char g_buf[PP_RA_CHUNK];
+ 
+ static void cond_init(void) { pp_cond_init_clock(&g_cond); }
+ 
+-/* ms after the menu's first frame (menu clock), or -1 before it is known. */
++/* ms after the menu's first frame (menu clock), or -1 before it is known; the CM4 chips keep no time of it. */
+ static long long since_first_frame(uint64_t t)
+ {
+ 	uint64_t ff = pp_h700_first_frame_ms();
+@@ -194,7 +194,7 @@ static const char *held(uint64_t now, uint64_t *until)
+ 	if (g_covers_busy) return "covers";
+ 	if (g_labels_busy) return "labels";
+ 	/* Never before the first frame: the worker starts the thread after it anyway (main.c). */
+-	if (!pp_h700_first_frame_ms()) { *until = now + 50; return "boot"; }
++	if (pp_on_h700() && !pp_h700_first_frame_ms()) { *until = now + 50; return "boot"; }
+ 	return NULL;
+ }
+ 
+@@ -438,9 +438,9 @@ static void *ra_main(void *arg)
+ 		long ra_kb;
+ 		queue_info(sched, sizeof sched, &ra_kb);
+ 		t0 = pp_now_ms();
+-		pp_log_event("readahead", "start files=%d bytes=%lld cached=%lld missing=%d after_first_frame_ms=%llu waited_ms=%llu "
++		pp_log_event("readahead", "start files=%d bytes=%lld cached=%lld missing=%d after_first_frame_ms=%lld waited_ms=%llu "
+ 		             "chunk=%d nice_rc=%d ioprio_rc=%d sched='%s' read_ahead_kb=%ld",
+-		             g_nfiles, total, cached_bytes(), missing, (unsigned long long)(t0 - pp_h700_first_frame_ms()),
++		             g_nfiles, total, cached_bytes(), missing, since_first_frame(t0),
+ 		             (unsigned long long)(t0 - t_thread), PP_RA_CHUNK, nice_rc, ioprio_rc, sched, ra_kb);
+ 	}
+ 
+@@ -502,7 +502,7 @@ static void *ra_main(void *arg)
+ 
+ void pp_readahead_start(void)
+ {
+-	if (!pp_on_h700()) return; /* its list is the H700's files (chip.h): never another chip's, whatever the fact */
++	if (!pp_on_h700() && !pp_on_cm4()) return; /* its list is these chips' files (chip.h), whatever the fact */
+ 	pthread_once(&g_once, cond_init);
+ 	pthread_mutex_lock(&g_lock);
+ 	if (g_thread) { pthread_mutex_unlock(&g_lock); return; }
+diff --git a/src/chip/mainline/kernel_mainline.c b/src/chip/mainline/kernel_mainline.c
+index d66621ce7ece8ba89e2c2159835dba7347c51005..4702aa5dca826b8b8373dfd92a0cd70de82ddd9c 100644
+--- a/src/chip/mainline/kernel_mainline.c
++++ b/src/chip/mainline/kernel_mainline.c
+@@ -16,12 +16,15 @@
+ #include <time.h>
+ #include <unistd.h>
+ #ifndef PP_HOST
++#include <sched.h>
+ #include <sys/random.h>
++#include <sys/syscall.h>
+ #include "drm_abi.h"
+ #endif
+ 
+ #include "condclock.h"
+ #include "platform.h"
++#include "testlog.h"
+ 
+ extern char **environ;
+ 
+@@ -151,6 +154,29 @@ int pp_modules_load(const char *const *modules, int n, char *out, size_t len)
+ 	return modprobe_with("PP_GPU_MODPROBE", 0, modules, n, out, len);
+ }
+ 
++int pp_module_set(const char *set, const char *const *names, int n)
++{
++	char out[200];
++	uint64_t t0 = pp_now_ms();
++	int rc = n == 1 ? pp_module_load(names[0], out, sizeof out) : pp_modules_load(names, n, out, sizeof out);
++	if (pp_testlog || rc)
++		pp_log_event("module_set", "set=%s rc=%d ms=%llu%s%s%s", set, rc, (unsigned long long)(pp_now_ms() - t0),
++		             out[0] ? " out='" : "", out, out[0] ? "'" : "");
++	return rc;
++}
++
++/* ---- a devfreq device's governor (kernel_mainline.h) ---- */
++
++void pp_devfreq_performance(const char *dev)
++{
++	char path[300];
++	snprintf(path, sizeof path, "%s/%s/governor", pp_env("PP_SYSFS", "/sys"), dev);
++	int fd = open(path, O_WRONLY | O_CLOEXEC);
++	if (fd < 0) return;
++	if (write(fd, "performance\n", 12) < 0) { /* its cur_freq shows what it holds */ }
++	close(fd);
++}
++
+ /* ---- the GPU's thread (kernel_mainline.h) ---- */
+ 
+ static pthread_mutex_t g_gpu_lock = PTHREAD_MUTEX_INITIALIZER;
+@@ -299,3 +325,23 @@ int pp_shader_cache_ready(void)
+ 	return getrandom(&b, 1, GRND_NONBLOCK) == 1;
+ #endif
+ }
++
++void pp_random_pool_fill(void)
++{
++	uint64_t t0 = pp_now_ms();
++	int ready = pp_shader_cache_ready();
++	if (!ready) {
++#ifndef PP_HOST
++		struct sched_param sp;
++		memset(&sp, 0, sizeof sp);
++		/* this thread only (tid 0 = the caller); musl's sched_setscheduler() is a stub, hence the system call */
++		syscall(SYS_sched_setscheduler, 0, SCHED_IDLE, &sp);
++		unsigned char b;
++		ssize_t got;
++		do got = getrandom(&b, 1, 0);
++		while (got < 0 && errno == EINTR);
++		ready = got == 1;
++#endif
++	}
++	if (pp_diag_or_test()) pp_log_event("random_pool", "ready=%d ms=%llu", ready, (unsigned long long)(pp_now_ms() - t0));
++}
+diff --git a/src/chip/mainline/kernel_mainline.h b/src/chip/mainline/kernel_mainline.h
+index 6b8802dff7de3328d22b1d89b0d407d8e2f730f1..3150015dd70de0f970daaf4023bb19bc2cc424e7 100644
+--- a/src/chip/mainline/kernel_mainline.h
++++ b/src/chip/mainline/kernel_mainline.h
+@@ -50,6 +50,15 @@ int pp_modules_load(const char *const *modules, int n, char *out, size_t len);
+ /* The same with the host's program from $<host_env>, and host_none_rc returned when it is not set (the H700's TV sound,
+  * hdmi.h pp_modprobe: $PP_HDMI_MODPROBE, -ENOSYS). The device ignores both. */
+ int pp_modprobe_with(const char *host_env, int host_none_rc, const char *module, char *out, size_t len);
++/* One modprobe for a named set (one or more modules, as above); its line on a test boot, or when it failed: module_set
++ * set= rc= ms= [out=]. 0, or its exit status. */
++int pp_module_set(const char *set, const char *const *names, int n);
++
++/* ---- a devfreq device ---- */
++
++/* Its governor to "performance", as pp_performance_on: dev is its folder below /sys ("class/devfreq/ff400000.gpu").
++ * Nothing without such a device. */
++void pp_devfreq_performance(const char *dev);
+ 
+ /* ---- the GPU's thread ---- */
+ 
+@@ -81,7 +90,8 @@ void pp_gpu_game_log(const char *at);
+  *   H700    the GPU's devfreq governor to "performance" (its top step) for the game, the one it had put back after
+  *           (kernel_h700_mainline.h).
+  *   RK3326  nothing: the GPU's and the memory's governors are "performance" for every game and the menu already
+- *           (kernel_rk3326_mainline.h, platform.h pp_performance_on). */
++ *           (kernel_rk3326_mainline.h, platform.h pp_performance_on).
++ *   RK3566, BCM2711  nothing either (kernel_cm4_mainline.h). */
+ void pp_gpu_game_top(int on);
+ 
+ /* ---- the GPU before a sleep ---- */
+@@ -115,6 +125,10 @@ int pp_gpu_idle_wait(pid_t game, char *state, size_t len);
+  * then runs without the cache. On a test boot one line each launch: shader_cache on=<1|0>. */
+ #define PP_SHADER_CACHE_DIR "PaperPlane/shader-cache"
+ int pp_shader_cache_ready(void);
++/* The pool made ready by the kernel's own timing-jitter collector: one byte asked for with a blocking getrandom at the
++ * lowest priority (SCHED_IDLE), so on a thread that has nothing else to do (the GPU's, at its end). On a test boot one
++ * line when the wait ends: random_pool ready=<1|0> ms=<the wait>. */
++void pp_random_pool_fill(void);
+ 
+ /* ---- RetroArch's log (test boots) ---- */
+ 
+diff --git a/src/chip/rk3326/chip_rk3326.c b/src/chip/rk3326/chip_rk3326.c
+index a57a88327ac0eac71ddb0d1cc033ba7c6ddbb6ce..505c634c24517d990742a0bd2f1ab9af6e4b1f82 100644
+--- a/src/chip/rk3326/chip_rk3326.c
++++ b/src/chip/rk3326/chip_rk3326.c
+@@ -38,6 +38,7 @@ const struct pp_chip pp_chip_rk3326 = {
+ 	.thumbs = 1,
+ 	.hwtest = 0,
+ 	.gpu_device = PP_GPU_DEVICE,
++	.cpu_max_khz = 1296000, /* never overclock */
+ 	.ra_log_keep = PP_RA_LOG_KEEP,
+ 	.ra_log_mesa = PP_RA_LOG_MESA,
+ 	.game_wake_light_first = 0, /* the sound first, then the light */
+diff --git a/src/chip/rk3326/kernel_rk3326_mainline.c b/src/chip/rk3326/kernel_rk3326_mainline.c
+index 60b56f274aa5a66bd4265b8ea28a2651ae7ed186..7fcf26265c03764b9471b62cca8e70f8b096a231 100644
+--- a/src/chip/rk3326/kernel_rk3326_mainline.c
++++ b/src/chip/rk3326/kernel_rk3326_mainline.c
+@@ -5,10 +5,8 @@
+  * modprobe, the GPU's thread, the display's card, the sleep's GPU wait) in kernel_mainline.c; the light, the codec's
+  * controls, the CPU and rtc0 in platform_linux.c. Nothing here runs before the first frame. In the host build no
+  * modprobe is run without $PP_GPU_MODPROBE (kernel_mainline.h). */
+-#include <errno.h>
+ #include <fcntl.h>
+ #include <pthread.h>
+-#include <sched.h>
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
+@@ -16,7 +14,6 @@
+ #include <unistd.h>
+ #ifndef PP_HOST
+ #include <sys/klog.h>
+-#include <sys/random.h>
+ #include <sys/syscall.h>
+ #include <sound/asound.h>
+ #endif
+@@ -27,20 +24,8 @@
+ 
+ /* ---- the modules (kernel_rk3326_mainline.h) ---- */
+ 
+-/* One modprobe for the set (kernel_mainline.h pp_modules_load: -a, in order, every name tried); its line on a test
+- * boot, or when it failed. 0, or its exit status. */
+-static int load_set(const char *set, const char *const *names, int n)
+-{
+-	char out[200];
+-	uint64_t t0 = pp_now_ms();
+-	int rc = n == 1 ? pp_module_load(names[0], out, sizeof out) : pp_modules_load(names, n, out, sizeof out);
+-	if (pp_testlog || rc)
+-		pp_log_event("module_set", "set=%s rc=%d ms=%llu%s%s%s", set, rc, (unsigned long long)(pp_now_ms() - t0),
+-		             out[0] ? " out='" : "", out, out[0] ? "'" : "");
+-	return rc;
+-}
+ #define LOAD_SET(set, ...) \
+-	load_set((set), (const char *const[]){ __VA_ARGS__ }, (int)(sizeof (const char *const[]){ __VA_ARGS__ } / sizeof(char *)))
++	pp_module_set((set), (const char *const[]){ __VA_ARGS__ }, (int)(sizeof (const char *const[]){ __VA_ARGS__ } / sizeof(char *)))
+ 
+ int pp_sound_modules(void)
+ {
+@@ -58,17 +43,6 @@ int pp_sound_modules(void)
+ 
+ static void read_word(const char *path, char *out, size_t len);
+ 
+-/* One devfreq device's governor to "performance" if it exists (kernel_rk3326_mainline.h), as pp_performance_on. */
+-static void devfreq_performance(const char *dev)
+-{
+-	char path[300];
+-	snprintf(path, sizeof path, "%s/%s/governor", pp_env("PP_SYSFS", "/sys"), dev);
+-	int fd = open(path, O_WRONLY | O_CLOEXEC);
+-	if (fd < 0) return;
+-	if (write(fd, "performance\n", 12) < 0) { /* the line below shows what it holds */ }
+-	close(fd);
+-}
+-
+ /* "<governor>,<cur_freq>" of one devfreq device, or "-". */
+ static void devfreq_state(const char *dev, char *out, size_t len)
+ {
+@@ -81,13 +55,11 @@ static void devfreq_state(const char *dev, char *out, size_t len)
+ 	snprintf(out, len, "%s,%s", gov, cur);
+ }
+ 
+-static void random_pool_fill(void);
+-
+ /* The GPU's thread (kernel_mainline.h): Panfrost, then its governor; what follows, after a launch is let go. */
+ int pp_rk3326_gpu_load(void)
+ {
+ 	int rc = LOAD_SET("gpu", PP_GPU_MODULES_LOAD);
+-	devfreq_performance(PP_GPU_DEVFREQ); /* first: see kernel_rk3326_mainline.h */
++	pp_devfreq_performance(PP_GPU_DEVFREQ); /* first: see kernel_rk3326_mainline.h */
+ 	return rc;
+ }
+ 
+@@ -95,37 +67,14 @@ void pp_rk3326_gpu_after(void)
+ {
+ 	uint64_t t0 = pp_now_ms();
+ 	LOAD_SET("dmc", PP_DMC_MODULES_LOAD);
+-	devfreq_performance(PP_DMC_DEVFREQ);
++	pp_devfreq_performance(PP_DMC_DEVFREQ);
+ 	if (pp_testlog) { /* test boots only (kernel_rk3326_mainline.h) */
+ 		char gpu[64], ddr[64];
+ 		devfreq_state(PP_GPU_DEVFREQ, gpu, sizeof gpu);
+ 		devfreq_state(PP_DMC_DEVFREQ, ddr, sizeof ddr);
+ 		pp_log_event("devfreq", "gpu=%s ddr=%s ms=%llu", gpu, ddr, (unsigned long long)(pp_now_ms() - t0));
+ 	}
+-	random_pool_fill(); /* last: the shader cache's random pool (kernel_rk3326_mainline.h) */
+-}
+-
+-/* ---- the shader cache's random pool (kernel_rk3326_mainline.h) ---- */
+-
+-/* On the GPU's thread, at its end: the kernel's pool made ready by its own jitter collector, at SCHED_IDLE. */
+-static void random_pool_fill(void)
+-{
+-	uint64_t t0 = pp_now_ms();
+-	int ready = pp_shader_cache_ready();
+-	if (!ready) {
+-#ifndef PP_HOST
+-		struct sched_param sp;
+-		memset(&sp, 0, sizeof sp);
+-		/* this thread only (tid 0 = the caller); musl's sched_setscheduler() is a stub, hence the system call */
+-		syscall(SYS_sched_setscheduler, 0, SCHED_IDLE, &sp);
+-		unsigned char b;
+-		ssize_t got;
+-		do got = getrandom(&b, 1, 0);
+-		while (got < 0 && errno == EINTR);
+-		ready = got == 1;
+-#endif
+-	}
+-	if (pp_diag_or_test()) pp_log_event("random_pool", "ready=%d ms=%llu", ready, (unsigned long long)(pp_now_ms() - t0));
++	pp_random_pool_fill(); /* last: the shader cache's random pool (kernel_rk3326_mainline.h) */
+ }
+ 
+ /* ---- test boots: the GPU's state at a launch (kernel_rk3326_mainline.h) ---- */
+diff --git a/src/core/chip.c b/src/core/chip.c
+index eef7dde61f134b5eb74badcf3ba582a3629bbdbd..16f3c0d05de985ff6b03bf15232c729f7e51993a 100644
+--- a/src/core/chip.c
++++ b/src/core/chip.c
+@@ -13,6 +13,8 @@
+ 
+ const struct pp_chip *pp_chip = &pp_chip_rk3326;
+ static char g_seen[96];
++static const struct pp_chip *const g_chips[] = { &pp_chip_rk3326, &pp_chip_h700, &pp_chip_rk3566, &pp_chip_bcm2711 };
++#define CHIPS_N (sizeof g_chips / sizeof g_chips[0])
+ 
+ const char *pp_chip_seen(void) { return g_seen; }
+ 
+@@ -30,9 +32,9 @@ int pp_chip_find(void)
+ {
+ #ifdef PP_HOST
+ 	const char *word = getenv("PP_CHIP");
+-	if (!word || !*word) pp_chip = &PP_HOST_CHIP;
+-	else if (!strcmp(word, "h700")) pp_chip = &pp_chip_h700;
+-	else pp_chip = &pp_chip_rk3326;
++	pp_chip = word && *word ? &pp_chip_rk3326 : &PP_HOST_CHIP;
++	for (size_t i = 0; word && i < CHIPS_N; i++)
++		if (!strcmp(word, g_chips[i]->name)) pp_chip = g_chips[i];
+ 	strncpy(g_seen, pp_chip->compatible, sizeof g_seen - 1);
+ 	return 1;
+ #else
+@@ -48,10 +50,9 @@ int pp_chip_find(void)
+ 		return 0;
+ 	}
+ 	buf[n] = 0;
+-	int known = 1;
+-	if (has(buf, (size_t)n, pp_chip_h700.compatible)) pp_chip = &pp_chip_h700;
+-	else if (has(buf, (size_t)n, pp_chip_rk3326.compatible)) pp_chip = &pp_chip_rk3326;
+-	else known = 0;
++	int known = 0;
++	for (size_t i = 0; i < CHIPS_N && !known; i++)
++		if ((known = has(buf, (size_t)n, g_chips[i]->compatible))) pp_chip = g_chips[i];
+ 	for (ssize_t i = 0; i < n; i++) /* for the log: the strings joined by commas */
+ 		if (!buf[i]) buf[i] = ',';
+ 	if (n && buf[n - 1] == ',') buf[n - 1] = 0;
+diff --git a/src/core/chip.h b/src/core/chip.h
+index 82f5b9e987e3ace83131cfcd046a577de8f2f870..59065709f3ef283e7bea66d7bdd9052089b3b439 100644
+--- a/src/core/chip.h
++++ b/src/core/chip.h
+@@ -1,24 +1,25 @@
+ /* SPDX-License-Identifier: GPL-3.0-or-later */
+ /* PaperPlane menu: the chip it runs on, found at the start (one pp-menu for every chip). Each chip's
+  * values come from its own header (src/chip/rk3326/kernel_rk3326_mainline.h, src/chip/h700/kernel_h700_mainline.h,
+- * where their evidence is), into the chip's table (chip_rk3326.c, chip_h700.c); the shared code reads them here at run
+- * time, and each chip's driver code (src/chip/<chip>/) is linked into every binary and runs only on its chip
+- * (pp_chip_* hooks in platform.h dispatch). What differs between the devices of one chip stays the device's facts
+- * (device_facts.h). */
++ * src/chip/cm4/kernel_cm4_mainline.h for the RK3566 and the BCM2711, where their evidence is), into the chip's table
++ * (chip_rk3326.c, chip_h700.c, chip_rk3566.c, chip_bcm2711.c); the shared code reads them here at run
++ * time, and each chip's driver code (src/chip/<chip>/, cm4/ for the last two) is linked into every binary and runs only
++ * on its chip (pp_chip_* hooks in platform.h dispatch). What differs between the devices of one chip stays the device's
++ * facts (device_facts.h). */
+ #ifndef PP_CHIP_H
+ #define PP_CHIP_H
+ 
+ #include <stddef.h>
+ #include <stdint.h>
+ 
+-enum pp_chip_id { PP_CHIP_ID_RK3326, PP_CHIP_ID_H700 };
++enum pp_chip_id { PP_CHIP_ID_RK3326, PP_CHIP_ID_H700, PP_CHIP_ID_RK3566, PP_CHIP_ID_BCM2711 };
+ 
+ /* A key code and the button it is (enum pp_btn, pp.h; input.h's L3 and R3). */
+ struct pp_keymap { int code; int btn; };
+ 
+ struct pp_chip {
+ 	enum pp_chip_id id;
+-	const char *name;          /* "rk3326", "h700": the chip line after the first frame */
++	const char *name;          /* "rk3326", "h700", "rk3566", "bcm2711": the chip line after the first frame */
+ 	const char *compatible;    /* the device tree's root compatible this chip's devices end with */
+ 	/* Before the first frame. */
+ 	int panel_w, panel_h;      /* the host build's stand-in panel without pp_screen= (pp.h pp_panel); never a device's */
+@@ -36,8 +37,13 @@ struct pp_chip {
+ 	int hwtest;                /* the test mode pp_hwtest=1 (kernel_h700_mainline.h) */
+ 	/* Games and sleep. */
+ 	const char *gpu_device;    /* the GPU's platform device (kernel_mainline.h) */
++	const char *gpu_module;    /* the CM4 chips: the GPU's module, and that of the I2S controller, the first of the sound */
++	const char *i2s_module;    /* set (kernel_cm4_mainline.h); NULL: the chip's own code names its modules */
++	long cpu_max_khz;          /* the CPU's clock at most (platform.h pp_performance_on); 0: the kernel's own maximum */
+ 	int ra_log_keep;           /* test boots: every game's RetroArch log kept, at most this many a boot; 0 none */
+ 	int ra_log_mesa;           /* test boots: the ra_log lines carry Mesa's too */
++	const char *ra_gba;        /* RetroArch's settings for Game Boy Advance: L and R on a board without them; NULL: none */
++	const char *n64_options;   /* Nintendo 64's core options in place of systems.c's; NULL: those */
+ 	int game_wake_light_first; /* after a wake in a game the light first, then the sound */
+ 	int wake_alarm_rtc1;       /* Power off delay's alarm on rtc1 (sleep_h700.h); 0: rtc0, platform.h */
+ 	int sleep_tests;           /* the RG SP's test-only sleep record and loop (sleep_h700.h):
+@@ -46,6 +52,7 @@ struct pp_chip {
+ 	int bluetooth;             /* Bluetooth controllers' code (bt.h); the device's fact PP_CAP_BLUETOOTH says whether */
+ 	const char *card_waiting;  /* the second SD slot's "a card waits for a restart" file, below /sys (gamescard.h); NULL: none */
+ 	int sound_lead_ms;         /* button sounds: silence before the first sound after the speaker powered up (uisound.h) */
++	int sound_runs_on;         /* button sounds: the stream runs on with silence between sounds, as the TV's (uisound.h) */
+ 	/* Ports (ports.c): the device's gamepad as SDL maps it is PaperPlane's file (SDL_GAMECONTROLLERCONFIG_FILE). */
+ 	const char *rot180_env;    /* a port's SDL hint for a panel turned half a turn; NULL: none */
+ 	/* The supplies' fixed files (battery.c), read when the device's fact PP_RECORD_SUPPLIES lists files; else they are
+@@ -56,21 +63,25 @@ struct pp_chip {
+ /* The chip this runs on: pp_chip_find's answer, the RK3326's until then. Written once, before the first frame and any
+  * thread; read-only after that. */
+ extern const struct pp_chip *pp_chip;
+-extern const struct pp_chip pp_chip_rk3326, pp_chip_h700;
++extern const struct pp_chip pp_chip_rk3326, pp_chip_h700, pp_chip_rk3566, pp_chip_bcm2711;
+ 
+ /* Before the first frame (main.c): the device tree's root compatible (/proc/device-tree/compatible, in memory) names
+- * the chip; one read. On the host: $PP_CHIP ("rk3326" or "h700"), else the build's (Makefile PLATFORM). An unknown
++ * the chip; one read. On the host: $PP_CHIP (a chip's name), else the build's (Makefile PLATFORM). An unknown
+  * answer keeps the RK3326's (pp_chip_seen says what was read, for the log after the first frame: main.c's chip line,
+  * on a test boot or when unknown). */
+ int pp_chip_find(void); /* 1: known; 0: the RK3326's kept */
+ const char *pp_chip_seen(void);
+ 
+ static inline int pp_on_h700(void) { return pp_chip->id == PP_CHIP_ID_H700; }
++/* The two chips of the Compute Module 4 board (src/chip/cm4/). */
++static inline int pp_on_cm4(void) { return pp_chip->id == PP_CHIP_ID_RK3566 || pp_chip->id == PP_CHIP_ID_BCM2711; }
+ 
+ /* Each chip's side of platform.h's hooks (the light, the sound, rtc0's alarm, the CPU) and of kernel_mainline.h's GPU
+  * hooks: chip.c's pp_audio_setup and the rest call the chip's. The RK3326's are platform_linux.c's (on the host
+  * platform_host.c's stand-ins) and kernel_rk3326_mainline.c's; the H700's are kernel_h700_mainline.c's, on the host
+- * too (against a stand-in /sys, as before). pp_jack_changed: the H700's; nothing on the RK3326. */
++ * too (against a stand-in /sys, as before). The CM4 chips have a sound and a GPU of their own (kernel_cm4_mainline.c);
++ * their light, rtc0's alarm and CPU are the RK3326's code, which goes by the kernel's class files. pp_jack_changed: the
++ * H700's; nothing on the others. */
+ int pp_rk3326_audio_setup(void);
+ int pp_rk3326_volume_set(int level);
+ void pp_rk3326_audio_ensure(const char *why);
+@@ -83,6 +94,10 @@ int pp_rk3326_gpu_load(void);
+ void pp_rk3326_gpu_after(void);
+ void pp_rk3326_gpu_game_log(const char *at);
+ int pp_sound_modules(void); /* the RK3326's sound modules (kernel_rk3326_mainline.h) */
++int pp_cm4_audio_setup(void);
++int pp_cm4_volume_set(int level);
++int pp_cm4_gpu_load(void);
++void pp_cm4_gpu_after(void);
+ int pp_h700_audio_setup(void);
+ int pp_h700_volume_set(int level);
+ void pp_h700_audio_ensure(const char *why);
+diff --git a/src/core/chip_hooks.c b/src/core/chip_hooks.c
+index 48db9e7b34995e0bb71e71e6e610db5226f6689a..066855a4b8105126597f62e69208085d905f5ba3 100644
+--- a/src/core/chip_hooks.c
++++ b/src/core/chip_hooks.c
+@@ -1,6 +1,6 @@
+ /* SPDX-License-Identifier: GPL-3.0-or-later */
+ /* PaperPlane menu: platform.h's and kernel_mainline.h's hooks, each the chip's own (chip.h). Every build that links
+- * both chips' code (the device's, the host's). */
++ * every chip's code (the device's, the host's). */
+ #include "chip.h"
+ #include "kernel_mainline.h"
+ #include "platform.h"
+@@ -8,16 +8,33 @@
+ /* ---- the hooks: the chip's own (chip.h) ---- */
+ 
+ #define H700 pp_on_h700()
+-int pp_audio_setup(void) { return H700 ? pp_h700_audio_setup() : pp_rk3326_audio_setup(); }
+-int pp_volume_set(int level) { return H700 ? pp_h700_volume_set(level) : pp_rk3326_volume_set(level); }
+-void pp_audio_ensure(const char *why) { if (H700) pp_h700_audio_ensure(why); else pp_rk3326_audio_ensure(why); }
++#define CM4 pp_on_cm4()
++int pp_audio_setup(void) { return H700 ? pp_h700_audio_setup() : CM4 ? pp_cm4_audio_setup() : pp_rk3326_audio_setup(); }
++int pp_volume_set(int level)
++{
++	return H700 ? pp_h700_volume_set(level) : CM4 ? pp_cm4_volume_set(level) : pp_rk3326_volume_set(level);
++}
++void pp_audio_ensure(const char *why) /* the CM4 chips: nothing resets their volume */
++{
++	if (H700) pp_h700_audio_ensure(why);
++	else if (!CM4) pp_rk3326_audio_ensure(why);
++}
+ int pp_brightness_set(int level) { return H700 ? pp_h700_brightness_set(level) : pp_rk3326_brightness_set(level); }
+ int pp_brightness_get(void) { return H700 ? pp_h700_brightness_get() : pp_rk3326_brightness_get(); }
+ int pp_backlight_power(int on) { return H700 ? pp_h700_backlight_power(on) : pp_rk3326_backlight_power(on); }
+ int pp_rtc_wakealarm(long long at) { return H700 ? pp_h700_rtc_wakealarm(at) : pp_rk3326_rtc_wakealarm(at); }
+ void pp_performance_on(void) { if (H700) pp_h700_performance_on(); else pp_rk3326_performance_on(); }
+ void pp_jack_changed(int headphones) { if (H700) pp_h700_jack_changed(headphones); }
+-int pp_chip_gpu_load(void) { return H700 ? pp_h700_gpu_load() : pp_rk3326_gpu_load(); }
+-void pp_chip_gpu_after(void) { if (H700) pp_h700_gpu_after(); else pp_rk3326_gpu_after(); }
+-void pp_gpu_game_log(const char *at) { if (H700) pp_h700_gpu_game_log(at); else pp_rk3326_gpu_game_log(at); }
+-void pp_gpu_game_top(int on) { if (H700) pp_h700_gpu_game_top(on); } /* the RK3326's: kernel_mainline.h */
++int pp_chip_gpu_load(void) { return H700 ? pp_h700_gpu_load() : CM4 ? pp_cm4_gpu_load() : pp_rk3326_gpu_load(); }
++void pp_chip_gpu_after(void)
++{
++	if (H700) pp_h700_gpu_after();
++	else if (CM4) pp_cm4_gpu_after();
++	else pp_rk3326_gpu_after();
++}
++void pp_gpu_game_log(const char *at) /* the CM4 chips: no lines */
++{
++	if (H700) pp_h700_gpu_game_log(at);
++	else if (!CM4) pp_rk3326_gpu_game_log(at);
++}
++void pp_gpu_game_top(int on) { if (H700) pp_h700_gpu_game_top(on); } /* the others': kernel_mainline.h */
+diff --git a/src/core/device_facts.c b/src/core/device_facts.c
+index 708cc15dceee8e07fa49f8880d21b4ecbcb57fae..91960d74364f751e1cc6a822da25daaa2a922edd 100644
+--- a/src/core/device_facts.c
++++ b/src/core/device_facts.c
+@@ -12,11 +12,20 @@
+  * (scripts/gen_device_facts.py). pp_cap starts with the RK3326's; main.c sets the chip's once the chip is found, before
+  * the first frame. */
+ #include "device_facts_default.h"
+-static const struct pp_facts g_builtin_rk3326 = PP_FACTS_DEFAULT_RK3326, g_builtin_h700 = PP_FACTS_DEFAULT_H700;
++static const struct pp_facts g_builtin_rk3326 = PP_FACTS_DEFAULT_RK3326, g_builtin_h700 = PP_FACTS_DEFAULT_H700,
++                             g_builtin_rk3566 = PP_FACTS_DEFAULT_RK3566, g_builtin_bcm2711 = PP_FACTS_DEFAULT_BCM2711;
+ 
+ struct pp_facts pp_cap = PP_FACTS_DEFAULT_RK3326;
+ 
+-void pp_facts_default(struct pp_facts *f) { *f = pp_on_h700() ? g_builtin_h700 : g_builtin_rk3326; }
++void pp_facts_default(struct pp_facts *f)
++{
++	switch (pp_chip->id) {
++	case PP_CHIP_ID_H700: *f = g_builtin_h700; break;
++	case PP_CHIP_ID_RK3566: *f = g_builtin_rk3566; break;
++	case PP_CHIP_ID_BCM2711: *f = g_builtin_bcm2711; break;
++	default: *f = g_builtin_rk3326; break;
++	}
++}
+ 
+ /* The file is a few kilobytes (a fixed list of keys); one this size or larger is not used at all. */
+ #define FACTS_MAX 16384
+@@ -144,6 +153,7 @@ static int apply(struct pp_facts *f, const char *line, size_t len)
+ 	if (KEY("PP_CAP_WIFI")) return set_flag(&f->wifi, v, n);
+ 	if (KEY("PP_CAP_HDMI")) return set_flag(&f->hdmi, v, n);
+ 	if (KEY("PP_CAP_BLUETOOTH")) return set_flag(&f->bluetooth, v, n);
++	if (KEY("PP_CAP_POWER_SWITCH")) return set_flag(&f->power_switch, v, n);
+ 	if (KEY("PP_CAP_STICKS")) return set_sticks(&f->sticks, v, n);
+ 	if (KEY("PP_TEXT_SIZE")) return set_text_step(&f->text_step, v, n);
+ 	if (KEY("PP_POWER_ON_HOLD_MS")) return set_hold(&f->power_on_hold_ms, v, n);
+diff --git a/src/core/device_facts.h b/src/core/device_facts.h
+index 94d6b0925423079299a70e98f6d24bfee196abb5..11b01f8f24652568fec88c35cbc98c66721b425e 100644
+--- a/src/core/device_facts.h
++++ b/src/core/device_facts.h
+@@ -33,6 +33,8 @@ struct pp_facts {
+ 	int bluetooth;        /* PP_CAP_BLUETOOTH: Bluetooth controllers (bt.h), on a chip with its code (chip.h
+ 	                         bluetooth); shown only on an image with PaperPlane's Bluetooth (pp_bt_available),
+ 	                         as before. Controllers that come and go (input.h) are watched only then. */
++	int power_switch;     /* PP_CAP_POWER_SWITCH: the power key is a slide switch, pressed for as long as it is off: the
++	                         device shuts down at once, on every screen and in a game, and has no sleep. 0: a button */
+ 	int sticks;           /* PP_CAP_STICKS '0'..'4': the analog sticks the device has; the menu takes no more of the
+ 	                         joypad's (input.h pp_input_sticks: Settings > Input test, PPSSPP's sticks), so a joypad
+ 	                         that reports a right stick's axes on a one-stick device shows one. -1, built in and with
+diff --git a/src/core/device_facts_default.h b/src/core/device_facts_default.h
+index 3e3ee8fd796ab0772e75092a4503d552637148be..c5de8bd0c2f2a41117aacd52ecaa5d5616b942c9 100644
+--- a/src/core/device_facts_default.h
++++ b/src/core/device_facts_default.h
+@@ -9,14 +9,24 @@
+ #define PP_DEVICE_FACTS_DEFAULT_H
+ 
+ /* The h700 chip: PaperPlane's devices/rg-sp (Anbernic RG SP). */
+-#define PP_FACTS_DEFAULT_H700 { .lid = 1, .jack_speaker = 1, .sleep_on_charger = 1, .readahead = 1, .speaker_warmup = 1, .text_menu = 0, .wifi = 1, .hdmi = 1, .bluetooth = 1, .sticks = -1, \
++#define PP_FACTS_DEFAULT_H700 { .lid = 1, .jack_speaker = 1, .sleep_on_charger = 1, .readahead = 1, .speaker_warmup = 1, .text_menu = 0, .wifi = 1, .hdmi = 1, .bluetooth = 1, .power_switch = 0, .sticks = -1, \
+ 	                       .gpu_modules = 1 /* "panfrost gpu_sched drm_shmem_helper" */, .record_supplies = 0 /* "" */, \
+ 	                       .text_step = 0 /* "1" */, .power_on_hold_ms = 1000 /* "1000" */, .device_name = "Anbernic RG SP", \
+ 	                       .joypad = "gpio-keys-gamepad" }
+ /* The rk3326 chip: PaperPlane's devices/a10mini-v4 (A10 Mini V4). */
+-#define PP_FACTS_DEFAULT_RK3326 { .lid = 0, .jack_speaker = 0, .sleep_on_charger = 0, .readahead = 0, .speaker_warmup = 0, .text_menu = 0, .wifi = 1, .hdmi = 0, .bluetooth = 0, .sticks = -1, \
++#define PP_FACTS_DEFAULT_RK3326 { .lid = 0, .jack_speaker = 0, .sleep_on_charger = 0, .readahead = 0, .speaker_warmup = 0, .text_menu = 0, .wifi = 1, .hdmi = 0, .bluetooth = 0, .power_switch = 0, .sticks = -1, \
+ 	                       .gpu_modules = 1 /* "panfrost gpu_sched drm_shmem_helper" */, .record_supplies = 1 /* "battery/capacity battery/status battery/voltage_avg rk817-charger/online" */, \
+ 	                       .text_step = 0 /* "1" */, .power_on_hold_ms = 0 /* "" */, .device_name = "A10 Mini V4", \
+ 	                       .joypad = "GO-Super Gamepad" }
++/* The rk3566 chip: PaperPlane's devices/gbc-opi-cm4-aio (GBC CM4 AIO Orange Pi CM4). */
++#define PP_FACTS_DEFAULT_RK3566 { .lid = 0, .jack_speaker = 0, .sleep_on_charger = 0, .readahead = 1, .speaker_warmup = 0, .text_menu = 0, .wifi = 1, .hdmi = 0, .bluetooth = 0, .power_switch = 1, .sticks = -1, \
++	                       .gpu_modules = 1 /* "panfrost gpu_sched drm_shmem_helper" */, .record_supplies = 1 /* "battery/capacity battery/status battery/voltage_now" */, \
++	                       .text_step = 0 /* "1" */, .power_on_hold_ms = 0 /* "" */, .device_name = "GBC CM4 AIO Orange Pi CM4", \
++	                       .joypad = "GBC AIO Gamepad" }
++/* The bcm2711 chip: PaperPlane's devices/gbc-rpi-cm4-aio (GBC CM4 AIO Raspberry Pi CM4). */
++#define PP_FACTS_DEFAULT_BCM2711 { .lid = 0, .jack_speaker = 0, .sleep_on_charger = 0, .readahead = 1, .speaker_warmup = 0, .text_menu = 0, .wifi = 1, .hdmi = 0, .bluetooth = 0, .power_switch = 1, .sticks = -1, \
++	                       .gpu_modules = 1 /* "v3d gpu_sched drm_shmem_helper" */, .record_supplies = 1 /* "battery/capacity battery/status battery/voltage_now" */, \
++	                       .text_step = 0 /* "1" */, .power_on_hold_ms = 0 /* "" */, .device_name = "GBC CM4 AIO Raspberry Pi CM4", \
++	                       .joypad = "GBC AIO Gamepad" }
+ 
+ #endif
+diff --git a/src/core/main.c b/src/core/main.c
+index 427b705bdc70c1888ab4bd218d9c076ba6390880..5c26cc7f30915aa8bfe159bf44254dcbc74b595e 100644
+--- a/src/core/main.c
++++ b/src/core/main.c
+@@ -114,6 +114,8 @@
+ static int vol_key(enum pp_btn b) { return b == B_VOLUP || b == B_VOLDOWN; }
+ #define POWER_HOLD_IN_GAME_MS 1000
+ #define POWER_HOLD_MENU_MS 1000      /* a tap sleeps, a hold is the power action */
++/* A power switch (device_facts.h power_switch) counts as held as soon as it is off. */
++static uint64_t power_hold_in_game_ms(void) { return pp_cap.power_switch ? 0 : POWER_HOLD_IN_GAME_MS; }
+ #define IGNORE_POWER_AFTER_WAKE_MS 700
+ /* Asked to stop (SIGTERM: Power held, the power-off alarm, or PaperPlane powering off),
+  * RetroArch closes as after F+Start: auto save state if turned on, the game's save, then exit
+@@ -1734,6 +1736,7 @@ static int find_core(const struct pp_system *sys, char *out, size_t len)
+ static void core_options_file(const struct pp_system *sys, char *out, size_t len)
+ {
+ 	struct stat st;
++	const char *options = pp_chip->n64_options && !strcmp(sys->key, "N64") ? pp_chip->n64_options : sys->core_options;
+ 	snprintf(out, len, "%s/PaperPlane/core-options-%s.cfg", pp_games_root(), sys->key);
+ 	if (stat(out, &st) == 0 && st.st_size > 0) {
+ 		const char *kept = pp_system_kept_option(sys);
+@@ -1742,8 +1745,8 @@ static void core_options_file(const struct pp_system *sys, char *out, size_t len
+ 	}
+ 	int fd = open(out, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+ 	if (fd < 0) { pp_log("core options %s: %s", out, strerror(errno)); return; }
+-	size_t n = strlen(sys->core_options);
+-	if (write(fd, sys->core_options, n) != (ssize_t)n) pp_log("core options %s: short write", out);
++	size_t n = strlen(options);
++	if (write(fd, options, n) != (ssize_t)n) pp_log("core options %s: short write", out);
+ 	close(fd);
+ }
+ 
+@@ -1902,6 +1905,7 @@ static const char *write_runtime_cfg(const struct pp_launch_req *req)
+ 	/* The system's own RetroArch settings (systems.c: Dreamcast's sound driver). */
+ 	const char *sys_ra = sys ? pp_system_ra_settings(sys) : NULL;
+ 	if (sys_ra) n += snprintf(text + n, sizeof text - (size_t)n, "%s", sys_ra);
++	if (sys && pp_chip->ra_gba && !strcmp(sys->key, "GBA")) n += snprintf(text + n, sizeof text - (size_t)n, "%s", pp_chip->ra_gba);
+ 	/* The panel's mounting, as the menu draws it (g_rot180: pp_rotate=0 on the kernel command line). The
+ 	 * frontend's retroarch.cfg and retroarch-protected.cfg turn the picture for this platform's built-in
+ 	 * mounting (chip.h rot180: the V4's video_rotation 2); a device whose word says otherwise (the
+@@ -3597,7 +3601,9 @@ static void run_game(const struct pp_launch_req *req)
+ 	if (hotkeys) game_watch(1);
+ 
+ 	int status = 0, reaped = pid < 0;
+-	uint64_t power_down_at = 0, kill_at = 0, stop_asked = 0, first_probe_at = 0;
++	const uint64_t power_hold_ms = power_hold_in_game_ms();
++	uint64_t power_down_at = pp_cap.power_switch && pp_input_is_held(B_POWER) ? pp_now_ms() : 0;
++	uint64_t kill_at = 0, stop_asked = 0, first_probe_at = 0;
+ 	/* Test boots on the H700 only (ports.h). */
+ 	uint64_t pm_size_at = pp_on_h700() && port && pp_testlog && pid > 0 ? t_launch + PP_PORTS_PM_SIZE_AT_MS : 0;
+ 	int nfds = pp_input_fds(fds, PP_MAX_INPUT_FDS, !hotkeys);
+@@ -3617,7 +3623,7 @@ static void run_game(const struct pp_launch_req *req)
+ #define GAME_N_IN n_in
+ 		uint64_t now = pp_now_ms();
+ 		int timeout = -1;
+-		if (power_down_at) timeout = (int)(now >= power_down_at + POWER_HOLD_IN_GAME_MS ? 0 : power_down_at + POWER_HOLD_IN_GAME_MS - now);
++		if (power_down_at) timeout = (int)(now >= power_down_at + power_hold_ms ? 0 : power_down_at + power_hold_ms - now);
+ 		if (kill_at) timeout = 200;
+ 		if (g_switch_deferred && (timeout < 0 || timeout > 100)) timeout = 100;
+ 		if (g_hdmi_recheck_game && (timeout < 0 || timeout > 50)) timeout = 50; /* its end (game_recheck_tick) */
+@@ -3712,10 +3718,13 @@ static void run_game(const struct pp_launch_req *req)
+ 			pp_ports_pm_size_log(pid, "run");
+ 			pm_size_at = 0;
+ 		}
+-		if (power_down_at && now >= power_down_at + POWER_HOLD_IN_GAME_MS) {
++		if (power_down_at && now >= power_down_at + power_hold_ms) {
+ 			power_down_at = 0;
+-			if (!kill_at && req && !port) { /* a game: power off (resume into game) */
++			if (!kill_at && ((req && !port) || pp_cap.power_switch)) { /* a game (resume into game); a switch: from anything */
+ 				stop_to_power_off(pid, &kill_at, "hold");
++			} else if (pp_cap.power_switch) { /* already stopping: off once it has ended */
++				g_poweroff_after_game = 1;
++				g_poweroff_reason = "hold";
+ 			} else if (!kill_at) { /* RetroArch's own menu, or a port: back to the menu. Already stopping: a second SIGTERM would lose the save */
+ 				pp_log("asking the game to stop: Power held");
+ 				quick_close_now(pid, &kill_at, "hold");
+@@ -4679,12 +4688,14 @@ static void game_sleep(pid_t pid, uint64_t *kill_at)
+ 	if (!*kill_at) hdmi_recheck("wake", 1); /* and one the kernel did not report */
+ }
+ 
+-/* Power in a game: a tap sleeps, a hold of POWER_HOLD_IN_GAME_MS stops the game (the loop). */
++/* Power in a game: a tap sleeps, a hold of power_hold_in_game_ms stops the game (the loop). A power switch has no tap:
++ * back on, it calls nothing off. */
+ static void game_power(int pressed, pid_t pid, uint64_t *power_down_at, uint64_t *kill_at)
+ {
+ 	game_repeat_stop(); /* a held volume key steps no more */
+ 	if (pp_now_ms() < g_ignore_power_until) { *power_down_at = 0; return; }
+ 	if (pressed) { *power_down_at = pp_now_ms(); return; }
++	if (pp_cap.power_switch) return;
+ 	int tap = *power_down_at && !*kill_at;
+ 	*power_down_at = 0;
+ 	if (tap) game_sleep(pid, kill_at);
+@@ -5075,7 +5086,7 @@ static void install_portmaster(void)
+ 		}
+ 		if (ended) nfds = pp_input_fds(fds, PP_MAX_INPUT_FDS, 1); /* a removed node (input.h pp_input_ended) */
+ 		uint64_t now = pp_now_ms();
+-		if (!kill_at && ((power_down_at && now >= power_down_at + POWER_HOLD_IN_GAME_MS) || g_got_term)) {
++		if (!kill_at && ((power_down_at && now >= power_down_at + power_hold_in_game_ms()) || g_got_term)) {
+ 			pp_log("portmaster install: stopping it");
+ 			kill(-pid, SIGTERM);
+ 			kill_at = now + KILL_AFTER_MS;
+@@ -5382,6 +5393,10 @@ static int g_f_alone;
+ 
+ static void handle_key(const struct pp_key_event *e)
+ {
++	if (e->btn == B_POWER && pp_cap.power_switch) {
++		if (e->pressed) power_off("switch"); /* does not return */
++		return;
++	}
+ 	pp_marquee_restart(); /* any key: a scrolling name back to its start (draw.h) */
+ 	if (e->pressed && e->btn != B_F) g_f_alone = 0;
+ 	if (e->btn == B_POWER && pp_now_ms() < g_ignore_power_until) {
+@@ -5565,8 +5580,12 @@ static int saver_ok(void) { return g_set.screensaver_s && pp_ui_calm() && pp_sav
+ 
+ static int g_scr_awake;
+ 
+-/* The idle sleep waits: the charger rule, or a scraper run (scraper.h pp_scr_awake). */
+-static int sleep_held(void) { return (pp_battery_plugged(&g_bat) && charger_keeps_awake("idle")) || g_scr_awake; }
++/* The idle sleep waits: the charger rule, or a scraper run (scraper.h pp_scr_awake); always with a power switch, whose
++ * device has no sleep. */
++static int sleep_held(void)
++{
++	return pp_cap.power_switch || (pp_battery_plugged(&g_bat) && charger_keeps_awake("idle")) || g_scr_awake;
++}
+ 
+ static void idle_tick(void)
+ {
+@@ -5859,6 +5878,8 @@ int main(void)
+ 		if (g_vs.copies && mono_us() - g_vs.first >= 1000000) vsync_log(); /* the copies' line, once a second at most */
+ 		if (pfd[1].revents & POLLIN) drain(g_sig[0]);
+ 		if (g_got_term) finish(NULL);
++		/* Off since before the menu read its keys, or while a game, a port or an install had them. */
++		if (pp_cap.power_switch && pp_input_is_held(B_POWER)) power_off("switch");
+ 
+ 		int dirty = pp_ui_is_loading();
+ 		if (!g_settings_loaded && atomic_load(&pp_startup.settings_ready)) {
+diff --git a/src/core/platform.h b/src/core/platform.h
+index 728fb15e911d64055464073a9601f9f36194e1ea..41ef37816cb00b9f557cac1d8c52a30dbc6a154c 100644
+--- a/src/core/platform.h
++++ b/src/core/platform.h
+@@ -53,7 +53,9 @@ int pp_rtc_wakealarm(long long at);
+ int pp_console_graphics(int on);
+ /* KD_TEXT again from a crash signal handler: only ioctl on the open fd. */
+ void pp_console_text_from_signal(void);
+-/* Performance governor, ceiling from cpuinfo_max_freq and never above 1296 MHz. */
++/* The CPU's governor "performance", its ceiling cpuinfo_max_freq and never above the chip's cpu_max_khz (chip.h: 1296 MHz
++ * on the RK3326, no cap on the RK3566 and the BCM2711), and the GPU's and the memory's governor the same where they
++ * have one. The H700: nothing, its governors stay the kernel's. */
+ void pp_performance_on(void);
+ 
+ /* The kernel's ring buffer, the newest part if it doesn't fit. Bytes, or -1. */
+diff --git a/src/core/readahead.h b/src/core/readahead.h
+index 8ade64022b273409612361558141ce117734300e..a64c3b04550c480f9c1f23524c159143bddc8970 100644
+--- a/src/core/readahead.h
++++ b/src/core/readahead.h
+@@ -1,6 +1,6 @@
+ /* SPDX-License-Identifier: GPL-3.0-or-later */
+ /* PaperPlane menu: read-ahead for the first game after a boot, on a device whose fact PP_CAP_READAHEAD says so (the
+- * callers check it; the list is readahead.c's, the H700's).
++ * callers check it; the list is readahead.c's, for the H700 and the CM4 chips).
+  *
+  * One low-priority thread reads, in small pieces, the files a launch reads from the card, so the first launch finds
+  * them in the page cache as later launches do. It starts once the sound set-up, the GPU module's load and the worker's
+diff --git a/src/core/softvol.h b/src/core/softvol.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..d656f2955004520ece58f50508100a47bbbf6543
+--- /dev/null
++++ b/src/core/softvol.h
+@@ -0,0 +1,28 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++/* PaperPlane menu: the volume of a sound card that has none of its own (the CM4 chips' PCM5102A,
++ * kernel_cm4_mainline.h), done in software.
++ *
++ * The level, 0 to 20, is a mixer control on card 0 that the menu makes: a user control, whose value the kernel only
++ * keeps. alsa-lib's softvol (/etc/asound.conf) scales every program's sound by it while it plays, so the volume keys
++ * work in a game. What plays on the card without alsa-lib scales its own samples by the same table: the button sounds
++ * (uisound.c) and the previews' sound (pp_media.c, which finds the control by this name). */
++#ifndef PP_SOFTVOL_H
++#define PP_SOFTVOL_H
++
++#include <stdint.h>
++
++#define PP_SOFTVOL_CTL "PaperPlane Playback Volume"
++#define PP_SOFTVOL_MAX 20
++
++/* A sample at a level: silence at 0, then -47.5 dB to 0 dB in steps of 2.5 dB, as alsa-lib's softvol has it with the
++ * values in asound.conf (min_dB -50, max_dB 0, resolution 21). */
++static inline int32_t pp_softvol(int32_t sample, int level)
++{
++	static const int32_t gain[PP_SOFTVOL_MAX + 1] = { /* of 65536 */
++		0, 276, 368, 491, 655, 873, 1165, 1554, 2072, 2763, 3685,
++		4914, 6553, 8739, 11654, 15541, 20724, 27636, 36853, 49145, 65536,
++	};
++	return (int32_t)((int64_t)sample * gain[level < 0 ? 0 : level > PP_SOFTVOL_MAX ? PP_SOFTVOL_MAX : level] >> 16);
++}
++
++#endif
+diff --git a/src/core/systems.h b/src/core/systems.h
+index 2f77aac4b9df32cee1a03cbf782f1fe27b7adcbc..ba210de2f6662408c4d6b30b5b32a2c363b832fe 100644
+--- a/src/core/systems.h
++++ b/src/core/systems.h
+@@ -12,7 +12,8 @@ struct pp_system {
+ 	const char *core;    /* file name in the core folder */
+ 	const char *const *exts;
+ 	/* Core options this system needs, or NULL. When set, the system gets its own options
+-	 * file, PaperPlane/core-options-<key>.cfg, written with these lines the first time. */
++	 * file, PaperPlane/core-options-<key>.cfg, written with these lines the first time (Nintendo 64: with the
++	 * chip's own where it has them, chip.h n64_options). */
+ 	const char *core_options;
+ 	/* PP_SYS_F_PORTS: not a RetroArch system but Ports (ports.h): core NULL, each entry a script bash runs.
+ 	 * PP_SYS_F_GPU_TOP: the GPU at its top clock while one of its games runs (kernel_mainline.h pp_gpu_game_top).
+@@ -39,7 +40,7 @@ struct pp_system {
+  * list (pp_systems), the icons compiled in (src/features/icons_data.h), the cores and GAMES folders packed
+  * (scripts/make_frontend.py), the games README, the tests (scripts/systems_list.py reads these lines) and the folders
+  * Files and the file transfer keep (folders.h pp_system_folders). Adding a system to a chip is one edit here, with its core build
+- * and tests. Both lists name the same systems, Ports (PortMaster's games, ports.h) last; Nintendo 64, Dreamcast and PSP
++ * and tests. Every list names the same systems, Ports (PortMaster's games, ports.h) last; Nintendo 64, Dreamcast and PSP
+  * use cores built for each chip (PaperPlane's libretro-* packages). A setting can still differ per chip (systems.c). */
+ #define PP_SYSTEMS_RK3326(X) X(GBA) X(GBC) X(GB) X(SGB) X(NES) X(SNES) X(N64) X(MD) X(SMS) X(GG) X(SG1000) \
+ 	X(SEGACD) X(32X) X(DC) X(PS) X(PSP) X(PCE) X(ARCADE) X(NEOGEO) X(NGP) X(NGPC) X(WSC) X(WS) \
+@@ -47,6 +48,12 @@ struct pp_system {
+ #define PP_SYSTEMS_H700(X) X(GBA) X(GBC) X(GB) X(SGB) X(NES) X(SNES) X(N64) X(MD) X(SMS) X(GG) X(SG1000) \
+ 	X(SEGACD) X(32X) X(DC) X(PS) X(PSP) X(PCE) X(ARCADE) X(NEOGEO) X(NGP) X(NGPC) X(WSC) X(WS) \
+ 	X(SUPA) X(A2600) X(LYNX) X(PKM) X(PICO8) X(PORTS)
++#define PP_SYSTEMS_RK3566(X) X(GBA) X(GBC) X(GB) X(SGB) X(NES) X(SNES) X(N64) X(MD) X(SMS) X(GG) X(SG1000) \
++	X(SEGACD) X(32X) X(DC) X(PS) X(PSP) X(PCE) X(ARCADE) X(NEOGEO) X(NGP) X(NGPC) X(WSC) X(WS) \
++	X(SUPA) X(A2600) X(LYNX) X(PKM) X(PICO8) X(PORTS)
++#define PP_SYSTEMS_BCM2711(X) X(GBA) X(GBC) X(GB) X(SGB) X(NES) X(SNES) X(N64) X(MD) X(SMS) X(GG) X(SG1000) \
++	X(SEGACD) X(32X) X(DC) X(PS) X(PSP) X(PCE) X(ARCADE) X(NEOGEO) X(NGP) X(NGPC) X(WSC) X(WS) \
++	X(SUPA) X(A2600) X(LYNX) X(PKM) X(PICO8) X(PORTS)
+ 
+ /* One pp-menu for every chip: the binary has one list, so the chips' lists must be the same
+  * (tests/test_h700_package.py TestOneMenu checks); a device's own selection would narrow it at run time. PP_CHIP_RK3326:
+diff --git a/src/core/ui.c b/src/core/ui.c
+index 32d301a5d659b3013371fd70f5a68f5d63a50d4d..baf50a01c312d2ce722dd9abb9acc085f977e2cc 100644
+--- a/src/core/ui.c
++++ b/src/core/ui.c
+@@ -598,7 +598,7 @@ static int choices_check(char *why, size_t whylen)
+ static int layout_check_language(const char *lang)
+ {
+ 	/* 1280x720: the TV's (hdmi.h), at step 3 there (main.c text_size), the "Large" step of its size here. */
+-	static const struct pp_screen sizes[] = { { 720, 540 }, { 720, 480 }, { 640, 480 }, { 720, 720 },
++	static const struct pp_screen sizes[] = { { 720, 540 }, { 720, 480 }, { 640, 480 }, { 640, 576 }, { 720, 720 },
+ 	                                          { 854, 480 }, { 960, 720 }, { 1024, 768 }, { 1280, 720 } };
+ 	static int (*const checks[])(char *, size_t) = {
+ 		description_check, layout_check, choices_check, pp_grid_layout_check, pp_kb_layout_check, pp_wsc_layout_check, files_check, xfer_check,
+@@ -757,12 +757,12 @@ static const char *home_hints(const char *hints)
+ }
+ 
+ /* The Settings page's tabs and their rows, in the order shown, each row only on a device that has it (row_shown); a
+- * tab with none is not shown. L1 and R1 go from tab to tab. General: the settings of the device and of games, the
+- * timers in the order they come and the screensaver's sound after its delay, "Update channel" right above Update and
+- * About last. Appearance: the systems page's look ("Game list" right after "Theme", only for a theme with Flip), the
+- * preview video and the menu's hints. Network: Wi-Fi, Bluetooth, SSH, Tailscale, Syncthing. Hotkeys: RetroArch's
+- * hotkeys (hotkeys.h). Apps: the rows that open something. row_kind(i) is what row i of the tab on show is: a
+- * pp_setting_id or a ROW_* above. */
++ * tab with none is not shown. L1 and R1 go from tab to tab, Y to the next one on a device without shoulder buttons.
++ * General: the settings of the device and of games, the timers in the order they come and the screensaver's sound
++ * after its delay, "Update channel" right above Update and About last. Appearance: the systems page's look ("Game list"
++ * right after "Theme", only for a theme with Flip), the preview video and the menu's hints. Network: Wi-Fi, Bluetooth,
++ * SSH, Tailscale, Syncthing. Hotkeys: RetroArch's hotkeys (hotkeys.h). Apps: the rows that open something. row_kind(i)
++ * is what row i of the tab on show is: a pp_setting_id or a ROW_* above. */
+ #define ROW_END (-1)
+ #define ROWS_MAX 24 /* the longest tab's rows and its ROW_END: General */
+ static const int g_tab_rows[TAB_COUNT][ROWS_MAX] = {
+@@ -784,7 +784,8 @@ _Static_assert(sizeof ui.tab_sel / sizeof ui.tab_sel[0] == TAB_COUNT, "a selecte
+ 
+ /* Whether the device has the row. Wi-Fi, SSH, the time and file transfer: on an image whose base has them (wifi.h,
+  * xfer_screen.h). Bluetooth: PaperPlane's (bt.h). Power off delay: with rtc1's wake alarm on the
+- * H700 (PP_WAKE_ALARM_RTC1, sleep_h700.h), always on the RK3326 (rtc0's). Tap to power: where the device's power chip
++ * H700 (PP_WAKE_ALARM_RTC1, sleep_h700.h), always on the RK3326 (rtc0's). Sleep after, Power off delay and Power
++ * button: not with a power switch (device_facts.h power_switch). Tap to power: where the device's power chip
+  * has the setting (power_hold.h). Resume game and the RetroArch rows: with games; PSP emulator: with standalone PPSSPP (psp_sa.h); Show preview video and its audio: with box art and
+  * clips; Files: where the file rules hold. Install PortMaster: with
+  * Ports (ports.h) and Wi-Fi (it downloads; without Wi-Fi PortMaster is copied from a computer) while
+@@ -806,7 +807,10 @@ static int row_shown(int kind)
+ 		return pp_update_available() && pp_update_online_available();
+ 	case ROW_BT:
+ 		return pp_bt_available();
++	case SET_SLEEP_AFTER: case SET_POWER_BUTTON:
++		return !pp_cap.power_switch;
+ 	case SET_SLEEP_POWEROFF: /* the chip's alarm (chip.h): rtc1's when it has one, rtc0's on the RK3326 */
++		if (pp_cap.power_switch) return 0;
+ 		if (pp_chip->wake_alarm_rtc1) return pp_autopoweroff_available();
+ 		return !pp_on_h700();
+ 	case SET_RESUME_GAME: case SET_GAME_SWITCHER: case ROW_RA_MENU: case ROW_RA_RESET:
+@@ -2148,6 +2152,9 @@ static enum pp_action settings_key(enum pp_btn b, enum pp_setting_id *changed)
+ 	switch (b) {
+ 	case B_UP: SET_SEL = SET_SEL == 0 ? (ui.repeating ? 0 : rows - 1) : SET_SEL - 1; break;
+ 	case B_DOWN: SET_SEL = SET_SEL == rows - 1 ? (ui.repeating ? rows - 1 : 0) : SET_SEL + 1; break;
++	case B_Y:
++		if (pp_input_has(B_R1)) break;
++		/* fall through */
+ 	case B_L1: case B_R1: { /* the next tab, round from the last to the first (not while held) */
+ 		int t = tab_step(ui.set_tab, b == B_L1 ? -1 : 1, !ui.repeating);
+ 		if (t != ui.set_tab) {
+@@ -2672,12 +2679,18 @@ static void ab_icons(int x, int y, const struct cr_ink *ink)
+ }
+ 
+ /* What a footer shows: with Show menu controls Off, the line up to its first button ("3 selected", "Cancelling...", or
+- * nothing). Recent games keeps its hints, and Input test its own, the only thing that says how to leave it. */
++ * nothing). Recent games keeps its hints, and Input test its own, the only thing that says how to leave it. On a device
++ * without shoulder buttons a list's line ends before L/R, whose pair and L2/R2's are its last in every language. */
+ static const char *footer_hints(const char *hints)
+ {
+ 	static char shown[96];
+ 	size_t n = 0;
+-	if (!ui.set || ui.set->menu_controls || pp_sw_active() || pp_itest_active()) return hints;
++	if (!ui.set || ui.set->menu_controls || pp_sw_active() || pp_itest_active()) {
++		const char *lr = pp_input_has(B_L1) ? NULL : strstr(hints, "    L/R ");
++		if (!lr) return hints;
++		snprintf(shown, sizeof shown, "%.*s", (int)(lr - hints), hints);
++		return shown;
++	}
+ 	for (const char *p = hints; *p && !pp_hints_word_is_button(p, strcspn(p, " "), 1); p += strspn(p, " ")) {
+ 		const char *gap = strstr(p, "  ");
+ 		p = gap ? gap : p + strlen(p);
+@@ -3901,16 +3914,21 @@ void pp_ui_info_icon(int x, int y, int d, pp_px c)
+ }
+ 
+ /* Settings' tab bar (layout.h pp_layout.set): the tabs' names in a row, the one on show in the text colour over a
+- * line in the title line's colour as high as the title bar's, the others dim; L1 and R1 at its ends in the hint colour, the names between
+- * them. Where they do not fit, they shift so that the tab on show is in the middle (as far as the ends allow), and a
+- * name cut at an edge fades out over two columns, so that it does not read as a word. */
++ * line in the title line's colour as high as the title bar's, the others dim; L1 and R1 at its ends in the hint colour,
++ * the names between them (without shoulder buttons, Y at its right end). Where they do not fit, they shift so that the
++ * tab on show is in the middle (as far as the ends allow), and a name cut at an edge fades out over two columns, so that
++ * it does not read as a word. */
+ static void draw_tab_bar(void)
+ {
+ 	const int y0 = LAY.set.tab_y, h = LAY.set.tab_h, ty = y0 + LAY.set.tab_text_y, cw = BODY_CW;
+ 	pp_fill(0, y0 + h - 1, pp_screen.w, 1, ROLE.panel); /* the bar's bottom edge */
+ 	pp_px hb = hint_button();
+-	pp_text(&pp_font_body, TEXT_X, ty, "L1", hb);
+-	pp_text(&pp_font_body, pp_screen.w - TEXT_X - 2 * cw, ty, "R1", hb);
++	if (pp_input_has(B_R1)) {
++		pp_text(&pp_font_body, TEXT_X, ty, "L1", hb);
++		pp_text(&pp_font_body, pp_screen.w - TEXT_X - 2 * cw, ty, "R1", hb);
++	} else {
++		pp_text(&pp_font_body, pp_screen.w - TEXT_X - cw, ty, "Y", hb);
++	}
+ 	const int x0 = TEXT_X + 3 * cw, x1 = pp_screen.w - TEXT_X - 3 * cw, room = x1 - x0;
+ 	const int pad = cw * 3 / 4; /* each side of a name */
+ 	int total = 0, at[TAB_COUNT], w[TAB_COUNT];
+diff --git a/src/features/icons_data.h b/src/features/icons_data.h
+index c8bbb091c3ede17226ba7bedb155388f64bbbca8..94b3a4f386c40f547c70f49cf675d6133fc6aede 100644
+--- a/src/features/icons_data.h
++++ b/src/features/icons_data.h
+@@ -18,6 +18,10 @@
+ #define PP_ICON_COUNT 31
+ #elif defined(PP_CHIP_H700)
+ #define PP_ICON_COUNT 31
++#elif defined(PP_CHIP_RK3566)
++#define PP_ICON_COUNT 31
++#elif defined(PP_CHIP_BCM2711)
++#define PP_ICON_COUNT 31
+ #endif
+ 
+ struct pp_icon_rle { const char *key; const uint8_t *rle; unsigned len; };
+diff --git a/src/features/input_test.c b/src/features/input_test.c
+index 3cde833c04fa588feff32538fa5ba45a0b6115bd..7e529527ecaa6da73075cdb2f593e5adfce1a10c 100644
+--- a/src/features/input_test.c
++++ b/src/features/input_test.c
+@@ -28,7 +28,7 @@ static struct {
+ 	int held[PP_BTN_ALL];
+ 	struct pp_itest_hold hold;
+ 	struct pp_input_stick st[2];  /* presence, ranges and the values now: [0] left, [1] right */
+-	int shown[PP_BTN_ALL];           /* the buttons of the bottom rows this device has */
++	int shown[PP_BTN_ALL];           /* the shoulder buttons and those of the bottom rows this device has */
+ 	unsigned flushes;
+ 	struct point trail[2][ITEST_TRAIL_N]; /* oldest first */
+ 	int tn[2];
+@@ -127,8 +127,8 @@ void pp_itest_open(uint64_t now)
+ 	g.freeze = getenv("PP_ITEST_FREEZE") != NULL;
+ #endif
+ 	int n = pp_input_sticks(g.st);
+-	static const enum pp_btn bottom[] = { B_SELECT, B_F, B_START, B_VOLUP, B_VOLDOWN };
+-	for (size_t i = 0; i < sizeof bottom / sizeof bottom[0]; i++) g.shown[bottom[i]] = pp_input_has(bottom[i]);
++	static const enum pp_btn asked[] = { B_L2, B_L1, B_R1, B_R2, B_SELECT, B_F, B_START, B_VOLUP, B_VOLDOWN };
++	for (size_t i = 0; i < sizeof asked / sizeof asked[0]; i++) g.shown[asked[i]] = pp_input_has(asked[i]);
+ 	g.shown[B_L3] = g.st[0].present && pp_input_has(B_L3);
+ 	/* R3 with the right stick; a one-stick device's R3 key (device_facts.h sticks 1) with its one stick. */
+ 	g.shown[B_R3] = (g.st[1].present || (pp_cap.sticks == 1 && g.st[0].present)) && pp_input_has(B_R3);
+@@ -576,6 +576,7 @@ void pp_itest_draw(void)
+ 	static const char *const shoulder[4] = { "L2", "L1", "R1", "R2" };
+ 	static const enum pp_btn sb[4] = { B_L2, B_L1, B_R1, B_R2 };
+ 	for (int i = 0; i < 4; i++) {
++		if (!g.shown[sb[i]]) continue;
+ 		draw_box(&L.shoulder[i], g.held[sb[i]]);
+ 		draw_label(&L.shoulder[i], shoulder[i], g.held[sb[i]]);
+ 	}
+diff --git a/src/features/input_test.h b/src/features/input_test.h
+index 5e84a6396394e51e538e2b8fa18ccbbe7faa29bd..5bea01a0bd5017147ce713aff66a19b2e9e19f06 100644
+--- a/src/features/input_test.h
++++ b/src/features/input_test.h
+@@ -3,11 +3,11 @@
+  *
+  * Layout: L2 L1 and R1 R2 at the top, the d-pad on the left, X Y A B in a diamond on the right, the sticks' row, a row
+  * of Select, F (PP_F_NAME), Start, L3 and R3, and a row of Vol + and Vol -; a button lights in the accent colour while
+- * held. What shows is asked of the device when the screen opens (input.h): Select, F, Start and the volume keys only
+- * where a node reports their codes (pp_input_has), a stick where the joypad reports both its axes and the device has
+- * it (pp_input_sticks: no more sticks than the device's fact PP_CAP_STICKS), L3 and R3 only with their stick (the V4's
+- * joypad registers both codes and has no sticks), on a one-stick device both with its stick. A row with nothing in it
+- * is left out.
++ * held. What shows is asked of the device when the screen opens (input.h): L2 L1 R1 R2 (their row keeps its place),
++ * Select, F, Start and the volume keys only where a node reports their codes (pp_input_has), a stick where the joypad
++ * reports both its axes and the device has it (pp_input_sticks: no more sticks than the device's fact PP_CAP_STICKS),
++ * L3 and R3 only with their stick (the V4's joypad registers both codes and has no sticks), on a one-stick device both
++ * with its stick. Any other row with nothing in it is left out.
+  *
+  * Sticks: a circle per stick with a dot at the raw position, each axis mapped from its reported minimum to its maximum
+  * (no scaling, no deadzone), a trail that fades in ITEST_TRAIL_MS and the raw values under it. While the screen is open
+diff --git a/src/features/keyboard.c b/src/features/keyboard.c
+index 57a1cec1c7236e71c6658ec67757cee1027009af..0d715a7ed9c453a14153f0a74813f77f675c7c45 100644
+--- a/src/features/keyboard.c
++++ b/src/features/keyboard.c
+@@ -6,6 +6,7 @@
+ 
+ #include "draw.h"
+ #include "hints.h"
++#include "input.h"
+ #include "keyboard.h"
+ #include "lang.h"
+ #include "layout.h"
+@@ -424,10 +425,10 @@ void pp_kb_draw(const struct pp_kb *kb)
+ 		pp_text(&pp_font_body, KB_X, MSG_Y, lim, ROLE.text_dim);
+ 		msg_cols = (int)pp_text_cols(lim);
+ 	}
+-	/* The cursor's buttons: the footer has no room left for them. */
++	/* The cursor's buttons, where the device has them: the footer has no room left for them. */
+ 	const char *cursor_hint = T("L1 R1 Cursor");
+ 	int hint_cols = (int)pp_text_cols(cursor_hint);
+-	if (msg_cols + 2 + hint_cols <= KB_W / CW)
++	if (pp_input_has(B_L1) && msg_cols + 2 + hint_cols <= KB_W / CW)
+ 		pp_hints_draw(&pp_font_body, KB_X + KB_W - hint_cols * CW, MSG_Y, hint_cols, cursor_hint, ROLE.hint_key, ROLE.text_dim);
+ 	for (int r = 0; r < PP_KB_ROWS; r++) {
+ 		int y = ROWS_Y + r * ROW_PITCH;
+diff --git a/src/features/uisound.c b/src/features/uisound.c
+index 62c7f89947319a194a61a819b205fcfcd98bfbdd..a0155841023b1514f57247aadbe1d3ab3964d08e 100644
+--- a/src/features/uisound.c
++++ b/src/features/uisound.c
+@@ -6,14 +6,16 @@
+  * (a device another program holds answers EBUSY at once). On the device's own codec the stream is stopped (DROP) and
+  * prepared again between sounds, so no DMA runs while nothing plays, and the codec's path stays up while the device
+  * is open. On the TV's card (and the Bluetooth loopback card) it runs on between sounds, fed with silence, so the TV
+- * keeps its sound on. The kernel starts the stream by itself once a full buffer is written (its start threshold), as
+- * the kept stream's first fill does: a stream found running then counts as started.
++ * keeps its sound on; also on a codec that powers down as soon as its stream stops (chip.h sound_runs_on). The kernel
++ * starts the stream by itself once a full buffer is written (its start threshold), as the kept stream's first fill does:
++ * a stream found running then counts as started.
+  *
+  * A sound is mixed into a timeline of frames counted from the stream's prepare (ring, mono), then written from there.
+  * Every sound is followed by TAIL frames of zeros, and the stream is stopped only once those play, so the output
+  * starts and ends at zero. A sound that comes while one plays is mixed in: what is queued beyond AHEAD frames past
+  * the DMA's position is taken back (SNDRV_PCM_IOCTL_REWIND) and written again with both. The first sound after an
+- * open that powered the speaker up starts no earlier than the chip's lead (chip.h sound_lead_ms) after the open. */
++ * open that powered the speaker up starts no earlier than the chip's lead (chip.h sound_lead_ms) after the open. On a
++ * card without a volume of its own the samples are scaled as they are written (softvol.h). */
+ #include <errno.h>
+ #include <fcntl.h>
+ #include <pthread.h>
+@@ -32,6 +34,7 @@
+ #endif
+ 
+ #include "pp.h"
++#include "softvol.h"
+ #include "testlog.h"
+ #include "uisound.h"
+ #include "uisound_data.h"
+@@ -440,11 +443,15 @@ static struct {
+ 	unsigned long long floor;      /* the frame the lead ends at: no sound of this stream starts before it */
+ 	uint64_t retry_at;             /* a kept device's next open (pp_now_ms), after a failed one */
+ 	unsigned played, dropped, busy;
++	int volume;                    /* g_volume at the thread's last turn */
+ 	char spec[24];
+ 	unsigned spec_gen;
+ 	int err_logged;
+ } E = { .pcm = { .fd = -1 } };
+ 
++/* While kept, the stream runs on with silence between sounds. */
++static int runs_on(void) { return E.spec[0] || pp_chip->sound_runs_on; }
++
+ static void publish_open(int open)
+ {
+ 	pthread_mutex_lock(&g_m);
+@@ -482,7 +489,7 @@ static int dev_open(const char *why)
+ 	pthread_mutex_lock(&g_m);
+ 	uint64_t t0 = pp_now_ms();
+ 	int cold = g_cold || !g_closed_at || t0 - g_closed_at >= WARM_AFTER_MS;
+-	int keep = E.spec[0] != 0 && g_front && g_on && g_volume > 0 && !g_clip;
++	int keep = runs_on() && g_front && g_on && g_volume > 0 && !g_clip;
+ 	pthread_mutex_unlock(&g_m);
+ 	int rc = pcm_open(&E.pcm, reason, sizeof reason);
+ 	if (rc < 0) {
+@@ -587,6 +594,7 @@ static void feed(void)
+ 			int32_t v = f < E.end ? E.ring[f % RING] : 0;
+ 			if (v > 32767) v = 32767;
+ 			if (v < -32768) v = -32768;
++			if (pp_on_cm4()) v = pp_softvol(v, E.volume);
+ 			buf[2 * i] = buf[2 * i + 1] = (int16_t)v;
+ 		}
+ 		long r = pcm_write(&E.pcm, buf, n);
+@@ -662,6 +670,7 @@ static void *uisound_main(void *arg)
+ 			if (pthread_cond_timedwait(&g_cv, &g_m, &ts) != 0) break;
+ 		}
+ 		int n = g_qn, rel = g_rel, allowed = g_on && g_volume > 0;
++		E.volume = g_volume;
+ 		const char *why = g_rel_why;
+ 		unsigned asked = g_rel_asked;
+ 		memcpy(q, g_q, sizeof q[0] * (size_t)n);
+@@ -678,8 +687,8 @@ static void *uisound_main(void *arg)
+ 		}
+ 		int keep_open = want_open();
+ 		pthread_mutex_unlock(&g_m);
+-		/* The TV's stream runs on only while the device is kept and no release is under way. */
+-		E.keep = E.open && E.spec[0] && keep_open && !E.closing && !rel;
++		/* The stream runs on only while the device is kept and no release is under way. */
++		E.keep = E.open && runs_on() && keep_open && !E.closing && !rel;
+ 
+ 		for (int i = 0; i < n; i++) {
+ 			if (!allowed || E.closing || (q[i].warm && !E.open)) {
+diff --git a/src/features/uisound.h b/src/features/uisound.h
+index 68f4fb3d7c715903d3db9f182c4c3117679970f9..7b57069c3248610b908a84642bfee5ff111cf26b 100644
+--- a/src/features/uisound.h
++++ b/src/features/uisound.h
+@@ -9,9 +9,10 @@
+  * setting is Off or the volume is 0. With both on, the PCM is kept open while the menu is in front with the screen on
+  * (pp_uisound_front), so the speaker is up before the first key: opened on the thread once the menu's start is over
+  * (never before the first frame or the sound set-up), and again after a wake, a game, a screen-off and an output
+- * change. On the device's codec it is stopped between sounds (no DMA, the speaker path up); on the TV's card it runs
+- * on with silence, so the TV does not mute between sounds. It is closed before a game or port, before a sleep, when
+- * the screen goes off, at the menu's exit, when the output changes (then opened on the new one) and while a preview's
++ * change. On the device's codec it is stopped between sounds (no DMA, the speaker path up); on the TV's card, and on a
++ * codec that powers down without a stream (chip.h sound_runs_on), it runs on with silence, so that no sound is lost to
++ * a mute. It is closed before a game or port, before a sleep, when the screen goes off, at the menu's exit, when the
++ * output changes (then opened on the new one) and while a preview's
+  * sound may need the device (then opened again). The codec has one playback stream: a preview's sound has priority
+  * (pp_uisound_clip). A sound asked for while the device opens waits for it; after an open that powered the speaker up
+  * the first sound waits for the chip's lead (chip.h sound_lead_ms). Not kept (before the menu's start is over), the
+diff --git a/src/helper/pp_media.c b/src/helper/pp_media.c
+index fb2efd7a562027d1c0b43126ec6ceea857e79f96..b3d027b17f30dcbf87057d44ae0bb218f3e34852 100644
+--- a/src/helper/pp_media.c
++++ b/src/helper/pp_media.c
+@@ -58,6 +58,7 @@ void snd_utils_close_dev_node(struct snd_node *node) { (void)node; }
+ #include "lz4hc.h"
+ #include "../features/media_proto.h"
+ #include "../features/ppc.h"
++#include "../core/softvol.h"
+ #include "../core/version.h"
+ 
+ #define ART_QUEUE_MAX 16
+@@ -769,9 +770,12 @@ static uint32_t *slot_px(int s) { return (uint32_t *)(g_shm + (size_t)s * MEDIA_
+  * tinyalsa's here; none of them writes appl_ptr. The stream is also started explicitly once START_AT frames are queued
+  * since the last prepare, in case the kernel's own start threshold is not met.
+  *
++ * On a card without a volume of its own (softvol.h) the samples are scaled by the menu's level as they are written.
++ *
+  * PP_MEDIA_FAKE_PCM (host tests) models the kernel's ring (FAKE_BUFFER frames, start threshold, real-time consumption,
+  * a write waits for room, an underrun is -EPIPE): =1 plays; =fail:A-B fails writes A to B (from 1) with EIO; =dead
+- * fails every write; =rewind sets appl_ptr back to 0 before each write and never starts, as under pcm_writei. */
++ * fails every write; =rewind sets appl_ptr back to 0 before each write and never starts, as under pcm_writei.
++ * PP_MEDIA_FAKE_SOFTVOL is the level of a card without a volume; without it the card has its own. */
+ #ifndef EBADFD
+ #define EBADFD EBADF /* not on macOS, where only the fake PCM runs */
+ #endif
+@@ -803,6 +807,7 @@ struct pcmdev {
+ 	int fake_dump;
+ 	unsigned long long fake_dumped; /* hw position up to which the dump has the frames */
+ 	int silence; /* the PCM fills played regions with silence (0: opened without, after a refusal) */
++	int ctl;     /* the mixer of a card without a volume of its own, while the PCM is open; else -1 */
+ };
+ 
+ /* The fake speaker (host tests): PP_MEDIA_FAKE_PREPARE_MS of wait at an open after 5 s with no
+@@ -815,6 +820,7 @@ static uint64_t g_fake_warm_until;
+ static void pcmdev_spec(struct pcmdev *d)
+ {
+ 	memset(d, 0, sizeof *d);
++	d->ctl = -1;
+ 	pthread_mutex_init(&d->fm, NULL);
+ 	const char *env = getenv("PP_MEDIA_PCM"); /* "card,device"; hw:0,0 is what asound.conf uses */
+ 	if (env) sscanf(env, "%u,%u", &d->card, &d->device);
+@@ -880,6 +886,24 @@ static int pcmdev_prepare(struct pcmdev *d)
+ 	return -1;
+ }
+ 
++/* The menu's level for a card without a volume of its own, or -1. Read at every write, so a clip follows the volume
++ * keys. */
++static int pcmdev_softvol(const struct pcmdev *d)
++{
++	if (d->fake) {
++		const char *v = getenv("PP_MEDIA_FAKE_SOFTVOL");
++		return v ? atoi(v) : -1;
++	}
++#ifdef __linux__
++	struct snd_ctl_elem_value val;
++	memset(&val, 0, sizeof val);
++	val.id.iface = SNDRV_CTL_ELEM_IFACE_MIXER;
++	snprintf((char *)val.id.name, sizeof val.id.name, "%s", PP_SOFTVOL_CTL);
++	if (d->ctl >= 0 && ioctl(d->ctl, SNDRV_CTL_IOCTL_ELEM_READ, &val) == 0) return (int)val.value.integer.value[0];
++#endif
++	return -1;
++}
++
+ static int pcmdev_open(struct pcmdev *d, char *why, size_t whylen)
+ {
+ 	if (d->fake) {
+@@ -934,6 +958,13 @@ static int pcmdev_open(struct pcmdev *d, char *why, size_t whylen)
+ 		d->pcm = NULL;
+ 		return -1;
+ 	}
++	char ctl[40];
++	snprintf(ctl, sizeof ctl, "/dev/snd/controlC%u", d->card);
++	d->ctl = open(ctl, O_RDONLY | O_CLOEXEC);
++	if (d->ctl >= 0 && pcmdev_softvol(d) < 0) {
++		close(d->ctl);
++		d->ctl = -1;
++	}
+ 	return 0;
+ #else
+ 	snprintf(why, whylen, "no_pcm_in_this_build");
+@@ -1034,7 +1065,16 @@ static int pcmdev_write(struct pcmdev *d, const int16_t *buf, unsigned frames)
+ {
+ 	unsigned done = 0;
+ 	while (done < frames) {
+-		int r = pcmdev_xfer(d, buf + 2 * done, frames - done);
++		const int16_t *from = buf + 2 * done;
++		unsigned n = frames - done;
++		const int level = pcmdev_softvol(d);
++		int16_t scaled[2 * 1024];
++		if (level >= 0) {
++			if (n > 1024) n = 1024;
++			for (unsigned i = 0; i < 2 * n; i++) scaled[i] = (int16_t)pp_softvol(from[i], level);
++			from = scaled;
++		}
++		int r = pcmdev_xfer(d, from, n);
+ 		if ((r == -EPIPE || r == -ESTRPIPE) && d->xruns < 0xffffffffu) {
+ 			d->xruns++;
+ 			if (pcmdev_prepare(d) == 0) continue;
+@@ -1072,6 +1112,8 @@ static void pcmdev_close(struct pcmdev *d, int drop)
+ 		pcm_close(d->pcm);
+ 		d->pcm = NULL;
+ 	}
++	if (d->ctl >= 0) close(d->ctl);
++	d->ctl = -1;
+ #endif
+ 	if (d->fake) {
+ 		pthread_mutex_lock(&d->fm);
+diff --git a/src/platform/linux/platform_linux.c b/src/platform/linux/platform_linux.c
+index 13d4de69e80da3332d20f5357e585092bfa2bc58..8d8fee93850e6ae84f5624c81ed38d437584de1c 100644
+--- a/src/platform/linux/platform_linux.c
++++ b/src/platform/linux/platform_linux.c
+@@ -22,11 +22,11 @@
+ #include "platform.h"
+ 
+ /* The RK3326's light, sound, CPU and rtc0 alarm (chip.h: pp_rk3326_*, called on that chip only; the H700's are
+- * kernel_h700_mainline.c's), with its codec's controls and volume curve (kernel_rk3326_mainline.h). */
++ * kernel_h700_mainline.c's; the CM4 chips have a sound of their own, kernel_cm4_mainline.c, and the rest from here),
++ * with its codec's controls and volume curve (kernel_rk3326_mainline.h). */
+ #include "kernel_rk3326_mainline.h"
+ #define SYS_BL "/sys/class/backlight/backlight"
+ #define CPUFREQ "/sys/devices/system/cpu/cpufreq/policy0"
+-#define MAX_CPU_KHZ 1296000 /* never overclock */
+ 
+ static int write_str(const char *path, const char *s)
+ {
+@@ -362,11 +362,11 @@ void pp_console_text_from_signal(void)
+ void pp_rk3326_performance_on(void)
+ {
+ 	char buf[32];
+-	long max = read_long(CPUFREQ "/cpuinfo_max_freq");
+-	if (max <= 0 || max > MAX_CPU_KHZ) max = MAX_CPU_KHZ;
++	long max = read_long(CPUFREQ "/cpuinfo_max_freq"), top = pp_chip->cpu_max_khz;
++	if (top && (max <= 0 || max > top)) max = top;
+ 	write_str(CPUFREQ "/scaling_governor", "performance\n");
+ 	snprintf(buf, sizeof buf, "%ld\n", max);
+-	write_str(CPUFREQ "/scaling_max_freq", buf);
++	if (max > 0) write_str(CPUFREQ "/scaling_max_freq", buf);
+ 
+ 	/* GPU and memory: the performance governor, as for the CPU above. Their ceilings come
+ 	 * from the device tree's OPP tables; nothing here changes them. */

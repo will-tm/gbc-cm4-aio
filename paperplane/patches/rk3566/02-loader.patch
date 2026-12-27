@@ -1,0 +1,920 @@
+rk3566: the boot loader
+
+U-Boot's generic RK3568 build with Rockchip's memory setup and secure monitor.
+It starts the system partition that the boot control record names, and gives
+Linux a Bluetooth address made from the SoC's serial number: the module's chip
+has the same default one on every board.
+
+diff --git a/chips/rk3566/loader/loader.json b/chips/rk3566/loader/loader.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..811cca5cb109725d0ab87a2e140c7fa3f5efd681
+--- /dev/null
++++ b/chips/rk3566/loader/loader.json
+@@ -0,0 +1,62 @@
++{
++ "comment": "U-Boot for every RK3566 device: mainline U-Boot v2026.01 (the source PaperPlane pins for its other chips) with generic-rk3568_defconfig, rkbin's DDR blob as TPL and rkbin's BL31, built by tools/build_loader_rk3566.sh <loader> into u-boot-rockchip.bin, which goes at sector 64.",
++ "format": 1,
++ "sources": {
++  "u-boot": "packages/u-boot-sunxi/package.json",
++  "rkbin": {
++   "repository": "https://github.com/rockchip-linux/rkbin",
++   "commit": "ecb4fcbe954edf38b3ae037d5de6d9f5bccf81f4",
++   "licence": "Rockchip's binary licence (LICENSE): redistribution allowed",
++   "files": {
++    "ddr": {
++     "url": "https://raw.githubusercontent.com/rockchip-linux/rkbin/ecb4fcbe954edf38b3ae037d5de6d9f5bccf81f4/bin/rk35/rk3568_ddr_1056MHz_v1.25.bin",
++     "sha256": "c2a1b37673bf03ed338bc39efbe942136459cb3621dad09351144d744d78db26",
++     "bytes": 59392,
++     "saved_as": "rkbin-ecb4fcbe954e-rk3568_ddr_1056MHz_v1.25.bin"
++    },
++    "bl31": {
++     "url": "https://raw.githubusercontent.com/rockchip-linux/rkbin/ecb4fcbe954edf38b3ae037d5de6d9f5bccf81f4/bin/rk35/rk3568_bl31_v1.46.elf",
++     "sha256": "c81ac7e8e1fd727cf7f0db62a9aaea760bde2b270e34d98eb264a264b86df749",
++     "bytes": 402376,
++     "saved_as": "rkbin-ecb4fcbe954e-rk3568_bl31_v1.46.elf"
++    },
++    "licence": {
++     "url": "https://raw.githubusercontent.com/rockchip-linux/rkbin/ecb4fcbe954edf38b3ae037d5de6d9f5bccf81f4/LICENSE",
++     "sha256": "d2765124a2c24d71aba3cbc6cdd6975a5a297821264eb6c26378a4c16cd16e92",
++     "bytes": 1360,
++     "saved_as": "rkbin-ecb4fcbe954e-LICENSE"
++    }
++   }
++  }
++ },
++ "defconfig": "generic-rk3568_defconfig",
++ "files": [
++  {
++   "file": "chips/rk3566/loader/paperplane.env",
++   "to": "board/rockchip/evb_rk3568/paperplane.env"
++  }
++ ],
++ "patches": [
++  {
++   "file": "3101-ppslot-boot-control-command.patch",
++   "fuzz": 0,
++   "origin": {
++    "by": "ours",
++    "same_as": "chips/rk3326/loader-mainline/patches/1111-ppslot-boot-control-command.patch"
++   }
++  },
++  {
++   "file": "3102-rockchip-rk3568-a-bluetooth-address.patch",
++   "fuzz": 0,
++   "origin": {
++    "by": "ours"
++   }
++  }
++ ],
++ "fragment": "chips/rk3566/loader/u-boot.fragment",
++ "output": "u-boot-rockchip.bin",
++ "first_sector": 64,
++ "loaders": {
++  "o1": {}
++ }
++}
+diff --git a/chips/rk3566/loader/paperplane.env b/chips/rk3566/loader/paperplane.env
+new file mode 100644
+index 0000000000000000000000000000000000000000..e69f66145865875e29afc7a9619661e3be8c7377
+--- /dev/null
++++ b/chips/rk3566/loader/paperplane.env
+@@ -0,0 +1,21 @@
++/*
++ * PaperPlane's RK3566 environment (CONFIG_ENV_SOURCE_FILE): the built-in boot command, beside rk3568_common.h's memory
++ * layout (kernel_addr_r 0x02080000, fdt_addr_r 0x0a100000, scriptaddr 0x00c00000). Text only, run through the C
++ * preprocessor: comments in this form, never a line that starts with a hash.
++ *
++ * pp_boot (bootcmd runs it): the system partition from the boot control record of mmc 0 (the eMMC), then that
++ * system's extlinux files.
++ * - ppslot select (patch 3101) reads the boot control record and sets pp_slot (2 or 4) and pp_bc, the words for this
++ *   start, which APPEND expands (root=/dev/mmcblk0p${pp_slot} ${pp_bc}); on a trial start it first writes the
++ *   counted-down record.
++ * - /boot/extlinux/extlinux.conf in that partition boots the raw Image with booti.
++ * - If that returns on a trial start, ppslot other gives the good slot, and its file is tried the same way.
++ * - Last, the same file on BOOT, if a card has one.
++ */
++pp_boot=
++	ppslot select mmc 0;
++	sysboot mmc 0:${pp_slot} any ${scriptaddr} /boot/extlinux/extlinux.conf;
++	if ppslot other; then
++		sysboot mmc 0:${pp_slot} any ${scriptaddr} /boot/extlinux/extlinux.conf;
++	fi;
++	sysboot mmc 0:1 any ${scriptaddr} /extlinux/extlinux.conf
+diff --git a/chips/rk3566/loader/patches/3101-ppslot-boot-control-command.patch b/chips/rk3566/loader/patches/3101-ppslot-boot-control-command.patch
+new file mode 100644
+index 0000000000000000000000000000000000000000..4c6da9e0e33a718392c22ca082cb9ca6c79e034b
+--- /dev/null
++++ b/chips/rk3566/loader/patches/3101-ppslot-boot-control-command.patch
+@@ -0,0 +1,435 @@
++Origin: ours (PaperPlane).
++From: PaperPlane
++Subject: [PATCH] cmd: ppslot, PaperPlane's system slot from the boot control record
++
++PaperPlane's card has two system partitions, 2 (SYSTEM-A) and 4 (SYSTEM-B).
++Two raw sectors of the boot device (8 and 9, below every loader and outside
++every partition) hold two copies of the boot control record: the good slot,
++a slot on trial and its tries left, the last trial's result, a sequence
++number and a CRC-32. The valid copy with the higher sequence number is the
++record; a change is written to the other copy, so a power cut during the
++write leaves the record as it was (include/ppbc.h, the same file as
++packages/ppbootctl/ppbc.h, which the Linux tool ppbootctl uses).
++
++"ppslot select <interface> <dev>" reads both copies in one read and sets
++pp_slot, pp_good and pp_bc (the kernel's words: empty,
++"pp_bc=trial panic=5" or "pp_bc=fallback"). It writes only on a trial
++start: the counted-down record, read back before the trial slot is chosen.
++"ppslot other" gives the good slot after a trial slot's boot returned, and
++fails otherwise. With neither copy valid: slot 2, no trial. One boot-stage
++mark, pp_slot, after the choice.
++
++---
++--- a/cmd/Kconfig
+++++ b/cmd/Kconfig
++@@ -2510,6 +2510,14 @@
++ 	select PXE_UTILS
++ 	help
++ 	  Boot image via local extlinux.conf file
+++
+++config CMD_PPSLOT
+++	bool "ppslot"
+++	depends on BLK
+++	help
+++	  PaperPlane's boot control record: chooses the system partition to
+++	  boot (2 or 4) from two raw sectors of the boot device, counts down a
+++	  trial of a newly installed system, and falls back to the good one.
++ 
++ config CMD_QFW
++ 	bool "qfw"
++--- a/cmd/Makefile
+++++ b/cmd/Makefile
++@@ -180,6 +180,7 @@
++ obj-$(CONFIG_CMD_SMBIOS) += smbios.o
++ obj-$(CONFIG_CMD_SMC) += smccc.o
++ obj-$(CONFIG_CMD_SYSBOOT) += sysboot.o
+++obj-$(CONFIG_CMD_PPSLOT) += ppslot.o
++ obj-$(CONFIG_CMD_STACKPROTECTOR_TEST) += stackprot_test.o
++ obj-$(CONFIG_CMD_TCPM) += tcpm.o
++ obj-$(CONFIG_CMD_TEMPERATURE) += temperature.o
++--- /dev/null
+++++ b/cmd/ppslot.c
++@@ -0,0 +1,96 @@
+++// SPDX-License-Identifier: GPL-2.0-only
+++/*
+++ * ppslot: the system partition a start boots, from PaperPlane's boot control record (ppbc.h).
+++ *
+++ *   ppslot select <interface> <dev>
+++ *	Reads the record (both copies, from sector PPBC_SECTOR of the whole
+++ *	device) and sets
+++ *	  pp_slot  the partition to boot: 2 or 4
+++ *	  pp_good  the good slot
+++ *	  pp_bc    the kernel's words for this start: empty on a normal start,
+++ *		   "pp_bc=trial panic=5" on a trial start, "pp_bc=fallback" when
+++ *		   a trial used its tries and the good slot starts again.
+++ *	On a trial start the counted-down record is written to the copy that
+++ *	does not hold the current one, and read back, before the variables
+++ *	are set; if that fails, the good slot starts as a fallback. A device
+++ *	or record that cannot be read gives slot 2 with no trial. Never fails.
+++ *
+++ *   ppslot other
+++ *	After the chosen slot's boot returned. On a trial start: the good slot,
+++ *	as a fallback. Otherwise fails, and nothing changes: only a slot the
+++ *	record names as good is started.
+++ *
+++ * panic=5 on a trial start: a kernel that panics restarts, and the next start
+++ * finds the trial's tries used.
+++ */
+++
+++#include <blk.h>
+++#include <bootstage.h>
+++#include <command.h>
+++#include <env.h>
+++#include <memalign.h>
+++#include <part.h>
+++#include <linux/string.h>
+++#include <linux/types.h>
+++#include <ppbc.h>
+++
+++static const char *const ppslot_words[] = {
+++	[PPBC_NORMAL] = "",
+++	[PPBC_TRIAL] = "pp_bc=trial panic=5",
+++	[PPBC_FALLBACK] = "pp_bc=fallback",
+++};
+++
+++static void ppslot_set(unsigned int slot, unsigned int good, int kind)
+++{
+++	env_set_ulong("pp_slot", slot);
+++	env_set_ulong("pp_good", good);
+++	env_set("pp_bc", ppslot_words[kind]);
+++}
+++
+++static int do_ppslot_select(struct cmd_tbl *cmdtp, int flag, int argc, char *const argv[])
+++{
+++	ALLOC_CACHE_ALIGN_BUFFER(u8, two, PPBC_COPIES_BYTES);
+++	ALLOC_CACHE_ALIGN_BUFFER(u8, out, PPBC_SECTOR_BYTES);
+++	struct blk_desc *desc = NULL;
+++	const u8 *in = NULL;
+++	unsigned int slot, good, at = 0;
+++	int kind;
+++
+++	if (argc != 3)
+++		return CMD_RET_USAGE;
+++	if (blk_get_device_by_str(argv[1], argv[2], &desc) >= 0 &&
+++	    desc->blksz == PPBC_SECTOR_BYTES &&
+++	    blk_dread(desc, PPBC_SECTOR, PPBC_COPIES, two) == PPBC_COPIES)
+++		in = two;
+++	kind = ppbc_select(in, out, &at, &slot, &good);
+++	if (kind == PPBC_TRIAL &&
+++	    (blk_dwrite(desc, PPBC_SECTOR + at, 1, out) != 1 ||
+++	     blk_dread(desc, PPBC_SECTOR + at, 1, two) != 1 ||
+++	     memcmp(two, out, PPBC_SECTOR_BYTES))) {
+++		slot = good;
+++		kind = PPBC_FALLBACK;
+++	}
+++	ppslot_set(slot, good, kind);
+++	bootstage_mark_name(BOOTSTAGE_ID_ALLOC, "pp_slot");
+++	return CMD_RET_SUCCESS;
+++}
+++
+++static int do_ppslot_other(struct cmd_tbl *cmdtp, int flag, int argc, char *const argv[])
+++{
+++	const char *bc = env_get("pp_bc");
+++	unsigned long good = env_get_ulong("pp_good", 10, 0);
+++
+++	if (argc != 1 || !bc || strcmp(bc, ppslot_words[PPBC_TRIAL]) || !ppbc_is_slot(good))
+++		return CMD_RET_FAILURE;
+++	ppslot_set(good, good, PPBC_FALLBACK);
+++	bootstage_mark_name(BOOTSTAGE_ID_ALLOC, "pp_slot_other");
+++	return CMD_RET_SUCCESS;
+++}
+++
+++U_BOOT_LONGHELP(ppslot,
+++	"select <interface> <dev> - the slot to boot from the boot control record\n"
+++	"ppslot other - after a trial slot's boot returned: the good slot");
+++
+++U_BOOT_CMD_WITH_SUBCMDS(ppslot, "PaperPlane's system slot", ppslot_help_text,
+++	U_BOOT_SUBCMD_MKENT(select, 3, 1, do_ppslot_select),
+++	U_BOOT_SUBCMD_MKENT(other, 1, 1, do_ppslot_other));
++--- /dev/null
+++++ b/include/ppbc.h
++@@ -0,0 +1,284 @@
+++/* SPDX-License-Identifier: GPL-2.0-only */
+++/*
+++ * PaperPlane's boot control record: which system partition starts, and the trial of a new one.
+++ * GPL-2.0-only, as the U-Boot command that includes it. Written here; no code taken from elsewhere.
+++ *
+++ * One header for both readers and writers: U-Boot's ppslot command (copied into the U-Boot source
+++ * by the loader builds) and the Linux tool ppbootctl. No library calls; the includer provides
+++ * uint8_t and uint32_t (<stdint.h> on Linux, <linux/types.h> in U-Boot).
+++ *
+++ * Two copies of the record, in raw card sectors PPBC_SECTOR and PPBC_SECTOR + 1, outside every
+++ * partition and below both chips' loaders, read together (PPBC_COPIES_BYTES). Each copy is the
+++ * first 20 bytes of its sector; the rest is written as zero and not read.
+++ *
+++ *   0  u32 magic "PPBC"      4  u8 version (1)     5  u8 good slot (2 or 4)
+++ *   6  u8 trial slot (0: none; else 2 or 4, not the good one)    7  u8 tries left (0-3)
+++ *   8  u8 last trial result (0 none, 1 passed, 2 failed)          9  3 bytes zero
+++ *  12  u32 sequence number   16  u32 CRC-32 (IEEE 802.3, as zlib and U-Boot's crc32) of bytes 0-15
+++ *  (little-endian)
+++ *
+++ * The current record is the valid copy with the higher sequence number (compared modulo 2^32); with
+++ * neither valid it is "slot 2, no trial", so a freshly flashed card starts the system it was
+++ * flashed with. A change writes one sector: the new record, its sequence number one more, into
+++ * the copy that is not the current one. A power cut that tears that write leaves the current
+++ * copy as it was, so the card starts as before the change.
+++ *
+++ * A slot is the MBR partition number of a system: 2 (SYSTEM-A) or 4 (SYSTEM-B).
+++ *
+++ * Start (ppbc_select, U-Boot, before the kernel is loaded):
+++ *   no trial                        the good slot; nothing written
+++ *   trial with tries left           tries - 1 written, then the trial slot (PPBC_TRIAL)
+++ *   trial with no tries left        the good slot (PPBC_FALLBACK); nothing written
+++ * If the trial slot's boot returns to U-Boot, ppslot other gives the good slot (PPBC_FALLBACK).
+++ *
+++ * Linux, after the menu's first frame (ppbootctl):
+++ *   on a trial start: good = trial slot, trial = 0, last = 1 (ppbc_mark_good)
+++ *   on a fallback start: trial = 0, last = 2 (ppbc_mark_failed)
+++ * The installer (ppbc_set_trial): trial = the other slot, tries as given (1).
+++ */
+++#ifndef PPBC_H
+++#define PPBC_H
+++
+++#define PPBC_SECTOR		8u	/* the first copy; the second is the next sector */
+++#define PPBC_SECTOR_BYTES	512u
+++#define PPBC_COPIES		2u
+++#define PPBC_COPIES_BYTES	(PPBC_COPIES * PPBC_SECTOR_BYTES)
+++#define PPBC_RECORD_BYTES	20u
+++#define PPBC_MAGIC		0x43425050u	/* "PPBC" little-endian */
+++#define PPBC_VERSION		1u
+++#define PPBC_SLOT_A		2u
+++#define PPBC_SLOT_B		4u
+++#define PPBC_MAX_TRIES		3u
+++
+++#define PPBC_LAST_NONE		0u
+++#define PPBC_LAST_PASSED	1u
+++#define PPBC_LAST_FAILED	2u
+++
+++/* What a start does (ppbc_select, ppbc_other). */
+++#define PPBC_NORMAL		0	/* the good slot, no trial */
+++#define PPBC_TRIAL		1	/* the trial slot, its try counted down */
+++#define PPBC_FALLBACK		2	/* the good slot, after a trial that used its tries */
+++
+++struct ppbc_record {
+++	uint8_t good;
+++	uint8_t trial;
+++	uint8_t tries;
+++	uint8_t last;
+++	uint32_t seq;
+++};
+++
+++/* The record a missing or invalid sector reads as. */
+++static inline void ppbc_default(struct ppbc_record *r)
+++{
+++	r->good = PPBC_SLOT_A;
+++	r->trial = 0;
+++	r->tries = 0;
+++	r->last = PPBC_LAST_NONE;
+++	r->seq = 0;
+++}
+++
+++static inline int ppbc_is_slot(unsigned int s)
+++{
+++	return s == PPBC_SLOT_A || s == PPBC_SLOT_B;
+++}
+++
+++static inline unsigned int ppbc_other_slot(unsigned int s)
+++{
+++	return s == PPBC_SLOT_A ? PPBC_SLOT_B : PPBC_SLOT_A;
+++}
+++
+++/* CRC-32 (reflected, polynomial 0xEDB88320, initial and final XOR 0xFFFFFFFF), bit by bit: the
+++ * record is 16 bytes, so no table. */
+++static inline uint32_t ppbc_crc32(const uint8_t *p, unsigned int n)
+++{
+++	uint32_t c = 0xFFFFFFFFu;
+++	unsigned int k;
+++
+++	while (n--) {
+++		c ^= *p++;
+++		for (k = 0; k < 8; k++)
+++			c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1u)));
+++	}
+++	return c ^ 0xFFFFFFFFu;
+++}
+++
+++static inline uint32_t ppbc_get32(const uint8_t *p)
+++{
+++	return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24;
+++}
+++
+++static inline void ppbc_put32(uint8_t *p, uint32_t v)
+++{
+++	p[0] = v;
+++	p[1] = v >> 8;
+++	p[2] = v >> 16;
+++	p[3] = v >> 24;
+++}
+++
+++/* One copy: 0 and *r filled when sec holds a valid record; -1 and *r the default when not. */
+++static inline int ppbc_decode(const uint8_t *sec, struct ppbc_record *r)
+++{
+++	struct ppbc_record v;
+++
+++	ppbc_default(r);
+++	if (ppbc_get32(sec) != PPBC_MAGIC || sec[4] != PPBC_VERSION)
+++		return -1;
+++	if (ppbc_get32(sec + 16) != ppbc_crc32(sec, 16))
+++		return -1;
+++	v.good = sec[5];
+++	v.trial = sec[6];
+++	v.tries = sec[7];
+++	v.last = sec[8];
+++	v.seq = ppbc_get32(sec + 12);
+++	if (sec[9] || sec[10] || sec[11] || !ppbc_is_slot(v.good))
+++		return -1;
+++	if (v.trial && (!ppbc_is_slot(v.trial) || v.trial == v.good))
+++		return -1;
+++	if (v.tries > PPBC_MAX_TRIES || (!v.trial && v.tries) || v.last > PPBC_LAST_FAILED)
+++		return -1;
+++	*r = v;
+++	return 0;
+++}
+++
+++/* One copy's whole sector (PPBC_SECTOR_BYTES) for r. */
+++static inline void ppbc_encode(const struct ppbc_record *r, uint8_t *sec)
+++{
+++	unsigned int i;
+++
+++	for (i = 0; i < PPBC_SECTOR_BYTES; i++)
+++		sec[i] = 0;
+++	ppbc_put32(sec, PPBC_MAGIC);
+++	sec[4] = PPBC_VERSION;
+++	sec[5] = r->good;
+++	sec[6] = r->trial;
+++	sec[7] = r->tries;
+++	sec[8] = r->last;
+++	ppbc_put32(sec + 12, r->seq);
+++	ppbc_put32(sec + 16, ppbc_crc32(sec, 16));
+++}
+++
+++/*
+++ * The current record from both copies (two: PPBC_COPIES_BYTES, or NULL when the read failed):
+++ * the index of its copy (0 or 1), or -1 and the default when neither copy is valid. Both valid:
+++ * the higher sequence number modulo 2^32; equal numbers, the first copy.
+++ */
+++static inline int ppbc_read(const uint8_t *two, struct ppbc_record *r)
+++{
+++	struct ppbc_record c1;
+++	uint32_t ahead;
+++	int v0, v1;
+++
+++	ppbc_default(r);
+++	if (!two)
+++		return -1;
+++	v0 = !ppbc_decode(two, r);
+++	v1 = !ppbc_decode(two + PPBC_SECTOR_BYTES, &c1);
+++	ahead = c1.seq - r->seq;	/* modulo 2^32: 1 to 2^31 - 1 means newer */
+++	if (v1 && (!v0 || (ahead && ahead < 0x80000000u))) {
+++		*r = c1;
+++		return 1;
+++	}
+++	if (v0)
+++		return 0;
+++	ppbc_default(r);
+++	return -1;
+++}
+++
+++/*
+++ * A change: r (the new record) gets the next sequence number after the current one's and is
+++ * encoded into out; *at is the copy to write it to (0: PPBC_SECTOR, 1: the next), the one that
+++ * does not hold the current record (cur, from ppbc_read).
+++ */
+++static inline void ppbc_next(struct ppbc_record *r, int cur, uint8_t *out, unsigned int *at)
+++{
+++	r->seq++;
+++	*at = cur == 0 ? 1u : 0u;
+++	ppbc_encode(r, out);
+++}
+++
+++/*
+++ * The start's choice from both copies as read (two), or from none (two NULL: the read failed).
+++ * *slot: the partition to start; returns PPBC_NORMAL, PPBC_TRIAL or PPBC_FALLBACK. On PPBC_TRIAL,
+++ * out holds the sector to write to copy *at before the trial slot starts; if that write fails,
+++ * the caller starts *good instead, as PPBC_FALLBACK. *good is the good slot in every case.
+++ */
+++static inline int ppbc_select(const uint8_t *two, uint8_t *out, unsigned int *at,
+++			      unsigned int *slot, unsigned int *good)
+++{
+++	struct ppbc_record r;
+++	int cur = ppbc_read(two, &r);
+++
+++	*good = r.good;
+++	*slot = r.good;
+++	if (!r.trial)
+++		return PPBC_NORMAL;
+++	if (!r.tries)
+++		return PPBC_FALLBACK;
+++	r.tries--;
+++	ppbc_next(&r, cur, out, at);
+++	*slot = r.trial;
+++	return PPBC_TRIAL;
+++}
+++
+++/*
+++ * Linux, after a trial start reached the menu's first frame in slot running: the trial slot
+++ * becomes the good one. 0 and out, *at filled; -1 (nothing to write) when the record has no trial
+++ * of that slot.
+++ */
+++static inline int ppbc_mark_good(const uint8_t *two, unsigned int running, uint8_t *out,
+++				 unsigned int *at)
+++{
+++	struct ppbc_record r;
+++	int cur = ppbc_read(two, &r);
+++
+++	if (!r.trial || r.trial != running)
+++		return -1;
+++	r.good = r.trial;
+++	r.trial = 0;
+++	r.tries = 0;
+++	r.last = PPBC_LAST_PASSED;
+++	ppbc_next(&r, cur, out, at);
+++	return 0;
+++}
+++
+++/*
+++ * Linux, after a fallback start reached the menu's first frame in slot running: the trial is
+++ * over and failed. 0 and out, *at filled; -1 when the record has no trial whose tries are used,
+++ * or running is not its good slot.
+++ */
+++static inline int ppbc_mark_failed(const uint8_t *two, unsigned int running, uint8_t *out,
+++				   unsigned int *at)
+++{
+++	struct ppbc_record r;
+++	int cur = ppbc_read(two, &r);
+++
+++	if (!r.trial || r.tries || r.good != running)
+++		return -1;
+++	r.trial = 0;
+++	r.last = PPBC_LAST_FAILED;
+++	ppbc_next(&r, cur, out, at);
+++	return 0;
+++}
+++
+++/*
+++ * The installer, running from slot running: start slot next on trial, with tries tries
+++ * (1 to PPBC_MAX_TRIES). The good slot stays the running one. 0 and out, *at filled; -1 when next
+++ * is not the other slot, running is not the good slot, or tries is out of range. With neither
+++ * copy valid the record is the default (good slot 2).
+++ */
+++static inline int ppbc_set_trial(const uint8_t *two, unsigned int running, unsigned int next,
+++				 unsigned int tries, uint8_t *out, unsigned int *at)
+++{
+++	struct ppbc_record r;
+++	int cur = ppbc_read(two, &r);
+++
+++	if (!ppbc_is_slot(running) || r.good != running || next != ppbc_other_slot(running) ||
+++	    tries < 1 || tries > PPBC_MAX_TRIES)
+++		return -1;
+++	r.trial = next;
+++	r.tries = tries;
+++	ppbc_next(&r, cur, out, at);
+++	return 0;
+++}
+++
+++#endif /* PPBC_H */
+diff --git a/chips/rk3566/loader/patches/3102-rockchip-rk3568-a-bluetooth-address.patch b/chips/rk3566/loader/patches/3102-rockchip-rk3568-a-bluetooth-address.patch
+new file mode 100644
+index 0000000000000000000000000000000000000000..1c0cdc2be6151ebdea13cba02b1374bb43e63d61
+--- /dev/null
++++ b/chips/rk3566/loader/patches/3102-rockchip-rk3568-a-bluetooth-address.patch
+@@ -0,0 +1,56 @@
++Origin: ours (GBC CM4 AIO).
++Subject: [PATCH] rockchip: rk3568: a Bluetooth address for the BCM4345C5
++
++A BCM4345C5 Bluetooth controller, the Orange Pi CM4's AP6256, has the same
++default address on every board, which Linux does not use: the tree's
++controller gets a locally administered address made from the SoC's serial
++number (local-bd-address). u-boot.fragment sets CONFIG_OF_BOARD_SETUP.
++
++diff --git a/arch/arm/mach-rockchip/rk3568/rk3568.c b/arch/arm/mach-rockchip/rk3568/rk3568.c
++--- a/arch/arm/mach-rockchip/rk3568/rk3568.c
+++++ b/arch/arm/mach-rockchip/rk3568/rk3568.c
++@@ -6,7 +6,11 @@
++ #define LOG_CATEGORY LOGC_ARCH
++ 
++ #include <dm.h>
+++#include <env.h>
+++#include <fdt_support.h>
++ #include <misc.h>
+++#include <net.h>
+++#include <vsprintf.h>
++ #include <asm/armv8/mmu.h>
++ #include <asm/arch-rockchip/bootrom.h>
++ #include <asm/arch-rockchip/grf_rk3568.h>
++@@ -200,3 +204,32 @@ int checkboard(void)
++ 
++ 	return 0;
++ }
+++
+++#if IS_ENABLED(CONFIG_TARGET_EVB_RK3568) && \
+++	IS_ENABLED(CONFIG_OF_BOARD_SETUP) && !defined(CONFIG_XPL_BUILD)
+++/*
+++ * A BCM4345C5 Bluetooth controller has the same default address on every
+++ * board, which Linux does not use: give it a locally administered one made
+++ * from the SoC's serial number.
+++ */
+++int ft_board_setup(void *blob, struct bd_info *bd)
+++{
+++	const char *serial = env_get("serial#");
+++	u8 bdaddr[ETH_ALEN];	/* least significant byte first */
+++	u64 id;
+++	int i;
+++
+++	if (!serial)
+++		return 0;
+++
+++	id = simple_strtoull(serial, NULL, 16);
+++	for (i = 0; i < ETH_ALEN - 1; i++)
+++		bdaddr[i] = id >> (8 * i);
+++	bdaddr[ETH_ALEN - 1] = 0x02;
+++
+++	do_fixup_by_compat(blob, "brcm,bcm4345c5", "local-bd-address",
+++			   bdaddr, ETH_ALEN, 1);
+++
+++	return 0;
+++}
+++#endif
+diff --git a/chips/rk3566/loader/pins.json b/chips/rk3566/loader/pins.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..1ee4485641c4f1d9ca893a907a8d31ce910178e9
+--- /dev/null
++++ b/chips/rk3566/loader/pins.json
+@@ -0,0 +1,12 @@
++{
++ "note": "The RK3566 loader builds of tools/build_loader_rk3566.sh (recipe chips/rk3566/loader/loader.json); their hashes are in the lock (locks/chips/rk3566/loader/pins.json, tools/lock_cm4.py).",
++ "outputs": {
++  "o1": {
++   "u-boot-rockchip.bin": {},
++   ".config": {},
++   "u-boot.dtb": {},
++   "u-boot": {},
++   "note": "U-Boot v2026.01 generic-rk3568 with ppslot (patch 3101) and the Bluetooth address (patch 3102); rkbin's DDR 1056 MHz v1.25 and BL31 v1.46. Built twice, identical."
++  }
++ }
++}
+diff --git a/chips/rk3566/loader/u-boot.fragment b/chips/rk3566/loader/u-boot.fragment
+new file mode 100644
+index 0000000000000000000000000000000000000000..36793ea3bc28fda82262f27cbcd05dd2d7ce5401
+--- /dev/null
++++ b/chips/rk3566/loader/u-boot.fragment
+@@ -0,0 +1,21 @@
++# U-Boot for PaperPlane's RK3566 devices (chips/rk3566/loader/loader.json), merged into generic-rk3568_defconfig by
++# tools/build_loader_rk3566.sh: every line must reach the final .config. The boot ROM loads rkbin's DDR blob (TPL),
++# U-Boot SPL and the FIT with rkbin's BL31 and U-Boot proper from u-boot-rockchip.bin at sector 64 of the eMMC.
++
++# The built-in boot command and environment (paperplane.env); no stored environment, no delay.
++CONFIG_ENV_SOURCE_FILE="paperplane"
++CONFIG_ENV_IS_NOWHERE=y
++CONFIG_BOOTDELAY=0
++CONFIG_USE_BOOTCOMMAND=y
++CONFIG_BOOTCOMMAND="run pp_boot"
++
++# What pp_boot and extlinux use: sysboot from ext4 and FAT, booti, and ppslot (patch 3101), which reads the boot
++# device's boot control record and writes it on a trial start.
++CONFIG_CMD_SYSBOOT=y
++CONFIG_CMD_BOOTI=y
++CONFIG_FS_EXT4=y
++CONFIG_FS_FAT=y
++CONFIG_CMD_PPSLOT=y
++
++# The Bluetooth controller's address from the SoC's serial number (patch 3102).
++CONFIG_OF_BOARD_SETUP=y
+diff --git a/locks/chips/rk3566/loader/pins.json b/locks/chips/rk3566/loader/pins.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..47d5e6a7398cfa46ca6310f1314bc070ca32fcaa
+--- /dev/null
++++ b/locks/chips/rk3566/loader/pins.json
+@@ -0,0 +1,27 @@
++{
++ "format": 1,
++ "of": "chips/rk3566/loader/pins.json",
++ "comment": "The expected outputs of chips/rk3566/loader/pins.json's builds (tools/build_loader_rk3566.sh; tools/lock_cm4.py)",
++ "locked": {
++  "outputs": {
++   "o1": {
++    "u-boot-rockchip.bin": {
++     "sha256": "ee09686cb8f0df60a7986a137b31895cf43cf7bf4f3223382d8c1102dd069b1c",
++     "size": 9334784
++    },
++    ".config": {
++     "sha256": "4e0ea1381db8b4bcd87c00f278d5e73558f563add55f52607fd464ae9fefa09f",
++     "size": 51980
++    },
++    "u-boot.dtb": {
++     "sha256": "4ffcc65f9631fa0ace7a8b662676d2f57c39378837ef5e011aa906ff966220bf",
++     "size": 66248
++    },
++    "u-boot": {
++     "sha256": "81f269103b0d780cb3024e7b44b0f05d48662ebf575d5d391708e40fee7bb24a",
++     "size": 7023792
++    }
++   }
++  }
++ }
++}
+diff --git a/tools/build_loader_rk3566.sh b/tools/build_loader_rk3566.sh
+new file mode 100755
+index 0000000000000000000000000000000000000000..7073692059e8c4ede392967cad875826439ee988
+--- /dev/null
++++ b/tools/build_loader_rk3566.sh
+@@ -0,0 +1,231 @@
++#!/bin/bash
++# Build the RK3566 boot loader (every RK3566 device's) inside a throwaway arm64 Docker container.
++#
++#   tools/build_loader_rk3566.sh            # every loader of the recipe, each built twice and compared
++#   tools/build_loader_rk3566.sh o1         # built once
++#
++# The recipe is chips/rk3566/loader/loader.json: mainline U-Boot (the source of packages/u-boot-sunxi/package.json)
++# with the chip's patches, its environment file and u-boot.fragment over generic-rk3568_defconfig, and rkbin's DDR
++# blob (TPL) and BL31, each pinned by its hash. All patches apply with no fuzz; every fragment line must reach the
++# final .config. The output is u-boot-rockchip.bin: the boot ROM's idbloader (TPL and SPL) and, 8 MiB further, the FIT
++# with BL31 and U-Boot proper, written at sector 64.
++#
++# Sources come from the download cache (tools/fetch.py) and are built only inside the container (--rm, --network
++# none, name pp-rk3566-loader-*); nothing else is touched. Build path, time, user, host, TZ and locale are fixed.
++# Output: work/loader-build/rk3566/<loader>/ (OUT_ROOT); with REPRO=1 (the default for all) a second build into
++# <OUT_ROOT>/repro/ is compared. pins.json records every output's hash.
++#
++# Environment: JOBS (default 12), OUT_ROOT, REPRO, SRC_DIR (default work/src/loader-rk3566).
++set -euo pipefail
++
++ROOT="$(cd "$(dirname "$0")/.." && pwd)"
++OUT_ROOT="${OUT_ROOT:-$ROOT/work/loader-build/rk3566}"
++JOBS="${JOBS:-12}"
++RECIPE_REL="chips/rk3566/loader/loader.json"
++
++# recipe <query>: a value of the recipe (python3 -I, the JSON read as data).
++#   loaders | uboot <url|sha256|saved_as|unpacks_to> | rkbin <ddr|bl31|licence> <url|sha256|saved_as> | defconfig
++#   | output | files | series
++recipe() {
++  python3 -I - "$ROOT" "$RECIPE_REL" "$@" <<'PY'
++import json, os, sys
++root, rel, what, *args = sys.argv[1:]
++r = json.load(open(os.path.join(root, rel)))
++here = os.path.dirname(rel)
++if what == "loaders":
++    print(" ".join(r["loaders"]))
++elif what == "uboot":
++    print(json.load(open(os.path.join(root, r["sources"]["u-boot"])))["source"][args[0]])
++elif what == "rkbin":
++    print(r["sources"]["rkbin"]["files"][args[0]][args[1]])
++elif what in ("defconfig", "output"):
++    print(r[what])
++elif what == "files":
++    for f in r["files"]:
++        if not f["file"].startswith(here + "/") or ".." in f["file"].split("/") + f["to"].split("/"):
++            sys.exit(f"{rel}: file {f['file']} -> {f['to']}: a file of {here}, to a path in the source")
++        print(f["file"][len(here) + 1:] + " " + f["to"])
++elif what == "series":
++    folder = os.path.join(root, here, "patches")
++    listed = [p["file"] for p in r["patches"]]
++    have = sorted(os.listdir(folder))
++    if listed != sorted(listed) or listed != have:
++        sys.exit(f"{folder}: the recipe's patches {listed} are not the folder's {have} in number order")
++    for name in have:
++        if not open(os.path.join(folder, name), "rb").readline().startswith(b"Origin: "):
++            sys.exit(f"{folder}/{name}: its first line is not Origin:")
++    if r["fragment"] != os.path.join(here, "u-boot.fragment"):
++        sys.exit(f"{rel}: fragment is {r['fragment']}")
++    print("ok")
++else:
++    sys.exit(f"recipe: {what}?")
++PY
++}
++
++recipe series >/dev/null
++ALL_LOADERS="$(recipe loaders)"
++WHAT="${1:-all}"
++if [ "$WHAT" = all ]; then
++  read -r -a LOADERS <<< "$ALL_LOADERS"; REPRO="${REPRO:-1}"
++elif [[ " $ALL_LOADERS " == *" $WHAT "* ]]; then
++  LOADERS=("$WHAT"); REPRO="${REPRO:-0}"
++else
++  echo "usage: $0 [all|${ALL_LOADERS// /|}]" >&2; exit 2
++fi
++
++UBOOT_FILE="$(recipe uboot saved_as)"
++UBOOT_DIR="$(recipe uboot unpacks_to)"
++DDR_FILE="$(recipe rkbin ddr saved_as)"
++BL31_FILE="$(recipe rkbin bl31 saved_as)"
++DEFCONFIG="$(recipe defconfig)"
++OUTPUT="$(recipe output)"
++FILES_TEXT="$(recipe files)"
++
++# The build environment: the glibc SDK's loader set (sdk/glibc, Debian trixie, arm64), the other chips' loaders'.
++BASE_IMAGE="$(python3 -I "$ROOT/tools/sdk.py" get glibc base_image)"
++SNAPSHOT="$(python3 -I "$ROOT/tools/sdk.py" get glibc snapshot)"
++IMAGE="$(python3 -I "$ROOT/tools/sdk.py" tag glibc loader)"
++SOURCE_DATE_EPOCH=1798243200
++
++SRC_DIR="${SRC_DIR:-$ROOT/work/src/loader-rk3566}"
++mkdir -p "$SRC_DIR"
++python3 -I "$ROOT/tools/fetch.py" get --url "$(recipe uboot url)" --out "$SRC_DIR/$UBOOT_FILE" \
++  --sha256 "$(recipe uboot sha256)"
++for f in ddr bl31 licence; do
++  python3 -I "$ROOT/tools/fetch.py" get --url "$(recipe rkbin $f url)" --out "$SRC_DIR/$(recipe rkbin $f saved_as)" \
++    --sha256 "$(recipe rkbin $f sha256)"
++done
++python3 -I "$ROOT/tools/sdk.py" image glibc loader >/dev/null
++
++CURRENT=""
++cleanup() { [ -z "$CURRENT" ] || docker stop -t 0 "$CURRENT" >/dev/null 2>&1 || true; }
++trap cleanup EXIT
++
++# build_one <loader> <output dir> <run name>
++build_one() {
++  local loader="$1" out="$2" run="$3"
++  rm -rf "$out"
++  mkdir -p "$out"
++  CURRENT="pp-rk3566-loader-$loader-$run-$$"
++  echo "== $loader ($run): container $CURRENT, output $out"
++  docker run --rm -i --name "$CURRENT" --pull=never --platform linux/arm64 --network none \
++    -v "$SRC_DIR:/src:ro" -v "$ROOT/chips/rk3566/loader:/recipe:ro" -v "$out:/out" \
++    -e JOBS="$JOBS" -e DEFCONFIG="$DEFCONFIG" -e OUTPUT="$OUTPUT" -e FILES_TEXT="$FILES_TEXT" \
++    -e UBOOT_FILE="$UBOOT_FILE" -e UBOOT_DIR="$UBOOT_DIR" -e DDR_FILE="$DDR_FILE" -e BL31_FILE="$BL31_FILE" \
++    -e SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" -e LC_ALL=C.UTF-8 -e TZ=UTC \
++    -e USER=paperplane -e HOSTNAME=docker \
++    "$IMAGE" bash -s <<'INNER' 2>&1 | tee "$out/build.log"
++set -euo pipefail
++start=$(date +%s)
++mkdir -p /build
++cd /build
++tar -xzf "/src/$UBOOT_FILE"
++cd "/build/$UBOOT_DIR"
++for p in /recipe/patches/*.patch; do
++  echo "== applying $(basename "$p")"
++  patch -p1 --fuzz=0 --no-backup-if-mismatch < "$p" | tee /build/patch.out
++  if grep -q 'succeeded at' /build/patch.out; then echo "$p did not land exactly" >&2; exit 1; fi
++done
++if find . -name '*.rej' -o -name '*.orig' | grep -q .; then
++  echo "leftover .rej or .orig files" >&2; exit 1
++fi
++while read -r from to; do
++  [ -n "$from" ] || continue
++  [ ! -e "$to" ] || { echo "$to is already in the source" >&2; exit 1; }
++  mkdir -p "$(dirname "$to")"
++  cp "/recipe/$from" "$to"
++  echo "== $from -> $to"
++done <<< "$FILES_TEXT"
++
++export CROSS_COMPILE=aarch64-linux-gnu- ARCH=arm LDFLAGS=""
++MAKEARGS=(BL31="/src/$BL31_FILE" ROCKCHIP_TPL="/src/$DDR_FILE")
++make mrproper
++make "${MAKEARGS[@]}" "$DEFCONFIG"
++cp .config /out/config-defconfig
++scripts/kconfig/merge_config.sh -m -O . .config /recipe/u-boot.fragment
++make "${MAKEARGS[@]}" olddefconfig
++while IFS= read -r line; do
++  case "$line" in
++    CONFIG_*=*) grep -qxF "$line" .config || { echo "fragment line not taken: $line" >&2; exit 1; } ;;
++    "# CONFIG_"*" is not set") sym="${line#\# }"; sym="${sym%% *}"
++      if grep -q "^$sym=" .config; then echo "fragment line not taken: $line" >&2; exit 1; fi ;;
++  esac
++done < /recipe/u-boot.fragment
++cp .config /out/.config
++make -j"$JOBS" HOSTSTRIP=true "${MAKEARGS[@]}"
++
++cp "$OUTPUT" u-boot u-boot.map /out/
++cp dts/upstream/src/arm64/rockchip/rk3568-generic.dtb /out/u-boot.dtb 2>/dev/null || cp u-boot.dtb /out/u-boot.dtb
++cp include/generated/env.txt /out/env.txt
++diff -u /out/config-defconfig /out/.config > /out/config-vs-defconfig.diff || true
++{
++  echo "gcc $(aarch64-linux-gnu-gcc --version | head -1)"
++  echo "ld $(aarch64-linux-gnu-ld --version | head -1)"
++  echo "make $(make --version | head -1)"
++  echo "dtc $(dtc --version)"
++  echo "output_bytes $(stat -c %s "$OUTPUT")"
++  echo "uboot_banner $(strings -n 8 u-boot.bin | grep -m1 '^U-Boot 2026\.01')"
++  echo "spl_banner $(strings -n 8 spl/u-boot-spl.bin | grep -m1 '^U-Boot SPL 2026\.01')"
++  echo "series $(cd /recipe/patches && ls *.patch | tr '\n' ' ')"
++  echo "elapsed_seconds $(( $(date +%s) - start ))"
++} > /out/info.txt
++cat /out/info.txt
++INNER
++  CURRENT=""
++  strings -a "$out/u-boot" > "$out/u-boot.strings"
++  grep -qx 'bootcmd=run pp_boot' "$out/u-boot.strings" || { echo "$out/u-boot: bootcmd is not run pp_boot" >&2; exit 1; }
++  grep -q '^pp_boot=' "$out/u-boot.strings" || { echo "$out/u-boot: no pp_boot in the environment" >&2; exit 1; }
++  rm "$out/u-boot.strings"
++  (cd "$out" && shasum -a 256 "$OUTPUT" .config u-boot.dtb u-boot > sha256)
++}
++
++mkdir -p "$OUT_ROOT"
++for l in "${LOADERS[@]}"; do
++  build_one "$l" "$OUT_ROOT/$l" a
++done
++if [ "$REPRO" = 1 ]; then
++  for l in "${LOADERS[@]}"; do
++    build_one "$l" "$OUT_ROOT/repro/$l" b
++  done
++fi
++
++python3 -I - "$ROOT" "$OUT_ROOT" "$REPRO" "$BASE_IMAGE" "$SNAPSHOT" \
++  "$(docker image inspect --format '{{.Id}}' "$IMAGE")" "$IMAGE" "$SOURCE_DATE_EPOCH" "$OUTPUT" "${LOADERS[@]}" <<'PY'
++import hashlib, json, os, sys
++root, out, repro, base, snap, image_id, image_tag, epoch, output, *loaders = sys.argv[1:]
++
++def sha(path):
++    with open(path, "rb") as fh:
++        return hashlib.sha256(fh.read()).hexdigest()
++
++def entry(path):
++    return {"path": os.path.relpath(path, root), "sha256": sha(path), "size": os.path.getsize(path)}
++
++compared = (output, ".config", "u-boot.dtb", "u-boot")
++pins = {
++    "note": "Written by tools/build_loader_rk3566.sh (recipe chips/rk3566/loader/loader.json).",
++    "container": {"base_image": base, "debian_snapshot": snap, "image_tag": image_tag,
++                  "image_id": image_id, "platform": "linux/arm64"},
++    "SOURCE_DATE_EPOCH": int(epoch),
++    "loaders": {},
++}
++for name in loaders:
++    d = os.path.join(out, name)
++    info = dict(line.rstrip("\n").split(" ", 1) for line in open(os.path.join(d, "info.txt")) if " " in line)
++    item = {n: entry(os.path.join(d, n)) for n in compared}
++    item["info"] = info
++    if repro == "1":
++        r = os.path.join(out, "repro", name)
++        item["second_build_identical"] = {n: sha(os.path.join(d, n)) == sha(os.path.join(r, n)) for n in compared}
++    pins["loaders"][name] = item
++with open(os.path.join(out, "pins.json"), "w") as fh:
++    json.dump(pins, fh, indent=2)
++    fh.write("\n")
++bad = [(n, f) for n, item in pins["loaders"].items()
++       for f, ok in item.get("second_build_identical", {}).items() if not ok]
++for n, item in pins["loaders"].items():
++    print(n, item[output]["sha256"], item[output]["size"], item.get("second_build_identical"))
++if bad:
++    sys.exit("not reproduced: %s" % bad)
++PY
++echo "== done: $OUT_ROOT"

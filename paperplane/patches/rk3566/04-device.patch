@@ -1,0 +1,580 @@
+rk3566: the gbc-opi-cm4-aio device
+
+The chip's data, its locks and the device: the mainboard with an Orange Pi
+CM4.
+
+diff --git a/chips/rk3566/chip.json b/chips/rk3566/chip.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..84512bf31a5fc585249cf8c3402c02edafe0f2cb
+--- /dev/null
++++ b/chips/rk3566/chip.json
+@@ -0,0 +1,367 @@
++{
++ "comment": "The RK3566 (the Orange Pi CM4 on the GBC CM4 AIO): the chip-wide part of the image builder's pins (image/boot/cm4.py) and the device data's defaults (device_defaults). The packages' binaries are the H700's (static AArch64, chip-independent).",
++ "format": 1,
++ "family": "cm4-extlinux",
++ "device_defaults": {
++  "input": {
++   "joypad": "GBC AIO Gamepad",
++   "power_key": "GBC AIO Power Switch",
++   "select_code": 314,
++   "start_code": 315,
++   "x_code": 307,
++   "y_code": 308,
++   "gamepad": {
++    "comment": "The gamepad as SDL sees it (Linux's gpio-keys defaults: bus 0x19, vendor 0x0001, product 0x0001, version 0x0100) and each button by its printed label with the code it sends (the device tree's gamepad node); image/ports.py gamepad_line makes gamecontrollerdb.txt from it.",
++    "bus": "0x0019",
++    "vendor": "0x0001",
++    "product": "0x0001",
++    "version": "0x0100",
++    "buttons": {
++     "a": 305,
++     "b": 304,
++     "x": 307,
++     "y": 308,
++     "back": 314,
++     "start": 315,
++     "guide": 316,
++     "dpup": 544,
++     "dpdown": 545,
++     "dpleft": 546,
++     "dpright": 547
++    },
++    "axes": {
++     "leftx": 0,
++     "lefty": 1
++    }
++   }
++  },
++  "display": {
++   "text_size": 1
++  },
++  "restart_word": "Restarting",
++  "loader": {
++   "kind": "sha256",
++   "read": "test_first_record_or_failure_poweroff"
++  },
++  "capabilities": {
++   "jack_speaker": false,
++   "sleep_on_charger": false,
++   "power_switch": true,
++   "readahead": true,
++   "speaker_warmup": false,
++   "text_menu": false,
++   "sd_tuning_cache": false,
++   "reboot_test": false,
++   "hdmi": false,
++   "lid": false,
++   "sticks": 0,
++   "rumble": false
++  },
++  "wifi": {
++   "keep_lease": true,
++   "ask_address": true,
++   "channel_first": true,
++   "sdio_host_node": "mmc@fe2c0000"
++  },
++  "gpu_modules": [
++   "panfrost",
++   "gpu_sched",
++   "drm_shmem_helper"
++  ],
++  "sleep_stub_regs": [],
++  "record": {
++   "devfreq": [
++    "fde60000.gpu"
++   ],
++   "mixer_libpath": [],
++   "nodes": [],
++   "regulators": [],
++   "supplies": [
++    "battery/capacity",
++    "battery/status",
++    "battery/voltage_now"
++   ],
++   "always": [
++    "backlight"
++   ]
++  },
++  "boot": {
++   "kernel_formats": [
++    "raw"
++   ],
++   "kernel_args": [
++    "root=/dev/mmcblk0p2",
++    "rootfstype=ext4",
++    "rootwait",
++    "ro",
++    "init=/init",
++    "fbcon=logo-pos:center,logo-count:1",
++    "console=ttyS2,1500000n8",
++    "console=tty0",
++    "quiet",
++    "loglevel=3",
++    "print-fatal-signals=1",
++    "consoleblank=0",
++    "vt.global_cursor_default=0"
++   ]
++  },
++  "wireless": {
++   "chip": "BCM43456",
++   "bus": "sdio",
++   "sdio_id": "02d0:*",
++   "host": "fe2c0000.mmc",
++   "host_alias": "mmc2",
++   "bluetooth": false,
++   "interface": "wlan0",
++   "wpa_driver": "nl80211",
++   "modules": [
++    {
++     "name": "rfkill",
++     "path": "kernel/net/rfkill/rfkill.ko"
++    },
++    {
++     "name": "cfg80211",
++     "path": "kernel/net/wireless/cfg80211.ko"
++    },
++    {
++     "name": "brcmutil",
++     "path": "kernel/drivers/net/wireless/broadcom/brcm80211/brcmutil/brcmutil.ko"
++    },
++    {
++     "name": "brcmfmac",
++     "path": "kernel/drivers/net/wireless/broadcom/brcm80211/brcmfmac/brcmfmac.ko"
++    }
++   ],
++   "module_parameters": {},
++   "firmware_files": [
++    "brcm/brcmfmac43456-sdio.bin",
++    "brcm/brcmfmac43456-sdio.clm_blob",
++    "brcm/brcmfmac43456-sdio.txt"
++   ]
++  }
++ },
++ "system": "system",
++ "busybox": {
++  "package": "busybox-static",
++  "version": "1:1.37.0-6+b9",
++  "suite": "Debian 13.7 (trixie) main, arm64",
++  "url": "https://deb.debian.org/debian/pool/main/b/busybox/busybox-static_1.37.0-6+b9_arm64.deb",
++  "deb_sha256": "c833be48abfa16bc19c4966ec93e289ff1ce5d2f1476cad3a57bd105378cd15c",
++  "deb_member": "./usr/bin/busybox",
++  "binary_sha256": "7d93682be37cf6ed46699f6fff546b80bf133cf8ec342c2d04bc23387f78bc34",
++  "version_string": "BusyBox v1.37.0 (Debian 1:1.37.0-6+b9)",
++  "provenance": "SHA-256 matches the busybox-static stanza in the cached Packages.xz, whose hash matches the cached InRelease (its signature not checked)."
++ },
++ "busybox_boot": {
++  "comment": "The small musl start-up BusyBox (packages/busybox), installed as /bin/busybox-boot for the start-up scripts' #! lines; /bin/busybox and /bin/sh stay the full BusyBox.",
++  "package": "busybox",
++  "output": "busybox-boot",
++  "variant": "musl",
++  "pins_file": "packages/busybox/pins.json"
++ },
++ "games_setup": {
++  "comment": "Copied from chips/h700/chip.json games_setup: the static AArch64 ppgrow, used unchanged.",
++  "binaries": {
++   "ppgrow": {
++    "package": "ppgrow",
++    "output": "ppgrow"
++   }
++  }
++ },
++ "boot_control": {
++  "comment": "Copied from chips/h700/chip.json boot_control: the static AArch64 ppbootctl, used unchanged.",
++  "binaries": {
++   "ppbootctl": {
++    "package": "ppbootctl",
++    "output": "ppbootctl"
++   }
++  }
++ },
++ "update": {
++  "comment": "Copied from chips/h700/chip.json update: the static AArch64 ppupdate, used unchanged.",
++  "binaries": {
++   "ppupdate": {
++    "package": "ppupdate",
++    "output": "ppupdate"
++   }
++  }
++ },
++ "fat_repair": {
++  "comment": "Copied from chips/h700/chip.json fat_repair: the static AArch64 fsck.fat and fsck.exfat, used unchanged.",
++  "binaries": {
++   "fsck_fat": {
++    "package": "dosfstools",
++    "output": "fsck.fat"
++   },
++   "fsck_exfat": {
++    "package": "exfatprogs",
++    "output": "fsck.exfat"
++   }
++  }
++ },
++ "frontend_static": [
++  {
++   "path": "/frontend/paperplane/pp-media",
++   "why": "The menu's box art and clip helper, kept static so that it starts with no library lookups; checked as the Wi-Fi tools are (check_static_program)."
++  }
++ ],
++ "loader": {
++  "comment": "U-Boot v2026.01 for the RK3566 (generic-rk3568 with ppslot), built by tools/build_loader_rk3566.sh: u-boot-rockchip.bin at sector 64, where the boot ROM looks.",
++  "kind": "raw",
++  "pins_file": "chips/rk3566/loader/pins.json",
++  "default_dir": "work/loader-build/rk3566",
++  "variant": "o1",
++  "file": "u-boot-rockchip.bin",
++  "env": "chips/rk3566/loader/paperplane.env",
++  "built_by": "tools/build_loader_rk3566.sh"
++ },
++ "kernel": {
++  "default_dir": "work/kernel-build/rk3566",
++  "image": "opi/Image",
++  "tree": "opi/gbc-opi-cm4-aio.dtb",
++  "config": "chips/rk3566/kernel/linux.config",
++  "uname_r": {
++   "opi/Image": "7.2.0-pp1-opi"
++  },
++  "required_strings": [
++   "pp_boot: cntfrq="
++  ],
++  "required_strings_why": "The shared stamp patch (packages/linux/patches/0001): without it a boot record measures nothing.",
++  "built_by": "tools/build_kernel.sh rk3566 opi (recipes: packages/linux/package.json, chips/rk3566/kernel/kernels.json)"
++ },
++ "games": {
++  "comment": "Games: what image/games.py stages with --libs: the pinned Debian trixie libraries, Mesa's run-time files and each kernel build's GPU modules, every file checked against its manifest.",
++  "libs": {
++   "manifest": "packages/debian-sets/games-libs.json",
++   "default_dir": "work/h700-libs/root"
++  },
++  "glvnd": {
++   "manifest": "packages/debian-sets/games-glvnd.json",
++   "default_dir": "work/h700-glvnd/root",
++   "why": "glvnd's run-time libraries, a set of their own so that packages/debian-sets/games-libs.json, which the RK3326 pins name by hash, stays as it is."
++  },
++  "mesa": {
++   "manifest": "packages/mesa/pins.json",
++   "default_dir": "work/mesa-build/h700/install",
++   "device_files": [
++    "usr/lib/aarch64-linux-gnu/libgallium-26.2.4.so",
++    "usr/lib/aarch64-linux-gnu/libEGL_mesa.so.0.0.0",
++    "usr/lib/aarch64-linux-gnu/libgbm.so.1.0.0",
++    "usr/lib/aarch64-linux-gnu/gbm/dri_gbm.so",
++    "usr/share/glvnd/egl_vendor.d/50_mesa.json"
++   ],
++   "why": "Run-time files only; Mesa is built with glvnd, whose libEGL.so.1 finds libEGL_mesa.so.0 by usr/share/glvnd/egl_vendor.d/50_mesa.json."
++  },
++  "modules": {
++   "opi": {
++    "archive": "opi/modules.tgz",
++    "kernel_raw": "opi/Image",
++    "uname_r": "7.2.0-pp1-opi",
++    "vermagic": "7.2.0-pp1-opi SMP preempt pp1 mod_unload modversions aarch64",
++    "load": "panfrost",
++    "sets": {
++     "sound": {
++      "load": [
++       "snd_soc_rockchip_i2s_tdm",
++       "snd_soc_pcm5102a",
++       "snd_soc_simple_card"
++      ],
++      "why": "The PCM5102A on I2S1: its controller, codec and card drivers, loaded by the menu after its first frame."
++     },
++     "games_card": {
++      "load": [
++       "exfat"
++      ],
++      "why": "A second card's exFAT, loaded by the menu when it finds one."
++     }
++    }
++   }
++  }
++ },
++ "wireless": {
++  "bus": "sdio",
++  "bus_evidence": "The Orange Pi CM4's AP6256 is on SDMMC1 (mmc2), brcmfmac.",
++  "comment": "Wi-Fi: what image/wireless.py stages for an image with the device data's wireless section: the kernel build's Wi-Fi modules, and the static tools and CA bundle copied from chips/h700/chip.json; ppwifi loads the modules when asked.",
++  "tools": {
++   "comment": "Copies of the RK3326 chip's pins (wpa_supplicant 2.12 and wpa_cli: packages/wpa-supplicant, musl static, nl80211 and wext; ppsntp, ppxferd, dropbear and sftp-server: packages/ppsntp, ppxferd, dropbear and openssh-sftp, musl static; all from the build cache).",
++   "binaries": {
++    "wpa_supplicant": {
++     "package": "wpa-supplicant",
++     "output": "wpa_supplicant"
++    },
++    "wpa_cli": {
++     "package": "wpa-supplicant",
++     "output": "wpa_cli"
++    },
++    "ppsntp": {
++     "package": "ppsntp",
++     "output": "ppsntp"
++    },
++    "ppxferd": {
++     "package": "ppxferd",
++     "output": "ppxferd"
++    },
++    "dropbear": {
++     "package": "dropbear",
++     "output": "dropbear"
++    },
++    "sftp-server": {
++     "package": "openssh-sftp",
++     "output": "sftp-server"
++    }
++   }
++  },
++  "ca_bundle": {
++   "installed_as": "/etc/ssl/certs/ca-certificates.crt",
++   "in_images": "With Wi-Fi (the device data's wireless section)",
++   "sha256": "427c064216761a1e72a8b30f0d954d08cb6e4435a82091fb865afd20c8497285",
++   "bytes": 200116,
++   "certificates": 118,
++   "mozilla_as_of": "2026-11-05",
++   "url": "https://curl.se/ca/cacert-2026-11-05.pem",
++   "published_sha256": "https://curl.se/ca/cacert-2026-11-05.pem.sha256",
++   "downloaded": "2026-11-10",
++   "refresh": "With the RK3326's two ca_bundle pins (chips/rk3326/chip.json tls and wireless): curl's newest dated bundle and its .sha256, its roots counted by image/common.py parse_ca_bundle (80 to 400)."
++  },
++  "modules_evidence": "Each set read from its kernel build's modules.tgz, in the order of the archive's modules.dep."
++ },
++ "netapps": {
++  "comment": "Tailscale and Syncthing: the upstream static programs and each kernel build's tun.ko, staged by image/netapps.py on every root with Wi-Fi; ppts loads tun.ko at Tailscale's first start.",
++  "binaries": {
++   "tailscaled": {
++    "package": "tailscale",
++    "file": "tailscale_1.106.4_arm64.tgz",
++    "member": "tailscale_1.106.4_arm64/tailscaled",
++    "installed_as": "/usr/sbin/tailscaled"
++   },
++   "tailscale": {
++    "package": "tailscale",
++    "file": "tailscale_1.106.4_arm64.tgz",
++    "member": "tailscale_1.106.4_arm64/tailscale",
++    "installed_as": "/usr/sbin/tailscale"
++   },
++   "syncthing": {
++    "package": "syncthing",
++    "file": "syncthing-linux-arm64-v2.1.7.tar.gz",
++    "member": "syncthing-linux-arm64-v2.1.7/syncthing",
++    "installed_as": "/usr/sbin/syncthing"
++   }
++  },
++  "modules_evidence": "opi: tun.ko read from work/kernel-build/rk3566/opi/modules.tgz, with no dependencies."
++ },
++ "ports": {
++  "comment": "PortMaster: what image/ports.py stages when the frontend asks for Ports: Debian's bash, Python and tools, the SDL2 build, the extra port libraries and the loop and squashfs modules, which the menu loads before the first port.",
++  "libs": {
++   "manifest": "packages/debian-sets/ports-libs.json",
++   "default_dir": "work/h700-ports-libs/root"
++  },
++  "build": {
++   "manifest": "manifest/ports-build.json",
++   "default_dir": "work/ports-build/aarch64/install"
++  },
++  "extra": {
++   "manifest": "manifest/portlibs-build.json",
++   "default_dir": "work/portlibs-build/h700/install"
++  }
++ }
++}
+diff --git a/devices/gbc-opi-cm4-aio/device.json b/devices/gbc-opi-cm4-aio/device.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..dd46b2f13989d44307332a9973b67375ed9266c1
+--- /dev/null
++++ b/devices/gbc-opi-cm4-aio/device.json
+@@ -0,0 +1,12 @@
++{
++  "format": 2,
++  "chip": "rk3566",
++  "name": "GBC CM4 AIO Orange Pi CM4",
++  "title": "GBC CM4 AIO",
++  "pins": "manifest/gbc-opi-cm4-aio-image-inputs.json",
++  "display": {
++    "backlight_fallback": 100,
++    "width_px": 640,
++    "height_px": 576
++  }
++}
+diff --git a/locks/chips/rk3566/chip.json b/locks/chips/rk3566/chip.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..2f8e665c4e5cc892fb1fad521fbb660258c00404
+--- /dev/null
++++ b/locks/chips/rk3566/chip.json
+@@ -0,0 +1,160 @@
++{
++ "format": 1,
++ "of": "chips/rk3566/chip.json",
++ "comment": "The expected outputs of chips/rk3566/chip.json's builds (tools/lock_cm4.py, tools/locks.py)",
++ "locked": {
++  "kernel": {
++   "pins": {
++    "opi/Image": "3ff18275425582effdb2d58b14c377c5fa1bd307764e002058bef40d5a40ab1c",
++    "opi/gbc-opi-cm4-aio.dtb": "6ed5bb7f7c86875dd4a3859e07a3f109679975dcedbcf543f5deac21e1267377"
++   },
++   "config_sha256": "e4b06410374b464c8f5656245c023949a2ebf4d7e01b01315dddffa136826af4"
++  },
++  "busybox_boot": {
++   "sha256": "b16c83fb72202dd0f7223d97cc5bf61954355732b16027ac481de07e1c714e6f",
++   "bytes": 394976
++  },
++  "games_setup": {
++   "binaries": {
++    "ppgrow": {
++     "sha256": "d2417aa391e6bfbc84db2d41b87d97e63c61c79c537e53491c6a56e6ac02c4ea",
++     "bytes": 67088
++    }
++   }
++  },
++  "boot_control": {
++   "binaries": {
++    "ppbootctl": {
++     "sha256": "7330f0e3c3bcc5fe8f647c057a992c1964dfe0c4589ee04302ce15392512456c",
++     "bytes": 67080
++    }
++   }
++  },
++  "update": {
++   "binaries": {
++    "ppupdate": {
++     "sha256": "dc4484de7bf6788b527ad4772a2fdd2a722b2d1417f7d22f27204a75e760f6c1",
++     "bytes": 198176
++    }
++   }
++  },
++  "fat_repair": {
++   "binaries": {
++    "fsck_fat": {
++     "sha256": "4353e10edc2873300d204667e2958ce09082a260abf292b3dcb17105497ce8d8",
++     "bytes": 132896
++    },
++    "fsck_exfat": {
++     "sha256": "1621540fb00e0cf5e26289487318b35e1b859ba0892c1c3f097cbd2c3eed8ef8",
++     "bytes": 133968
++    }
++   }
++  },
++  "games": {
++   "modules": {
++    "opi": {
++     "archive_sha256": "cf65fe131675e993748a59945acc4f38c73699c918b26181ab7f62c919f7f314",
++     "files": {
++      "kernel/drivers/gpu/drm/drm_shmem_helper.ko": "eeb679e4d89c8fb6aa169738272b3ca34b7f0c2268f496ff3939e0db4cea4b21",
++      "kernel/drivers/gpu/drm/panfrost/panfrost.ko": "4c43401c99b78974a0a4469c662be7d5ac2ff9fa13137228ba3112b200ab148a",
++      "kernel/drivers/gpu/drm/scheduler/gpu-sched.ko": "d8e5a116d3935574146b192f0a3bb041e48f73ecee86328ec4ae6e634c18eab7"
++     },
++     "sets": {
++      "sound": {
++       "files": {
++        "kernel/sound/core/snd-pcm-dmaengine.ko": "a6dcb9341b8c84b23d333512484c5012e961f29729793050256efe1845cbf7a9",
++        "kernel/sound/core/snd-pcm.ko": "5989566c2a1f7ce56234e294e08678af0ee1efadd6df5f0d9cc754dcde2735e4",
++        "kernel/sound/core/snd-timer.ko": "ce89a0459295c7576746596b70dc7a34d1e11cc1850e7b1c15b1a9be31663a21",
++        "kernel/sound/core/snd.ko": "6dd2867b26e1ac2d23bf3dac8c1ad2344815124a3c5c9d90797406233f166051",
++        "kernel/sound/soc/codecs/snd-soc-pcm5102a.ko": "e8f832f001ba7cd44afe08a46f8de72c70ae944f3cd231f6aa6c193c251eb926",
++        "kernel/sound/soc/generic/snd-soc-simple-card-utils.ko": "afc7db4e7bdacff2ce4ac5b8642adbde6351f08ffc2afb5b5d69402ba430d93d",
++        "kernel/sound/soc/generic/snd-soc-simple-card.ko": "6f27ece57940921b7c79e93c77471e86aa90f363d8692d9d3e5cf06fbb6b15b3",
++        "kernel/sound/soc/rockchip/snd-soc-rockchip-i2s-tdm.ko": "0a69949d53f7b0f1fc02225d00c9f97c9e9695fb8d2ad9adf326f64b2c1d71bc",
++        "kernel/sound/soc/snd-soc-core.ko": "c1e8eec38d0458ef5eaab175e52495d02c2da461d5e4ab2a3d36c6c8531f2786",
++        "kernel/sound/soundcore.ko": "24221ebcbb866ad890abb6f290f21b64bc7d8f47aa8177a294358434c3cba9ab"
++       }
++      },
++      "games_card": {
++       "files": {
++        "kernel/fs/exfat/exfat.ko": "944b75a13eaed6ea27d1da96f51ed7112eb4ffd04cf9649c7d9d085dbf3dad29"
++       }
++      }
++     }
++    }
++   }
++  },
++  "wireless": {
++   "modules": {
++    "opi": {
++     "kernel/net/rfkill/rfkill.ko": "7259766c548f22016a26e297382509a338cd3d2a49471799d554bdb6800917a8",
++     "kernel/net/wireless/cfg80211.ko": "b6a81887908e3b5622cf9f85703d202cf0076b19284e7c34900e0fa2eb0034b0",
++     "kernel/drivers/net/wireless/broadcom/brcm80211/brcmutil/brcmutil.ko": "74e9c203b5bb12c02153cafb9bfdc5e78831b64ad10cc315b0223226862ea682",
++     "kernel/drivers/net/wireless/broadcom/brcm80211/brcmfmac/brcmfmac.ko": "6171db617c1c6f490d52e7a62b1e13b70ab7e63f23f6cc8f99c94d0e269739d2"
++    }
++   },
++   "tools": {
++    "binaries": {
++     "wpa_supplicant": {
++      "sha256": "367e015459b20e90344324215a372d2ece693893a1adc712b2e2f507fe969930",
++      "bytes": 859056
++     },
++     "wpa_cli": {
++      "sha256": "ae15696da65828593ec1c0b7dba96af8b7ba0932e6bb6bbf839ecfffe7aa73a5",
++      "bytes": 132912
++     },
++     "ppsntp": {
++      "sha256": "daa0dfbef8e272c0660876129c2efc59f66293e77fa97650355d3d220b6c894b",
++      "bytes": 132632
++     },
++     "ppxferd": {
++      "sha256": "d3072081f0e0546d086929e5236f3b37d1ee36171a316cae2ea575841f69da72",
++      "bytes": 198008
++     },
++     "dropbear": {
++      "sha256": "d8d93dca7ac835282704e488647fd72684a062c63484554a0dd1d02fd7046042",
++      "bytes": 461680
++     },
++     "sftp-server": {
++      "sha256": "a03fe56602224884195ff49ea827f5f9f4277986f4165fec5f1414270bd85206",
++      "bytes": 132688
++     }
++    }
++   }
++  },
++  "ports": {
++   "modules": {
++    "opi": {
++     "kernel/drivers/block/loop.ko": "266f44cf77380e8ffe060f0bf9d4c7ccd77bd36fb6ccc5eb2ca0efedcfd16b5d",
++     "kernel/fs/squashfs/squashfs.ko": "f852e4450f3ed80de9733d57907947c0c0b35dff98a9ae6884519b38a1aa6bec",
++     "kernel/lib/lz4/lz4_decompress.ko": "100ee5f4f7dc978eef14b33566f2753b36f89d62a5eed62134fc98821996a1c0",
++     "kernel/lib/lzo/lzo_decompress.ko": "4a1b0943804c9eb35273d5ada3c7c4c71d10804718ebf8beea450773ed262382",
++     "kernel/lib/xxhash.ko": "1c0d5c8d8837425c3b4d750c2518f4d0900486bac51c6775b05294e175a06a1e",
++     "kernel/lib/zlib_inflate/zlib_inflate.ko": "090b08345e4e2e3e7578fe5bcb5a96814532fed087b5c293869d2a50721d46f4",
++     "kernel/lib/zstd/zstd_common.ko": "63a3d3c1a7d050b82116ee8483a8b4e1f0f97cd8a5ea446bc86c5732b40e84ca",
++     "kernel/lib/zstd/zstd_decompress.ko": "94f6dafbaaa23997acabde664c0242390a56ce09eb642300b99a8b3927c08faa"
++    }
++   }
++  },
++  "netapps": {
++   "binaries": {
++    "tailscaled": {
++     "sha256": "809ee38942ec903502357dc664d34c62258c5589456cbb939aa715b0a08203c3",
++     "bytes": 41497793
++    },
++    "tailscale": {
++     "sha256": "701dfbd9be1a5170423bd5b01a6e8d21d27cfc692915b5bc28d0557dc8320629",
++     "bytes": 32075908
++    },
++    "syncthing": {
++     "sha256": "3381c439af70c31db557d02581d0665d279f9efac1d0ea6806835a5b80dc65c7",
++     "bytes": 31767992
++    }
++   },
++   "modules": {
++    "opi": {
++     "kernel/drivers/net/tun.ko": "d73f9b861b80f9d24a1763b03a7536a3da836518921f7a960884f8074fa2005e"
++    }
++   }
++  }
++ }
++}
+diff --git a/manifest/gbc-opi-cm4-aio-image-inputs.json b/manifest/gbc-opi-cm4-aio-image-inputs.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..57824fa3cc5a9262f6a7ad3cfe951690b094391f
+--- /dev/null
++++ b/manifest/gbc-opi-cm4-aio-image-inputs.json
+@@ -0,0 +1,12 @@
++{
++ "comment": "The GBC CM4 AIO with an Orange Pi CM4: its own part of the CM4 image builder's pins (devices/gbc-opi-cm4-aio/device.json \"pins\"); the loader, kernel and module sets are chip-wide (chips/rk3566/chip.json, merged by load_pins).",
++ "format": 1,
++ "chip": "chips/rk3566/chip.json",
++ "image_prefix": "gbcopi",
++ "device": {
++  "path": "devices/gbc-opi-cm4-aio",
++  "files": [
++   "device.json"
++  ]
++ }
++}

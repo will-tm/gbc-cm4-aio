@@ -1,0 +1,228 @@
+tools: the Compute Module chips' builds and locks
+
+The full build and the tests' inputs have both chips' kernels and loaders. The
+RK3566's kernel patches are numbered from 3001, the BCM2711's from 4001.
+lock_cm4.py writes the hashes that the image builder expects of a chip's
+kernel and loader.
+
+diff --git a/tools/clean_build.sh b/tools/clean_build.sh
+index 38c2919155df3713da555898a196e06bef8cf913..708e80e55ee12a42085497b7abc39d48b594d20d 100755
+--- a/tools/clean_build.sh
++++ b/tools/clean_build.sh
+@@ -224,8 +224,12 @@ step debs-btaudio debs packages/debian-sets/btaudio-libs.json work/h700-btaudio-
+ step debs-ppbt-build debs packages/ppbt-agent/build-debs.json work/ppbt-agent/sysroot
+ step kernel-rk3326 tools/build_kernel.sh rk3326 g7
+ step kernel-h700 tools/build_kernel.sh h700 h1
++step kernel-rk3566 tools/build_kernel.sh rk3566 opi
++step kernel-bcm2711 tools/build_kernel.sh bcm2711 rpi
+ step loader-h700 tools/build_loader_h700.sh
+ step loader-rk3326 tools/build_loader_rk3326.sh
++step loader-rk3566 tools/build_loader_rk3566.sh
++step loader-bcm2711 tools/build_loader_bcm2711.sh
+ step mesa tools/build_mesa.sh
+ step portlibs tools/build_portlibs.sh
+ step ports tools/build_ports.sh
+diff --git a/tools/kernel_recipe.py b/tools/kernel_recipe.py
+index cfd1cb187054432ae3cb0a711b5359d6c4591ea7..8df9857ff9537f112b6c098da4c894e9a3341d97 100644
+--- a/tools/kernel_recipe.py
++++ b/tools/kernel_recipe.py
+@@ -172,9 +172,10 @@ def plan(chip, kernel, root=ROOT):
+     if config_values(os.path.join(root, cfg)).get("CONFIG_LOCALVERSION") != f'"-pp1-{kernel}"':
+         raise RecipeError(f"{cfg}: CONFIG_LOCALVERSION is not \"-pp1-{kernel}\"")
+     lines.append(f"config {cfg}")
+-    first = {"rk3326": 1001, "h700": 2001}.get(chip)
++    first = {"rk3326": 1001, "h700": 2001, "rk3566": 3001, "bcm2711": 4001}.get(chip)
+     if first is None:
+-        raise RecipeError(f"{chip}: no patch number range (rk3326 1001-1999, h700 2001-2999)")
++        raise RecipeError(f"{chip}: no patch number range (rk3326 1001-1999, h700 2001-2999, rk3566 3001-3999, "
++                          "bcm2711 4001-4999)")
+     for label, rel_dir, entries, lo, hi in (("shared", SHARED, pkg.get("patches"), 1, 999),
+                                             ("chip", f"chips/{chip}/kernel/patches", data.get("patches"), first,
+                                              first + 998)):
+diff --git a/tools/lock_cm4.py b/tools/lock_cm4.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..3ef51e654b271813d7783e5d32b23c4846fc3366
+--- /dev/null
++++ b/tools/lock_cm4.py
+@@ -0,0 +1,128 @@
++#!/usr/bin/env python3
++"""lock_cm4.py CHIP: the locks of a Compute Module 4 chip (rk3566, bcm2711) from its builds.
++
++Writes locks/chips/<chip>/chip.json (the kernel's and tree's hashes, the .config's, every module set's files from the
++kernel build's modules.tgz, the static programs' hashes copied from the H700's lock) and
++locks/chips/<chip>/loader/pins.json (the loader build's outputs, from work/loader-build/<chip>/pins.json). Run it
++after tools/build_kernel.sh and the chip's loader build, then review the locks' diff. Host only, standard library.
++"""
++from __future__ import annotations
++
++import hashlib
++import json
++import os
++import sys
++import tarfile
++
++ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
++# The packages' outputs are the same static AArch64 programs on every chip: their hashes are the H700's.
++COPIED = ("busybox_boot", "games_setup", "boot_control", "update", "fat_repair")
++
++
++def sha(data: bytes) -> str:
++    return hashlib.sha256(data).hexdigest()
++
++
++def load(rel: str):
++    with open(os.path.join(ROOT, rel)) as fh:
++        return json.load(fh)
++
++
++def write_lock(rel: str, locked: dict, comment: str) -> None:
++    path = os.path.join(ROOT, "locks", rel)
++    os.makedirs(os.path.dirname(path), exist_ok=True)
++    with open(path, "w") as fh:
++        json.dump({"format": 1, "of": rel, "comment": comment, "locked": locked}, fh, indent=1)
++        fh.write("\n")
++    print(f"wrote locks/{rel}")
++
++
++def module_tree(archive: str):
++    """{rel: bytes} of the archive's modules and {rel: [deps]} from its modules.dep."""
++    files, deps = {}, {}
++    with tarfile.open(archive, "r:gz") as tar:
++        for info in tar.getmembers():
++            if not info.isreg():
++                continue
++            rel = info.name.split("/", 3)[3] if info.name.count("/") >= 3 else info.name
++            data = tar.extractfile(info).read()
++            if info.name.endswith("/modules.dep"):
++                for line in data.decode().splitlines():
++                    mod, rest = line.split(":", 1)
++                    deps[mod] = rest.split()
++            elif rel.endswith(".ko"):
++                files[rel] = data
++    return files, deps
++
++
++def closure(names: list, files: dict, deps: dict) -> dict:
++    """{rel: sha256} of the modules.dep closure of the named modules (module names, - and _ alike)."""
++    by_name = {os.path.basename(rel)[:-3].replace("-", "_"): rel for rel in files}
++    out, todo = {}, []
++    for name in names:
++        if name.replace("-", "_") not in by_name:
++            raise SystemExit(f"no module {name} in the kernel build")
++        todo.append(by_name[name.replace("-", "_")])
++    while todo:
++        rel = todo.pop()
++        if rel not in out:
++            out[rel] = sha(files[rel])
++            todo += deps[rel]
++    return dict(sorted(out.items()))
++
++
++def main(argv) -> int:
++    if len(argv) != 2:
++        print(__doc__, file=sys.stderr)
++        return 2
++    chip_name = argv[1]
++    rel = f"chips/{chip_name}/chip.json"
++    chip = load(rel)
++    h700 = load("locks/chips/h700/chip.json")["locked"]
++    kp = chip["kernel"]
++    kdir = os.path.join(ROOT, kp["default_dir"])
++    locked = {"kernel": {"pins": {}}}
++    for name in (kp["image"], kp["tree"]):
++        with open(os.path.join(kdir, name), "rb") as fh:
++            locked["kernel"]["pins"][name] = sha(fh.read())
++    with open(os.path.join(ROOT, kp["config"]), "rb") as fh:
++        locked["kernel"]["config_sha256"] = sha(fh.read())
++    for key in COPIED:
++        if key in chip:
++            locked[key] = h700[key]
++    games, wifi, ports, netapps = {}, {}, {}, {}
++    for build, item in chip["games"]["modules"].items():
++        archive = os.path.join(kdir, item["archive"])
++        files, deps = module_tree(archive)
++        with open(archive, "rb") as fh:
++            entry = {"archive_sha256": sha(fh.read()), "files": closure([item["load"]], files, deps)}
++        if item.get("sets"):
++            entry["sets"] = {name: {"files": closure(one["load"], files, deps)} for name, one in item["sets"].items()}
++        games[build] = entry
++        record = chip["device_defaults"].get("wireless")
++        if record:
++            want = [m["path"] for m in record["modules"]]
++            wifi[build] = {p: sha(files[p]) for p in want}
++        ports[build] = closure(["loop", "squashfs"], files, deps)
++        netapps[build] = closure(["tun"], files, deps)
++    locked["games"] = {"modules": games}
++    if "wireless" in chip:
++        locked["wireless"] = {"modules": wifi, "tools": h700["wireless"]["tools"]}
++    if "ports" in chip:
++        locked["ports"] = {"modules": ports}
++    if "netapps" in chip:
++        locked["netapps"] = {"binaries": h700["netapps"]["binaries"], "modules": netapps}
++    write_lock(rel, locked, f"The expected outputs of {rel}'s builds (tools/lock_cm4.py, tools/locks.py)")
++
++    loader = chip["loader"]
++    built = load(os.path.join(loader["default_dir"], "pins.json"))
++    outputs = {variant: {name: {"sha256": item["sha256"], "size": item["size"]} for name, item in files.items()
++                         if isinstance(item, dict) and "sha256" in item}
++               for variant, files in built["loaders"].items()}
++    write_lock(loader["pins_file"], {"outputs": outputs},
++               f"The expected outputs of {loader['pins_file']}'s builds ({loader['built_by']}; tools/lock_cm4.py)")
++    return 0
++
++
++if __name__ == "__main__":
++    sys.exit(main(sys.argv))
+diff --git a/tools/locks.py b/tools/locks.py
+index 0089935faae3c150d6b9ddc5c5f1559e796feaf0..f716b86d7748303e8a5a45e92ea4a9b1c580efea 100644
+--- a/tools/locks.py
++++ b/tools/locks.py
+@@ -44,6 +44,10 @@ SPEC = {
+     "chips/h700/chip.json": _CHIP,
+     "chips/h700/loader/pins.json": _LOADER,
+     "chips/rk3326/loader-mainline/pins.json": _LOADER,
++    "chips/rk3566/chip.json": _CHIP,
++    "chips/rk3566/loader/pins.json": _LOADER,
++    "chips/bcm2711/chip.json": _CHIP,
++    "chips/bcm2711/loader/pins.json": _LOADER,
+     "manifest/a10mini-v4-image-inputs.json": [("kernel", "pins")],
+     "manifest/r36s-image-inputs.json": [("kernel", "pins")],
+     "manifest/r36s-universal-image-inputs.json": [("kernel", "pins")],
+diff --git a/tools/prepare_tests.py b/tools/prepare_tests.py
+index fbd3e418d5313dd9addd12ff1d11b0909b84eefc..62b7bd17e736365a0ec879d0338d4327cba0d439 100755
+--- a/tools/prepare_tests.py
++++ b/tools/prepare_tests.py
+@@ -47,7 +47,7 @@ DEBIAN_SETS = (
+     ("debs-btaudio", "packages/debian-sets/btaudio-libs.json", "work/h700-btaudio-libs"),
+     ("debs-ppbt-build", "packages/ppbt-agent/build-debs.json", "work/ppbt-agent/sysroot"),
+ )
+-H700_LOADER = ("chips/h700/loader/pins.json", "work/loader-build/h700", "tools/build_loader_h700.sh")
++LOADERS = ("h700", "rk3566", "bcm2711")   # chips/<chip>/loader/pins.json, tools/build_loader_<chip>.sh
+ MENU_ENV = {"MESA_TARBALL": "work/mesa-build/h700/mesa-install.tar.gz", "MESA_INSTALL": "work/mesa-build/h700/install",
+             "GL_BUILD_DIR": "work/gl-build-debs", "GLVND_DIR": "work/h700-glvnd", "GAMES_LIBS": "work/h700-libs/root"}
+ 
+@@ -82,7 +82,7 @@ def sha256(path):
+ 
+ def pinned_builds(pp):
+     """The builds an image reads by their pins: each chip's current kernels (chips/*/kernel/kernels.json), the
+-    RK3326 U-Boot variants (chips/rk3326/chip.json) and the H700 loaders (chips/h700/loader/pins.json)."""
++    RK3326 U-Boot variants (chips/rk3326/chip.json) and the other chips' loaders (LOADERS)."""
+     out = []
+     for chip in sorted(os.listdir(os.path.join(pp, "chips"))):
+         path = os.path.join(pp, "chips", chip, "kernel", "kernels.json")
+@@ -107,10 +107,11 @@ def pinned_builds(pp):
+                 seen.add(folder)
+                 outputs = locks.read(pp, v["pins_file"])["outputs"][v["loader"]]
+                 out.append(Input(f"loader-{chip}-{v['loader']}", folder, v["built_by"], pins=file_pins(outputs)))
+-    pins_file, out_dir, command = H700_LOADER
+-    for loader, outputs in sorted(locks.read(pp, pins_file)["outputs"].items()):
+-        if isinstance(outputs, dict):
+-            out.append(Input(f"loader-h700-{loader}", f"{out_dir}/{loader}", command, pins=file_pins(outputs)))
++    for chip in LOADERS:
++        for loader, outputs in sorted(locks.read(pp, f"chips/{chip}/loader/pins.json")["outputs"].items()):
++            if isinstance(outputs, dict):
++                out.append(Input(f"loader-{chip}-{loader}", f"work/loader-build/{chip}/{loader}",
++                                 f"tools/build_loader_{chip}.sh", pins=file_pins(outputs)))
+     return out
+ 
+ 

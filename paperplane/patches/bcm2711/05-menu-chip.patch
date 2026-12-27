@@ -1,0 +1,68 @@
+bcm2711: the menu's data for the chip
+
+The names Linux has for its display (vc4), its GPU (V3D) and its I2S
+controller.
+
+diff --git a/frontend/chips/bcm2711.json b/frontend/chips/bcm2711.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..f090e3edf78ec507e87aa6ef4bab5de999ef1301
+--- /dev/null
++++ b/frontend/chips/bcm2711.json
+@@ -0,0 +1,7 @@
++{
++  "comment": "The BCM2711's values for the frontend's templates (frontend/templates/*.in, scripts/render_frontend.py): the GBC CM4 AIO with a Raspberry Pi CM4, the RK3566's board, so its values (\"like\") but for the GPU's driver.",
++  "like": "rk3566",
++  "values": {
++    "gpu_driver": "V3D"
++  }
++}
+diff --git a/src/chip/bcm2711/chip_bcm2711.c b/src/chip/bcm2711/chip_bcm2711.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..cd5bc84d96ac8026bf8743814e27b953b65a3896
+--- /dev/null
++++ b/src/chip/bcm2711/chip_bcm2711.c
+@@ -0,0 +1,44 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++/* PaperPlane menu: the BCM2711's table (chip.h): the GBC CM4 AIO with a Raspberry Pi CM4 on PaperPlane's Linux 7.2. The
++ * board's values and their evidence are in kernel_cm4_mainline.h. */
++#include "chip.h"
++#include "input.h"
++#include "kernel_cm4_mainline.h"
++
++static const struct pp_keymap g_keys[] = { PP_CM4_KEYS };
++
++const struct pp_chip pp_chip_bcm2711 = {
++	.id = PP_CHIP_ID_BCM2711,
++	.name = "bcm2711",
++	.compatible = "brcm,bcm2711",
++	.panel_w = PP_CM4_PANEL_W, .panel_h = PP_CM4_PANEL_H,
++	.rot180 = 0,
++	.fb_alpha = 0,
++	.kms_driver = "vc4", /* drivers/gpu/drm/vc4/vc4_drv.c; the V3D's card is "v3d" */
++	.kms_early = 1,
++	.fb0_black = 1,
++	.keys = g_keys, .nkeys = (int)(sizeof g_keys / sizeof g_keys[0]),
++	.key_a = 305, /* BTN_EAST, the A button */
++	.f_name = "Menu",
++	.thumbs = 0,
++	.hwtest = 0,
++	.gpu_device = "fec00000.gpu", /* the V3D 4.2: gpu@7ec00000 on the bus at 0xfc000000, arch/arm/boot/dts/broadcom/bcm2711.dtsi */
++	.gpu_module = "v3d",
++	.i2s_module = "snd_soc_bcm2835_i2s",
++	.cpu_max_khz = 0,
++	.ra_log_keep = 12,
++	.ra_log_mesa = 1,
++	.ra_gba = PP_CM4_RA_GBA,
++	.n64_options = PP_CM4_N64_OPTIONS,
++	.game_wake_light_first = 0,
++	.wake_alarm_rtc1 = 0,
++	.sleep_tests = 0,
++	.hdmi = 0,
++	.bluetooth = 0,
++	.card_waiting = NULL,
++	.sound_lead_ms = 0,
++	.sound_runs_on = 1,
++	.rot180_env = NULL,
++	.bat_capacity = PP_CM4_BAT_CAPACITY, .bat_status = PP_CM4_BAT_STATUS, .bat_voltage = PP_CM4_BAT_VOLTAGE,
++	.bat_usb_online = PP_CM4_BAT_USB_ONLINE, .bat_ac_online = NULL,
++};

@@ -1,0 +1,1735 @@
+packages: RetroArch, the cores and PPSSPP for both modules
+
+PaperPlane builds them once per chip, with its CPU's flags: the RK3566 has
+the Cortex-A55, the BCM2711 the Cortex-A72. For both, ParaLLEl N64 has a patch
+that puts the Nintendo 64's buttons on a pad without shoulder buttons.
+
+diff --git a/locks/packages/libretro/pins.json b/locks/packages/libretro/pins.json
+index c1744e57bf12a9fd8fd76a6b0951d273709231ce..a16b7ef68a045af56ffee063fb318a43cf95b47d 100644
+--- a/locks/packages/libretro/pins.json
++++ b/locks/packages/libretro/pins.json
+@@ -12,6 +12,14 @@
+     "h700": {
+      "sha256": "a8529e84572004fd986f43ecfa73bd455c2b8ce5acd65e40a7d9a000e3244875",
+      "bytes": 1102784
++    },
++    "rk3566": {
++     "sha256": "a8529e84572004fd986f43ecfa73bd455c2b8ce5acd65e40a7d9a000e3244875",
++     "bytes": 1102784
++    },
++    "bcm2711": {
++     "sha256": "3fb1918c1de80f9a6da2f324a46a44934374449e2277439002600d9d68fb96a4",
++     "bytes": 1037248
+     }
+    },
+    "libretro-gambatte": {
+@@ -22,6 +30,14 @@
+     "h700": {
+      "sha256": "20ab7f8dfacb03fd6e6f34c3a1b919babd99c5b4de5ee1cb586920b6ff8d7aa2",
+      "bytes": 4830384
++    },
++    "rk3566": {
++     "sha256": "ae817bff6fd8cc70c0ddc1da0ace7648129df6d2ec2a2173b6d2b0d099813581",
++     "bytes": 4830384
++    },
++    "bcm2711": {
++     "sha256": "2e4cc3d100d5da9f925918ece23fa06c2d46b217d085f69b5ab5b5862af68662",
++     "bytes": 4830384
+     }
+    },
+    "libretro-fceumm": {
+@@ -32,6 +48,14 @@
+     "h700": {
+      "sha256": "f9169246f0179e547c1317e4d83fc8e963da7771683fedc8bbe3a911dfc4dcba",
+      "bytes": 4480848
++    },
++    "rk3566": {
++     "sha256": "f9169246f0179e547c1317e4d83fc8e963da7771683fedc8bbe3a911dfc4dcba",
++     "bytes": 4480848
++    },
++    "bcm2711": {
++     "sha256": "2dab004cf4afdbba837f3f4814d35c352a611b9aed408ff602e9504231b7dd5c",
++     "bytes": 4480848
+     }
+    },
+    "libretro-snes9x": {
+@@ -42,6 +66,14 @@
+     "h700": {
+      "sha256": "8f09a367d02ea9ee91b21ad0f3e604f1d480a333e5feac0094a11e5973431209",
+      "bytes": 2840848
++    },
++    "rk3566": {
++     "sha256": "d47bce66206a4112eaf1991c1be5f43482719f71d4fb8c3f29205198dceb8cbe",
++     "bytes": 2840848
++    },
++    "bcm2711": {
++     "sha256": "14c760e0ede0423ea2230924daf38323e7b1fff3105be0cb358ec1008a4d7899",
++     "bytes": 2840848
+     }
+    },
+    "libretro-pcsx-rearmed": {
+@@ -52,6 +84,14 @@
+     "h700": {
+      "sha256": "14e0927b6a032623b097a6edc446f3dc5b1109f7a5be772511fa1b80ab9b60d3",
+      "bytes": 1794376
++    },
++    "rk3566": {
++     "sha256": "0d8924f4704ec880286acd39d5f92c3bc042007b6ca1abecbcaf57e6f26076f9",
++     "bytes": 1794360
++    },
++    "bcm2711": {
++     "sha256": "917524c32414d3704ae075f60eb92bd8b8642c6fbcd37638bc0c5c311ba573db",
++     "bytes": 1794376
+     }
+    },
+    "libretro-picodrive": {
+@@ -62,6 +102,14 @@
+     "h700": {
+      "sha256": "9660688ac02f5cb343c04c6a4e4d55ecced489f69797fa031eb9e354d5ac638e",
+      "bytes": 1719872
++    },
++    "rk3566": {
++     "sha256": "9660688ac02f5cb343c04c6a4e4d55ecced489f69797fa031eb9e354d5ac638e",
++     "bytes": 1719872
++    },
++    "bcm2711": {
++     "sha256": "24857359de034792da285bb4df6cd988150083bdbbf711716b8448403f55b944",
++     "bytes": 1719872
+     }
+    },
+    "libretro-mgba": {
+@@ -72,6 +120,14 @@
+     "h700": {
+      "sha256": "b39eb93c95c465ac07b9c85100aad63dbf5b4a7d70cc24e88c762ff07fe20011",
+      "bytes": 3304952
++    },
++    "rk3566": {
++     "sha256": "5614ae02f47fb9151814dd25a00b152a64b8ba81798d323d90e081f839730fd1",
++     "bytes": 3304952
++    },
++    "bcm2711": {
++     "sha256": "eb441d2630af82eef98a6dd5cdeb143b55e711b622d7ef7c1e1a003a5b4dbe62",
++     "bytes": 3304952
+     }
+    },
+    "libretro-beetle-pce-fast": {
+@@ -82,6 +138,14 @@
+     "h700": {
+      "sha256": "c92329de3845700c9b01a0474c4e57bdd94bee73fdad165c7f75f67876ac651d",
+      "bytes": 4510464
++    },
++    "rk3566": {
++     "sha256": "c92329de3845700c9b01a0474c4e57bdd94bee73fdad165c7f75f67876ac651d",
++     "bytes": 4510464
++    },
++    "bcm2711": {
++     "sha256": "047f561fd53bab7c6c139ffed7f938c847be5e3b756d655a20ad7204558bf0ed",
++     "bytes": 4510464
+     }
+    },
+    "libretro-race": {
+@@ -92,6 +156,14 @@
+     "h700": {
+      "sha256": "9d2589a31a52704059789d82f0931bdb3abaee49550cbcbbd4876893d650477d",
+      "bytes": 443552
++    },
++    "rk3566": {
++     "sha256": "9d2589a31a52704059789d82f0931bdb3abaee49550cbcbbd4876893d650477d",
++     "bytes": 443552
++    },
++    "bcm2711": {
++     "sha256": "9dacb56ca66f6c2350043a350ebd40dc3862d1b5f5181a5f7bea5d7f7a7d06bd",
++     "bytes": 443552
+     }
+    },
+    "libretro-fake08": {
+@@ -102,6 +174,14 @@
+     "h700": {
+      "sha256": "0b44ec2ea6bc19d0702d9ad947cdb111c71bce93ffb8ce82a214149a96708c2e",
+      "bytes": 871384
++    },
++    "rk3566": {
++     "sha256": "0783373e5a828135961480dec3b4a77b920511230f61a8e7f8df4a00562ccd4b",
++     "bytes": 871376
++    },
++    "bcm2711": {
++     "sha256": "048ed347bc08b2f26ab4bb84a98a98f8de1c87f92d0bf00070384dcfbc801a09",
++     "bytes": 871384
+     }
+    },
+    "libretro-pokemini": {
+@@ -112,6 +192,14 @@
+     "h700": {
+      "sha256": "33c87d246ea2dbf5ab316c952fa1dc38d7ef342efeb00984d01ad42941114953",
+      "bytes": 405344
++    },
++    "rk3566": {
++     "sha256": "33c87d246ea2dbf5ab316c952fa1dc38d7ef342efeb00984d01ad42941114953",
++     "bytes": 405344
++    },
++    "bcm2711": {
++     "sha256": "4322ade456c66db80abda2abb4afc2e26f62113cb3b7da86ad0f111740e3683f",
++     "bytes": 339808
+     }
+    },
+    "libretro-beetle-wswan": {
+@@ -122,6 +210,14 @@
+     "h700": {
+      "sha256": "168b279038a651125fcd0602ad322a232cef900d2062266a590b3fbb56ba46ee",
+      "bytes": 1189408
++    },
++    "rk3566": {
++     "sha256": "168b279038a651125fcd0602ad322a232cef900d2062266a590b3fbb56ba46ee",
++     "bytes": 1189408
++    },
++    "bcm2711": {
++     "sha256": "2d9757cb7eb8480b69cc0cb2fb6e5badd9e78fbbd922a8484ef60b5479da3b19",
++     "bytes": 1189408
+     }
+    },
+    "libretro-potator": {
+@@ -132,6 +228,14 @@
+     "h700": {
+      "sha256": "c4fddb1838bb5985fff81ff330dfe483839bc04c55ebbf4aa5a13d0e58771859",
+      "bytes": 78936
++    },
++    "rk3566": {
++     "sha256": "c4fddb1838bb5985fff81ff330dfe483839bc04c55ebbf4aa5a13d0e58771859",
++     "bytes": 78936
++    },
++    "bcm2711": {
++     "sha256": "ab74ba3d146a3dce7900c40e7b3aff8bb07d4fe838121f8563299a705925daa7",
++     "bytes": 78936
+     }
+    },
+    "libretro-fbneo": {
+@@ -142,6 +246,14 @@
+     "h700": {
+      "sha256": "029584d4f3ace776f04dd4701ff17d40c3305e499b4441cbb16d6124413f086a",
+      "bytes": 65882512
++    },
++    "rk3566": {
++     "sha256": "b2f0ee1e429ee965bdc684ef3a9bfdce1ab8f4072ac403c2d5239ef729aa05f0",
++     "bytes": 65882496
++    },
++    "bcm2711": {
++     "sha256": "519f68d6b8804720f48a85560fea675c556c221f38d3b4af10f57a2e59033b06",
++     "bytes": 65816960
+     }
+    },
+    "libretro-stella": {
+@@ -152,6 +264,14 @@
+     "h700": {
+      "sha256": "4bbda6a61bb4f6e95aa33b32c5261724ccd559e0673897e95d879e090d558b26",
+      "bytes": 5331168
++    },
++    "rk3566": {
++     "sha256": "651d7e9c0c75d016d052faa2bfa4fa86db7561153c28c45d981dab89057ce055",
++     "bytes": 5331160
++    },
++    "bcm2711": {
++     "sha256": "595c36e1f10aafe2de7bf6599505908556ffe9f81382857c382c62901b5caeaf",
++     "bytes": 5331168
+     }
+    },
+    "libretro-handy": {
+@@ -162,6 +282,14 @@
+     "h700": {
+      "sha256": "c2725fa9b5f0b24690d7df5daf80aed1525ab28985e601eec763b98f64cb5800",
+      "bytes": 887024
++    },
++    "rk3566": {
++     "sha256": "c2725fa9b5f0b24690d7df5daf80aed1525ab28985e601eec763b98f64cb5800",
++     "bytes": 887024
++    },
++    "bcm2711": {
++     "sha256": "be226f43281ce7314b0e8a6ad352d2814eee7ff4fed8c9de73a1d3c816ab57a1",
++     "bytes": 887024
+     }
+    },
+    "libretro-parallel-n64": {
+@@ -172,6 +300,14 @@
+     "h700": {
+      "sha256": "6e403eb7b68ddd49a559a996b2ebc8dbaa88c97cde9c8d32288998872bea6a0c",
+      "bytes": 3998928
++    },
++    "rk3566": {
++     "sha256": "250b6b2fea5ea8696f1aec1c0fcc98a0536fd634d957b24d12f56e387919778a",
++     "bytes": 3998928
++    },
++    "bcm2711": {
++     "sha256": "33dd59fad0afc70ff8b95bff078ca82ddf7eeb705a8406b88403b03b8757a16c",
++     "bytes": 3998912
+     }
+    },
+    "libretro-flycastvl": {
+@@ -182,6 +318,14 @@
+     "h700": {
+      "sha256": "3a850d5fca0b7eb9673bde3cb7fc52d3a3301025a2864db5e76c77f948cf583d",
+      "bytes": 22617464
++    },
++    "rk3566": {
++     "sha256": "b624e93c5526563cf49db7afc606dd7e0fb141477562743a00b95ece800bbcb0",
++     "bytes": 22617464
++    },
++    "bcm2711": {
++     "sha256": "fd45ef8ea3025226973389d7b5fa981751ad310ada10ebf384e1bcacc4b09c0b",
++     "bytes": 22617464
+     }
+    },
+    "libretro-ppsspp": {
+@@ -192,6 +336,14 @@
+     "h700": {
+      "sha256": "719c7d495141acfb3f1a2587ef695ff7c35a5cd2a58564a279e31ce5690e8952",
+      "bytes": 20116976
++    },
++    "rk3566": {
++     "sha256": "ac0c78c9cde6b3d30af0df2baef0a93cc39f72370342b3d2753139ef1f51fea8",
++     "bytes": 20051440
++    },
++    "bcm2711": {
++     "sha256": "a1e1a4921397752aabc50c0bfb2713f481942e2e5e4ad10daa9e8945245526a1",
++     "bytes": 20051440
+     }
+    }
+   },
+@@ -204,6 +356,14 @@
+     "h700": {
+      "sha256": "2542c8f0c77ff63659933aa99845d032405b48dce278cdcddef6994c77e4ad27",
+      "bytes": 737280
++    },
++    "rk3566": {
++     "sha256": "2542c8f0c77ff63659933aa99845d032405b48dce278cdcddef6994c77e4ad27",
++     "bytes": 737280
++    },
++    "bcm2711": {
++     "sha256": "2542c8f0c77ff63659933aa99845d032405b48dce278cdcddef6994c77e4ad27",
++     "bytes": 737280
+     }
+    },
+    "libretro-ppsspp": {
+@@ -214,6 +374,14 @@
+     "h700": {
+      "sha256": "329e244a14ecbb0c68d3fa9a4976b832f8482f285ea0b7973a4ad9f0abcc85ca",
+      "bytes": 12892160
++    },
++    "rk3566": {
++     "sha256": "329e244a14ecbb0c68d3fa9a4976b832f8482f285ea0b7973a4ad9f0abcc85ca",
++     "bytes": 12892160
++    },
++    "bcm2711": {
++     "sha256": "329e244a14ecbb0c68d3fa9a4976b832f8482f285ea0b7973a4ad9f0abcc85ca",
++     "bytes": 12892160
+     }
+    }
+   }
+diff --git a/locks/packages/ppsspp-standalone/pins.json b/locks/packages/ppsspp-standalone/pins.json
+index 03d3f32601149ec59ae2680266a003a1be9e1bf8..cb66cb3a542941e335142aff7066b9aff9717ebc 100644
+--- a/locks/packages/ppsspp-standalone/pins.json
++++ b/locks/packages/ppsspp-standalone/pins.json
+@@ -11,6 +11,14 @@
+    "h700": {
+     "sha256": "fe238aab542683df4cfbe11d405d03b11e0ea6db5b3a8cc01fb0485a349a0335",
+     "bytes": 31242240
++   },
++   "rk3566": {
++    "sha256": "9662886be012f42cbc833967823495ac17f12cd0567a05812f45c4639008d455",
++    "bytes": 31242240
++   },
++   "bcm2711": {
++    "sha256": "8e6231c1f0bd72f1099465c725eaa033b8b0bc3cf4b58c77b80738052d550c74",
++    "bytes": 31119360
+    }
+   }
+  }
+diff --git a/locks/packages/retroarch/pins.json b/locks/packages/retroarch/pins.json
+index 468a4ea0a41a9517f71976874345fb788e0d5edc..95c2ac9bd661e08496c8321d77e61ba304de2cf5 100644
+--- a/locks/packages/retroarch/pins.json
++++ b/locks/packages/retroarch/pins.json
+@@ -11,6 +11,14 @@
+    "h700": {
+     "sha256": "76c8f206ad1d133c2df873badc16287eeebb247bd063ad5c63c09190a9db5541",
+     "bytes": 12699024
++   },
++   "rk3566": {
++    "sha256": "6532b06523bd8169c46f7a185a15c4905a563164845c99d0c2f28887813b9a13",
++    "bytes": 12699008
++   },
++   "bcm2711": {
++    "sha256": "366a2d2531afb064fa88488c137fb8c054b74b3309d5ec5d95819498f555c013",
++    "bytes": 12633472
+    }
+   }
+  }
+diff --git a/packages/libretro-beetle-pce-fast/build.sh b/packages/libretro-beetle-pce-fast/build.sh
+index 34124a128ccf476e1a8a2fd85b7c467a99120b96..c03e41d8e5ad19b35abe872ba7af305057bea617 100644
+--- a/packages/libretro-beetle-pce-fast/build.sh
++++ b/packages/libretro-beetle-pce-fast/build.sh
+@@ -1,4 +1,5 @@
+-# Beetle PCE Fast (Mednafen PC Engine), the libretro core mednafen_pce_fast_libretro.so, for one chip (tools/pkg.py: libretro-beetle-pce-fast:rk3326, libretro-beetle-pce-fast:h700):
++# Beetle PCE Fast (Mednafen PC Engine), the libretro core mednafen_pce_fast_libretro.so, for one chip (tools/pkg.py: libretro-beetle-pce-fast:rk3326, libretro-beetle-pce-fast:h700,
++# libretro-beetle-pce-fast:rk3566, libretro-beetle-pce-fast:bcm2711):
+ # packages/libretro-beetle-pce-fast/package.json. The helpers (unpack, run, check_flag, put) are
+ # packages/libretro/core.sh's.
+ . /in/packages/libretro/core.sh
+diff --git a/packages/libretro-beetle-pce-fast/package.json b/packages/libretro-beetle-pce-fast/package.json
+index 14711fda256626007f48fb23d93d2e6f9b7a8cee..8e44c67dd9eefc4eedec9e6cba556600ca113d4e 100644
+--- a/packages/libretro-beetle-pce-fast/package.json
++++ b/packages/libretro-beetle-pce-fast/package.json
+@@ -1,5 +1,5 @@
+ {
+-  "comment": "Beetle PCE Fast (Mednafen PC Engine), a libretro core of the custom menu (mednafen_pce_fast_libretro.so): the pinned upstream source, built per chip by tools/pkg.py (libretro-beetle-pce-fast:rk3326, libretro-beetle-pce-fast:h700) into the build cache: build.sh with packages/libretro/core.sh in the glibc SDK, set retroarch, the chip's -mcpu the only difference. SOURCE_DATE_EPOCH: PCSX ReARMed's commit time, the same for every core (it writes __DATE__). Expected outputs: packages/libretro/pins.json and its lock.",
++  "comment": "Beetle PCE Fast (Mednafen PC Engine), a libretro core of the custom menu (mednafen_pce_fast_libretro.so): the pinned upstream source, built per chip by tools/pkg.py (libretro-beetle-pce-fast:rk3326, libretro-beetle-pce-fast:h700, libretro-beetle-pce-fast:rk3566, libretro-beetle-pce-fast:bcm2711) into the build cache: build.sh with packages/libretro/core.sh in the glibc SDK, set retroarch, the chip's -mcpu the only difference. SOURCE_DATE_EPOCH: PCSX ReARMed's commit time, the same for every core (it writes __DATE__). Expected outputs: packages/libretro/pins.json and its lock.",
+   "format": 1,
+   "name": "libretro-beetle-pce-fast",
+   "version": "2de1ce1c3f23",
+@@ -31,6 +31,12 @@
+       },
+       "h700": {
+         "PP_CPU": "-mcpu=cortex-a53"
++      },
++      "rk3566": {
++        "PP_CPU": "-mcpu=cortex-a55"
++      },
++      "bcm2711": {
++        "PP_CPU": "-mcpu=cortex-a72"
+       }
+     },
+     "outputs": [
+diff --git a/packages/libretro-beetle-wswan/build.sh b/packages/libretro-beetle-wswan/build.sh
+index 9d6298e1728e8593000ed6331b56d8c6c8e1fc13..daa43fe2a037a243d2869c77bd30545baa7b126f 100644
+--- a/packages/libretro-beetle-wswan/build.sh
++++ b/packages/libretro-beetle-wswan/build.sh
+@@ -1,4 +1,5 @@
+-# Beetle WonderSwan (Mednafen WonderSwan), the libretro core mednafen_wswan_libretro.so, for one chip (tools/pkg.py: libretro-beetle-wswan:rk3326, libretro-beetle-wswan:h700):
++# Beetle WonderSwan (Mednafen WonderSwan), the libretro core mednafen_wswan_libretro.so, for one chip (tools/pkg.py: libretro-beetle-wswan:rk3326, libretro-beetle-wswan:h700,
++# libretro-beetle-wswan:rk3566, libretro-beetle-wswan:bcm2711):
+ # packages/libretro-beetle-wswan/package.json. The helpers (unpack, run, check_flag, put) are
+ # packages/libretro/core.sh's.
+ . /in/packages/libretro/core.sh
+diff --git a/packages/libretro-beetle-wswan/package.json b/packages/libretro-beetle-wswan/package.json
+index 075c70db3bb5ce1cc20bd4fd60feb8d55dffea61..526e6e7621f5b6b25e0c34b21c3b59bef9c626db 100644
+--- a/packages/libretro-beetle-wswan/package.json
++++ b/packages/libretro-beetle-wswan/package.json
+@@ -1,5 +1,5 @@
+ {
+-  "comment": "Beetle WonderSwan (Mednafen WonderSwan), a libretro core of the custom menu (mednafen_wswan_libretro.so): the pinned upstream source, built per chip by tools/pkg.py (libretro-beetle-wswan:rk3326, libretro-beetle-wswan:h700) into the build cache: build.sh with packages/libretro/core.sh in the glibc SDK, set retroarch, the chip's -mcpu the only difference. SOURCE_DATE_EPOCH: PCSX ReARMed's commit time, the same for every core (it writes __DATE__). Expected outputs: packages/libretro/pins.json and its lock.",
++  "comment": "Beetle WonderSwan (Mednafen WonderSwan), a libretro core of the custom menu (mednafen_wswan_libretro.so): the pinned upstream source, built per chip by tools/pkg.py (libretro-beetle-wswan:rk3326, libretro-beetle-wswan:h700, libretro-beetle-wswan:rk3566, libretro-beetle-wswan:bcm2711) into the build cache: build.sh with packages/libretro/core.sh in the glibc SDK, set retroarch, the chip's -mcpu the only difference. SOURCE_DATE_EPOCH: PCSX ReARMed's commit time, the same for every core (it writes __DATE__). Expected outputs: packages/libretro/pins.json and its lock.",
+   "format": 1,
+   "name": "libretro-beetle-wswan",
+   "version": "4b01295838ea",
+@@ -31,6 +31,12 @@
+       },
+       "h700": {
+         "PP_CPU": "-mcpu=cortex-a53"
++      },
++      "rk3566": {
++        "PP_CPU": "-mcpu=cortex-a55"
++      },
++      "bcm2711": {
++        "PP_CPU": "-mcpu=cortex-a72"
+       }
+     },
+     "outputs": [
+diff --git a/packages/libretro-fake08/build.sh b/packages/libretro-fake08/build.sh
+index eb46cb044f6455b1c57f381e25556e7d603d04fa..dedaca2ed0796eeb88cd905e830ef6c90a6426f7 100644
+--- a/packages/libretro-fake08/build.sh
++++ b/packages/libretro-fake08/build.sh
+@@ -1,4 +1,5 @@
+-# fake-08, the libretro core fake08_libretro.so, for one chip (tools/pkg.py: libretro-fake08:rk3326, libretro-fake08:h700):
++# fake-08, the libretro core fake08_libretro.so, for one chip (tools/pkg.py: libretro-fake08:rk3326, libretro-fake08:h700,
++# libretro-fake08:rk3566, libretro-fake08:bcm2711):
+ # packages/libretro-fake08/package.json. The helpers (unpack, run, check_flag, put) are
+ # packages/libretro/core.sh's.
+ . /in/packages/libretro/core.sh
+diff --git a/packages/libretro-fake08/package.json b/packages/libretro-fake08/package.json
+index e2a63c2caea0dbf91bd2b28ac984ec12ab143514..e4245d9b3b92791a9a5e23a3f3585da14062cd74 100644
+--- a/packages/libretro-fake08/package.json
++++ b/packages/libretro-fake08/package.json
+@@ -1,5 +1,5 @@
+ {
+-  "comment": "fake-08, a libretro core of the custom menu (fake08_libretro.so): the pinned upstream source, built per chip by tools/pkg.py (libretro-fake08:rk3326, libretro-fake08:h700) into the build cache: build.sh with packages/libretro/core.sh in the glibc SDK, set retroarch, the chip's -mcpu the only difference. SOURCE_DATE_EPOCH: PCSX ReARMed's commit time, the same for every core (it writes __DATE__). Expected outputs: packages/libretro/pins.json and its lock.",
++  "comment": "fake-08, a libretro core of the custom menu (fake08_libretro.so): the pinned upstream source, built per chip by tools/pkg.py (libretro-fake08:rk3326, libretro-fake08:h700, libretro-fake08:rk3566, libretro-fake08:bcm2711) into the build cache: build.sh with packages/libretro/core.sh in the glibc SDK, set retroarch, the chip's -mcpu the only difference. SOURCE_DATE_EPOCH: PCSX ReARMed's commit time, the same for every core (it writes __DATE__). Expected outputs: packages/libretro/pins.json and its lock.",
+   "format": 1,
+   "name": "libretro-fake08",
+   "version": "814991a2571a",
+@@ -44,6 +44,12 @@
+       },
+       "h700": {
+         "PP_CPU": "-mcpu=cortex-a53"
++      },
++      "rk3566": {
++        "PP_CPU": "-mcpu=cortex-a55"
++      },
++      "bcm2711": {
++        "PP_CPU": "-mcpu=cortex-a72"
+       }
+     },
+     "outputs": [
+diff --git a/packages/libretro-fbneo/build.sh b/packages/libretro-fbneo/build.sh
+index 3281491638cce98d8c1db4688fe2c87f70fcf257..ea1918d16df44f48711be4a4cd2bc186fa2e4ecb 100644
+--- a/packages/libretro-fbneo/build.sh
++++ b/packages/libretro-fbneo/build.sh
+@@ -1,4 +1,5 @@
+-# FinalBurn Neo, the libretro core fbneo_libretro.so and its system files fbneo-system.tar, for one chip (tools/pkg.py: libretro-fbneo:rk3326, libretro-fbneo:h700).
++# FinalBurn Neo, the libretro core fbneo_libretro.so and its system files fbneo-system.tar, for one chip (tools/pkg.py: libretro-fbneo:rk3326, libretro-fbneo:h700,
++# libretro-fbneo:rk3566, libretro-fbneo:bcm2711).
+ . /in/packages/libretro/core.sh
+ unpack fbneo 'fbneo-*.tar.gz'; cd /build/fbneo/src/burner/libretro
+ # The driver tables need over a million relocations: packed, there are 26 MB less to read from the card at each start.
+diff --git a/packages/libretro-fbneo/package.json b/packages/libretro-fbneo/package.json
+index eb173e56f1492eb69a90973f1fddccde6d1c62c0..9744771bfbb518330d9f1421e71679316e4a297f 100644
+--- a/packages/libretro-fbneo/package.json
++++ b/packages/libretro-fbneo/package.json
+@@ -43,6 +43,12 @@
+       },
+       "h700": {
+         "PP_CPU": "-mcpu=cortex-a53"
++      },
++      "rk3566": {
++        "PP_CPU": "-mcpu=cortex-a55"
++      },
++      "bcm2711": {
++        "PP_CPU": "-mcpu=cortex-a72"
+       }
+     },
+     "outputs": [
+diff --git a/packages/libretro-fceumm/build.sh b/packages/libretro-fceumm/build.sh
+index 5862f1c3242e87cf070ad177b6347d0005a879f6..a6f2b658941cd7cc996f53033a558a228761b9dd 100644
+--- a/packages/libretro-fceumm/build.sh
++++ b/packages/libretro-fceumm/build.sh
+@@ -1,4 +1,5 @@
+-# FCEUmm, the libretro core fceumm_libretro.so, for one chip (tools/pkg.py: libretro-fceumm:rk3326, libretro-fceumm:h700):
++# FCEUmm, the libretro core fceumm_libretro.so, for one chip (tools/pkg.py: libretro-fceumm:rk3326, libretro-fceumm:h700,
++# libretro-fceumm:rk3566, libretro-fceumm:bcm2711):
+ # packages/libretro-fceumm/package.json. The helpers (unpack, run, check_flag, put) are
+ # packages/libretro/core.sh's.
+ . /in/packages/libretro/core.sh
+diff --git a/packages/libretro-fceumm/package.json b/packages/libretro-fceumm/package.json
+index 5cc5b1804c5e15d820fdb31a6cb78732393497c9..de936e2f1fa330c2f861d7a6c9430c07f03b7cd4 100644
+--- a/packages/libretro-fceumm/package.json
++++ b/packages/libretro-fceumm/package.json
+@@ -1,5 +1,5 @@
+ {
+-  "comment": "FCEUmm, a libretro core of the custom menu (fceumm_libretro.so): the pinned upstream source, built per chip by tools/pkg.py (libretro-fceumm:rk3326, libretro-fceumm:h700) into the build cache: build.sh with packages/libretro/core.sh in the glibc SDK, set retroarch, the chip's -mcpu the only difference. SOURCE_DATE_EPOCH: PCSX ReARMed's commit time, the same for every core (it writes __DATE__). Expected outputs: packages/libretro/pins.json and its lock.",
++  "comment": "FCEUmm, a libretro core of the custom menu (fceumm_libretro.so): the pinned upstream source, built per chip by tools/pkg.py (libretro-fceumm:rk3326, libretro-fceumm:h700, libretro-fceumm:rk3566, libretro-fceumm:bcm2711) into the build cache: build.sh with packages/libretro/core.sh in the glibc SDK, set retroarch, the chip's -mcpu the only difference. SOURCE_DATE_EPOCH: PCSX ReARMed's commit time, the same for every core (it writes __DATE__). Expected outputs: packages/libretro/pins.json and its lock.",
+   "format": 1,
+   "name": "libretro-fceumm",
+   "version": "e0f3086a8104",
+@@ -31,6 +31,12 @@
+       },
+       "h700": {
+         "PP_CPU": "-mcpu=cortex-a53"
++      },
++      "rk3566": {
++        "PP_CPU": "-mcpu=cortex-a55"
++      },
++      "bcm2711": {
++        "PP_CPU": "-mcpu=cortex-a72"
+       }
+     },
+     "outputs": [
+diff --git a/packages/libretro-flycastvl/build.sh b/packages/libretro-flycastvl/build.sh
+index 74a1ba5fa0390925e2756e013e8e79b3fd9f141d..130aade02fdbc931af64cb1627df9e615054ecfd 100644
+--- a/packages/libretro-flycastvl/build.sh
++++ b/packages/libretro-flycastvl/build.sh
+@@ -1,4 +1,5 @@
+-# Flycast VL, the libretro core flycastvl_libretro.so, for one chip (tools/pkg.py: libretro-flycastvl:rk3326, libretro-flycastvl:h700):
++# Flycast VL, the libretro core flycastvl_libretro.so, for one chip (tools/pkg.py: libretro-flycastvl:rk3326, libretro-flycastvl:h700,
++# libretro-flycastvl:rk3566, libretro-flycastvl:bcm2711):
+ # packages/libretro-flycastvl/package.json. The helpers (unpack, run, check_flag, put, mesa) are
+ # packages/libretro/core.sh's.
+ . /in/packages/libretro/core.sh
+diff --git a/packages/libretro-flycastvl/package.json b/packages/libretro-flycastvl/package.json
+index c6c45daacba36aa3145fba73594a542e5e8be06b..cf77b60c5e138fc2ac9e14d32140462695cabcd8 100644
+--- a/packages/libretro-flycastvl/package.json
++++ b/packages/libretro-flycastvl/package.json
+@@ -1,5 +1,5 @@
+ {
+-  "comment": "Flycast VL, a libretro core of the custom menu (flycastvl_libretro.so): the pinned upstream source, PaperPlane's patches (packages/libretro-flycastvl/patches, in number order, exactly), built per chip by tools/pkg.py (libretro-flycastvl:rk3326, libretro-flycastvl:h700) into the build cache: build.sh with packages/libretro/core.sh in the glibc SDK, set retroarch, with PaperPlane's Mesa and glvnd's trees (deps), the chip's -mcpu the only difference. SOURCE_DATE_EPOCH: PCSX ReARMed's commit time, the same for every core (it writes __DATE__); Flycast VL's make line sets its own. Expected outputs: packages/libretro/pins.json and its lock.",
++  "comment": "Flycast VL, a libretro core of the custom menu (flycastvl_libretro.so): the pinned upstream source, PaperPlane's patches (packages/libretro-flycastvl/patches, in number order, exactly), built per chip by tools/pkg.py (libretro-flycastvl:rk3326, libretro-flycastvl:h700, libretro-flycastvl:rk3566, libretro-flycastvl:bcm2711) into the build cache: build.sh with packages/libretro/core.sh in the glibc SDK, set retroarch, with PaperPlane's Mesa and glvnd's trees (deps), the chip's -mcpu the only difference. SOURCE_DATE_EPOCH: PCSX ReARMed's commit time, the same for every core (it writes __DATE__); Flycast VL's make line sets its own. Expected outputs: packages/libretro/pins.json and its lock.",
+   "format": 1,
+   "name": "libretro-flycastvl",
+   "version": "4a913e063c95",
+@@ -67,6 +67,12 @@
+       },
+       "h700": {
+         "PP_CPU": "-mcpu=cortex-a53"
++      },
++      "rk3566": {
++        "PP_CPU": "-mcpu=cortex-a55"
++      },
++      "bcm2711": {
++        "PP_CPU": "-mcpu=cortex-a72"
+       }
+     },
+     "outputs": [
+diff --git a/packages/libretro-gambatte/build.sh b/packages/libretro-gambatte/build.sh
+index 5b31469566e7e9d7d0eeeeebe44f29e0960df33b..d93c190f770fc32a6d2e458975eff7c0e9096e70 100644
+--- a/packages/libretro-gambatte/build.sh
++++ b/packages/libretro-gambatte/build.sh
+@@ -1,4 +1,5 @@
+-# Gambatte, the libretro core gambatte_libretro.so, for one chip (tools/pkg.py: libretro-gambatte:rk3326, libretro-gambatte:h700):
++# Gambatte, the libretro core gambatte_libretro.so, for one chip (tools/pkg.py: libretro-gambatte:rk3326, libretro-gambatte:h700,
++# libretro-gambatte:rk3566, libretro-gambatte:bcm2711):
+ # packages/libretro-gambatte/package.json. The helpers (unpack, run, check_flag, put) are
+ # packages/libretro/core.sh's.
+ . /in/packages/libretro/core.sh
+diff --git a/packages/libretro-gambatte/package.json b/packages/libretro-gambatte/package.json
+index f961798f30dd728545b68569f4b102171e7ad092..e6eb1f42de87ba90f272f69c50379adebf2b15ed 100644
+--- a/packages/libretro-gambatte/package.json
++++ b/packages/libretro-gambatte/package.json
+@@ -1,5 +1,5 @@
+ {
+-  "comment": "Gambatte, a libretro core of the custom menu (gambatte_libretro.so): the pinned upstream source, built per chip by tools/pkg.py (libretro-gambatte:rk3326, libretro-gambatte:h700) into the build cache: build.sh with packages/libretro/core.sh in the glibc SDK, set retroarch, the chip's -mcpu the only difference. SOURCE_DATE_EPOCH: PCSX ReARMed's commit time, the same for every core (it writes __DATE__). Expected outputs: packages/libretro/pins.json and its lock.",
++  "comment": "Gambatte, a libretro core of the custom menu (gambatte_libretro.so): the pinned upstream source, built per chip by tools/pkg.py (libretro-gambatte:rk3326, libretro-gambatte:h700, libretro-gambatte:rk3566, libretro-gambatte:bcm2711) into the build cache: build.sh with packages/libretro/core.sh in the glibc SDK, set retroarch, the chip's -mcpu the only difference. SOURCE_DATE_EPOCH: PCSX ReARMed's commit time, the same for every core (it writes __DATE__). Expected outputs: packages/libretro/pins.json and its lock.",
+   "format": 1,
+   "name": "libretro-gambatte",
+   "version": "77f2567d718b",
+@@ -31,6 +31,12 @@
+       },
+       "h700": {
+         "PP_CPU": "-mcpu=cortex-a53"
++      },
++      "rk3566": {
++        "PP_CPU": "-mcpu=cortex-a55"
++      },
++      "bcm2711": {
++        "PP_CPU": "-mcpu=cortex-a72"
+       }
+     },
+     "outputs": [
+diff --git a/packages/libretro-gpsp/build.sh b/packages/libretro-gpsp/build.sh
+index ff604ffc23589a7a8bbcfa410a2f563db40dc485..79f83b0b7cf55bbd4bc4540fcb508590cf22f191 100644
+--- a/packages/libretro-gpsp/build.sh
++++ b/packages/libretro-gpsp/build.sh
+@@ -1,4 +1,5 @@
+-# gpSP, the libretro core gpsp_libretro.so, for one chip (tools/pkg.py: libretro-gpsp:rk3326, libretro-gpsp:h700):
++# gpSP, the libretro core gpsp_libretro.so, for one chip (tools/pkg.py: libretro-gpsp:rk3326, libretro-gpsp:h700,
++# libretro-gpsp:rk3566, libretro-gpsp:bcm2711):
+ # packages/libretro-gpsp/package.json. The helpers (unpack, run, check_flag, put) are
+ # packages/libretro/core.sh's.
+ . /in/packages/libretro/core.sh
+diff --git a/packages/libretro-gpsp/package.json b/packages/libretro-gpsp/package.json
+index 362ae5c66c6517c4ca2d04184a1ad077d620cb6e..b22929bf0341cf7f182664f82698609c9ee7f1df 100644
+--- a/packages/libretro-gpsp/package.json
++++ b/packages/libretro-gpsp/package.json
+@@ -1,5 +1,5 @@
+ {
+-  "comment": "gpSP, a libretro core of the custom menu (gpsp_libretro.so): the pinned upstream source, built per chip by tools/pkg.py (libretro-gpsp:rk3326, libretro-gpsp:h700) into the build cache: build.sh with packages/libretro/core.sh in the glibc SDK, set retroarch, the chip's -mcpu the only difference. SOURCE_DATE_EPOCH: PCSX ReARMed's commit time, the same for every core (it writes __DATE__). Expected outputs: packages/libretro/pins.json and its lock.",
++  "comment": "gpSP, a libretro core of the custom menu (gpsp_libretro.so): the pinned upstream source, built per chip by tools/pkg.py (libretro-gpsp:rk3326, libretro-gpsp:h700, libretro-gpsp:rk3566, libretro-gpsp:bcm2711) into the build cache: build.sh with packages/libretro/core.sh in the glibc SDK, set retroarch, the chip's -mcpu the only difference. SOURCE_DATE_EPOCH: PCSX ReARMed's commit time, the same for every core (it writes __DATE__). Expected outputs: packages/libretro/pins.json and its lock.",
+   "format": 1,
+   "name": "libretro-gpsp",
+   "version": "5819380c2ffb",
+@@ -31,6 +31,12 @@
+       },
+       "h700": {
+         "PP_CPU": "-mcpu=cortex-a53"
++      },
++      "rk3566": {
++        "PP_CPU": "-mcpu=cortex-a55"
++      },
++      "bcm2711": {
++        "PP_CPU": "-mcpu=cortex-a72"
+       }
+     },
+     "outputs": [
+diff --git a/packages/libretro-handy/build.sh b/packages/libretro-handy/build.sh
+index 040bd2b962cac219c2a6fb4ff4b9a0b9bf73ad96..921ce1f358c7961e39ceff031c309fde5da73a72 100644
+--- a/packages/libretro-handy/build.sh
++++ b/packages/libretro-handy/build.sh
+@@ -1,4 +1,5 @@
+-# Handy (Atari Lynx), the libretro core handy_libretro.so, for one chip (tools/pkg.py: libretro-handy:rk3326, libretro-handy:h700).
++# Handy (Atari Lynx), the libretro core handy_libretro.so, for one chip (tools/pkg.py: libretro-handy:rk3326, libretro-handy:h700,
++# libretro-handy:rk3566, libretro-handy:bcm2711).
+ . /in/packages/libretro/core.sh
+ unpack handy 'handy-*.tar.gz'; cd /build/handy
+ run handy env CFLAGS="$CPU" CXXFLAGS="$CPU" make -j"$J" platform=unix GIT_VERSION=" bc55d46"
+diff --git a/packages/libretro-handy/package.json b/packages/libretro-handy/package.json
+index d89b8d2ab40aef5f35e9383b327ff11dc98f1011..665777c01b2172b573b2c495e885fbe574876b47 100644
+--- a/packages/libretro-handy/package.json
++++ b/packages/libretro-handy/package.json
+@@ -31,6 +31,12 @@
+       },
+       "h700": {
+         "PP_CPU": "-mcpu=cortex-a53"
++      },
++      "rk3566": {
++        "PP_CPU": "-mcpu=cortex-a55"
++      },
++      "bcm2711": {
++        "PP_CPU": "-mcpu=cortex-a72"
+       }
+     },
+     "outputs": [
+diff --git a/packages/libretro-mgba/build.sh b/packages/libretro-mgba/build.sh
+index f814743bead4b84997450d1a5909498428a03703..a31f10a7eebebeffba61dc31681dd9b22029636b 100644
+--- a/packages/libretro-mgba/build.sh
++++ b/packages/libretro-mgba/build.sh
+@@ -1,4 +1,5 @@
+-# mGBA, the libretro core mgba_libretro.so, for one chip (tools/pkg.py: libretro-mgba:rk3326, libretro-mgba:h700):
++# mGBA, the libretro core mgba_libretro.so, for one chip (tools/pkg.py: libretro-mgba:rk3326, libretro-mgba:h700,
++# libretro-mgba:rk3566, libretro-mgba:bcm2711):
+ # packages/libretro-mgba/package.json. The helpers (unpack, run, check_flag, put) are
+ # packages/libretro/core.sh's.
+ . /in/packages/libretro/core.sh
+diff --git a/packages/libretro-mgba/package.json b/packages/libretro-mgba/package.json
+index 4394328f8de18301f2d64fd4faabc10c58a9e319..fc87a820d14623383e13bbca6c1fbac892eb8fae 100644
+--- a/packages/libretro-mgba/package.json
++++ b/packages/libretro-mgba/package.json
+@@ -1,5 +1,5 @@
+ {
+-  "comment": "mGBA, a libretro core of the custom menu (mgba_libretro.so): the pinned upstream source, built per chip by tools/pkg.py (libretro-mgba:rk3326, libretro-mgba:h700) into the build cache: build.sh with packages/libretro/core.sh in the glibc SDK, set retroarch, the chip's -mcpu the only difference. SOURCE_DATE_EPOCH: PCSX ReARMed's commit time, the same for every core (it writes __DATE__). Expected outputs: packages/libretro/pins.json and its lock.",
++  "comment": "mGBA, a libretro core of the custom menu (mgba_libretro.so): the pinned upstream source, built per chip by tools/pkg.py (libretro-mgba:rk3326, libretro-mgba:h700, libretro-mgba:rk3566, libretro-mgba:bcm2711) into the build cache: build.sh with packages/libretro/core.sh in the glibc SDK, set retroarch, the chip's -mcpu the only difference. SOURCE_DATE_EPOCH: PCSX ReARMed's commit time, the same for every core (it writes __DATE__). Expected outputs: packages/libretro/pins.json and its lock.",
+   "format": 1,
+   "name": "libretro-mgba",
+   "version": "7a12d6d4b9ac",
+@@ -31,6 +31,12 @@
+       },
+       "h700": {
+         "PP_CPU": "-mcpu=cortex-a53"
++      },
++      "rk3566": {
++        "PP_CPU": "-mcpu=cortex-a55"
++      },
++      "bcm2711": {
++        "PP_CPU": "-mcpu=cortex-a72"
+       }
+     },
+     "outputs": [
+diff --git a/packages/libretro-parallel-n64/build.sh b/packages/libretro-parallel-n64/build.sh
+index 68a3356a8f561aae793a4dab31e89123484f3b58..de59a9462c206bb9d72e51fe314dde5c2c2e119d 100644
+--- a/packages/libretro-parallel-n64/build.sh
++++ b/packages/libretro-parallel-n64/build.sh
+@@ -1,9 +1,17 @@
+-# ParaLLEl N64, the libretro core parallel_n64_libretro.so, for one chip (tools/pkg.py: libretro-parallel-n64:rk3326, libretro-parallel-n64:h700):
++# ParaLLEl N64, the libretro core parallel_n64_libretro.so, for one chip (tools/pkg.py: libretro-parallel-n64:rk3326, libretro-parallel-n64:h700,
++# libretro-parallel-n64:rk3566, libretro-parallel-n64:bcm2711):
+ # packages/libretro-parallel-n64/package.json. The helpers (unpack, run, check_flag, put, mesa) are
+ # packages/libretro/core.sh's.
+ . /in/packages/libretro/core.sh
+ mesa parallel_n64
+ unpack parallel_n64 'parallel_n64-*.tar.gz'; cd /build/parallel_n64
++# PP_NO_SHOULDERS (the recipe's build.chips): the chip's device has no shoulder buttons.
++if [ -n "${PP_NO_SHOULDERS:-}" ]; then
++  patch -p1 < /in/packages/libretro-parallel-n64/patches/0001-layout-for-a-pad-without-shoulder-buttons.patch \
++    > /out/parallel_n64-patch.log 2>&1 || { cat /out/parallel_n64-patch.log; echo "FAILED parallel_n64: patch"; exit 1; }
++  if grep -qiE 'fuzz|offset|reject|fail' /out/parallel_n64-patch.log; then
++    cat /out/parallel_n64-patch.log; echo "FAILED parallel_n64: patch"; exit 1; fi
++fi
+ # GLES 2 (gln64, glide64, rice, GLideN64), arm64 dynarec; ParaLLEl RDP and RSP (Vulkan) off.
+ # Angrylion stays in (the unix block sets HAVE_THR_AL=1): with HAVE_THR_AL=0 the link fails,
+ # since rsp-hle calls angrylion_streaming_dlist and rs_set_fog_block unconditionally.
+diff --git a/packages/libretro-parallel-n64/package.json b/packages/libretro-parallel-n64/package.json
+index 6b544b6ffd17435a5b07a4fcdaeed60f7c722274..53a86031158f943a67825e78a570cc756d65dbc5 100644
+--- a/packages/libretro-parallel-n64/package.json
++++ b/packages/libretro-parallel-n64/package.json
+@@ -1,5 +1,5 @@
+ {
+-  "comment": "ParaLLEl N64, a libretro core of the custom menu (parallel_n64_libretro.so): the pinned upstream source, built per chip by tools/pkg.py (libretro-parallel-n64:rk3326, libretro-parallel-n64:h700) into the build cache: build.sh with packages/libretro/core.sh in the glibc SDK, set retroarch, with PaperPlane's Mesa and glvnd's trees (deps), the chip's -mcpu the only difference. SOURCE_DATE_EPOCH: PCSX ReARMed's commit time, the same for every core (it writes __DATE__). Expected outputs: packages/libretro/pins.json and its lock.",
++  "comment": "ParaLLEl N64, a libretro core of the custom menu (parallel_n64_libretro.so): the pinned upstream source, built per chip by tools/pkg.py (libretro-parallel-n64:rk3326, libretro-parallel-n64:h700, libretro-parallel-n64:rk3566, libretro-parallel-n64:bcm2711) into the build cache: build.sh with packages/libretro/core.sh in the glibc SDK, set retroarch, with PaperPlane's Mesa and glvnd's trees (deps), the chip's -mcpu the only difference, but for the patch (packages/libretro-parallel-n64/patches), which only the chips with PP_NO_SHOULDERS get. SOURCE_DATE_EPOCH: PCSX ReARMed's commit time, the same for every core (it writes __DATE__). Expected outputs: packages/libretro/pins.json and its lock.",
+   "format": 1,
+   "name": "libretro-parallel-n64",
+   "version": "7c5fcd0b3152",
+@@ -14,12 +14,23 @@
+     "licence": "GPL-2.0 (mupen64plus-core and mupen64plus-rsp-hle LICENSES; Glide64, Rice and GLideN64 file headers); gles2n64 LGPL-3.0 (src/COPYING); rsp-cxd4 CC0 (COPYING); Angrylion RDP: no licence file or header in this tree, Unknown"
+   },
+   "note": "Angrylion (its RDP) has no licence file in this tree: the build is treated as non-commercial (the menu names it in NONCOMMERCIAL.txt beside the cores).",
++  "patches": [
++    {
++      "file": "0001-layout-for-a-pad-without-shoulder-buttons.patch",
++      "fuzz": 0,
++      "origin": {
++        "by": "ours"
++      },
++      "what": "the N64's buttons on a pad without shoulder buttons: Y is Z, X is R, and while Select is held A, B, Y and X are the C buttons; for the chips with PP_NO_SHOULDERS (build.chips)"
++    }
++  ],
+   "build": {
+     "sdk": "glibc",
+     "set": "retroarch",
+     "script": "packages/libretro-parallel-n64/build.sh",
+     "inputs": [
+-      "packages/libretro/core.sh"
++      "packages/libretro/core.sh",
++      "packages/libretro-parallel-n64/patches"
+     ],
+     "deps": [
+       {
+@@ -49,6 +60,14 @@
+       },
+       "h700": {
+         "PP_CPU": "-mcpu=cortex-a53"
++      },
++      "rk3566": {
++        "PP_CPU": "-mcpu=cortex-a55",
++        "PP_NO_SHOULDERS": "1"
++      },
++      "bcm2711": {
++        "PP_CPU": "-mcpu=cortex-a72",
++        "PP_NO_SHOULDERS": "1"
+       }
+     },
+     "outputs": [
+diff --git a/packages/libretro-parallel-n64/patches/0001-layout-for-a-pad-without-shoulder-buttons.patch b/packages/libretro-parallel-n64/patches/0001-layout-for-a-pad-without-shoulder-buttons.patch
+new file mode 100644
+index 0000000000000000000000000000000000000000..ff28239e1fa95db9512b8712bfcdb8c50421e0b9
+--- /dev/null
++++ b/packages/libretro-parallel-n64/patches/0001-layout-for-a-pad-without-shoulder-buttons.patch
+@@ -0,0 +1,98 @@
++Origin: ours (GBC CM4 AIO).
++Licence: GPL-2.0, as Mupen64Plus.
++The buttons for a pad without shoulder buttons and sticks. A and B are the N64's, Y is Z and X is R. While Select is
++held they are the C buttons by their place: A right, B down, Y left, X up. A Y or X held since before Select stays Z
++or R, which games use together with a C button. L, L2 and R of another pad are L, Z and R.
++
++Select does not switch to a game's own layout: each of those needs shoulder buttons.
++
++--- a/libretro/libretro.c
+++++ b/libretro/libretro.c
++@@ -162,7 +162,8 @@
++ int g_count_per_scanline = 0;
++ int g_force_parallel_sync = 0;
++ /* controller c-button state + transferpak paths (next libretro globals) */
++-int r_cbutton, l_cbutton, d_cbutton, u_cbutton;
+++int r_cbutton = RETRO_DEVICE_ID_JOYPAD_A, l_cbutton = RETRO_DEVICE_ID_JOYPAD_Y;
+++int d_cbutton = RETRO_DEVICE_ID_JOYPAD_B, u_cbutton = RETRO_DEVICE_ID_JOYPAD_X;
++ char* retro_transferpak_rom_path = NULL;
++ char* retro_transferpak_ram_path = NULL;
++ 
++--- a/mupen64plus-core/src/plugin/emulate_game_controller_via_libretro.c
+++++ b/mupen64plus-core/src/plugin/emulate_game_controller_via_libretro.c
++@@ -163,11 +163,11 @@
++    else
++    {
++       #define standard_map(PAD) \
++-      { PAD, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_B,      "A Button (C3)" },\
++-      { PAD, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_Y,      "B Button (C2)" },\
++-      { PAD, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_A,      "(C1)" },\
++-      { PAD, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_X,      "(C4)" },\
++-      { PAD, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R2,     "C Buttons Mode" },\
+++      { PAD, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_A,      "A Button (C-Right)" },\
+++      { PAD, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_B,      "B Button (C-Down)" },\
+++      { PAD, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_Y,      "Z Trigger (C-Left)" },\
+++      { PAD, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_X,      "R Shoulder (C-Up)" },\
+++      { PAD, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_SELECT, "C Buttons Mode" },\
++       { PAD, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_L2,     "Z Trigger" },\
++       { PAD, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R,      "R Shoulder" },\
++       { PAD, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_L,      "L Shoulder" },\
++@@ -611,7 +611,7 @@
++ }
++ 
++ /* Shared tail of every control profile: N64 stick, mouse-to-stick mode,
++- * d-pad, Start, and the SELECT-driven profile toggle. */
+++ * d-pad and Start. */
++ static void inputGetKeys_reuse(int16_t analogX, int16_t analogY, int Control, BUTTONS* Keys)
++ {
++    int32_t sx, sy;
++@@ -711,12 +711,6 @@
++       if (dirs & 4u) apply_mouse_button(Keys, vr_aim_btn_left);
++       if (dirs & 8u) apply_mouse_button(Keys, vr_aim_btn_right);
++    }
++-
++-   /* SELECT toggles between the default and the per-game alternate
++-    * control profile (only meaningful when a game has one). In the
++-    * independent-C-button layout SELECT is L, so leave it alone there. */
++-   if (!alternate_mapping && PAD_HELD(RETRO_DEVICE_ID_JOYPAD_SELECT) && --timeout <= 0)
++-      inputInitiateCallback((const char*)ROM_HEADER.Name);
++ }
++ 
++ static void inputGetKeys_6ButtonFighters(int Control, BUTTONS *Keys)
++@@ -1033,13 +1027,24 @@
++    }
++    else
++    {
+++      /* The buttons each pad has held since before the C-buttons mode (outside it,
+++       * all it holds). In the mode they press no C button, and Y and X among them
+++       * stay Z and R. */
+++      static int16_t held[4];
+++
++       Keys->R_TRIG    = !!((ret & (1 << RETRO_DEVICE_ID_JOYPAD_R)));
++       Keys->L_TRIG    = !!((ret & (1 << RETRO_DEVICE_ID_JOYPAD_L)));
++ 
++-      cbuttons_mode   = !!((ret & (1 << RETRO_DEVICE_ID_JOYPAD_R2)));
+++      cbuttons_mode   = !!((ret & (1 << RETRO_DEVICE_ID_JOYPAD_SELECT)));
+++      held[Control]   = cbuttons_mode ? held[Control] & ret : ret;
+++      if (held[Control] & (1 << RETRO_DEVICE_ID_JOYPAD_Y))
+++         Keys->Z_TRIG = 1;
+++      if (held[Control] & (1 << RETRO_DEVICE_ID_JOYPAD_X))
+++         Keys->R_TRIG = 1;
++ 
++       if (cbuttons_mode)
++       {
+++         ret &= ~held[Control];
++          Keys->R_CBUTTON = !!((ret & (1 << r_cbutton)));
++          Keys->L_CBUTTON = !!((ret & (1 << l_cbutton)));
++          Keys->D_CBUTTON = !!((ret & (1 << d_cbutton)));
++@@ -1047,8 +1052,8 @@
++       }
++       else
++       {
++-         Keys->A_BUTTON  = !!((ret & (1 << RETRO_DEVICE_ID_JOYPAD_B)));
++-         Keys->B_BUTTON  = !!((ret & (1 << RETRO_DEVICE_ID_JOYPAD_Y)));
+++         Keys->A_BUTTON  = !!((ret & (1 << RETRO_DEVICE_ID_JOYPAD_A)));
+++         Keys->B_BUTTON  = !!((ret & (1 << RETRO_DEVICE_ID_JOYPAD_B)));
++       }
++    }
++ 
+diff --git a/packages/libretro-pcsx-rearmed/build.sh b/packages/libretro-pcsx-rearmed/build.sh
+index 5e56abb904e619c0b34f75f0dc855e9f6e4e4df9..f40792d692b049bcf767212540ae0d69100910e9 100644
+--- a/packages/libretro-pcsx-rearmed/build.sh
++++ b/packages/libretro-pcsx-rearmed/build.sh
+@@ -1,4 +1,5 @@
+-# PCSX ReARMed, the libretro core pcsx_rearmed_libretro.so, for one chip (tools/pkg.py: libretro-pcsx-rearmed:rk3326, libretro-pcsx-rearmed:h700):
++# PCSX ReARMed, the libretro core pcsx_rearmed_libretro.so, for one chip (tools/pkg.py: libretro-pcsx-rearmed:rk3326, libretro-pcsx-rearmed:h700,
++# libretro-pcsx-rearmed:rk3566, libretro-pcsx-rearmed:bcm2711):
+ # packages/libretro-pcsx-rearmed/package.json. The helpers (unpack, run, check_flag, put) are
+ # packages/libretro/core.sh's.
+ . /in/packages/libretro/core.sh
+diff --git a/packages/libretro-pcsx-rearmed/package.json b/packages/libretro-pcsx-rearmed/package.json
+index 695a0f451ad69d08cfdd704e6ee0d8ad50316c29..4c79abe8f335b772e27a85076bbc7891c6784019 100644
+--- a/packages/libretro-pcsx-rearmed/package.json
++++ b/packages/libretro-pcsx-rearmed/package.json
+@@ -1,5 +1,5 @@
+ {
+-  "comment": "PCSX ReARMed, a libretro core of the custom menu (pcsx_rearmed_libretro.so): the pinned upstream source, built per chip by tools/pkg.py (libretro-pcsx-rearmed:rk3326, libretro-pcsx-rearmed:h700) into the build cache: build.sh with packages/libretro/core.sh in the glibc SDK, set retroarch, the chip's -mcpu the only difference. SOURCE_DATE_EPOCH: PCSX ReARMed's commit time, the same for every core (it writes __DATE__). Expected outputs: packages/libretro/pins.json and its lock.",
++  "comment": "PCSX ReARMed, a libretro core of the custom menu (pcsx_rearmed_libretro.so): the pinned upstream source, built per chip by tools/pkg.py (libretro-pcsx-rearmed:rk3326, libretro-pcsx-rearmed:h700, libretro-pcsx-rearmed:rk3566, libretro-pcsx-rearmed:bcm2711) into the build cache: build.sh with packages/libretro/core.sh in the glibc SDK, set retroarch, the chip's -mcpu the only difference. SOURCE_DATE_EPOCH: PCSX ReARMed's commit time, the same for every core (it writes __DATE__). Expected outputs: packages/libretro/pins.json and its lock.",
+   "format": 1,
+   "name": "libretro-pcsx-rearmed",
+   "version": "7b0e8f8fadfb",
+@@ -31,6 +31,12 @@
+       },
+       "h700": {
+         "PP_CPU": "-mcpu=cortex-a53"
++      },
++      "rk3566": {
++        "PP_CPU": "-mcpu=cortex-a55"
++      },
++      "bcm2711": {
++        "PP_CPU": "-mcpu=cortex-a72"
+       }
+     },
+     "outputs": [
+diff --git a/packages/libretro-picodrive/build.sh b/packages/libretro-picodrive/build.sh
+index 8f07ba994407a88c83be75c0a936ad1083aab438..aa73f6beebf2c2b4c08b2eb32f8e196800d968dd 100644
+--- a/packages/libretro-picodrive/build.sh
++++ b/packages/libretro-picodrive/build.sh
+@@ -1,4 +1,5 @@
+-# PicoDrive, the libretro core picodrive_libretro.so, for one chip (tools/pkg.py: libretro-picodrive:rk3326, libretro-picodrive:h700):
++# PicoDrive, the libretro core picodrive_libretro.so, for one chip (tools/pkg.py: libretro-picodrive:rk3326, libretro-picodrive:h700,
++# libretro-picodrive:rk3566, libretro-picodrive:bcm2711):
+ # packages/libretro-picodrive/package.json. The helpers (unpack, run, check_flag, put) are
+ # packages/libretro/core.sh's.
+ . /in/packages/libretro/core.sh
+diff --git a/packages/libretro-picodrive/package.json b/packages/libretro-picodrive/package.json
+index c32104df50d88dbcf24b1e54cf61ef00090feb02..a4f3924c63896de48b803d415f7ed1d7f5cbbdc1 100644
+--- a/packages/libretro-picodrive/package.json
++++ b/packages/libretro-picodrive/package.json
+@@ -1,5 +1,5 @@
+ {
+-  "comment": "PicoDrive, a libretro core of the custom menu (picodrive_libretro.so): the pinned upstream source, built per chip by tools/pkg.py (libretro-picodrive:rk3326, libretro-picodrive:h700) into the build cache: build.sh with packages/libretro/core.sh in the glibc SDK, set retroarch, the chip's -mcpu the only difference. SOURCE_DATE_EPOCH: PCSX ReARMed's commit time, the same for every core (it writes __DATE__). Expected outputs: packages/libretro/pins.json and its lock.",
++  "comment": "PicoDrive, a libretro core of the custom menu (picodrive_libretro.so): the pinned upstream source, built per chip by tools/pkg.py (libretro-picodrive:rk3326, libretro-picodrive:h700, libretro-picodrive:rk3566, libretro-picodrive:bcm2711) into the build cache: build.sh with packages/libretro/core.sh in the glibc SDK, set retroarch, the chip's -mcpu the only difference. SOURCE_DATE_EPOCH: PCSX ReARMed's commit time, the same for every core (it writes __DATE__). Expected outputs: packages/libretro/pins.json and its lock.",
+   "format": 1,
+   "name": "libretro-picodrive",
+   "version": "b0be121b7d58",
+@@ -77,6 +77,12 @@
+       },
+       "h700": {
+         "PP_CPU": "-mcpu=cortex-a53"
++      },
++      "rk3566": {
++        "PP_CPU": "-mcpu=cortex-a55"
++      },
++      "bcm2711": {
++        "PP_CPU": "-mcpu=cortex-a72"
+       }
+     },
+     "outputs": [
+diff --git a/packages/libretro-pokemini/build.sh b/packages/libretro-pokemini/build.sh
+index 9bde5d21f1e3c165ac28879f04eead9bd0bee1fb..fca84a2911fe047918fb0c1ed30df1e45dde343b 100644
+--- a/packages/libretro-pokemini/build.sh
++++ b/packages/libretro-pokemini/build.sh
+@@ -1,4 +1,5 @@
+-# PokeMini, the libretro core pokemini_libretro.so, for one chip (tools/pkg.py: libretro-pokemini:rk3326, libretro-pokemini:h700):
++# PokeMini, the libretro core pokemini_libretro.so, for one chip (tools/pkg.py: libretro-pokemini:rk3326, libretro-pokemini:h700,
++# libretro-pokemini:rk3566, libretro-pokemini:bcm2711):
+ # packages/libretro-pokemini/package.json. The helpers (unpack, run, check_flag, put) are
+ # packages/libretro/core.sh's.
+ . /in/packages/libretro/core.sh
+diff --git a/packages/libretro-pokemini/package.json b/packages/libretro-pokemini/package.json
+index e3352fc5b02de40046fb593fff5e749bcd8ee6ab..f87dbc6c9197afbf23519d5edeaf70b31901e232 100644
+--- a/packages/libretro-pokemini/package.json
++++ b/packages/libretro-pokemini/package.json
+@@ -1,5 +1,5 @@
+ {
+-  "comment": "PokeMini, a libretro core of the custom menu (pokemini_libretro.so): the pinned upstream source, built per chip by tools/pkg.py (libretro-pokemini:rk3326, libretro-pokemini:h700) into the build cache: build.sh with packages/libretro/core.sh in the glibc SDK, set retroarch, the chip's -mcpu the only difference. SOURCE_DATE_EPOCH: PCSX ReARMed's commit time, the same for every core (it writes __DATE__). Expected outputs: packages/libretro/pins.json and its lock.",
++  "comment": "PokeMini, a libretro core of the custom menu (pokemini_libretro.so): the pinned upstream source, built per chip by tools/pkg.py (libretro-pokemini:rk3326, libretro-pokemini:h700, libretro-pokemini:rk3566, libretro-pokemini:bcm2711) into the build cache: build.sh with packages/libretro/core.sh in the glibc SDK, set retroarch, the chip's -mcpu the only difference. SOURCE_DATE_EPOCH: PCSX ReARMed's commit time, the same for every core (it writes __DATE__). Expected outputs: packages/libretro/pins.json and its lock.",
+   "format": 1,
+   "name": "libretro-pokemini",
+   "version": "78656d461569",
+@@ -31,6 +31,12 @@
+       },
+       "h700": {
+         "PP_CPU": "-mcpu=cortex-a53"
++      },
++      "rk3566": {
++        "PP_CPU": "-mcpu=cortex-a55"
++      },
++      "bcm2711": {
++        "PP_CPU": "-mcpu=cortex-a72"
+       }
+     },
+     "outputs": [
+diff --git a/packages/libretro-potator/build.sh b/packages/libretro-potator/build.sh
+index 5e821f431b27a84e9f18a2f92acef531a4c055ea..13422909cdb921f4af1f54255378bdabab6d0ddc 100644
+--- a/packages/libretro-potator/build.sh
++++ b/packages/libretro-potator/build.sh
+@@ -1,4 +1,5 @@
+-# Potator (Watara Supervision), the libretro core potator_libretro.so, for one chip (tools/pkg.py: libretro-potator:rk3326, libretro-potator:h700):
++# Potator (Watara Supervision), the libretro core potator_libretro.so, for one chip (tools/pkg.py: libretro-potator:rk3326, libretro-potator:h700,
++# libretro-potator:rk3566, libretro-potator:bcm2711):
+ # packages/libretro-potator/package.json. The helpers (unpack, run, check_flag, put) are packages/libretro/core.sh's.
+ . /in/packages/libretro/core.sh
+ unpack potator 'potator-*.tar.gz'; cd /build/potator/platform/libretro
+diff --git a/packages/libretro-potator/package.json b/packages/libretro-potator/package.json
+index df7c9a169e598f06e89eeee1090083a0135415c4..27ec7e400135e601ed44b5b9d0f31e781a22f11d 100644
+--- a/packages/libretro-potator/package.json
++++ b/packages/libretro-potator/package.json
+@@ -1,5 +1,5 @@
+ {
+-  "comment": "Potator (Watara Supervision), a libretro core of the custom menu (potator_libretro.so): the pinned upstream source, built per chip by tools/pkg.py (libretro-potator:rk3326, libretro-potator:h700) into the build cache: build.sh with packages/libretro/core.sh in the glibc SDK, set retroarch, the chip's -mcpu the only difference. SOURCE_DATE_EPOCH: PCSX ReARMed's commit time, the same for every core. Expected outputs: packages/libretro/pins.json and its lock.",
++  "comment": "Potator (Watara Supervision), a libretro core of the custom menu (potator_libretro.so): the pinned upstream source, built per chip by tools/pkg.py (libretro-potator:rk3326, libretro-potator:h700, libretro-potator:rk3566, libretro-potator:bcm2711) into the build cache: build.sh with packages/libretro/core.sh in the glibc SDK, set retroarch, the chip's -mcpu the only difference. SOURCE_DATE_EPOCH: PCSX ReARMed's commit time, the same for every core. Expected outputs: packages/libretro/pins.json and its lock.",
+   "format": 1,
+   "name": "libretro-potator",
+   "version": "227c5f6f3ce7",
+@@ -31,6 +31,12 @@
+       },
+       "h700": {
+         "PP_CPU": "-mcpu=cortex-a53"
++      },
++      "rk3566": {
++        "PP_CPU": "-mcpu=cortex-a55"
++      },
++      "bcm2711": {
++        "PP_CPU": "-mcpu=cortex-a72"
+       }
+     },
+     "outputs": [
+diff --git a/packages/libretro-ppsspp/build.sh b/packages/libretro-ppsspp/build.sh
+index 7079b699d54eca5d1053b9d77cb559e8a3abae19..f0d426cad05cfde3631a2db7a26c4cc4a8c2f8b8 100644
+--- a/packages/libretro-ppsspp/build.sh
++++ b/packages/libretro-ppsspp/build.sh
+@@ -1,6 +1,7 @@
+ # PPSSPP, the libretro core ppsspp_libretro.so and its system files ppsspp-system.tar, for one chip (tools/pkg.py:
+-# libretro-ppsspp:rk3326, libretro-ppsspp:h700): packages/libretro-ppsspp/package.json. The helpers (unpack, sub, run,
+-# check_flag, put, mesa) are packages/libretro/core.sh's.
++# libretro-ppsspp:rk3326, libretro-ppsspp:h700, libretro-ppsspp:rk3566, libretro-ppsspp:bcm2711):
++# packages/libretro-ppsspp/package.json. The helpers (unpack, sub, run, check_flag, put, mesa) are
++# packages/libretro/core.sh's.
+ . /in/packages/libretro/core.sh
+ mesa ppsspp
+ # The pinned commit and the submodules the libretro build uses, each at its path (package.json's sources).
+@@ -33,11 +34,12 @@ if grep -qiE 'fuzz|offset|reject|fail' /out/ppsspp-patch.log; then
+ VERSION=v1.20.4-5649-gad7d2994
+ sed -i "s/^set(GIT_VERSION \"unknown\")/set(GIT_VERSION \"$VERSION\")/" git-version.cmake
+ grep -q "\"$VERSION\"" git-version.cmake || { echo "FAILED ppsspp: version"; exit 1; }
+-# The chip's flag in every compile line (assembler files too) and -mno-outline-atomics: atomics inline, as the A35 and
+-# the A53 have no LSE (ROCKNIX's ppsspp-lr patch 005 does the same).
++# The chip's flag in every compile line (assembler files too) and -mno-outline-atomics: atomics inline, as the A35,
++# the A53 and the A72 have no LSE; the A55's flag alone has its LSE atomics inline (ROCKNIX's ppsspp-lr patch 005
++# does the same).
+ CCF="$CPU -mno-outline-atomics"
+-# The libretro core: GLES through RetroArch's context (no EGL of its own), no Vulkan (Panfrost has none for the
+-# Mali-G31), the ARM64 JIT (PPSSPP's IR-based one, its JIT on aarch64), FFmpeg from PPSSPP's copy (ext/ffmpeg, built by its CMake with
++# The libretro core: GLES through RetroArch's context (no EGL of its own), no Vulkan (PaperPlane's Mesa has no
++# driver for it), the ARM64 JIT (PPSSPP's IR-based one, its JIT on aarch64), FFmpeg from PPSSPP's copy (ext/ffmpeg, built by its CMake with
+ # nothing GPL enabled), every other library its bundled copy (not the SDK's zlib, X11, zstd or libpng). GLESv2 and EGL
+ # are named on the link line: the core calls GL directly, and without them it does not name the libraries it needs.
+ run ppsspp sh -c "cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DLIBRETRO=ON -DUSING_GLES2=ON -DUSING_EGL=OFF \
+diff --git a/packages/libretro-ppsspp/package.json b/packages/libretro-ppsspp/package.json
+index 7f696a22b20e1c8ca630477ff846640c73934b1e..e33b18c27f538dcbe0eeae1fee74c125e5a3a785 100644
+--- a/packages/libretro-ppsspp/package.json
++++ b/packages/libretro-ppsspp/package.json
+@@ -1,5 +1,5 @@
+ {
+-  "comment": "PPSSPP, a libretro core of the custom menu (ppsspp_libretro.so), and the files it reads from RetroArch's system folder (ppsspp-system.tar, its PPSSPP/ folder): PPSSPP's master branch at a pinned commit and the submodules the libretro build uses, each at the commit that commit names, with PaperPlane's patches (packages/libretro-ppsspp/patches, in number order, exactly), built per chip by tools/pkg.py (libretro-ppsspp:rk3326, libretro-ppsspp:h700) into the build cache: build.sh with packages/libretro/core.sh in the glibc SDK, set retroarch, with PaperPlane's Mesa and glvnd's trees (deps), the chip's -mcpu the only difference. SOURCE_DATE_EPOCH: PCSX ReARMed's commit time, the same for every core. Expected outputs: packages/libretro/pins.json and its lock.",
++  "comment": "PPSSPP, a libretro core of the custom menu (ppsspp_libretro.so), and the files it reads from RetroArch's system folder (ppsspp-system.tar, its PPSSPP/ folder): PPSSPP's master branch at a pinned commit and the submodules the libretro build uses, each at the commit that commit names, with PaperPlane's patches (packages/libretro-ppsspp/patches, in number order, exactly), built per chip by tools/pkg.py (libretro-ppsspp:rk3326, libretro-ppsspp:h700, libretro-ppsspp:rk3566, libretro-ppsspp:bcm2711) into the build cache: build.sh with packages/libretro/core.sh in the glibc SDK, set retroarch, with PaperPlane's Mesa and glvnd's trees (deps), the chip's -mcpu the only difference. SOURCE_DATE_EPOCH: PCSX ReARMed's commit time, the same for every core. Expected outputs: packages/libretro/pins.json and its lock.",
+   "format": 1,
+   "name": "libretro-ppsspp",
+   "version": "ad7d2994573f",
+@@ -216,6 +216,12 @@
+       },
+       "h700": {
+         "PP_CPU": "-mcpu=cortex-a53"
++      },
++      "rk3566": {
++        "PP_CPU": "-mcpu=cortex-a55"
++      },
++      "bcm2711": {
++        "PP_CPU": "-mcpu=cortex-a72"
+       }
+     },
+     "outputs": [
+diff --git a/packages/libretro-race/build.sh b/packages/libretro-race/build.sh
+index 8ec9a4749404f345b2734ce6871fb61c7b9ff390..1bc6e09852c004984c60608627b4864a8e2597b9 100644
+--- a/packages/libretro-race/build.sh
++++ b/packages/libretro-race/build.sh
+@@ -1,4 +1,5 @@
+-# RACE, the libretro core race_libretro.so, for one chip (tools/pkg.py: libretro-race:rk3326, libretro-race:h700):
++# RACE, the libretro core race_libretro.so, for one chip (tools/pkg.py: libretro-race:rk3326, libretro-race:h700,
++# libretro-race:rk3566, libretro-race:bcm2711):
+ # packages/libretro-race/package.json. The helpers (unpack, run, check_flag, put) are
+ # packages/libretro/core.sh's.
+ . /in/packages/libretro/core.sh
+diff --git a/packages/libretro-race/package.json b/packages/libretro-race/package.json
+index 792fb1f5310f6eaccbf67193057bfbd721f03886..065257732c53b103a70e65bd64ffb79e7aee36ab 100644
+--- a/packages/libretro-race/package.json
++++ b/packages/libretro-race/package.json
+@@ -1,5 +1,5 @@
+ {
+-  "comment": "RACE, a libretro core of the custom menu (race_libretro.so): the pinned upstream source, built per chip by tools/pkg.py (libretro-race:rk3326, libretro-race:h700) into the build cache: build.sh with packages/libretro/core.sh in the glibc SDK, set retroarch, the chip's -mcpu the only difference. SOURCE_DATE_EPOCH: PCSX ReARMed's commit time, the same for every core (it writes __DATE__). Expected outputs: packages/libretro/pins.json and its lock.",
++  "comment": "RACE, a libretro core of the custom menu (race_libretro.so): the pinned upstream source, built per chip by tools/pkg.py (libretro-race:rk3326, libretro-race:h700, libretro-race:rk3566, libretro-race:bcm2711) into the build cache: build.sh with packages/libretro/core.sh in the glibc SDK, set retroarch, the chip's -mcpu the only difference. SOURCE_DATE_EPOCH: PCSX ReARMed's commit time, the same for every core (it writes __DATE__). Expected outputs: packages/libretro/pins.json and its lock.",
+   "format": 1,
+   "name": "libretro-race",
+   "version": "c7810dd7f172",
+@@ -31,6 +31,12 @@
+       },
+       "h700": {
+         "PP_CPU": "-mcpu=cortex-a53"
++      },
++      "rk3566": {
++        "PP_CPU": "-mcpu=cortex-a55"
++      },
++      "bcm2711": {
++        "PP_CPU": "-mcpu=cortex-a72"
+       }
+     },
+     "outputs": [
+diff --git a/packages/libretro-snes9x/build.sh b/packages/libretro-snes9x/build.sh
+index 1760bb22fe45e687dc0bf2fcc5049265df6be4bc..03ca8ec9eef8a78aee7f2c842dac250c4f06b148 100644
+--- a/packages/libretro-snes9x/build.sh
++++ b/packages/libretro-snes9x/build.sh
+@@ -1,4 +1,5 @@
+-# Snes9x, the libretro core snes9x_libretro.so, for one chip (tools/pkg.py: libretro-snes9x:rk3326, libretro-snes9x:h700):
++# Snes9x, the libretro core snes9x_libretro.so, for one chip (tools/pkg.py: libretro-snes9x:rk3326, libretro-snes9x:h700,
++# libretro-snes9x:rk3566, libretro-snes9x:bcm2711):
+ # packages/libretro-snes9x/package.json. The helpers (unpack, run, check_flag, put) are
+ # packages/libretro/core.sh's.
+ . /in/packages/libretro/core.sh
+diff --git a/packages/libretro-snes9x/package.json b/packages/libretro-snes9x/package.json
+index 88e7ea8c31f50b0d79731d3f200def757dcd3f54..9736cd150b4189bf31e95238ae2e0cad74e96191 100644
+--- a/packages/libretro-snes9x/package.json
++++ b/packages/libretro-snes9x/package.json
+@@ -1,5 +1,5 @@
+ {
+-  "comment": "Snes9x, a libretro core of the custom menu (snes9x_libretro.so): the pinned upstream source, built per chip by tools/pkg.py (libretro-snes9x:rk3326, libretro-snes9x:h700) into the build cache: build.sh with packages/libretro/core.sh in the glibc SDK, set retroarch, the chip's -mcpu the only difference. SOURCE_DATE_EPOCH: PCSX ReARMed's commit time, the same for every core (it writes __DATE__). Expected outputs: packages/libretro/pins.json and its lock.",
++  "comment": "Snes9x, a libretro core of the custom menu (snes9x_libretro.so): the pinned upstream source, built per chip by tools/pkg.py (libretro-snes9x:rk3326, libretro-snes9x:h700, libretro-snes9x:rk3566, libretro-snes9x:bcm2711) into the build cache: build.sh with packages/libretro/core.sh in the glibc SDK, set retroarch, the chip's -mcpu the only difference. SOURCE_DATE_EPOCH: PCSX ReARMed's commit time, the same for every core (it writes __DATE__). Expected outputs: packages/libretro/pins.json and its lock.",
+   "format": 1,
+   "name": "libretro-snes9x",
+   "version": "fae2fea08f74",
+@@ -31,6 +31,12 @@
+       },
+       "h700": {
+         "PP_CPU": "-mcpu=cortex-a53"
++      },
++      "rk3566": {
++        "PP_CPU": "-mcpu=cortex-a55"
++      },
++      "bcm2711": {
++        "PP_CPU": "-mcpu=cortex-a72"
+       }
+     },
+     "outputs": [
+diff --git a/packages/libretro-stella/build.sh b/packages/libretro-stella/build.sh
+index cb0e93aff6d0b9f9e76f8b9626ae6959050eac9d..fe8ab8543fda9af4e67f2c6e0d433dd831a638c6 100644
+--- a/packages/libretro-stella/build.sh
++++ b/packages/libretro-stella/build.sh
+@@ -1,4 +1,5 @@
+-# Stella (Atari 2600), the libretro core stella_libretro.so, for one chip (tools/pkg.py: libretro-stella:rk3326, libretro-stella:h700).
++# Stella (Atari 2600), the libretro core stella_libretro.so, for one chip (tools/pkg.py: libretro-stella:rk3326, libretro-stella:h700,
++# libretro-stella:rk3566, libretro-stella:bcm2711).
+ . /in/packages/libretro/core.sh
+ unpack stella 'stella-*.tar.gz'; cd /build/stella
+ patch -p1 < /in/packages/libretro-stella/patches/0001-ntsc-from-the-region-in-the-name.patch > /out/stella-patch.log 2>&1 \
+diff --git a/packages/libretro-stella/package.json b/packages/libretro-stella/package.json
+index f72a87a51f62d32f10f44c199467b2c49ba852e1..e183ab0fb90aa1ef276ac49a697d16a569a8adf2 100644
+--- a/packages/libretro-stella/package.json
++++ b/packages/libretro-stella/package.json
+@@ -43,6 +43,12 @@
+       },
+       "h700": {
+         "PP_CPU": "-mcpu=cortex-a53"
++      },
++      "rk3566": {
++        "PP_CPU": "-mcpu=cortex-a55"
++      },
++      "bcm2711": {
++        "PP_CPU": "-mcpu=cortex-a72"
+       }
+     },
+     "outputs": [
+diff --git a/packages/libretro/core.sh b/packages/libretro/core.sh
+index a9a6304512c7dc778dcad31b2d85200f35407fa1..fad9317852776212c26adee8c2b18f814f9dbe3a 100644
+--- a/packages/libretro/core.sh
++++ b/packages/libretro/core.sh
+@@ -1,7 +1,8 @@
+ # What every libretro core's build shares (packages/libretro-*/build.sh source it), in the glibc SDK, set retroarch
+ # (Debian trixie, GCC 14, glibc 2.41, the roots' own): each core from its pinned tarballs (/dl), with the chip's CPU
+-# flag from PP_CPU (the recipe's build.chips: -mcpu=cortex-a35 for the RK3326, -mcpu=cortex-a53 for the H700; a name
+-# no makefile reads, kept in an unexported CPU here), by the project's own libretro makefile and its unix target.
++# flag from PP_CPU (the recipe's build.chips: -mcpu=cortex-a35 for the RK3326, -mcpu=cortex-a53 for the H700,
++# -mcpu=cortex-a55 for the RK3566, -mcpu=cortex-a72 for the BCM2711; a name no makefile reads, kept in an unexported
++# CPU here), by the project's own libretro makefile and its unix target.
+ # Written for this repository; no other frontend's build files are used.
+ # Each core's full build output is in /out/<name>.log (a record, beside the core).
+ set -eu
+diff --git a/packages/libretro/pins.json b/packages/libretro/pins.json
+index 90530fafcf1e3f5c8ebf5228a438376eb969b3a8..aa189d4befa736b0bf5b5e0bb66ef93dc1de0e46 100644
+--- a/packages/libretro/pins.json
++++ b/packages/libretro/pins.json
+@@ -1,5 +1,5 @@
+ {
+- "note": "The libretro cores' build record: the outputs per chip, with their expected hashes in the lock (locks/packages/libretro/pins.json). needed and newest_symbols are the H700 builds'; the RK3326's lists are the same.",
++ "note": "The libretro cores' build record: the outputs per chip, with their expected hashes in the lock (locks/packages/libretro/pins.json). needed and newest_symbols are the H700 builds'; another chip's entry has its own lists where they differ.",
+  "cores": {
+   "libretro-gpsp": {
+    "file": "gpsp_libretro.so",
+@@ -18,6 +18,16 @@
+     "newest_symbols": {
+      "GLIBC": "GLIBC_2.33"
+     }
++   },
++   "rk3566": {
++    "package": "libretro-gpsp",
++    "chip": "rk3566",
++    "output": "gpsp_libretro.so"
++   },
++   "bcm2711": {
++    "package": "libretro-gpsp",
++    "chip": "bcm2711",
++    "output": "gpsp_libretro.so"
+    }
+   },
+   "libretro-gambatte": {
+@@ -41,6 +51,16 @@
+      "GLIBC": "GLIBC_2.38",
+      "GLIBCXX": "GLIBCXX_3.4.29"
+     }
++   },
++   "rk3566": {
++    "package": "libretro-gambatte",
++    "chip": "rk3566",
++    "output": "gambatte_libretro.so"
++   },
++   "bcm2711": {
++    "package": "libretro-gambatte",
++    "chip": "bcm2711",
++    "output": "gambatte_libretro.so"
+    }
+   },
+   "libretro-fceumm": {
+@@ -61,6 +81,16 @@
+     "newest_symbols": {
+      "GLIBC": "GLIBC_2.33"
+     }
++   },
++   "rk3566": {
++    "package": "libretro-fceumm",
++    "chip": "rk3566",
++    "output": "fceumm_libretro.so"
++   },
++   "bcm2711": {
++    "package": "libretro-fceumm",
++    "chip": "bcm2711",
++    "output": "fceumm_libretro.so"
+    }
+   },
+   "libretro-snes9x": {
+@@ -86,6 +116,16 @@
+      "GLIBC": "GLIBC_2.38",
+      "GLIBCXX": "GLIBCXX_3.4.32"
+     }
++   },
++   "rk3566": {
++    "package": "libretro-snes9x",
++    "chip": "rk3566",
++    "output": "snes9x_libretro.so"
++   },
++   "bcm2711": {
++    "package": "libretro-snes9x",
++    "chip": "bcm2711",
++    "output": "snes9x_libretro.so"
+    }
+   },
+   "libretro-pcsx-rearmed": {
+@@ -105,6 +145,16 @@
+     "newest_symbols": {
+      "GLIBC": "GLIBC_2.38"
+     }
++   },
++   "rk3566": {
++    "package": "libretro-pcsx-rearmed",
++    "chip": "rk3566",
++    "output": "pcsx_rearmed_libretro.so"
++   },
++   "bcm2711": {
++    "package": "libretro-pcsx-rearmed",
++    "chip": "bcm2711",
++    "output": "pcsx_rearmed_libretro.so"
+    }
+   },
+   "libretro-picodrive": {
+@@ -125,6 +175,16 @@
+     "newest_symbols": {
+      "GLIBC": "GLIBC_2.38"
+     }
++   },
++   "rk3566": {
++    "package": "libretro-picodrive",
++    "chip": "rk3566",
++    "output": "picodrive_libretro.so"
++   },
++   "bcm2711": {
++    "package": "libretro-picodrive",
++    "chip": "bcm2711",
++    "output": "picodrive_libretro.so"
+    }
+   },
+   "libretro-mgba": {
+@@ -145,6 +205,16 @@
+     "newest_symbols": {
+      "GLIBC": "GLIBC_2.38"
+     }
++   },
++   "rk3566": {
++    "package": "libretro-mgba",
++    "chip": "rk3566",
++    "output": "mgba_libretro.so"
++   },
++   "bcm2711": {
++    "package": "libretro-mgba",
++    "chip": "bcm2711",
++    "output": "mgba_libretro.so"
+    }
+   },
+   "libretro-beetle-pce-fast": {
+@@ -165,6 +235,16 @@
+     "newest_symbols": {
+      "GLIBC": "GLIBC_2.33"
+     }
++   },
++   "rk3566": {
++    "package": "libretro-beetle-pce-fast",
++    "chip": "rk3566",
++    "output": "mednafen_pce_fast_libretro.so"
++   },
++   "bcm2711": {
++    "package": "libretro-beetle-pce-fast",
++    "chip": "bcm2711",
++    "output": "mednafen_pce_fast_libretro.so"
+    }
+   },
+   "libretro-race": {
+@@ -184,6 +264,16 @@
+     "newest_symbols": {
+      "GLIBC": "GLIBC_2.33"
+     }
++   },
++   "rk3566": {
++    "package": "libretro-race",
++    "chip": "rk3566",
++    "output": "race_libretro.so"
++   },
++   "bcm2711": {
++    "package": "libretro-race",
++    "chip": "bcm2711",
++    "output": "race_libretro.so"
+    }
+   },
+   "libretro-fake08": {
+@@ -209,6 +299,16 @@
+      "GLIBC": "GLIBC_2.38",
+      "GLIBCXX": "GLIBCXX_3.4.32"
+     }
++   },
++   "rk3566": {
++    "package": "libretro-fake08",
++    "chip": "rk3566",
++    "output": "fake08_libretro.so"
++   },
++   "bcm2711": {
++    "package": "libretro-fake08",
++    "chip": "bcm2711",
++    "output": "fake08_libretro.so"
+    }
+   },
+   "libretro-pokemini": {
+@@ -228,6 +328,16 @@
+     "newest_symbols": {
+      "GLIBC": "GLIBC_2.33"
+     }
++   },
++   "rk3566": {
++    "package": "libretro-pokemini",
++    "chip": "rk3566",
++    "output": "pokemini_libretro.so"
++   },
++   "bcm2711": {
++    "package": "libretro-pokemini",
++    "chip": "bcm2711",
++    "output": "pokemini_libretro.so"
+    }
+   },
+   "libretro-beetle-wswan": {
+@@ -247,6 +357,16 @@
+     "newest_symbols": {
+      "GLIBC": "GLIBC_2.17"
+     }
++   },
++   "rk3566": {
++    "package": "libretro-beetle-wswan",
++    "chip": "rk3566",
++    "output": "mednafen_wswan_libretro.so"
++   },
++   "bcm2711": {
++    "package": "libretro-beetle-wswan",
++    "chip": "bcm2711",
++    "output": "mednafen_wswan_libretro.so"
+    }
+   },
+   "libretro-potator": {
+@@ -266,6 +386,16 @@
+     "newest_symbols": {
+      "GLIBC": "GLIBC_2.17"
+     }
++   },
++   "rk3566": {
++    "package": "libretro-potator",
++    "chip": "rk3566",
++    "output": "potator_libretro.so"
++   },
++   "bcm2711": {
++    "package": "libretro-potator",
++    "chip": "bcm2711",
++    "output": "potator_libretro.so"
+    }
+   },
+   "libretro-fbneo": {
+@@ -292,6 +422,16 @@
+      "GLIBC": "GLIBC_2.40",
+      "GLIBCXX": "GLIBCXX_3.4.29"
+     }
++   },
++   "rk3566": {
++    "package": "libretro-fbneo",
++    "chip": "rk3566",
++    "output": "fbneo_libretro.so"
++   },
++   "bcm2711": {
++    "package": "libretro-fbneo",
++    "chip": "bcm2711",
++    "output": "fbneo_libretro.so"
+    }
+   },
+   "libretro-stella": {
+@@ -317,6 +457,16 @@
+      "GLIBC": "GLIBC_2.38",
+      "GLIBCXX": "GLIBCXX_3.4.32"
+     }
++   },
++   "rk3566": {
++    "package": "libretro-stella",
++    "chip": "rk3566",
++    "output": "stella_libretro.so"
++   },
++   "bcm2711": {
++    "package": "libretro-stella",
++    "chip": "bcm2711",
++    "output": "stella_libretro.so"
+    }
+   },
+   "libretro-handy": {
+@@ -341,6 +491,16 @@
+      "GLIBC": "GLIBC_2.38",
+      "GLIBCXX": "GLIBCXX_3.4"
+     }
++   },
++   "rk3566": {
++    "package": "libretro-handy",
++    "chip": "rk3566",
++    "output": "handy_libretro.so"
++   },
++   "bcm2711": {
++    "package": "libretro-handy",
++    "chip": "bcm2711",
++    "output": "handy_libretro.so"
+    }
+   },
+   "libretro-parallel-n64": {
+@@ -368,6 +528,29 @@
+      "GLIBC": "GLIBC_2.39",
+      "GLIBCXX": "GLIBCXX_3.4"
+     }
++   },
++   "rk3566": {
++    "package": "libretro-parallel-n64",
++    "chip": "rk3566",
++    "output": "parallel_n64_libretro.so"
++   },
++   "bcm2711": {
++    "package": "libretro-parallel-n64",
++    "chip": "bcm2711",
++    "output": "parallel_n64_libretro.so",
++    "needed": [
++     "libGLESv2.so.2",
++     "libstdc++.so.6",
++     "libm.so.6",
++     "libgcc_s.so.1",
++     "libc.so.6"
++    ],
++    "newest_symbols": {
++     "CXXABI": "CXXABI_1.3.8",
++     "GCC": "GCC_3.0",
++     "GLIBC": "GLIBC_2.38",
++     "GLIBCXX": "GLIBCXX_3.4"
++    }
+    }
+   },
+   "libretro-flycastvl": {
+@@ -395,6 +578,16 @@
+      "GLIBC": "GLIBC_2.40",
+      "GLIBCXX": "GLIBCXX_3.4.32"
+     }
++   },
++   "rk3566": {
++    "package": "libretro-flycastvl",
++    "chip": "rk3566",
++    "output": "flycastvl_libretro.so"
++   },
++   "bcm2711": {
++    "package": "libretro-flycastvl",
++    "chip": "bcm2711",
++    "output": "flycastvl_libretro.so"
+    }
+   },
+   "libretro-ppsspp": {
+@@ -422,6 +615,16 @@
+      "GLIBC": "GLIBC_2.38",
+      "GLIBCXX": "GLIBCXX_3.4.32"
+     }
++   },
++   "rk3566": {
++    "package": "libretro-ppsspp",
++    "chip": "rk3566",
++    "output": "ppsspp_libretro.so"
++   },
++   "bcm2711": {
++    "package": "libretro-ppsspp",
++    "chip": "bcm2711",
++    "output": "ppsspp_libretro.so"
+    }
+   }
+  },
+@@ -437,6 +640,16 @@
+     "package": "libretro-fbneo",
+     "chip": "h700",
+     "output": "fbneo-system.tar"
++   },
++   "rk3566": {
++    "package": "libretro-fbneo",
++    "chip": "rk3566",
++    "output": "fbneo-system.tar"
++   },
++   "bcm2711": {
++    "package": "libretro-fbneo",
++    "chip": "bcm2711",
++    "output": "fbneo-system.tar"
+    }
+   },
+   "libretro-ppsspp": {
+@@ -450,6 +663,16 @@
+     "package": "libretro-ppsspp",
+     "chip": "h700",
+     "output": "ppsspp-system.tar"
++   },
++   "rk3566": {
++    "package": "libretro-ppsspp",
++    "chip": "rk3566",
++    "output": "ppsspp-system.tar"
++   },
++   "bcm2711": {
++    "package": "libretro-ppsspp",
++    "chip": "bcm2711",
++    "output": "ppsspp-system.tar"
+    }
+   }
+  }
+diff --git a/packages/ppsspp-standalone/build.sh b/packages/ppsspp-standalone/build.sh
+index a03f1591ee2fd50be7ff95423f87485063b9930e..f4bd007cd8688abb36b6d585b031b9ee619cd653 100644
+--- a/packages/ppsspp-standalone/build.sh
++++ b/packages/ppsspp-standalone/build.sh
+@@ -1,5 +1,6 @@
+ # Standalone PPSSPP (PPSSPPSDL) on SDL3, for one chip (tools/pkg.py: ppsspp-standalone:rk3326,
+-# ppsspp-standalone:h700): packages/ppsspp-standalone/package.json. The helpers (unpack, sub, run, check_flag, mesa)
++# ppsspp-standalone:h700, ppsspp-standalone:rk3566, ppsspp-standalone:bcm2711):
++# packages/ppsspp-standalone/package.json. The helpers (unpack, sub, run, check_flag, mesa)
+ # are packages/libretro/core.sh's. Output in /out: ppsspp-standalone.tar, and the logs (sdl3.log, ppsspp.log,
+ # patch.log) and elf.txt beside it.
+ . /in/packages/libretro/core.sh
+@@ -59,7 +60,7 @@ VERSION=v1.20.4-5649-gad7d2994
+ sed -i "s/^set(GIT_VERSION \"unknown\")/set(GIT_VERSION \"$VERSION\")/" git-version.cmake
+ grep -q "\"$VERSION\"" git-version.cmake || { echo "FAILED ppsspp: version"; exit 1; }
+ # The SDL program on SDL3 (KMSDRM, GLES, no EGL of its own: SDL's), USING_FBDEV as knulli, ROCKNIX and ArkOS build it
+-# for KMSDRM (a fullscreen window, never a resizable one), no Vulkan (Panfrost has none for the Mali-G31), the ARM64
++# for KMSDRM (a fullscreen window, never a resizable one), no Vulkan (PaperPlane's Mesa has no driver for it), the ARM64
+ # JIT, FFmpeg from PPSSPP's copy (built by its CMake with nothing GPL enabled), every other library its bundled copy.
+ # The shared assets from the libretro core's system files (patch 0004; the menu's packer puts them there). GLESv2 and
+ # EGL named on the link line, as for the core.
+diff --git a/packages/ppsspp-standalone/package.json b/packages/ppsspp-standalone/package.json
+index 8a55875434fda355fd69d8290b4ec38428d4b065..a64ed1ec442850ceece18354b7d194ab5e8af3ba 100644
+--- a/packages/ppsspp-standalone/package.json
++++ b/packages/ppsspp-standalone/package.json
+@@ -1,5 +1,5 @@
+ {
+-  "comment": "Standalone PPSSPP (PPSSPPSDL), the PSP emulator the custom menu runs in place of RetroArch's PPSSPP core when Settings > PSP emulator is Standalone: the libretro core's PPSSPP commit (packages/libretro-ppsspp, the same pins for every source the two share) with nanosvg (its UI), on SDL3 3.4.22 linked in (KMSDRM with OpenGL ES, ALSA, evdev joysticks without udev), PaperPlane's patches (patches/, one series in number order, exactly: 0001-sdl3-* to SDL3, then 0003-ppsspp-* on to PPSSPP). Built per chip by tools/pkg.py (ppsspp-standalone:rk3326, ppsspp-standalone:h700) into the build cache: build.sh in the glibc SDK, set retroarch, with PaperPlane's Mesa and glvnd's trees (deps), the chip's -mcpu the only difference. One output, ppsspp-standalone.tar: the program, the assets the libretro core's system files do not have (the shared ones are read from /frontend/paperplane/system/PPSSPP/, patch 0004) and the licences; the menu packs it under /frontend/paperplane/ppsspp (its scripts/stage_packages.py). The build's record and the expected outputs: packages/ppsspp-standalone/pins.json and its lock.",
++  "comment": "Standalone PPSSPP (PPSSPPSDL), the PSP emulator the custom menu runs in place of RetroArch's PPSSPP core when Settings > PSP emulator is Standalone: the libretro core's PPSSPP commit (packages/libretro-ppsspp, the same pins for every source the two share) with nanosvg (its UI), on SDL3 3.4.22 linked in (KMSDRM with OpenGL ES, ALSA, evdev joysticks without udev), PaperPlane's patches (patches/, one series in number order, exactly: 0001-sdl3-* to SDL3, then 0003-ppsspp-* on to PPSSPP). Built per chip by tools/pkg.py (ppsspp-standalone:rk3326, ppsspp-standalone:h700, ppsspp-standalone:rk3566, ppsspp-standalone:bcm2711) into the build cache: build.sh in the glibc SDK, set retroarch, with PaperPlane's Mesa and glvnd's trees (deps), the chip's -mcpu the only difference. One output, ppsspp-standalone.tar: the program, the assets the libretro core's system files do not have (the shared ones are read from /frontend/paperplane/system/PPSSPP/, patch 0004) and the licences; the menu packs it under /frontend/paperplane/ppsspp (its scripts/stage_packages.py). The build's record and the expected outputs: packages/ppsspp-standalone/pins.json and its lock.",
+   "format": 1,
+   "name": "ppsspp-standalone",
+   "version": "ad7d2994573f",
+@@ -324,6 +324,12 @@
+       },
+       "h700": {
+         "PP_CPU": "-mcpu=cortex-a53"
++      },
++      "rk3566": {
++        "PP_CPU": "-mcpu=cortex-a55"
++      },
++      "bcm2711": {
++        "PP_CPU": "-mcpu=cortex-a72"
+       }
+     },
+     "outputs": [
+diff --git a/packages/ppsspp-standalone/pins.json b/packages/ppsspp-standalone/pins.json
+index f8c96236614e9c8e32d00d4790a6aa456f506c5e..87475636827661473d197d9f75f53701b9581189 100644
+--- a/packages/ppsspp-standalone/pins.json
++++ b/packages/ppsspp-standalone/pins.json
+@@ -32,6 +32,38 @@
+     "libgcc_s.so.1",
+     "libc.so.6"
+    ]
++  },
++  "rk3566": {
++   "package": "ppsspp-standalone",
++   "chip": "rk3566",
++   "output": "ppsspp-standalone.tar",
++   "needed": [
++    "libasound.so.2",
++    "libdrm.so.2",
++    "libgbm.so.1",
++    "libGLESv2.so.2",
++    "libEGL.so.1",
++    "libstdc++.so.6",
++    "libm.so.6",
++    "libgcc_s.so.1",
++    "libc.so.6"
++   ]
++  },
++  "bcm2711": {
++   "package": "ppsspp-standalone",
++   "chip": "bcm2711",
++   "output": "ppsspp-standalone.tar",
++   "needed": [
++    "libasound.so.2",
++    "libdrm.so.2",
++    "libgbm.so.1",
++    "libGLESv2.so.2",
++    "libEGL.so.1",
++    "libstdc++.so.6",
++    "libm.so.6",
++    "libgcc_s.so.1",
++    "libc.so.6"
++   ]
+   }
+  }
+ }
+diff --git a/packages/retroarch/build.sh b/packages/retroarch/build.sh
+index 20f8a4baab23370949dcf28c92b031d5e0d0ead6..a84ab900b8a93789039b8795afd8e40208222900 100644
+--- a/packages/retroarch/build.sh
++++ b/packages/retroarch/build.sh
+@@ -1,4 +1,5 @@
+-# RetroArch for one chip (tools/pkg.py: retroarch:rk3326, retroarch:h700), in the glibc SDK (set retroarch: Debian
++# RetroArch for one chip (tools/pkg.py: retroarch:rk3326, retroarch:h700,
++# retroarch:rk3566, retroarch:bcm2711), in the glibc SDK (set retroarch: Debian
+ # trixie, GCC 14, glibc 2.41, the roots' own): the pinned source (/dl), PaperPlane's patches in number order
+ # (packages/retroarch/patches), the configure options of the shipping build (packages/retroarch/variants.sh), the
+ # chip's CPU flag (CPU, from the recipe's build.chips) the only difference between chips.
+diff --git a/packages/retroarch/package.json b/packages/retroarch/package.json
+index 9fc9f5f223d3c2d9fd0955ad0fac98a0100a80fb..a4de24adfb872cf44d0a11c3f1c1c4ebf258f9cd 100644
+--- a/packages/retroarch/package.json
++++ b/packages/retroarch/package.json
+@@ -1,5 +1,5 @@
+ {
+-  "comment": "RetroArch, the games' player of the custom menu (and of the Ports' libretro ports): the pinned upstream source, PaperPlane's patches (packages/retroarch/patches, applied in number order, exactly: any offset or fuzz stops the build) and the configure and make options of packages/retroarch/variants.sh (variant ship). tools/pkg.py builds it per chip into the build cache (retroarch:rk3326 for the A10 Mini V4 and the R36S, retroarch:h700 for every H700 handheld): build.sh in the glibc SDK, set retroarch, with PaperPlane's Mesa and glvnd's trees (deps), the chip's -mcpu the only difference. The menu packs it into its frontend folder from the cache (its scripts/stage_packages.py). The build's record and the expected outputs: packages/retroarch/pins.json and its lock.",
++  "comment": "RetroArch, the games' player of the custom menu (and of the Ports' libretro ports): the pinned upstream source, PaperPlane's patches (packages/retroarch/patches, applied in number order, exactly: any offset or fuzz stops the build) and the configure and make options of packages/retroarch/variants.sh (variant ship). tools/pkg.py builds it per chip into the build cache (retroarch:rk3326 for the A10 Mini V4 and the R36S, retroarch:h700 for every H700 handheld, retroarch:rk3566 for the gbc-opi-cm4-aio, retroarch:bcm2711 for the gbc-rpi-cm4-aio): build.sh in the glibc SDK, set retroarch, with PaperPlane's Mesa and glvnd's trees (deps), the chip's -mcpu the only difference. The menu packs it into its frontend folder from the cache (its scripts/stage_packages.py). The build's record and the expected outputs: packages/retroarch/pins.json and its lock.",
+   "format": 1,
+   "name": "retroarch",
+   "version": "1.22.2",
+@@ -69,7 +69,9 @@
+     "env": {"SOURCE_DATE_EPOCH": "1763597828", "TZ": "UTC", "LC_ALL": "C"},
+     "chips": {
+       "rk3326": {"CPU": "-mcpu=cortex-a35"},
+-      "h700": {"CPU": "-mcpu=cortex-a53"}
++      "h700": {"CPU": "-mcpu=cortex-a53"},
++      "rk3566": {"CPU": "-mcpu=cortex-a55"},
++      "bcm2711": {"CPU": "-mcpu=cortex-a72"}
+     },
+     "outputs": ["retroarch"],
+     "toolchain": "Debian trixie GCC 14.2.0-19, binutils 2.44-3, glibc 2.41-12+deb13u4, make 4.4.1-2, pkgconf 1.8.1-4, patch 2.8-2; libasound2-dev 1.2.14-1+deb13u1, libdrm-dev 2.4.124-2 (sdk/glibc, set retroarch)"
+diff --git a/packages/retroarch/pins.json b/packages/retroarch/pins.json
+index 210bdd6b296a5892bfee4d29da8994d21a43e49f..f4fa4a5b80d758bce2047faa32ea3c71c1f5bf3b 100644
+--- a/packages/retroarch/pins.json
++++ b/packages/retroarch/pins.json
+@@ -38,6 +38,43 @@
+     "libc.so.6"
+    ],
+    "type": "ELF 64-bit LSB pie executable, ARM aarch64, stripped, interpreter /lib/ld-linux-aarch64.so.1"
++  },
++  "rk3566": {
++   "package": "retroarch",
++   "chip": "rk3566",
++   "output": "retroarch",
++   "build_id": "16544f908923fe17e25a635559ea21741799d719",
++   "needed": [
++    "libasound.so.2",
++    "libgbm.so.1",
++    "libdrm.so.2",
++    "libGLESv2.so.2",
++    "libEGL.so.1",
++    "libstdc++.so.6",
++    "libm.so.6",
++    "libmvec.so.1",
++    "libgcc_s.so.1",
++    "libc.so.6"
++   ],
++   "type": "ELF 64-bit LSB pie executable, ARM aarch64, stripped, interpreter /lib/ld-linux-aarch64.so.1"
++  },
++  "bcm2711": {
++   "package": "retroarch",
++   "chip": "bcm2711",
++   "output": "retroarch",
++   "build_id": "b31c2c1d9ae7e4eed9c51c1785a93506e699ba9d",
++   "needed": [
++    "libasound.so.2",
++    "libgbm.so.1",
++    "libdrm.so.2",
++    "libGLESv2.so.2",
++    "libEGL.so.1",
++    "libstdc++.so.6",
++    "libm.so.6",
++    "libgcc_s.so.1",
++    "libc.so.6"
++   ],
++   "type": "ELF 64-bit LSB pie executable, ARM aarch64, stripped, interpreter /lib/ld-linux-aarch64.so.1"
+   }
+  }
+ }
