@@ -76,14 +76,14 @@ Four layers, 1.6 mm, JLCPCB stackup JLC04161H-3313, ordered with impedance contr
 
 - The back carries the parts, the front only D11. The shell's rubber pads press the bare contacts J6; the tact switches
   SW2 and SW5 to SW13 in the same places are not fitted, and neither are C90 and R10.
-- Every part has its order number in the schematic, except SW1. Some have different values in the schematic and the same
-  number: group the parts list by the LCSC number.
+- Every part has its order number in the schematic, except SW1. Group the parts list by that number: the LEDs, and the 10 uF
+  capacitors, share value and footprint but are different parts.
 - At JLCPCB: Standard PCBA; stackup JLC04161H-3313 with impedance control; all vias epoxy-filled and capped, because some
   lie in pads; ENIG; no black or white solder mask, whose webs would be too narrow at U10.
 - Stencil: on the back 0.10 mm for U12's 0.35 mm pitch, with a 0.15 mm step at the Wi-Fi module U20; on the front 0.13 mm
   for D11.
 - Check rotation, offset and pin 1 of every part in the placement preview. Pad 1 of D3 to D7 and D10 is the cathode, which
-  Kento's drawing calls 2: the green cathode mark lies on pad 1.
+  Kento's drawing calls 2: the green cathode mark lies on pad 1. D14 the wrong way round puts 5 V on the SoC's reset pin.
 - X-ray of U12, for its exposed pad.
 - J2 is soldered by hand or selectively, because its pins come out beside the bare contacts of J6.
 - U20 takes one reflow at up to 246 °C, so the front goes first. D11 takes two, which the two sides use up.
@@ -110,12 +110,13 @@ Four layers, 1.6 mm, JLCPCB stackup JLC04161H-3313, ordered with impedance contr
 
 | Check | Expected |
 | --- | --- |
-| First power-up from a bench supply at J7 with a 1.5 A limit; D12 passes a short on +5V by U10's current limit | supplies come up in the order of the table above |
+| D14 with a diode tester, before the first power-up | conducts only from RST1 to pin 2 of U21 |
+| First power-up from a bench supply at J7, without USB, limited to 0.5 A and then to 1.5 A; D12 passes a short on +5V by U10's current limit | supplies come up in the order of the table above |
 | +3V3 at U19 while the Wi-Fi module transmits | above 3.15 V; U19 resets the SoC at 3.02 to 3.14 V |
-| +3V3 after one of the core supplies was switched off for a moment | below 0.7 V before it returns, for the NAND flash |
+| +3V3, U17's enable and RST1 after one of the core supplies was switched off for a moment | +3V3 below 0.7 V for 1 ms or more before it returns, for the NAND flash; RST1 low from the fault until 200 ms after that |
 | DSI1_BL_K at R13 at full brightness | 0.24 to 0.30 V; higher means that the LED current is not regulated |
 | VBUS1 while a USB-C cable is plugged in | below 7 V, the limit of U9 |
-| +5V0 at a battery voltage of 3.4 V with a game, sound, Wi-Fi and full brightness | above 4.75 V, with less than 2 A from the battery, the limit of U9 |
+| +5V0 and the battery current at 3.4 V with a game, sound, Wi-Fi and full brightness | above 4.75 V; U9 can pass 2 A, and Microchip recommends 1 A as a lasting load |
 
 ## Mainboard v1.2 (Compute Module 4)
 

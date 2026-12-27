@@ -7126,7 +7126,7 @@
 		)
 		(uuid "32807c1e-dbdd-5340-8524-21c945da5df3")
 	)
-	(text "Power-up order:\n1  +0V9 and VDD_CPU, with +5V\n2  +1V35, released by power good of both\n3  +3V3, 200 ms after power good of +1V35. +1V8 rises with it and is there\n    first: U18 has no soft start\n4  reset is released 200 ms after +3V3\nWhen a power good goes or +5V falls below 4.0 V, U21 switches +3V3 off for\n200 ms and R81 discharges it, which the NAND flash needs to start again.\nD14 holds the reset while +1V35 is not good."
+	(text "Power-up order:\n1  +0V9 and VDD_CPU, with +5V\n2  +1V35, released by power good of both\n3  +3V3, 200 ms after power good of +1V35. +1V8 rises with it and is there\n    first: U18 has no soft start\n4  reset is released 200 ms after +3V3\nWhen a power good goes or +5V falls below 4.0 V, U21 switches +3V3 off for\n200 ms and R81 discharges it, which the NAND flash needs to start again.\nD14 holds the reset while U21 keeps +3V3 off."
 		(exclude_from_sim no)
 		(at 147.32 271.78 0)
 		(effects
