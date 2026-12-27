@@ -92,26 +92,39 @@ driver (vc4, Rockchip) drives the whole panel and places every plane at that
 offset over black: the console, the menu and the games all draw a 640 × 576
 screen.
 
-The D-pad, A, B, X, Y, Start, Select and the navigation switch's click are one
+The D-pad, A, B, Start, Select and the navigation switch's click are one
 gpio-keys gamepad. The click is PaperPlane's Menu button, the hotkey:
 Menu+Start quits a game, Menu+Up and Menu+Down save and load its state. The
 switch's other two ways are Volume Up/Down, and opening the SW1 power switch
 (GPIO5) shuts down, in a game too, then releases the power latch (GPIO11).
 
-There are no shoulder buttons and no sticks. On the Game Boy Advance Y is L and
-X is R. On the Nintendo 64 Y is Z and X is R, and while Select is held A, B, Y
-and X are the C buttons: right, down, left and up. The D-pad is the N64's
-stick; Menu+A switches it back to the D-pad. The Super Nintendo's and the
-PlayStation's shoulder buttons cannot be reached.
+The shell covers the board's X and Y switches and has no shoulder buttons.
+Select held turns the others into these, in the menu and in every game:
+
+| Hold Select and press | Button | Game Boy Advance | Nintendo 64 |
+| --- | --- | --- | --- |
+| A | X | R | R |
+| B | Y | L | Z |
+| Left, Right | L, R | | C-left, C-right |
+| Down, Up | L2, R2 | | C-down, C-up |
+
+A button stays what it was pressed as until it is let go, whether Select is
+still held or not. Select itself is sent when it is let go without another
+button, so a game sees a short press; with Start it is sent at once. The menu's
+hints say `Sel+A` and `Sel+B`.
+
+There are no sticks: on the Nintendo 64 the D-pad is the stick, and Menu+A
+switches between the two in every game. The Nintendo 64's L is Select.
 
 The DAC has no volume control: the menu makes one, which alsa-lib's softvol
 applies to every program's sound.
 
 Three more kernel patches are in both series. The max17040 driver leaves out
 the battery temperature when there is no thermistor channel and tells charging
-from discharging, gpio-keys lets the D-pad act as the left stick, and brcmfmac
-has its vendor code in the module itself, as there is no `/sbin/modprobe` for
-the kernel to load it with.
+from discharging. The gpio-keys driver has the Select layer, from a second
+code for each button in the device tree, and lets the D-pad act as the left
+stick. And brcmfmac has its vendor code in the module itself, as there is no
+`/sbin/modprobe` for the kernel to load it with.
 
 ## What the images hold
 

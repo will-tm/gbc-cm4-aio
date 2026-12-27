@@ -5,10 +5,10 @@ CM4.
 
 diff --git a/chips/rk3566/chip.json b/chips/rk3566/chip.json
 new file mode 100644
-index 0000000000000000000000000000000000000000..84512bf31a5fc585249cf8c3402c02edafe0f2cb
+index 0000000000000000000000000000000000000000..1029d75f1f0da292c7b4efeaa171eb70131234d3
 --- /dev/null
 +++ b/chips/rk3566/chip.json
-@@ -0,0 +1,367 @@
+@@ -0,0 +1,371 @@
 +{
 + "comment": "The RK3566 (the Orange Pi CM4 on the GBC CM4 AIO): the chip-wide part of the image builder's pins (image/boot/cm4.py) and the device data's defaults (device_defaults). The packages' binaries are the H700's (static AArch64, chip-independent).",
 + "format": 1,
@@ -32,6 +32,10 @@ index 0000000000000000000000000000000000000000..84512bf31a5fc585249cf8c3402c02ed
 +     "b": 304,
 +     "x": 307,
 +     "y": 308,
++     "leftshoulder": 310,
++     "rightshoulder": 311,
++     "lefttrigger": 312,
++     "righttrigger": 313,
 +     "back": 314,
 +     "start": 315,
 +     "guide": 316,
@@ -396,7 +400,7 @@ index 0000000000000000000000000000000000000000..dd46b2f13989d44307332a9973b67375
 +}
 diff --git a/locks/chips/rk3566/chip.json b/locks/chips/rk3566/chip.json
 new file mode 100644
-index 0000000000000000000000000000000000000000..2f8e665c4e5cc892fb1fad521fbb660258c00404
+index 0000000000000000000000000000000000000000..bc29c2a73f3b9f78d8ed0b202877e8894505cdaf
 --- /dev/null
 +++ b/locks/chips/rk3566/chip.json
 @@ -0,0 +1,160 @@
@@ -407,8 +411,8 @@ index 0000000000000000000000000000000000000000..2f8e665c4e5cc892fb1fad521fbb6602
 + "locked": {
 +  "kernel": {
 +   "pins": {
-+    "opi/Image": "3ff18275425582effdb2d58b14c377c5fa1bd307764e002058bef40d5a40ab1c",
-+    "opi/gbc-opi-cm4-aio.dtb": "6ed5bb7f7c86875dd4a3859e07a3f109679975dcedbcf543f5deac21e1267377"
++    "opi/Image": "42f79c24dc5583bc72bfa424ad3f6a5decbf6f70d0491b0e7aedf1f9376e6ef6",
++    "opi/gbc-opi-cm4-aio.dtb": "3fdab2b9044893fe651121fedaa86dc9deb7ddf575728b258f28f386edacf83e"
 +   },
 +   "config_sha256": "e4b06410374b464c8f5656245c023949a2ebf4d7e01b01315dddffa136826af4"
 +  },

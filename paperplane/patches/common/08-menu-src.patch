@@ -1,10 +1,12 @@
 menu: the mainboard with either Compute Module
 
 src/chip/cm4/ has what is the same with both: the buttons, the battery and the
-sound. The DAC has no volume control, so the menu makes a mixer control that
-alsa-lib's softvol scales every program's sound by. The DAC also powers down
-when its clocks stop, so the stream of the button sounds runs on with silence.
-The power switch shuts down at once, in a game too, and there is no sleep.
+sound. A chip can name what to press for X and Y, which the shell does not
+have: Select held with A or B. The DAC has no volume control, so the menu makes
+a mixer control that alsa-lib's softvol scales every program's sound by. The
+DAC also powers down when its clocks stop, so the stream of the button sounds
+runs on with silence. The power switch shuts down at once, in a game too, and
+there is no sleep.
 
 diff --git a/Makefile b/Makefile
 index 58d865e4125b789ddec8b34c7f914b1ae71ebbd6..01e59a985a0e3c34e6913ab3c4742ac0cd927821 100644
@@ -220,10 +222,10 @@ index 0000000000000000000000000000000000000000..6342e28312ca97049da9349f6e21f6a4
 +}
 diff --git a/src/chip/cm4/kernel_cm4_mainline.h b/src/chip/cm4/kernel_cm4_mainline.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..da3e11b4cb0137047dc1cac2924b34cf0065843a
+index 0000000000000000000000000000000000000000..4de2325f6324bcdbc9d49f043b72d5f8d55ff4dd
 --- /dev/null
 +++ b/src/chip/cm4/kernel_cm4_mainline.h
-@@ -0,0 +1,78 @@
+@@ -0,0 +1,79 @@
 +/* SPDX-License-Identifier: GPL-3.0-or-later */
 +/* PaperPlane menu: what Linux 7.2 gives the GBC CM4 AIO, a mainboard for a Compute Module 4 in a Game Boy Color shell,
 + * with an Orange Pi CM4 (RK3566, Makefile PLATFORM=rk3566) or a Raspberry Pi CM4 (BCM2711, PLATFORM=bcm2711). The board
@@ -247,17 +249,18 @@ index 0000000000000000000000000000000000000000..da3e11b4cb0137047dc1cac2924b34cf
 +
 +/* ---- the buttons ---- */
 +
-+/* The device trees' codes: "GBC AIO Gamepad" has the D-pad, A, B, X, Y, Start, Select and Menu, "GBC AIO Navigation"
-+ * the volume keys (the navigation switch pushed up or down; pressed, it is Menu), "GBC AIO Power Switch" Power. There
-+ * are no shoulder buttons and no sticks. */
++/* The device trees' codes: "GBC AIO Gamepad" has the D-pad, A, B, Start, Select and Menu, "GBC AIO Navigation" the
++ * volume keys (the navigation switch pushed up or down; pressed, it is Menu), "GBC AIO Power Switch" Power. The shell has
++ * no X, Y, shoulder buttons or sticks. With Select held the gamepad's driver sends X for A, Y for B, and the shoulder
++ * buttons for the D-pad, which only games use; Select itself comes when it is let go. */
 +#define PP_CM4_KEYS \
 +	{ 544, B_UP }, { 545, B_DOWN }, { 546, B_LEFT }, { 547, B_RIGHT }, \
 +	{ 305, B_A }, { 304, B_B }, { 307, B_X }, { 308, B_Y }, \
 +	{ 314, B_SELECT }, { 315, B_START }, { 316, B_F }, \
 +	{ 115, B_VOLUP }, { 114, B_VOLDOWN }, { 116, B_POWER }
 +
-+/* Game Boy Advance's L and R (chip.h ra_gba): Y and X, which the console does not have, by RetroArch's joypad numbers
-+ * (retroarch.cfg). gpSP's own use of the two, turbo, goes. */
++/* Game Boy Advance's L and R (chip.h ra_gba): Y and X, that is Select with B and with A, which leave the D-pad free, by
++ * RetroArch's joypad numbers (retroarch.cfg). gpSP's own use of the two, turbo, goes. */
 +#define PP_CM4_RA_GBA \
 +	"input_player1_l_btn = \"3\"\n" \
 +	"input_player1_r_btn = \"2\"\n" \
@@ -640,7 +643,7 @@ index eef7dde61f134b5eb74badcf3ba582a3629bbdbd..16f3c0d05de985ff6b03bf15232c729f
  		if (!buf[i]) buf[i] = ',';
  	if (n && buf[n - 1] == ',') buf[n - 1] = 0;
 diff --git a/src/core/chip.h b/src/core/chip.h
-index 82f5b9e987e3ace83131cfcd046a577de8f2f870..59065709f3ef283e7bea66d7bdd9052089b3b439 100644
+index 82f5b9e987e3ace83131cfcd046a577de8f2f870..b9e86656a4b983d373edc1a8af4b1763684f4e41 100644
 --- a/src/core/chip.h
 +++ b/src/core/chip.h
 @@ -1,24 +1,25 @@
@@ -675,7 +678,12 @@ index 82f5b9e987e3ace83131cfcd046a577de8f2f870..59065709f3ef283e7bea66d7bdd90520
  	const char *compatible;    /* the device tree's root compatible this chip's devices end with */
  	/* Before the first frame. */
  	int panel_w, panel_h;      /* the host build's stand-in panel without pp_screen= (pp.h pp_panel); never a device's */
-@@ -36,8 +37,13 @@ struct pp_chip {
+@@ -32,12 +33,18 @@ struct pp_chip {
+ 	int nkeys;
+ 	int key_a;                 /* the A button's code: a node with it is the joypad */
+ 	const char *f_name;        /* the button mapped to B_F, by its printed name (Settings > Input test) */
++	const char *x_name, *y_name; /* the buttons to press for X and Y on a device without the two; NULL: X, Y */
+ 	int thumbs;                /* the table has L3 and R3 (Input test's widest row) */
  	int hwtest;                /* the test mode pp_hwtest=1 (kernel_h700_mainline.h) */
  	/* Games and sleep. */
  	const char *gpu_device;    /* the GPU's platform device (kernel_mainline.h) */
@@ -689,7 +697,7 @@ index 82f5b9e987e3ace83131cfcd046a577de8f2f870..59065709f3ef283e7bea66d7bdd90520
  	int game_wake_light_first; /* after a wake in a game the light first, then the sound */
  	int wake_alarm_rtc1;       /* Power off delay's alarm on rtc1 (sleep_h700.h); 0: rtc0, platform.h */
  	int sleep_tests;           /* the RG SP's test-only sleep record and loop (sleep_h700.h):
-@@ -46,6 +52,7 @@ struct pp_chip {
+@@ -46,6 +53,7 @@ struct pp_chip {
  	int bluetooth;             /* Bluetooth controllers' code (bt.h); the device's fact PP_CAP_BLUETOOTH says whether */
  	const char *card_waiting;  /* the second SD slot's "a card waits for a restart" file, below /sys (gamescard.h); NULL: none */
  	int sound_lead_ms;         /* button sounds: silence before the first sound after the speaker powered up (uisound.h) */
@@ -697,7 +705,7 @@ index 82f5b9e987e3ace83131cfcd046a577de8f2f870..59065709f3ef283e7bea66d7bdd90520
  	/* Ports (ports.c): the device's gamepad as SDL maps it is PaperPlane's file (SDL_GAMECONTROLLERCONFIG_FILE). */
  	const char *rot180_env;    /* a port's SDL hint for a panel turned half a turn; NULL: none */
  	/* The supplies' fixed files (battery.c), read when the device's fact PP_RECORD_SUPPLIES lists files; else they are
-@@ -56,21 +63,25 @@ struct pp_chip {
+@@ -56,21 +64,25 @@ struct pp_chip {
  /* The chip this runs on: pp_chip_find's answer, the RK3326's until then. Written once, before the first frame and any
   * thread; read-only after that. */
  extern const struct pp_chip *pp_chip;
@@ -726,7 +734,7 @@ index 82f5b9e987e3ace83131cfcd046a577de8f2f870..59065709f3ef283e7bea66d7bdd90520
  int pp_rk3326_audio_setup(void);
  int pp_rk3326_volume_set(int level);
  void pp_rk3326_audio_ensure(const char *why);
-@@ -83,6 +94,10 @@ int pp_rk3326_gpu_load(void);
+@@ -83,6 +95,10 @@ int pp_rk3326_gpu_load(void);
  void pp_rk3326_gpu_after(void);
  void pp_rk3326_gpu_game_log(const char *at);
  int pp_sound_modules(void); /* the RK3326's sound modules (kernel_rk3326_mainline.h) */
@@ -869,6 +877,178 @@ index 3e3ee8fd796ab0772e75092a4503d552637148be..c5de8bd0c2f2a41117aacd52ecaa5d56
 +	                       .joypad = "GBC AIO Gamepad" }
  
  #endif
+diff --git a/src/core/drm_abi.h b/src/core/drm_abi.h
+index 8f3988f4e28afb6ed824105f956953a07143e1aa..94d91f4c570fedd425e5d9d061e15158a6f3faa3 100644
+--- a/src/core/drm_abi.h
++++ b/src/core/drm_abi.h
+@@ -122,6 +122,19 @@ struct drm_mode_set_plane {
+ 	int32_t crtc_x, crtc_y;
+ 	uint32_t crtc_w, crtc_h, src_x, src_y, src_h, src_w; /* 16.16; h before w, as the kernel's */
+ };
++/* A plane's property IN_FORMATS: which of its formats, as bits from offset on, it takes with which modifier. */
++struct drm_mode_get_blob {
++	uint32_t blob_id, length;
++	uint64_t data;
++};
++struct drm_format_modifier_blob {
++	uint32_t version, flags, count_formats, formats_offset, count_modifiers, modifiers_offset;
++};
++struct drm_format_modifier {
++	uint64_t formats;
++	uint32_t offset, pad;
++	uint64_t modifier; /* 0: linear */
++};
+ /* A framebuffer read back (Linux 5.7 on): root gets its buffers' handles. */
+ struct drm_mode_fb_cmd2 {
+ 	uint32_t fb_id, width, height, pixel_format, flags, handles[4], pitches[4], offsets[4];
+@@ -152,6 +165,7 @@ struct drm_gem_close { uint32_t handle, pad; };
+ #define DRM_IOCTL_MODE_MAP_DUMB     _IOWR('d', 0xB3, struct drm_mode_map_dumb)
+ #define DRM_IOCTL_MODE_DESTROY_DUMB _IOWR('d', 0xB4, struct drm_mode_destroy_dumb)
+ #define DRM_IOCTL_MODE_GETPROPERTY  _IOWR('d', 0xAA, struct drm_mode_get_property)
++#define DRM_IOCTL_MODE_GETPROPBLOB  _IOWR('d', 0xAC, struct drm_mode_get_blob)
+ #define DRM_IOCTL_MODE_OBJ_GETPROPERTIES _IOWR('d', 0xB9, struct drm_mode_obj_get_properties)
+ 
+ #endif
+diff --git a/src/core/hints.c b/src/core/hints.c
+index 0f506a9c66d8f0dcc515709aa99476f5316ca48d..15afbe649d40f777e003fa4648c47e0b2051bd5a 100644
+--- a/src/core/hints.c
++++ b/src/core/hints.c
+@@ -2,6 +2,7 @@
+ /* PaperPlane menu: button hints in two colours (hints.h). Written for this menu. */
+ #include <string.h>
+ 
++#include "chip.h"
+ #include "hints.h"
+ #include "lang.h"
+ 
+@@ -21,6 +22,9 @@ int pp_hints_is_button(const char *s, size_t n)
+ 	for (size_t i = 0; i < sizeof g_buttons / sizeof g_buttons[0]; i++) {
+ 		if (strlen(g_buttons[i]) == n && !memcmp(g_buttons[i], s, n)) return 1;
+ 	}
++	const char *const own[] = { pp_chip->x_name, pp_chip->y_name };
++	for (size_t i = 0; i < 2; i++)
++		if (own[i] && strlen(own[i]) == n && !memcmp(own[i], s, n)) return 1;
+ 	for (size_t i = 0; i < sizeof g_button_words / sizeof g_button_words[0]; i++) {
+ 		const char *w = pp_tr(g_button_words[i]);
+ 		if (w != g_button_words[i] && strlen(w) == n && !memcmp(w, s, n)) return 1;
+@@ -37,6 +41,31 @@ int pp_hints_word_is_button(const char *s, size_t n, int first)
+ 	return 0;
+ }
+ 
++const char *pp_hints_named(const char *text, char *out, size_t outlen)
++{
++	size_t o = 0;
++	int named = 0;
++	for (const char *p = text; *p;) {
++		size_t n = strcspn(p, " ");
++		const char *name = n != 1 ? NULL : *p == 'X' ? pp_chip->x_name : *p == 'Y' ? pp_chip->y_name : NULL;
++		size_t with = n + strspn(p + n, " "); /* the word and the spaces after it */
++		if (o + (name ? strlen(name) : 0) + with >= outlen) return text;
++		if (name) {
++			memcpy(out + o, name, strlen(name));
++			o += strlen(name);
++			named = 1;
++		} else {
++			memcpy(out + o, p, n);
++			o += n;
++		}
++		memset(out + o, ' ', with - n);
++		o += with - n;
++		p += with;
++	}
++	out[o] = 0;
++	return named ? out : text;
++}
++
+ int pp_hints_fit(const char *hints, int max_cols, char *out, size_t outlen)
+ {
+ 	enum { GAPS = 16 };
+diff --git a/src/core/hints.h b/src/core/hints.h
+index 2543f27290d632fef8d8308248fcca403c18ac4e..f21b5931a02e2c55975ba6fbfce1993d4090edd4 100644
+--- a/src/core/hints.h
++++ b/src/core/hints.h
+@@ -9,6 +9,8 @@
+  * word only; a pair with none, "3 selected" or "Cancelling...", is all in the
+  * line's colour. Layout, the cut and the "..." are pp_text_fit's: only the colours differ.
+  *
++ * Hints and messages name the buttons X and Y; pp_hints_named puts in what to press on a device without them.
++ *
+  * Not on the first frame's path: that footer is an empty bar (pp_ui_first_frame). */
+ #ifndef PP_HINTS_H
+ #define PP_HINTS_H
+@@ -17,15 +19,19 @@
+ 
+ #include "draw.h"
+ 
+-/* Whether the n bytes at s are one of the menu's button names: A, B, X, Y, Select, Start, L1, R1,
+- * L2, R2, L/R, L2/R2, Left/Right, Up/Down, F+Start, and Hold, for a held button ("Hold B"); the last three
+- * also as the language in force reads them (one word each: "Izq./Der.", "Mantener"). */
++/* Whether the n bytes at s are one of the menu's button names: A, B, X, Y (and this device's names for the two), Select,
++ * Start, L1, R1, L2, R2, L/R, L2/R2, Left/Right, Up/Down, F+Start, and Hold, for a held button ("Hold B"); the last
++ * three also as the language in force reads them (one word each: "Izq./Der.", "Mantener"). */
+ int pp_hints_is_button(const char *s, size_t n);
+ /* The same for a word of a hint line, first when it is its pair's first word: also F or Menu there (the names printed
+  * on the button that opens Recent games, chip.h f_name), which are words too elsewhere ("F+Start Menu texto"), and Select
+  * only there ("A Select" says what A does). */
+ int pp_hints_word_is_button(const char *s, size_t n, int first);
+ 
++/* text as this device says it: every word X or Y as chip.h's x_name or y_name. In out, or text itself where there is
++ * nothing to change. */
++const char *pp_hints_named(const char *text, char *out, size_t outlen);
++
+ /* Hints on one line of max_cols columns: where they are longer, the gaps between pairs narrower,
+  * the widest first, one space at a time, only as much as needed and never below two spaces. The
+  * line to draw goes to out (outlen bytes; out may be NULL). 1 when it fits max_cols, 0 when it
+diff --git a/src/core/layout.c b/src/core/layout.c
+index 305f9e52997d4b29fbd800e8d96a724d84ac9d03..860fcfb2237ebdd039c3c3b26aafa5abb80d627a 100644
+--- a/src/core/layout.c
++++ b/src/core/layout.c
+@@ -579,13 +579,29 @@ int pp_layout_line_fits(const char *what, int cols, int width)
+ 	return 1;
+ }
+ 
++static int smaller_foot_cols(void) { return (pp_layout.w - 2 * pp_layout.margin) / pp_layout_smaller()->w; }
++
++const char *pp_layout_hints(const char *hints, char *out, size_t outlen)
++{
++	if (pp_hints_named(hints, out, outlen) != out) return hints;
++	while (!pp_hints_fit(out, pp_layout.foot_cols, NULL, 0) &&
++	       (pp_layout.step == PP_STEP_1 || !pp_hints_fit(out, smaller_foot_cols(), NULL, 0))) {
++		char *gap = NULL;
++		for (char *p = out; (p = strstr(p, "  ")) != NULL; p += strspn(p, " ")) gap = p;
++		if (!gap) break;
++		*gap = 0;
++	}
++	return out;
++}
++
+ int pp_layout_hints_fit(const char *hints)
+ {
++	char named[160];
++	hints = pp_layout_hints(hints, named, sizeof named);
+ 	pp_layout_room(hints, pp_layout.foot_cols);
+ 	if (pp_hints_fit(hints, pp_layout.foot_cols, NULL, 0)) return 1;
+ 	if (pp_layout.step == PP_STEP_1) return 0;
+-	const int cols = (pp_layout.w - 2 * pp_layout.margin) / pp_layout_smaller()->w;
+-	if (!pp_hints_fit(hints, cols, NULL, 0)) return 0;
++	if (!pp_hints_fit(hints, smaller_foot_cols(), NULL, 0)) return 0;
+ 	pp_layout_note("footer in the smaller font: ", hints);
+ 	return 1;
+ }
+diff --git a/src/core/layout.h b/src/core/layout.h
+index 09a0fcd04ad50c7cae7bf799e18153b9a636ed15..4d4f6db2a5f8ef0d46feb53e30c83bef362d0e64 100644
+--- a/src/core/layout.h
++++ b/src/core/layout.h
+@@ -282,6 +282,9 @@ int pp_layout_check_screens(const struct pp_layout *l, unsigned screens, char *w
+ const struct pp_font *pp_layout_smaller(void);
+ const struct pp_font *pp_layout_line_font(int cols, int width);
+ int pp_layout_line_fits(const char *what, int cols, int width);
++/* A footer's hints with this device's names for X and Y (hints.h pp_hints_named), in out, or hints itself. A line that
++ * the names make too long for the footer, either way, loses its last pairs: B Back first. */
++const char *pp_layout_hints(const char *hints, char *out, size_t outlen);
+ int pp_layout_hints_fit(const char *hints);
+ extern int pp_layout_noting;
+ /* Whether what (UTF-8) fits room columns (pp_text_cols). The layout rules' check for a text in a fixed number of
 diff --git a/src/core/main.c b/src/core/main.c
 index 427b705bdc70c1888ab4bd218d9c076ba6390880..5c26cc7f30915aa8bfe159bf44254dcbc74b595e 100644
 --- a/src/core/main.c
@@ -1103,7 +1283,7 @@ index 2f77aac4b9df32cee1a03cbf782f1fe27b7adcbc..ba210de2f6662408c4d6b30b5b32a2c3
  /* One pp-menu for every chip: the binary has one list, so the chips' lists must be the same
   * (tests/test_h700_package.py TestOneMenu checks); a device's own selection would narrow it at run time. PP_CHIP_RK3326:
 diff --git a/src/core/ui.c b/src/core/ui.c
-index 32d301a5d659b3013371fd70f5a68f5d63a50d4d..baf50a01c312d2ce722dd9abb9acc085f977e2cc 100644
+index 32d301a5d659b3013371fd70f5a68f5d63a50d4d..cfb641544998f1c8e5f5c8abdff4f723f1f811f6 100644
 --- a/src/core/ui.c
 +++ b/src/core/ui.c
 @@ -598,7 +598,7 @@ static int choices_check(char *why, size_t whylen)
@@ -1159,13 +1339,13 @@ index 32d301a5d659b3013371fd70f5a68f5d63a50d4d..baf50a01c312d2ce722dd9abb9acc085
  	switch (b) {
  	case B_UP: SET_SEL = SET_SEL == 0 ? (ui.repeating ? 0 : rows - 1) : SET_SEL - 1; break;
  	case B_DOWN: SET_SEL = SET_SEL == rows - 1 ? (ui.repeating ? rows - 1 : 0) : SET_SEL + 1; break;
-+	case B_Y:
++	case B_SELECT:
 +		if (pp_input_has(B_R1)) break;
 +		/* fall through */
  	case B_L1: case B_R1: { /* the next tab, round from the last to the first (not while held) */
  		int t = tab_step(ui.set_tab, b == B_L1 ? -1 : 1, !ui.repeating);
  		if (t != ui.set_tab) {
-@@ -2672,12 +2679,18 @@ static void ab_icons(int x, int y, const struct cr_ink *ink)
+@@ -2672,12 +2679,19 @@ static void ab_icons(int x, int y, const struct cr_ink *ink)
  }
  
  /* What a footer shows: with Show menu controls Off, the line up to its first button ("3 selected", "Cancelling...", or
@@ -1174,9 +1354,11 @@ index 32d301a5d659b3013371fd70f5a68f5d63a50d4d..baf50a01c312d2ce722dd9abb9acc085
 + * without shoulder buttons a list's line ends before L/R, whose pair and L2/R2's are its last in every language. */
  static const char *footer_hints(const char *hints)
  {
- 	static char shown[96];
+-	static char shown[96];
++	static char named[160], shown[160];
  	size_t n = 0;
 -	if (!ui.set || ui.set->menu_controls || pp_sw_active() || pp_itest_active()) return hints;
++	hints = pp_layout_hints(hints, named, sizeof named);
 +	if (!ui.set || ui.set->menu_controls || pp_sw_active() || pp_itest_active()) {
 +		const char *lr = pp_input_has(B_L1) ? NULL : strstr(hints, "    L/R ");
 +		if (!lr) return hints;
@@ -1186,7 +1368,7 @@ index 32d301a5d659b3013371fd70f5a68f5d63a50d4d..baf50a01c312d2ce722dd9abb9acc085
  	for (const char *p = hints; *p && !pp_hints_word_is_button(p, strcspn(p, " "), 1); p += strspn(p, " ")) {
  		const char *gap = strstr(p, "  ");
  		p = gap ? gap : p + strlen(p);
-@@ -3901,16 +3914,21 @@ void pp_ui_info_icon(int x, int y, int d, pp_px c)
+@@ -3901,17 +3915,20 @@ void pp_ui_info_icon(int x, int y, int d, pp_px c)
  }
  
  /* Settings' tab bar (layout.h pp_layout.set): the tabs' names in a row, the one on show in the text colour over a
@@ -1194,7 +1376,7 @@ index 32d301a5d659b3013371fd70f5a68f5d63a50d4d..baf50a01c312d2ce722dd9abb9acc085
 - * them. Where they do not fit, they shift so that the tab on show is in the middle (as far as the ends allow), and a
 - * name cut at an edge fades out over two columns, so that it does not read as a word. */
 + * line in the title line's colour as high as the title bar's, the others dim; L1 and R1 at its ends in the hint colour,
-+ * the names between them (without shoulder buttons, Y at its right end). Where they do not fit, they shift so that the
++ * the names between them (without shoulder buttons, Select at its right end). Where they do not fit, they shift so that the
 + * tab on show is in the middle (as far as the ends allow), and a name cut at an edge fades out over two columns, so that
 + * it does not read as a word. */
  static void draw_tab_bar(void)
@@ -1204,15 +1386,41 @@ index 32d301a5d659b3013371fd70f5a68f5d63a50d4d..baf50a01c312d2ce722dd9abb9acc085
  	pp_px hb = hint_button();
 -	pp_text(&pp_font_body, TEXT_X, ty, "L1", hb);
 -	pp_text(&pp_font_body, pp_screen.w - TEXT_X - 2 * cw, ty, "R1", hb);
-+	if (pp_input_has(B_R1)) {
-+		pp_text(&pp_font_body, TEXT_X, ty, "L1", hb);
-+		pp_text(&pp_font_body, pp_screen.w - TEXT_X - 2 * cw, ty, "R1", hb);
-+	} else {
-+		pp_text(&pp_font_body, pp_screen.w - TEXT_X - cw, ty, "Y", hb);
-+	}
- 	const int x0 = TEXT_X + 3 * cw, x1 = pp_screen.w - TEXT_X - 3 * cw, room = x1 - x0;
+-	const int x0 = TEXT_X + 3 * cw, x1 = pp_screen.w - TEXT_X - 3 * cw, room = x1 - x0;
++	const char *next = pp_input_has(B_R1) ? "R1" : "Select";
++	const int next_w = (int)strlen(next) * cw;
++	if (pp_input_has(B_L1)) pp_text(&pp_font_body, TEXT_X, ty, "L1", hb);
++	pp_text(&pp_font_body, pp_screen.w - TEXT_X - next_w, ty, next, hb);
++	const int x0 = TEXT_X + 3 * cw, x1 = pp_screen.w - TEXT_X - next_w - cw, room = x1 - x0;
  	const int pad = cw * 3 / 4; /* each side of a name */
  	int total = 0, at[TAB_COUNT], w[TAB_COUNT];
+ 	for (int i = 0; i < TAB_COUNT; i++) {
+diff --git a/src/features/hotkeys.c b/src/features/hotkeys.c
+index 82690382f7709633fab77d128946df3ea48559f7..7d2bc1e52eab61f9ca66e1a0b7b955d54f33923d 100644
+--- a/src/features/hotkeys.c
++++ b/src/features/hotkeys.c
+@@ -44,6 +44,8 @@ const char *pp_hk_value_name(int value)
+ {
+ 	if (value == PP_HK_NOT_SET) return T("Not set");
+ 	if (value == B_F) return pp_chip->f_name;
++	if (value == B_X && pp_chip->x_name) return pp_chip->x_name;
++	if (value == B_Y && pp_chip->y_name) return pp_chip->y_name;
+ 	for (size_t i = 0; i < N_BUTTONS; i++)
+ 		if (g_buttons[i].btn == value) return i < N_DPAD ? pp_tr(g_buttons[i].name) : g_buttons[i].name;
+ 	return T("Other");
+diff --git a/src/features/hotkeys.h b/src/features/hotkeys.h
+index 9e0c3d9a9d9c6aa9681370e3753d05faf47eee5b..7350d3976e547e547766843a4e95350b46a1a4ae 100644
+--- a/src/features/hotkeys.h
++++ b/src/features/hotkeys.h
+@@ -36,7 +36,7 @@ enum pp_hk {
+ 
+ const char *pp_hk_label(enum pp_hk hk);   /* "Save state", in the language in force */
+ const char *pp_hk_key(enum pp_hk hk);     /* RetroArch's name, "save_state" (input_save_state_btn) */
+-/* A value as shown, in the language in force: "L2", "Not set", "Other"; F by its printed name (chip.h f_name). */
++/* A value as shown, in the language in force: "L2", "Not set", "Other"; F, X and Y by the device's names for them (chip.h f_name, x_name). */
+ const char *pp_hk_value_name(int value);
+ 
+ /* The device's buttons: RetroArch's joypad number of each, -1 for a button it has none for. */
 diff --git a/src/features/icons_data.h b/src/features/icons_data.h
 index c8bbb091c3ede17226ba7bedb155388f64bbbca8..94b3a4f386c40f547c70f49cf675d6133fc6aede 100644
 --- a/src/features/icons_data.h
@@ -1229,7 +1437,7 @@ index c8bbb091c3ede17226ba7bedb155388f64bbbca8..94b3a4f386c40f547c70f49cf675d613
  
  struct pp_icon_rle { const char *key; const uint8_t *rle; unsigned len; };
 diff --git a/src/features/input_test.c b/src/features/input_test.c
-index 3cde833c04fa588feff32538fa5ba45a0b6115bd..7e529527ecaa6da73075cdb2f593e5adfce1a10c 100644
+index 3cde833c04fa588feff32538fa5ba45a0b6115bd..9500ec87f5c34de21fdc1270ee62880281c22982 100644
 --- a/src/features/input_test.c
 +++ b/src/features/input_test.c
 @@ -28,7 +28,7 @@ static struct {
@@ -1260,6 +1468,15 @@ index 3cde833c04fa588feff32538fa5ba45a0b6115bd..7e529527ecaa6da73075cdb2f593e5ad
  		draw_box(&L.shoulder[i], g.held[sb[i]]);
  		draw_label(&L.shoulder[i], shoulder[i], g.held[sb[i]]);
  	}
+@@ -586,7 +587,7 @@ void pp_itest_draw(void)
+ 	}
+ 	static const char *const face[4] = { "X", "Y", "A", "B" };
+ 	static const enum pp_btn fb[4] = { B_X, B_Y, B_A, B_B };
+-	for (int i = 0; i < 4; i++) {
++	for (int i = pp_chip->x_name ? 2 : 0; i < 4; i++) { /* without X and Y where the shell has none (chip.h x_name) */
+ 		draw_box(&L.face[i], g.held[fb[i]]);
+ 		draw_label(&L.face[i], face[i], g.held[fb[i]]);
+ 	}
 diff --git a/src/features/input_test.h b/src/features/input_test.h
 index 5e84a6396394e51e538e2b8fa18ccbbe7faa29bd..5bea01a0bd5017147ce713aff66a19b2e9e19f06 100644
 --- a/src/features/input_test.h
@@ -1282,18 +1499,34 @@ index 5e84a6396394e51e538e2b8fa18ccbbe7faa29bd..5bea01a0bd5017147ce713aff66a19b2
   * Sticks: a circle per stick with a dot at the raw position, each axis mapped from its reported minimum to its maximum
   * (no scaling, no deadzone), a trail that fades in ITEST_TRAIL_MS and the raw values under it. While the screen is open
 diff --git a/src/features/keyboard.c b/src/features/keyboard.c
-index 57a1cec1c7236e71c6658ec67757cee1027009af..0d715a7ed9c453a14153f0a74813f77f675c7c45 100644
+index 57a1cec1c7236e71c6658ec67757cee1027009af..0fbef426c531ff118318badd201c1076a920a820 100644
 --- a/src/features/keyboard.c
 +++ b/src/features/keyboard.c
-@@ -6,6 +6,7 @@
+@@ -4,8 +4,10 @@
+ #include <stdio.h>
+ #include <string.h>
  
++#include "chip.h"
  #include "draw.h"
  #include "hints.h"
 +#include "input.h"
  #include "keyboard.h"
  #include "lang.h"
  #include "layout.h"
-@@ -424,10 +425,10 @@ void pp_kb_draw(const struct pp_kb *kb)
+@@ -367,6 +369,12 @@ enum pp_kb_result pp_kb_key(struct pp_kb *kb, enum pp_btn b, int repeating)
+ const char *pp_kb_hints(const struct pp_kb *kb)
+ {
+ 	const char *base = T("A Type  B Del  Start Done  Select Cancel  X Shift");
++	const char *shift = pp_chip->x_name ? strstr(base, "  X ") : NULL;
++	if (shift) { /* a device without X and Y: Shift, Show and Hide are the keyboard's own keys */
++		static char keys[96];
++		snprintf(keys, sizeof keys, "%.*s", (int)(shift - base), base);
++		return keys;
++	}
+ 	if (!kb->password) return base;
+ 	/* A password's Y Hide or Y Show, where the line still fits the footer (not at 640 wide; at steps
+ 	 * 2 and 3, in the font the footer draws it in: layout.h pp_layout_hints_fit). */
+@@ -424,10 +432,10 @@ void pp_kb_draw(const struct pp_kb *kb)
  		pp_text(&pp_font_body, KB_X, MSG_Y, lim, ROLE.text_dim);
  		msg_cols = (int)pp_text_cols(lim);
  	}
@@ -1408,6 +1641,23 @@ index 68f4fb3d7c715903d3db9f182c4c3117679970f9..7b57069c3248610b908a84642bfee5ff
   * sound may need the device (then opened again). The codec has one playback stream: a preview's sound has priority
   * (pp_uisound_clip). A sound asked for while the device opens waits for it; after an open that powered the speaker up
   * the first sound waits for the chip's lead (chip.h sound_lead_ms). Not kept (before the menu's start is over), the
+diff --git a/src/features/wifi_screen.c b/src/features/wifi_screen.c
+index c94fc24527fa99af24726d342a0102ab20372040..1d796a2a2eb5a63069362b40f830a8cf7e3d0e9f 100644
+--- a/src/features/wifi_screen.c
++++ b/src/features/wifi_screen.c
+@@ -497,10 +497,11 @@ static void draw_list(void)
+ 	char name[PP_SSID_MAX + 1];
+ 	const struct pp_wifi_summary *s = &w.sum;
+ 	if (!wifi_on() || w.n == 0) {
++		char named[96];
+ 		const char *msg = !wifi_on() ? (w.pend == PEND_ON || s->wifi == WIFI_STARTING ? ""
+ 		                                                                         : T("Turn Wi-Fi on to see the networks in range."))
+ 		                  : (w.pend == PEND_SCAN || s->scan == SCAN_RUNNING) ? T("Looking for networks...")
+-		                  : T("No networks found. X scans again.");
++		                  : pp_hints_named(T("No networks found. X scans again."), named, sizeof named);
+ 		int cols = (int)pp_text_cols(msg);
+ 		const struct pp_font *f = pp_layout_line_font(cols, pp_screen.w - 2 * TEXT_X);
+ 		pp_text(f, (pp_screen.w - cols * f->w) / 2, LAY.wifi.msg_y, msg, ROLE.text_dim);
 diff --git a/src/helper/pp_media.c b/src/helper/pp_media.c
 index fb2efd7a562027d1c0b43126ec6ceea857e79f96..b3d027b17f30dcbf87057d44ae0bb218f3e34852 100644
 --- a/src/helper/pp_media.c
@@ -1516,6 +1766,51 @@ index fb2efd7a562027d1c0b43126ec6ceea857e79f96..b3d027b17f30dcbf87057d44ae0bb218
  #endif
  	if (d->fake) {
  		pthread_mutex_lock(&d->fm);
+diff --git a/src/platform/linux/display_fb.c b/src/platform/linux/display_fb.c
+index 3028f693dd22eecf0c046ea316446a8cb498eb1a..f8a81b717fd3f7464e0e072207ef23a1b08f8242 100644
+--- a/src/platform/linux/display_fb.c
++++ b/src/platform/linux/display_fb.c
+@@ -563,8 +563,30 @@ static int plane_prop(int fd, uint32_t plane, const char *name, uint64_t *value)
+ 	return -1;
+ }
+ 
+-/* An overlay plane for the CRTC in use, free, that takes the menu's buffer (XR24): the highest one. The answer is kept
+- * for the CRTC it was found for. */
++/* Whether a plane takes XR24 in a linear buffer, as the menu's is, by its property IN_FORMATS (without one: yes). The
++ * RK3566's cluster windows take compressed buffers alone. */
++static int plane_linear(int fd, uint32_t plane)
++{
++	uint64_t id, blob[512];
++	struct drm_mode_get_blob gb;
++	struct drm_format_modifier_blob h;
++	if (plane_prop(fd, plane, "IN_FORMATS", &id) < 0) return 1;
++	memset(&gb, 0, sizeof gb);
++	gb.blob_id = (uint32_t)id;
++	if (ioctl(fd, DRM_IOCTL_MODE_GETPROPBLOB, &gb) < 0 || gb.length < sizeof h || gb.length > sizeof blob) return 1;
++	gb.data = (uintptr_t)blob; /* copied only at its exact length, just read */
++	if (ioctl(fd, DRM_IOCTL_MODE_GETPROPBLOB, &gb) < 0) return 1;
++	memcpy(&h, blob, sizeof h);
++	const uint32_t *fmts = (const uint32_t *)((const char *)blob + h.formats_offset);
++	const struct drm_format_modifier *m = (const struct drm_format_modifier *)((const char *)blob + h.modifiers_offset);
++	for (uint32_t i = 0; i < h.count_modifiers; i++)
++		for (uint32_t k = 0; !m[i].modifier && k < 64 && m[i].offset + k < h.count_formats; k++)
++			if ((m[i].formats >> k & 1) && fmts[m[i].offset + k] == PP_FOURCC('X', 'R', '2', '4')) return 1;
++	return 0;
++}
++
++/* An overlay plane for the CRTC in use, free, that takes the menu's buffer (XR24, linear): the highest one. The answer is
++ * kept for the CRTC it was found for. */
+ static uint32_t cover_plane(struct pp_display *d)
+ {
+ 	uint32_t planes[32], crtcs[8];
+@@ -601,6 +623,7 @@ static uint32_t cover_plane(struct pp_display *d)
+ 		int takes = 0;
+ 		for (uint32_t k = 0; k < gp.count_format_types && k < 128; k++) takes |= fmts[k] == PP_FOURCC('X', 'R', '2', '4');
+ 		if (!takes || plane_prop(d->fd, planes[i], "type", &type) < 0 || type != PP_DRM_PLANE_OVERLAY) continue;
++		if (!plane_linear(d->fd, planes[i])) continue;
+ 		plane_prop(d->fd, planes[i], "zpos", &zpos);
+ 		if (d->plane && zpos < best) continue;
+ 		best = zpos;
 diff --git a/src/platform/linux/platform_linux.c b/src/platform/linux/platform_linux.c
 index 13d4de69e80da3332d20f5357e585092bfa2bc58..8d8fee93850e6ae84f5624c81ed38d437584de1c 100644
 --- a/src/platform/linux/platform_linux.c

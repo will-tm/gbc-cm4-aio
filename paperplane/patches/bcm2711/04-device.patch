@@ -5,10 +5,10 @@ CM4.
 
 diff --git a/chips/bcm2711/chip.json b/chips/bcm2711/chip.json
 new file mode 100644
-index 0000000000000000000000000000000000000000..85f0ed2186bffc206f113e06db64fe08d1b9033a
+index 0000000000000000000000000000000000000000..94ccb9a512ea633bf12790ceb26ae420e30c7639
 --- /dev/null
 +++ b/chips/bcm2711/chip.json
-@@ -0,0 +1,394 @@
+@@ -0,0 +1,398 @@
 +{
 + "comment": "The BCM2711 (the Raspberry Pi CM4 on the GBC CM4 AIO): the chip-wide part of the image builder's pins (image/boot/cm4.py) and the device data's defaults (device_defaults). The packages' binaries are the H700's (static AArch64, chip-independent).",
 + "format": 1,
@@ -32,6 +32,10 @@ index 0000000000000000000000000000000000000000..85f0ed2186bffc206f113e06db64fe08
 +     "b": 304,
 +     "x": 307,
 +     "y": 308,
++     "leftshoulder": 310,
++     "rightshoulder": 311,
++     "lefttrigger": 312,
++     "righttrigger": 313,
 +     "back": 314,
 +     "start": 315,
 +     "guide": 316,
@@ -423,7 +427,7 @@ index 0000000000000000000000000000000000000000..6637f98271d07a5200ab3642e0084a13
 +}
 diff --git a/locks/chips/bcm2711/chip.json b/locks/chips/bcm2711/chip.json
 new file mode 100644
-index 0000000000000000000000000000000000000000..7213ff7482049ae1d5d3bc619c16a87d2ea15e77
+index 0000000000000000000000000000000000000000..adb22d3975e164b99c03618e390154f05e0c9cab
 --- /dev/null
 +++ b/locks/chips/bcm2711/chip.json
 @@ -0,0 +1,154 @@
@@ -434,8 +438,8 @@ index 0000000000000000000000000000000000000000..7213ff7482049ae1d5d3bc619c16a87d
 + "locked": {
 +  "kernel": {
 +   "pins": {
-+    "rpi/Image": "68800d5afbfbce693ec2a625c17bdc5e183e144db538e9a51fa4d2064c6eac83",
-+    "rpi/gbc-rpi-cm4-aio.dtb": "765859c275ed7e06e62439c402bb9d2d85ac5e72488b68dad5b79250fc08ed1e"
++    "rpi/Image": "d6b35a988c32c5811bdaca62c590626d8db375e66e222061d698b3cc9364512d",
++    "rpi/gbc-rpi-cm4-aio.dtb": "97a28f77c6842b56fa12684a105ebde8aaeeacd24488880345e82e63c0b257bd"
 +   },
 +   "config_sha256": "ad065e336d66fb1ede260f77ad300a64fc34670c859cdbf17ef6996f1ac554a4"
 +  },

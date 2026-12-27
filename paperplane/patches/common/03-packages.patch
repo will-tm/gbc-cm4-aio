@@ -2,23 +2,37 @@ packages: RetroArch, the cores and PPSSPP for both modules
 
 PaperPlane builds them once per chip, with its CPU's flags: the RK3566 has
 the Cortex-A55, the BCM2711 the Cortex-A72. For both, ParaLLEl N64 has a patch
-that puts the Nintendo 64's buttons on a pad without shoulder buttons.
+that puts the C buttons on the shoulder buttons, as there is no right stick.
+
+gpSP, on every chip, runs code in video memory as the CPU's pipeline fetched
+it. The Classic NES Series games check that before they start. PPSSPP, on
+every chip, takes a button's release in its menus too, so the hotkey button
+that opened one is not held any more after it, and shows no mouse cursor as
+it quits, which vc4 would go on showing over the menu.
 
 diff --git a/locks/packages/libretro/pins.json b/locks/packages/libretro/pins.json
-index c1744e57bf12a9fd8fd76a6b0951d273709231ce..a16b7ef68a045af56ffee063fb318a43cf95b47d 100644
+index c1744e57bf12a9fd8fd76a6b0951d273709231ce..aba6011ae5d19ceea622a61e9dfded09fc557798 100644
 --- a/locks/packages/libretro/pins.json
 +++ b/locks/packages/libretro/pins.json
-@@ -12,6 +12,14 @@
+@@ -6,12 +6,20 @@
+   "cores": {
+    "libretro-gpsp": {
+     "rk3326": {
+-     "sha256": "158d06d31cf923a97a999faad371a7ae97de3b4ff53b5f3e80a34b32c198e686",
++     "sha256": "8d95a6a00ccbfae7c47ccd533abc6696f08b803814c99b561e612ae803fd2d6a",
+      "bytes": 1102784
+     },
      "h700": {
-      "sha256": "a8529e84572004fd986f43ecfa73bd455c2b8ce5acd65e40a7d9a000e3244875",
+-     "sha256": "a8529e84572004fd986f43ecfa73bd455c2b8ce5acd65e40a7d9a000e3244875",
++     "sha256": "d27d6b8dfc1b4c0adf79a06f3173ed97bfddf0aa61751b6e09b0875bfec5771e",
       "bytes": 1102784
 +    },
 +    "rk3566": {
-+     "sha256": "a8529e84572004fd986f43ecfa73bd455c2b8ce5acd65e40a7d9a000e3244875",
++     "sha256": "d27d6b8dfc1b4c0adf79a06f3173ed97bfddf0aa61751b6e09b0875bfec5771e",
 +     "bytes": 1102784
 +    },
 +    "bcm2711": {
-+     "sha256": "3fb1918c1de80f9a6da2f324a46a44934374449e2277439002600d9d68fb96a4",
++     "sha256": "1a2d26c6bbd42daa2bbfe367db48e892e780ce0cd9ea3b5876e03d48c4b15c02",
 +     "bytes": 1037248
      }
     },
@@ -254,12 +268,12 @@ index c1744e57bf12a9fd8fd76a6b0951d273709231ce..a16b7ef68a045af56ffee063fb318a43
       "bytes": 3998928
 +    },
 +    "rk3566": {
-+     "sha256": "250b6b2fea5ea8696f1aec1c0fcc98a0536fd634d957b24d12f56e387919778a",
-+     "bytes": 3998928
++     "sha256": "889e01114c8e918d498dd43e4987175c2e6716198d418b2f26ac7dca5199385a",
++     "bytes": 3999008
 +    },
 +    "bcm2711": {
-+     "sha256": "33dd59fad0afc70ff8b95bff078ca82ddf7eeb705a8406b88403b03b8757a16c",
-+     "bytes": 3998912
++     "sha256": "8f4a90dad902d00d43dca78815bfb16b06bf81019274d6fbd632fda2b87ae03e",
++     "bytes": 3998992
      }
     },
     "libretro-flycastvl": {
@@ -324,7 +338,7 @@ index c1744e57bf12a9fd8fd76a6b0951d273709231ce..a16b7ef68a045af56ffee063fb318a43
     }
    }
 diff --git a/locks/packages/ppsspp-standalone/pins.json b/locks/packages/ppsspp-standalone/pins.json
-index 03d3f32601149ec59ae2680266a003a1be9e1bf8..cb66cb3a542941e335142aff7066b9aff9717ebc 100644
+index 03d3f32601149ec59ae2680266a003a1be9e1bf8..ee1690dd6d7607772a6eee3d4d9a8ab11f605250 100644
 --- a/locks/packages/ppsspp-standalone/pins.json
 +++ b/locks/packages/ppsspp-standalone/pins.json
 @@ -11,6 +11,14 @@
@@ -333,11 +347,11 @@ index 03d3f32601149ec59ae2680266a003a1be9e1bf8..cb66cb3a542941e335142aff7066b9af
      "bytes": 31242240
 +   },
 +   "rk3566": {
-+    "sha256": "9662886be012f42cbc833967823495ac17f12cd0567a05812f45c4639008d455",
++    "sha256": "0d3f46a65706c28a0a348a6fb7520919c0e8bb482d66ce7d6f1e2f5b1a6a3d8a",
 +    "bytes": 31242240
 +   },
 +   "bcm2711": {
-+    "sha256": "8e6231c1f0bd72f1099465c725eaa033b8b0bc3cf4b58c77b80738052d550c74",
++    "sha256": "f1997243a60e2fb1e2c562e8d4ff32164db7093ebc12531d8dd40950465efada",
 +    "bytes": 31119360
     }
    }
@@ -600,18 +614,26 @@ index f961798f30dd728545b68569f4b102171e7ad092..e6eb1f42de87ba90f272f69c50379ade
      },
      "outputs": [
 diff --git a/packages/libretro-gpsp/build.sh b/packages/libretro-gpsp/build.sh
-index ff604ffc23589a7a8bbcfa410a2f563db40dc485..79f83b0b7cf55bbd4bc4540fcb508590cf22f191 100644
+index ff604ffc23589a7a8bbcfa410a2f563db40dc485..9a75c3fe4349e34fb26853bbd33090c4f6058163 100644
 --- a/packages/libretro-gpsp/build.sh
 +++ b/packages/libretro-gpsp/build.sh
-@@ -1,4 +1,5 @@
+@@ -1,8 +1,13 @@
 -# gpSP, the libretro core gpsp_libretro.so, for one chip (tools/pkg.py: libretro-gpsp:rk3326, libretro-gpsp:h700):
 +# gpSP, the libretro core gpsp_libretro.so, for one chip (tools/pkg.py: libretro-gpsp:rk3326, libretro-gpsp:h700,
 +# libretro-gpsp:rk3566, libretro-gpsp:bcm2711):
  # packages/libretro-gpsp/package.json. The helpers (unpack, run, check_flag, put) are
  # packages/libretro/core.sh's.
  . /in/packages/libretro/core.sh
+ unpack gpsp 'gpsp-*.tar.gz'; cd /build/gpsp
++patch -p1 < /in/packages/libretro-gpsp/patches/0001-code-in-vram-runs-as-the-pipeline-fetched-it.patch \
++  > /out/gpsp-patch.log 2>&1 || { cat /out/gpsp-patch.log; echo "FAILED gpsp: patch"; exit 1; }
++if grep -qiE 'fuzz|offset|reject|fail' /out/gpsp-patch.log; then
++  cat /out/gpsp-patch.log; echo "FAILED gpsp: patch"; exit 1; fi
+ # arm64 dynarec. MMAP_JIT_CACHE comes with it on unix.
+ run gpsp env CFLAGS="$CPU" make -j"$J" platform=unix CPU_ARCH=arm64 HAVE_DYNAREC=1
+ for d in -DHAVE_DYNAREC -DARM64_ARCH -DMMAP_JIT_CACHE; do grep -q -- "$d" /out/gpsp.log || { echo "gpsp: no $d"; exit 1; }; done
 diff --git a/packages/libretro-gpsp/package.json b/packages/libretro-gpsp/package.json
-index 362ae5c66c6517c4ca2d04184a1ad077d620cb6e..b22929bf0341cf7f182664f82698609c9ee7f1df 100644
+index 362ae5c66c6517c4ca2d04184a1ad077d620cb6e..938a5120c5fcbd23564fdc6907c82dbd7b2a2a99 100644
 --- a/packages/libretro-gpsp/package.json
 +++ b/packages/libretro-gpsp/package.json
 @@ -1,5 +1,5 @@
@@ -621,7 +643,32 @@ index 362ae5c66c6517c4ca2d04184a1ad077d620cb6e..b22929bf0341cf7f182664f82698609c
    "format": 1,
    "name": "libretro-gpsp",
    "version": "5819380c2ffb",
-@@ -31,6 +31,12 @@
+@@ -13,12 +13,23 @@
+     "sha256": "1dfc919966cd58ce1d8f2580041d9bffe2e313d9442260c713ed0286a048a733",
+     "licence": "GPL-2.0-or-later"
+   },
++  "patches": [
++    {
++      "file": "0001-code-in-vram-runs-as-the-pipeline-fetched-it.patch",
++      "fuzz": 0,
++      "origin": {
++        "by": "ours"
++      },
++      "what": "the CPU's instruction pipeline for code in VRAM, which the Classic NES and Famicom Mini games check before they start"
++    }
++  ],
+   "build": {
+     "sdk": "glibc",
+     "set": "retroarch",
+     "script": "packages/libretro-gpsp/build.sh",
+     "inputs": [
+-      "packages/libretro/core.sh"
++      "packages/libretro/core.sh",
++      "packages/libretro-gpsp/patches"
+     ],
+     "env": {
+       "SOURCE_DATE_EPOCH": "1793309867",
+@@ -31,6 +42,12 @@
        },
        "h700": {
          "PP_CPU": "-mcpu=cortex-a53"
@@ -634,6 +681,54 @@ index 362ae5c66c6517c4ca2d04184a1ad077d620cb6e..b22929bf0341cf7f182664f82698609c
        }
      },
      "outputs": [
+diff --git a/packages/libretro-gpsp/patches/0001-code-in-vram-runs-as-the-pipeline-fetched-it.patch b/packages/libretro-gpsp/patches/0001-code-in-vram-runs-as-the-pipeline-fetched-it.patch
+new file mode 100644
+index 0000000000000000000000000000000000000000..59d902eb87af946d56782df503ac6b1a7268800a
+--- /dev/null
++++ b/packages/libretro-gpsp/patches/0001-code-in-vram-runs-as-the-pipeline-fetched-it.patch
+@@ -0,0 +1,42 @@
++Origin: ours (GBC CM4 AIO).
++Licence: GPL-2.0-or-later, as gpSP.
++Code in VRAM runs the instructions the CPU has already fetched. The Classic NES and Famicom Mini titles store to the
++next instruction and check that the one from before the store runs: without the pipeline they never start their game,
++and the screen stays black. Both CPU cores of gpSP run code in VRAM in the interpreter.
++
++--- a/cpu.cc
+++++ b/cpu.cc
++@@ -1498,6 +1498,21 @@
++ u8 vram[1024 * 96];
++ u16 io_registers[512];
++ #endif
+++
+++/* An ARM instruction of code in VRAM, as the CPU's pipeline has it: it fetches
+++ * the next two before it runs one, so a store to them changes what memory
+++ * holds, not what runs next. Classic NES/Famicom Mini titles check this. */
+++static u32 fetch_arm_vram(u32 pc)
+++{
+++  static u32 next_pc = ~0U, next[2];
+++  bool fetched = (pc == next_pc);
+++  u32 opcode = fetched ? next[0] : read_memory32(pc);
+++
+++  next[0] = fetched ? next[1] : read_memory32(pc + 4);
+++  next[1] = read_memory32(pc + 8);
+++  next_pc = pc + 4;
+++  return opcode;
+++}
++ 
++ static u32 execute_arm_internal(u32 cycles, bool vram_only)
++ {
++@@ -1549,7 +1564,10 @@
++        using_instruction(arm);
++        check_pc_region();
++        reg[REG_PC] &= ~0x03;
++-       opcode = readaddress32(pc_address_block, (reg[REG_PC] & 0x7FFF));
+++       if ((reg[REG_PC] >> 24) == 0x06)
+++          opcode = fetch_arm_vram(reg[REG_PC]);
+++       else
+++          opcode = readaddress32(pc_address_block, (reg[REG_PC] & 0x7FFF));
++        condition = opcode >> 28;
++ 
++        switch(condition)
 diff --git a/packages/libretro-handy/build.sh b/packages/libretro-handy/build.sh
 index 040bd2b962cac219c2a6fb4ff4b9a0b9bf73ad96..921ce1f358c7961e39ceff031c309fde5da73a72 100644
 --- a/packages/libretro-handy/build.sh
@@ -698,7 +793,7 @@ index 4394328f8de18301f2d64fd4faabc10c58a9e319..fc87a820d14623383e13bbca6c1fbac8
      },
      "outputs": [
 diff --git a/packages/libretro-parallel-n64/build.sh b/packages/libretro-parallel-n64/build.sh
-index 68a3356a8f561aae793a4dab31e89123484f3b58..de59a9462c206bb9d72e51fe314dde5c2c2e119d 100644
+index 68a3356a8f561aae793a4dab31e89123484f3b58..09cd809605e19800f9f7b32e3764f5a9f2741a68 100644
 --- a/packages/libretro-parallel-n64/build.sh
 +++ b/packages/libretro-parallel-n64/build.sh
 @@ -1,9 +1,17 @@
@@ -710,7 +805,7 @@ index 68a3356a8f561aae793a4dab31e89123484f3b58..de59a9462c206bb9d72e51fe314dde5c
  . /in/packages/libretro/core.sh
  mesa parallel_n64
  unpack parallel_n64 'parallel_n64-*.tar.gz'; cd /build/parallel_n64
-+# PP_NO_SHOULDERS (the recipe's build.chips): the chip's device has no shoulder buttons.
++# PP_NO_SHOULDERS (the recipe's build.chips): the chip's device has shoulder buttons only with Select held.
 +if [ -n "${PP_NO_SHOULDERS:-}" ]; then
 +  patch -p1 < /in/packages/libretro-parallel-n64/patches/0001-layout-for-a-pad-without-shoulder-buttons.patch \
 +    > /out/parallel_n64-patch.log 2>&1 || { cat /out/parallel_n64-patch.log; echo "FAILED parallel_n64: patch"; exit 1; }
@@ -721,7 +816,7 @@ index 68a3356a8f561aae793a4dab31e89123484f3b58..de59a9462c206bb9d72e51fe314dde5c
  # Angrylion stays in (the unix block sets HAVE_THR_AL=1): with HAVE_THR_AL=0 the link fails,
  # since rsp-hle calls angrylion_streaming_dlist and rs_set_fog_block unconditionally.
 diff --git a/packages/libretro-parallel-n64/package.json b/packages/libretro-parallel-n64/package.json
-index 6b544b6ffd17435a5b07a4fcdaeed60f7c722274..53a86031158f943a67825e78a570cc756d65dbc5 100644
+index 6b544b6ffd17435a5b07a4fcdaeed60f7c722274..e1490b9fff864c7877b11e2e3910196b2f8747d1 100644
 --- a/packages/libretro-parallel-n64/package.json
 +++ b/packages/libretro-parallel-n64/package.json
 @@ -1,5 +1,5 @@
@@ -742,7 +837,7 @@ index 6b544b6ffd17435a5b07a4fcdaeed60f7c722274..53a86031158f943a67825e78a570cc75
 +      "origin": {
 +        "by": "ours"
 +      },
-+      "what": "the N64's buttons on a pad without shoulder buttons: Y is Z, X is R, and while Select is held A, B, Y and X are the C buttons; for the chips with PP_NO_SHOULDERS (build.chips)"
++      "what": "the N64's buttons on a console whose X, Y and shoulder buttons are other buttons with Select held: Y is Z, X is R, Select is L and the shoulder buttons are the C buttons; for the chips with PP_NO_SHOULDERS (build.chips)"
 +    }
 +  ],
    "build": {
@@ -773,33 +868,21 @@ index 6b544b6ffd17435a5b07a4fcdaeed60f7c722274..53a86031158f943a67825e78a570cc75
      "outputs": [
 diff --git a/packages/libretro-parallel-n64/patches/0001-layout-for-a-pad-without-shoulder-buttons.patch b/packages/libretro-parallel-n64/patches/0001-layout-for-a-pad-without-shoulder-buttons.patch
 new file mode 100644
-index 0000000000000000000000000000000000000000..ff28239e1fa95db9512b8712bfcdb8c50421e0b9
+index 0000000000000000000000000000000000000000..2a33fd35294b3b23ba9a1e1e464a51042210e095
 --- /dev/null
 +++ b/packages/libretro-parallel-n64/patches/0001-layout-for-a-pad-without-shoulder-buttons.patch
-@@ -0,0 +1,98 @@
+@@ -0,0 +1,97 @@
 +Origin: ours (GBC CM4 AIO).
 +Licence: GPL-2.0, as Mupen64Plus.
-+The buttons for a pad without shoulder buttons and sticks. A and B are the N64's, Y is Z and X is R. While Select is
-+held they are the C buttons by their place: A right, B down, Y left, X up. A Y or X held since before Select stays Z
-+or R, which games use together with a C button. L, L2 and R of another pad are L, Z and R.
++The buttons for a console that has the Nintendo 64's by a shift key (the device tree's gamepad): A and B are the N64's,
++Y is Z, X is R, Select is L, and the shoulder buttons, which the D-pad is while Select is held, are the C buttons by
++their place: L left, R right, L2 down, R2 up.
 +
-+Select does not switch to a game's own layout: each of those needs shoulder buttons.
++Select does not switch to a game's own layout: it is a button, and those layouts are for a pad with sticks.
 +
-+--- a/libretro/libretro.c
-++++ b/libretro/libretro.c
-+@@ -162,7 +162,8 @@
-+ int g_count_per_scanline = 0;
-+ int g_force_parallel_sync = 0;
-+ /* controller c-button state + transferpak paths (next libretro globals) */
-+-int r_cbutton, l_cbutton, d_cbutton, u_cbutton;
-++int r_cbutton = RETRO_DEVICE_ID_JOYPAD_A, l_cbutton = RETRO_DEVICE_ID_JOYPAD_Y;
-++int d_cbutton = RETRO_DEVICE_ID_JOYPAD_B, u_cbutton = RETRO_DEVICE_ID_JOYPAD_X;
-+ char* retro_transferpak_rom_path = NULL;
-+ char* retro_transferpak_ram_path = NULL;
-+ 
 +--- a/mupen64plus-core/src/plugin/emulate_game_controller_via_libretro.c
 ++++ b/mupen64plus-core/src/plugin/emulate_game_controller_via_libretro.c
-+@@ -163,11 +163,11 @@
++@@ -163,14 +163,15 @@
 +    else
 +    {
 +       #define standard_map(PAD) \
@@ -808,15 +891,22 @@ index 0000000000000000000000000000000000000000..ff28239e1fa95db9512b8712bfcdb8c5
 +-      { PAD, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_A,      "(C1)" },\
 +-      { PAD, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_X,      "(C4)" },\
 +-      { PAD, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R2,     "C Buttons Mode" },\
-++      { PAD, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_A,      "A Button (C-Right)" },\
-++      { PAD, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_B,      "B Button (C-Down)" },\
-++      { PAD, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_Y,      "Z Trigger (C-Left)" },\
-++      { PAD, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_X,      "R Shoulder (C-Up)" },\
-++      { PAD, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_SELECT, "C Buttons Mode" },\
-+       { PAD, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_L2,     "Z Trigger" },\
-+       { PAD, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R,      "R Shoulder" },\
-+       { PAD, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_L,      "L Shoulder" },\
-+@@ -611,7 +611,7 @@
++-      { PAD, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_L2,     "Z Trigger" },\
++-      { PAD, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R,      "R Shoulder" },\
++-      { PAD, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_L,      "L Shoulder" },\
+++      { PAD, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_A,      "A Button" },\
+++      { PAD, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_B,      "B Button" },\
+++      { PAD, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_Y,      "Z Trigger" },\
+++      { PAD, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_X,      "R Shoulder" },\
+++      { PAD, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_SELECT, "L Shoulder" },\
+++      { PAD, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_L,      "C-Left" },\
+++      { PAD, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R,      "C-Right" },\
+++      { PAD, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_L2,     "C-Down" },\
+++      { PAD, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R2,     "C-Up" },\
++       { PAD, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_START,  "Start" },\
++       { PAD, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_RIGHT,  "D-Pad Right" },\
++       { PAD, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_LEFT,   "D-Pad Left" },\
++@@ -611,7 +612,7 @@
 + }
 + 
 + /* Shared tail of every control profile: N64 stick, mouse-to-stick mode,
@@ -825,7 +915,7 @@ index 0000000000000000000000000000000000000000..ff28239e1fa95db9512b8712bfcdb8c5
 + static void inputGetKeys_reuse(int16_t analogX, int16_t analogY, int Control, BUTTONS* Keys)
 + {
 +    int32_t sx, sy;
-+@@ -711,12 +711,6 @@
++@@ -711,12 +712,6 @@
 +       if (dirs & 4u) apply_mouse_button(Keys, vr_aim_btn_left);
 +       if (dirs & 8u) apply_mouse_button(Keys, vr_aim_btn_right);
 +    }
@@ -838,43 +928,47 @@ index 0000000000000000000000000000000000000000..ff28239e1fa95db9512b8712bfcdb8c5
 + }
 + 
 + static void inputGetKeys_6ButtonFighters(int Control, BUTTONS *Keys)
-+@@ -1033,13 +1027,24 @@
++@@ -1004,7 +999,6 @@
++ 
++ static void inputGetKeys_default( int Control, BUTTONS *Keys )
++ {
++-   bool cbuttons_mode = false;
++    int16_t ret        = 0;
++    int16_t analogX    = 0;
++    int16_t analogY    = 0;
++@@ -1033,23 +1027,15 @@
 +    }
 +    else
 +    {
-++      /* The buttons each pad has held since before the C-buttons mode (outside it,
-++       * all it holds). In the mode they press no C button, and Y and X among them
-++       * stay Z and R. */
-++      static int16_t held[4];
-++
-+       Keys->R_TRIG    = !!((ret & (1 << RETRO_DEVICE_ID_JOYPAD_R)));
-+       Keys->L_TRIG    = !!((ret & (1 << RETRO_DEVICE_ID_JOYPAD_L)));
-+ 
++-      Keys->R_TRIG    = !!((ret & (1 << RETRO_DEVICE_ID_JOYPAD_R)));
++-      Keys->L_TRIG    = !!((ret & (1 << RETRO_DEVICE_ID_JOYPAD_L)));
++-
 +-      cbuttons_mode   = !!((ret & (1 << RETRO_DEVICE_ID_JOYPAD_R2)));
-++      cbuttons_mode   = !!((ret & (1 << RETRO_DEVICE_ID_JOYPAD_SELECT)));
-++      held[Control]   = cbuttons_mode ? held[Control] & ret : ret;
-++      if (held[Control] & (1 << RETRO_DEVICE_ID_JOYPAD_Y))
-++         Keys->Z_TRIG = 1;
-++      if (held[Control] & (1 << RETRO_DEVICE_ID_JOYPAD_X))
-++         Keys->R_TRIG = 1;
-+ 
-+       if (cbuttons_mode)
-+       {
-++         ret &= ~held[Control];
-+          Keys->R_CBUTTON = !!((ret & (1 << r_cbutton)));
-+          Keys->L_CBUTTON = !!((ret & (1 << l_cbutton)));
-+          Keys->D_CBUTTON = !!((ret & (1 << d_cbutton)));
-+@@ -1047,8 +1052,8 @@
-+       }
-+       else
-+       {
++-
++-      if (cbuttons_mode)
++-      {
++-         Keys->R_CBUTTON = !!((ret & (1 << r_cbutton)));
++-         Keys->L_CBUTTON = !!((ret & (1 << l_cbutton)));
++-         Keys->D_CBUTTON = !!((ret & (1 << d_cbutton)));
++-         Keys->U_CBUTTON = !!((ret & (1 << u_cbutton)));
++-      }
++-      else
++-      {
 +-         Keys->A_BUTTON  = !!((ret & (1 << RETRO_DEVICE_ID_JOYPAD_B)));
 +-         Keys->B_BUTTON  = !!((ret & (1 << RETRO_DEVICE_ID_JOYPAD_Y)));
-++         Keys->A_BUTTON  = !!((ret & (1 << RETRO_DEVICE_ID_JOYPAD_A)));
-++         Keys->B_BUTTON  = !!((ret & (1 << RETRO_DEVICE_ID_JOYPAD_B)));
-+       }
++-      }
+++      Keys->A_BUTTON  = !!((ret & (1 << RETRO_DEVICE_ID_JOYPAD_A)));
+++      Keys->B_BUTTON  = !!((ret & (1 << RETRO_DEVICE_ID_JOYPAD_B)));
+++      Keys->Z_TRIG    = !!((ret & (1 << RETRO_DEVICE_ID_JOYPAD_Y)));
+++      Keys->R_TRIG    = !!((ret & (1 << RETRO_DEVICE_ID_JOYPAD_X)));
+++      Keys->L_TRIG    = !!((ret & (1 << RETRO_DEVICE_ID_JOYPAD_SELECT)));
+++      Keys->L_CBUTTON = !!((ret & (1 << RETRO_DEVICE_ID_JOYPAD_L)));
+++      Keys->R_CBUTTON = !!((ret & (1 << RETRO_DEVICE_ID_JOYPAD_R)));
+++      Keys->D_CBUTTON = !!((ret & (1 << RETRO_DEVICE_ID_JOYPAD_L2)));
+++      Keys->U_CBUTTON = !!((ret & (1 << RETRO_DEVICE_ID_JOYPAD_R2)));
 +    }
 + 
++    // C buttons
 diff --git a/packages/libretro-pcsx-rearmed/build.sh b/packages/libretro-pcsx-rearmed/build.sh
 index 5e56abb904e619c0b34f75f0dc855e9f6e4e4df9..f40792d692b049bcf767212540ae0d69100910e9 100644
 --- a/packages/libretro-pcsx-rearmed/build.sh
@@ -1586,7 +1680,7 @@ index a03f1591ee2fd50be7ff95423f87485063b9930e..f4bd007cd8688abb36b6d585b031b9ee
  # The shared assets from the libretro core's system files (patch 0004; the menu's packer puts them there). GLESv2 and
  # EGL named on the link line, as for the core.
 diff --git a/packages/ppsspp-standalone/package.json b/packages/ppsspp-standalone/package.json
-index 8a55875434fda355fd69d8290b4ec38428d4b065..a64ed1ec442850ceece18354b7d194ab5e8af3ba 100644
+index 8a55875434fda355fd69d8290b4ec38428d4b065..ea485f2762c586c530e83a1341abbcca3c5c2dcd 100644
 --- a/packages/ppsspp-standalone/package.json
 +++ b/packages/ppsspp-standalone/package.json
 @@ -1,5 +1,5 @@
@@ -1596,7 +1690,22 @@ index 8a55875434fda355fd69d8290b4ec38428d4b065..a64ed1ec442850ceece18354b7d194ab
    "format": 1,
    "name": "ppsspp-standalone",
    "version": "ad7d2994573f",
-@@ -324,6 +324,12 @@
+@@ -286,6 +286,14 @@
+         "by": "ours"
+       },
+       "what": "UI/EmuScreen.cpp, UI/PaperPlane.h: no auto load of a save state (AutoLoadSaveState) for a run with PP_RESUME_LOAD (the frontend's state wins, patch 0008) or PP_FRESH_START=1 (the game from its beginning: Y on the menu's game list or Recent games)"
++    },
++    {
++      "file": "0014-ppsspp-key-released-on-the-pause-menu-is-released.patch",
++      "fuzz": 0,
++      "origin": {
++        "by": "ours"
++      },
++      "what": "UI/NativeApp.cpp: a key's release always reaches the control mapper, also while a screen that takes the keyboard's keys is open: the hotkey button that opened the pause menu in a combination is not held any more after it"
+     }
+   ],
+   "build": {
+@@ -324,6 +332,12 @@
        },
        "h700": {
          "PP_CPU": "-mcpu=cortex-a53"
@@ -1609,6 +1718,91 @@ index 8a55875434fda355fd69d8290b4ec38428d4b065..a64ed1ec442850ceece18354b7d194ab
        }
      },
      "outputs": [
+diff --git a/packages/ppsspp-standalone/patches/0006-ppsspp-refresh-rate-fallback-and-no-cursor.patch b/packages/ppsspp-standalone/patches/0006-ppsspp-refresh-rate-fallback-and-no-cursor.patch
+index 5e77de0eea82991192e278e751bf6965b5c9cf1d..e92ce7fa42102c797b7eed39ca37a1e8aff61794 100644
+--- a/packages/ppsspp-standalone/patches/0006-ppsspp-refresh-rate-fallback-and-no-cursor.patch
++++ b/packages/ppsspp-standalone/patches/0006-ppsspp-refresh-rate-fallback-and-no-cursor.patch
+@@ -5,7 +5,9 @@ The menu screens throttle to SYSPROP_DISPLAY_REFRESH_RATE. SDL reports 0 when
+ it does not know the rate (its offscreen driver always does), and the
+ emulator thread then slept for ever in its first frame. A handheld has no
+ mouse, and SDL's KMSDRM driver draws the cursor on a plane of its own: it is
+-never shown.
++never shown. That takes hiding it before there is a window, and no window any
++more when SDL quits: SDL shows the cursor again then, and the kernel keeps it
++on its plane, over the menu, while the menu has the display open.
+ 
+ The cursor part is the same change as ROCKNIX's ppsspp-sa
+ 003-disable-mouse.patch and ArkOS ppsspp-patch-001-disable-mouse.patch
+@@ -23,7 +25,16 @@ The cursor part is the same change as ROCKNIX's ppsspp-sa
+  
+  	static bool cursorVisible = true;
+  	if (visible != cursorVisible) {
+-@@ -2184,6 +2185,10 @@
++@@ -2156,6 +2157,8 @@
++ 			}
++ 		}
++ 	}
+++
+++	SDL_HideCursor();  // PaperPlane: before there is a window to show it on
++ 
++ 	const char *videoDriver = SDL_GetCurrentVideoDriver();
++ 	fprintf(stderr, "Info: SDL video driver: %s\n", videoDriver ? videoDriver : "(none)");
++@@ -2184,6 +2187,10 @@
+  	g_DesktopWidth = displayMode->w;
+  	g_DesktopHeight = displayMode->h;
+  	g_RefreshRate = displayMode->refresh_rate;
+@@ -34,3 +45,11 @@ The cursor part is the same change as ROCKNIX's ppsspp-sa
+  	SDL_free(displayIDs);
+  
+  	// TODO: Should only call this if we actually intend to use OpenGL.
++@@ -2675,6 +2682,7 @@
++ 	}
++ 
++ 	StopSDLAudioDevice();
+++	SDL_DestroyWindow(window);  // PaperPlane: SDL_Quit shows the cursor again if it still has a window
++ 	SDL_Quit();
++ #if PPSSPP_PLATFORM(RPI)
++ 	bcm_host_deinit();
+diff --git a/packages/ppsspp-standalone/patches/0014-ppsspp-key-released-on-the-pause-menu-is-released.patch b/packages/ppsspp-standalone/patches/0014-ppsspp-key-released-on-the-pause-menu-is-released.patch
+new file mode 100644
+index 0000000000000000000000000000000000000000..e4f1e9a99be4420a8e7c64c944d6d797500b6384
+--- /dev/null
++++ b/packages/ppsspp-standalone/patches/0014-ppsspp-key-released-on-the-pause-menu-is-released.patch
+@@ -0,0 +1,34 @@
++Origin: ours (PaperPlane).
++Input: a key released on the pause menu is released for the game too
++
++While a screen other than the game's is open, a key's release reached the
++control mapper only if that screen took no input for it at all. PPSSPP's
++screens take the keyboard's keys, so a gamepad's releases were dropped. The
++pause menu opens on a combination's second button (patch 0010), with the
++hotkey button still held: its release was lost, and after the menu the
++mapper still had it as held, so the first button pressed in the game did its
++hotkey (Menu+B, fast-forward, on B alone). Releases now always reach the
++mapper; presses are passed on as before.
++
++--- a/UI/NativeApp.cpp
+++++ b/UI/NativeApp.cpp
++@@ -1856,14 +1856,14 @@
++ 			}
++ 		} else if (inputMode & InputMode::Other) {
++ 			// yes this is different
++-			passKeyThrough = true;
++-		}
++-	} else {
++-		// Pass through only up events.
++-		if (key.flags & KeyInputFlags::UP) {
++ 			passKeyThrough = true;
++ 		}
++ 	}
+++	// PaperPlane: key releases always reach the mapper, on a screen that takes the keyboard's keys too, or the hotkey
+++	// button that opened the pause menu in a combination stays held for the game after it.
+++	if (key.flags & KeyInputFlags::UP) {
+++		passKeyThrough = true;
+++	}
++ 
++ 	if (passKeyThrough) {
++ 		g_controlMapper.Key(key);
 diff --git a/packages/ppsspp-standalone/pins.json b/packages/ppsspp-standalone/pins.json
 index f8c96236614e9c8e32d00d4790a6aa456f506c5e..87475636827661473d197d9f75f53701b9581189 100644
 --- a/packages/ppsspp-standalone/pins.json

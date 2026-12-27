@@ -182,220 +182,220 @@ index 96b72482ce5bcda9302d5b643bcc94a117439897..00c915fe4fbd24cb8d596cfdb77d8449
      g.add_argument("--controls", action="store_true", help="this tree, Show menu controls On against Off")
 diff --git a/tests/layout_ref/rk3566.sha256 b/tests/layout_ref/rk3566.sha256
 new file mode 100644
-index 0000000000000000000000000000000000000000..3b15b8595a7dbdb90d26f9d4f32c3af2868bc880
+index 0000000000000000000000000000000000000000..a68e8f63c7c48606c6f6eb8264b1e9937e806f85
 --- /dev/null
 +++ b/tests/layout_ref/rk3566.sha256
 @@ -0,0 +1,210 @@
 +# tests/layout_tour.py: SHA-256 of each frame's scanout memory (640x576 XRGB8888), host build PLATFORM=rk3566, PP_VERSION=layout-ref.
 +8abb52b1c4d3e4ad584d85c0000c7ce1ab1bb4d3af9a021bcb4977e4bc104c48  about.about
 +8abb52b1c4d3e4ad584d85c0000c7ce1ab1bb4d3af9a021bcb4977e4bc104c48  about.about-keys
-+a2cb30f1cb4c66ea21a716096a1e292f4f84b4ab9e39157abcf428681f3d63cd  about.about-row
-+a2cb30f1cb4c66ea21a716096a1e292f4f84b4ab9e39157abcf428681f3d63cd  about.back
++c29f63abcd672e97e67e3502d24532a872d24bf76ea4a2e0210d1b9560069477  about.about-row
++c29f63abcd672e97e67e3502d24532a872d24bf76ea4a2e0210d1b9560069477  about.back
 +576da7b174fa895ee476456580cec49c20495654f3eab8679a08d8b269268c7f  about.closed
 +e0b292f03477b72550f1cea57a9bd74344e5bafcee21d8ba5d3dc9a7fe54ff8f  artbook-files.actions
 +b4072301ed12f1710cc884bd3fdf4f94b3f46349a7be169c4b7dea8e5aa97a7f  artbook-files.delete-ask
-+a0e671d43a32f028264fbb8df81d16917b3f8d521529f7c1b88d4871b46fea49  artbook-files.inbox
-+e60f4d65b5de7c8fa0cdb358f5ce5b8a630fc35019c4ea25131bf54ea977ca85  artbook-files.keyboard
-+1c932285dc9632bee9f8ce548f179bbaba35cda7d8dc04676d6cafa3749ec6e8  artbook-files.root
++444ce95a68248d39164165ba8664871129c8e1f1d453976cb30cbdc99914cf6c  artbook-files.inbox
++ffe37f8685e46eb3536046ce168a56ec61486d74049843e8935008867e228b4a  artbook-files.keyboard
++685bf19b749b99761141fba980ca0a603cb6128ec03c8674d75ce524a7865a7a  artbook-files.root
 +465caf8feb5eef66e8f6a95f4bf00f11bad68e59a6f63829efc68b9f78162a3c  artbook-move.half-right
 +33d07f73224fb18caddb15e9b92bc5da673a59bff6740b94da209b71c8081597  artbook-net.syncthing
-+f0b63e8caa81cd07653ac5036b572fb055db2bddd6e307fc8c4feac8414071e1  artbook-net.tailscale
-+a27df726e63b896efb8f53e16062da993daa6c8c2fbb96dece2ce8d8b4ff8556  artbook-net.update
++fba58c123a5c8aaba48266080381016034f13cb67261fdaf1a036b3d696fb1c7  artbook-net.tailscale
++e987a4a492acee73cc3cc0b66bc2866d1d11b38300e77acda377c936a3a46dab  artbook-net.update
 +1d8416b7f6cc7fa506410fcac5de58093c84c62bfc72629c41b42cd53b37d34b  artbook-net.xfer
 +af3839a5ecbe2ef8c73a206e83070550c19569eeeafad8cb27d1f35fac31a7ba  artbook-tabs.about
-+7603e200e58cbb80b58842539de076267b61e64256c22a4d4ca13f6c04180d7b  artbook-tabs.appearance
-+049e4b94478a45c6b9d0ee5bdbae38e5a9f4742a1825d30b96346d731f9556af  artbook-tabs.apps
-+abf7e4407a8f0bf98cccfeb7dae1bb3768e35328834456dec71527c48c2bdf14  artbook-tabs.general
-+154950e637513e17a6e1a5a8127d6fdc81a4dc8414fa2d196ed7a92873aff417  artbook-tabs.hotkeys
-+b162606794344faf96b84281773f82a6ca27cbc2fc3d98ccf0e6bdee2297b07e  artbook-tabs.input-test
-+03a5b94d97557fde517ef50d1cb77a5cbb8a87ca0bb375853c2b4f7fd99c8933  artbook-tabs.network
++803b53e63262e63bb007b61c16994b418454711fe499cfb86d43fd46b18187e9  artbook-tabs.appearance
++237e16d54afe32ee1d2178b3f115b9ab789666ce8d7ad87957e0325f7d00fe37  artbook-tabs.apps
++42502960b54c8d14c790b8d4d372b07f35b6ef6f3970cf28bb7925c113b5d446  artbook-tabs.general
++4666906a9a6c6082a5e6cbf91a0ee9165d60159907a3c37a82c8a6f2116e9f8c  artbook-tabs.hotkeys
++1fbf07e38f3a3e0b480b2edf8418f16e5ced005f1ce6a1a2beaabe95ec55a978  artbook-tabs.input-test
++37d4cdc63e6c6184fee8f8af2037cb32a2d2ab9fae966f3cb641636cef1e292a  artbook-tabs.network
 +b6e6d0ef201c489c78b3d783aa4486909d2089fe2ef487dc331e1066e26c7cb8  boot.first
 +673588a7cbf970634248b01006b4cbdc77f39b9eabdb9f1ca53c1d31e600299e  boot.no-games
-+a5b43fbdfc82bd46e56dd2c08069cdf4e34bd26c21475582b14450ec5f142e43  boot.settings
++cd7eab086cb89c09cd039b09980c894cfa7b06e3a2db30b4f017b57f2107c0ba  boot.settings
 +1615077d43beb3cc8bbb081d24d70dac75dfcc155690b7a6003f6f21866107ec  cart-files.actions
 +8afb2d3fee4d7cff2f41b3047f54fb7f6495bbf364c06f3bfa02e8440b5f6cd6  cart-files.delete-ask
-+f9697e4acd3962662ebf190f0335c320c66d4fe8b7f1fac7691c03b6db5cceeb  cart-files.inbox
-+147c35b4935c183aadfd5c302106c0661b64b51a1a28813dcfa0c741393b21ae  cart-files.keyboard
-+1ff794729a09684bca78eb47610816059e84b886dc68ed5c77fcc50e73891ce2  cart-files.root
++f2b74d12b1ef5420fb7c6ba1c105527e280194e4b4a8d8d45dbd3c01378243e2  cart-files.inbox
++5c1e3c8cfcdc32ba9690d4aefae461893b99174aad2db07bcb1f3ac9d446ac63  cart-files.keyboard
++7a2d0b7636eb6b6ba3e2d4d007a5bec44521cb1fdf85b9a82608ac244757182a  cart-files.root
 +8b5a651c0b3b37e766cc9d7f2d1ed7e1c72b6f3078c7c910a8d510728566fffd  cart-net.syncthing
-+89aebb7c26b188a82f51f5fdd87dea408620259f854e4f05ace7b097719aac32  cart-net.tailscale
-+474bb3720f805718163e539d7df1cb21d772679f00ef0ee8228c64ba40b4f39a  cart-net.update
++77eef5d55e740b40027ebbfbea26656aaf62bf47b24cd7fb0e167afe92372ec7  cart-net.tailscale
++a9c10150be63facdff70df50491dd00a0ca5fcd332f864963b4f8dc4df13580e  cart-net.update
 +0052911894a90bb3e7a232cca6f357796fd1fd2868f398a7e115ee2860cec762  cart-net.xfer
 +d97841a63d85af99ab3811de5e64c2f1d13f679e68acf25e9ff92e77a153f677  cart-tabs.about
-+48ba87b801126dea1f089fc0f3a73fe1b7973db5f8f98ceb14f668a37f0eae58  cart-tabs.appearance
-+5710d47a289881b466b6d9057cd8bb3a65cf3c15ef10232937eea1f1f31d569f  cart-tabs.apps
-+c97a3fb34d71e87a3821d04b8e9af0ffc8c57484563fd55edfd7b30c3304bc07  cart-tabs.general
-+aa0836c8e1a36795db9c82c43fc3ad65862fef4c07f638a3b5f44ac86f737a04  cart-tabs.hotkeys
-+77f16ce5bff4544d1b0ae56d718af9674ecbadcbf26b5e61e59fd0e063c45506  cart-tabs.input-test
-+8180879fb98cb355966010448ea33613be9d53482ca4042e49e131def69be737  cart-tabs.network
++0b8ea98cd70e2cbeb645baa04c8d297fbbd15d6b4079471ed0c73f4e940fce8d  cart-tabs.appearance
++423ed90631cd9b77f57e740a513de6928b6e166eea2e92ceac716589df3aed4a  cart-tabs.apps
++666b25e2950908fab49e92a8154dd0a5bcd302b57e5e80717092433941839844  cart-tabs.general
++533b8b7bae04071f4d6ade5374760d95b57280299d8f4d98dfccd8f730ad8219  cart-tabs.hotkeys
++9c3d2f43f34362d3cebb4ade87911bca1ed162e36cea0ec7df8d390709558ad3  cart-tabs.input-test
++62b326449997b19ff19c09547d85bc800854373d8fbcf55a8679f7a73c7269e4  cart-tabs.network
 +47508af36d6bbb2afeaf6e218443267ff0d005b87978779e66fad18bec10221a  cart.pico8
 +89afe334181249361a12d96e4a20ba823fdab09a8d7f6fe075ad7a2adad97941  cart.rest
 +8a5bc7ba74382b2766a40db2e33af69849cdc8d8cf01a6f5acfb9d91b1ccb567  cart.right
 +e14eb6ba517bc89404a7c9510884cf7959d63e42c21bfdf4f004d4cae1e67a6e  cart.settings-entry
-+6dcaffdf2d7e69a990fb79a5b59fc8f8bd26e2d1a621629f96e84f70729024eb  cm4-keyboard.open
-+234f803cac4f6250a0880da1144bdae6256bc29a6106c42fcbf3fc16a733151f  cm4-lists.hangar-list
-+e44b3ab349c9ce0ecf14430b0b021d091e82af4ec4309c3a7362c59e27954aa1  cm4-lists.pixel
++ec55ed069634defc6926cee50c8f3eb51d07a3aa8328b074f05beccdf5375840  cm4-keyboard.open
++e22cb6ae6c9419254fc23b51ac60258c3aa307a8b5972b620acb759562cf2b6b  cm4-lists.hangar-list
++789e5b21fcc519335ac9d96ba3b7a9ff9d37ee8f63d8bfd192993aa84fcdf85d  cm4-lists.pixel
 +26044b29491c6edd109d1a61ce4f7cfd329abeb519672b05dd39ba7044105c1e  cm4-power-off.poweroff
 +171fa57b942bfd8cec01c6f30da61c8cee51d751985a738a1b0612c28b51aade  hangar-grid-files.actions
 +117b0542a4619c7f4665d039e16cdfb0db3c04ac29fb0ab00192b880c9837136  hangar-grid-files.delete-ask
-+d41a4619ab891be3dcabd39b38ac4d5c467ea76c5720cb67ebec334da960a71c  hangar-grid-files.inbox
-+bcb474de3547305b575c35d3623947aa4980361ecde4ac518ea791c2e5adfab7  hangar-grid-files.keyboard
-+7bde3bbeae39414bf2e8ccae89f02356755dc2ce58874bf41dd978bf207ab604  hangar-grid-files.root
++3cf3bd98610c07faaa164ea6510c13bff79d390fff01393dbfb5d0c11fdb0f71  hangar-grid-files.inbox
++4563bec5bce844fbcf714a82f7bea09be207fcaa95dabdffac20455643235bc7  hangar-grid-files.keyboard
++8de3e7867e0c0e87dddafe63826a7f0e558652557042fd0f8ffb6875930ba323  hangar-grid-files.root
 +9293de9a1e0cde5f97e48751795b4bf54fea7bd6779f4ae65f8b152b5d0e01fa  hangar-grid-net.syncthing
-+5afd77540342ff802e2ac47e2f34a3e537e92db401be69c3258de19487accf4a  hangar-grid-net.tailscale
-+b0d3925d4cf399a8d16dcb0295ea3b87187469e9fc13a25cb8039fb1358c82e1  hangar-grid-net.update
++0157d5be0a68bbd8a6541e016b81eca0eae4e22399fe74a03ba5b450990b6a65  hangar-grid-net.tailscale
++9aeb9811e9a07246efb3c149b35f8118dc5b6153fea070864cb98c08001b784a  hangar-grid-net.update
 +f69f1238c9d25312e7f08fc41336133365c0d5b2b9dc609100745959d1800eb0  hangar-grid-net.xfer
 +c96ca0fe24cda80090969710675ba188e213976987c8e98b037b8d49cf0fb6c2  hangar-grid-tabs.about
-+097ef43b222acb8443750dd097fa85554b8553a1c42bd3bceeaa04720223b0d2  hangar-grid-tabs.appearance
-+eb3c14ea8167ed882c4ce0bdfb1544b245b932d86d33e97a28ed47aaac54222e  hangar-grid-tabs.apps
-+0406d427fbbd0403dd99adf3d027048f8b4567b6f0268190f342955c350b7470  hangar-grid-tabs.general
-+75c03ca26264d4b103151304623dbba652b4593515fd0216939016c90f90cb6d  hangar-grid-tabs.hotkeys
-+6640d8702bf35f0f5cdd76e6a4c1eae7a046baeda78d93df6c5f3b6095af341d  hangar-grid-tabs.input-test
-+7fc2dd9dfe2385073e596407cf2b409c0582446f384ffe57a549fa5d6b940df6  hangar-grid-tabs.network
++a52bb816948c5c78b22ac15f7ad40cc64da6a4738c3cfe4543b86b7700b7ef34  hangar-grid-tabs.appearance
++18cbb3872fea8a0ad7675f314eb419abe91ee6e0e19f4bd54a7c94d88a64732c  hangar-grid-tabs.apps
++372975bdd9f56ed638021693d0e65a317f8154ecae8f6b679d30d50277a50390  hangar-grid-tabs.general
++099251186e68fc769bdcc37a8332ffb8e272e2bf3d5504168bd4dc7d659b4ce3  hangar-grid-tabs.hotkeys
++df351909a12b039e404c3eaf833ce94af0d346396931a884b29de6d39259d541  hangar-grid-tabs.input-test
++8716a4ca1654b6e4f0f787c20b85af9ee1711adf3d89cf28c7ddcf409fb1fbce  hangar-grid-tabs.network
 +171fa57b942bfd8cec01c6f30da61c8cee51d751985a738a1b0612c28b51aade  hangar-list-files.actions
 +117b0542a4619c7f4665d039e16cdfb0db3c04ac29fb0ab00192b880c9837136  hangar-list-files.delete-ask
-+d41a4619ab891be3dcabd39b38ac4d5c467ea76c5720cb67ebec334da960a71c  hangar-list-files.inbox
-+bcb474de3547305b575c35d3623947aa4980361ecde4ac518ea791c2e5adfab7  hangar-list-files.keyboard
-+7bde3bbeae39414bf2e8ccae89f02356755dc2ce58874bf41dd978bf207ab604  hangar-list-files.root
++3cf3bd98610c07faaa164ea6510c13bff79d390fff01393dbfb5d0c11fdb0f71  hangar-list-files.inbox
++4563bec5bce844fbcf714a82f7bea09be207fcaa95dabdffac20455643235bc7  hangar-list-files.keyboard
++8de3e7867e0c0e87dddafe63826a7f0e558652557042fd0f8ffb6875930ba323  hangar-list-files.root
 +9293de9a1e0cde5f97e48751795b4bf54fea7bd6779f4ae65f8b152b5d0e01fa  hangar-list-net.syncthing
-+5afd77540342ff802e2ac47e2f34a3e537e92db401be69c3258de19487accf4a  hangar-list-net.tailscale
-+b0d3925d4cf399a8d16dcb0295ea3b87187469e9fc13a25cb8039fb1358c82e1  hangar-list-net.update
++0157d5be0a68bbd8a6541e016b81eca0eae4e22399fe74a03ba5b450990b6a65  hangar-list-net.tailscale
++9aeb9811e9a07246efb3c149b35f8118dc5b6153fea070864cb98c08001b784a  hangar-list-net.update
 +f69f1238c9d25312e7f08fc41336133365c0d5b2b9dc609100745959d1800eb0  hangar-list-net.xfer
 +c96ca0fe24cda80090969710675ba188e213976987c8e98b037b8d49cf0fb6c2  hangar-list-tabs.about
-+09e9a4d5744b3e80db2108b052ab3044322f6c3ed5d034114c9facba05ea816f  hangar-list-tabs.appearance
-+eb3c14ea8167ed882c4ce0bdfb1544b245b932d86d33e97a28ed47aaac54222e  hangar-list-tabs.apps
-+0406d427fbbd0403dd99adf3d027048f8b4567b6f0268190f342955c350b7470  hangar-list-tabs.general
-+75c03ca26264d4b103151304623dbba652b4593515fd0216939016c90f90cb6d  hangar-list-tabs.hotkeys
-+6640d8702bf35f0f5cdd76e6a4c1eae7a046baeda78d93df6c5f3b6095af341d  hangar-list-tabs.input-test
-+7fc2dd9dfe2385073e596407cf2b409c0582446f384ffe57a549fa5d6b940df6  hangar-list-tabs.network
-+86bf9147f6248c01e2c6bebfc2ab4a99248e7939e9835f6de9321e3481ca9a54  launch.after
-+86bf9147f6248c01e2c6bebfc2ab4a99248e7939e9835f6de9321e3481ca9a54  launch.back
++2ff7c13c9d20fceed5874e1d566753eb14dd65c6d08cf56931183f52927deb3c  hangar-list-tabs.appearance
++18cbb3872fea8a0ad7675f314eb419abe91ee6e0e19f4bd54a7c94d88a64732c  hangar-list-tabs.apps
++372975bdd9f56ed638021693d0e65a317f8154ecae8f6b679d30d50277a50390  hangar-list-tabs.general
++099251186e68fc769bdcc37a8332ffb8e272e2bf3d5504168bd4dc7d659b4ce3  hangar-list-tabs.hotkeys
++df351909a12b039e404c3eaf833ce94af0d346396931a884b29de6d39259d541  hangar-list-tabs.input-test
++8716a4ca1654b6e4f0f787c20b85af9ee1711adf3d89cf28c7ddcf409fb1fbce  hangar-list-tabs.network
++8ba5de71e807b41ccc0015b132c3903d03ceccb62657159d811c7bfbbc4ee0c9  launch.after
++8ba5de71e807b41ccc0015b132c3903d03ceccb62657159d811c7bfbbc4ee0c9  launch.back
 +55031e3cb6c2462f34099acdcf39a1736a5780993b0f983f21f348123222e4c3  launch.launching
-+39e82c8881d7b023f228391b12a818f2420639b8ddc54035cd89f27d4c9e2657  no-card.files-not-ready
-+06e1a01de1900749da64f5ef63a4f1525c3cd973ff053cb89fbbb41b052e8e0f  no-card.settings
++27b1e07cad22b6e0e7586e7d719de0990ba91f47ad1306f8d1c40621f90b22b5  no-card.files-not-ready
++5719c36ffa4f59542118d2578d6ecfd3682f7e9ad579de2909c441d3963509d7  no-card.settings
 +26d62a030a3c5c9401a4fed020179979ee84df50562ba2ddebecf32077570e17  no-card.systems
 +85ccadef8a8dac9f562ad650fe1fb58febaf56a7fcf8edbfec36d6cb4502110d  pixel-files.actions
 +91dcc40171b900b83ac088e90a9d6afcae3253c07a0a02084961566b78f9e0ef  pixel-files.delete-ask
-+bf2280fd717102412f3428bdc6ad4583f0a02339a545c7f1d7581f32111d12bf  pixel-files.inbox
-+11bb77ac8282fbba712a3f010513385761d0fe1c459c28bf43d177b7a90e7763  pixel-files.keyboard
-+b6b9d1991412f25d965fd8ac0ce3683db6e1e032d51824dadda30de1ae1bb03a  pixel-files.root
++67c8c90ad2b61c599f0109adbe80236ed02e5dc9b9e9bfd6dbf0cd5f6dfceb81  pixel-files.inbox
++4f82b9a6885714504734e2ce20fb8abce7a958dedb26ef9c7e9dee8c2e632d4f  pixel-files.keyboard
++5b88e139e8dec45305f59177a1e3acd90b00947250c82372e94d1d42605d46e3  pixel-files.root
 +83443036fda1174996e28c2debe407b31c95e75d1599f04a565f0c34d6bd012e  pixel-move.half-left
 +aed84532623454b06726245dea246fbb15d4980f47840e576db9aba04b0432ba  pixel-move.half-right
 +6f1ff4c5483353f86ec0abab9c814a95f60eccda6230fb11926f57107ce29fb8  pixel-net.syncthing
-+44e836439fb0add3a47462758e93172148d871c324c16ba7f818e94d924617f2  pixel-net.tailscale
-+9fd32912f1767ee26d0bcf9e4e042419de84c6c3c9c106b9cb18f2e4c9d4e5ad  pixel-net.update
++4fc17dd95f89c9c8c92a6d4067b70ca8b94acb2a3673e76c9a4b5322b00e586f  pixel-net.tailscale
++31efd502511e748f6a898a76da4f6d2db1038ca98b856b7567af834022ea318f  pixel-net.update
 +5c528d1e4423d503ba20b65badd23ea8a35fdabe1400788a0a1cba740c0d422d  pixel-net.xfer
 +3488f6ffb63c1c401e1e59151cab4706cb9367f3f813875dcb7cb9d2b4307db1  pixel-tabs.about
-+6915e2755d615cb3705db8fdd70c79ea96cb8973adc34f363beca2e781554c7d  pixel-tabs.appearance
-+98bf9ce783eef884fe841ab701df7e1ff20d2110aee550659c4bed9c5c40f936  pixel-tabs.apps
-+9d96c0cc2ec9a2c699d26be1d6393592e449e59787fbe1227c59694f2ffd6eb2  pixel-tabs.general
-+c565a663038b3f50721db0c25a2cb69fb4a731dfe51f8c09649e7e6e073929a6  pixel-tabs.hotkeys
-+fe4f5602f48649cbc35b65e77d6a2eeb1e5fb022807b16235145a382d694ac83  pixel-tabs.input-test
-+eb9260cc12f775a8ec8205c623995eed75e3d482b789de191ce6f78720b50010  pixel-tabs.network
++c24b83cf57a2163201f2752ec0156c8985dff3b639b652ea2f0dc45ac951e1b4  pixel-tabs.appearance
++c2475794b24508662ced4d16660120cde6826ca6b5b062999f69b07c8d146fc0  pixel-tabs.apps
++d86f532af3e556d0e8258380dc9a225d9df8d3efd51571afd53ace81d5654d36  pixel-tabs.general
++e00f09fb4410b9efb64e4dffc3e76d839922827f1fbc870480d2bca82732400a  pixel-tabs.hotkeys
++5fabc665ef0a9250b14c510454b12e77ece86c245c4d64e88488dcd8b743a40d  pixel-tabs.input-test
++764398394fbe72eaf5300f8d26ee8be2d6ef9297edba9423ab96185df9c266e9  pixel-tabs.network
 +ce0505d4c1e2b74829379cec2dd45a5b524ad0048418198f8e00cfe81168d4ef  resume-picture.launching
 +aeb94a6da300e68f0f006df4225c1abe4951ddf6b4510e35e1c7c6f11d795487  resume.launching
-+7472c909fcc8bfbc37a821505705e5ea79c052dfb5686a18dba806dfd7e5c948  settings-extremes.appearance
-+32a04c834469c0b3c6225dc0cf7d6e17d976f1b419b2ca55bc0b51fcc020287c  settings-extremes.lower
-+70a8ec899a21de117d99a6abcdb7a84e19e68abeac515488b2001c23f2fd947a  settings-extremes.top
-+b6254e9d130079d3298f05aadbe4399612592a8f32d6dbd6f6df6a5ad8a401e9  settings-rows.appearance-00
-+ab905470367e9999f47c71bb52419ee3a7f3c382d5d5a1039a191a8b5e541767  settings-rows.appearance-01
-+dced1f7dcf3554b92417e90f3758aed6b35e6902dbca9982293348c2eb46ee81  settings-rows.appearance-02
-+ad9b9a0c6fb130098189d02e78b88a4f4dffa95b9933ccb0a1b64c0136055073  settings-rows.appearance-03
-+322a1f4fa55049c79410b204949866e6f7eadb4de521afd5ea1fa8c02d3704ad  settings-rows.appearance-04
-+129908bc29982c209b839d7999303dc1ba35552050d181eb5fd6d3b015d2b281  settings-rows.appearance-05
-+b47a0b62432a58144d9a12f2a102af8bf5ef84a62511fdaa5d69dc8d7f580e3d  settings-rows.appearance-06
-+e315e2d721ccaadb5f0fd70063f714c066fb9089f786b1c9177e56fd2bd11515  settings-rows.appearance-07
-+b6254e9d130079d3298f05aadbe4399612592a8f32d6dbd6f6df6a5ad8a401e9  settings-rows.appearance-wrapped
-+df2182eab0c3b0cd05b26931c6334fbe760a3e82f7b9860a2be640824ad09f00  settings-rows.apps-00
-+daa3b83d4734a72c75ffbe60e8b6bb7afcfdf1027ead3cc9da1733dc8011d47e  settings-rows.apps-01
-+eb61ea99da375c2b0187d5664fcfaed5ab9d46d7192d6ae252b05f27298322e0  settings-rows.apps-02
-+3ab31152b879a125f2e070204d575ff07d448b72faef105e283fde6f5da0d867  settings-rows.apps-03
-+df2182eab0c3b0cd05b26931c6334fbe760a3e82f7b9860a2be640824ad09f00  settings-rows.apps-wrapped
++fcc34e856f05bac91aa5dc553e233348d59f51f6c3b2b256c3561d40e31dadfe  settings-extremes.appearance
++c9d87f2d476ccddc1e0e5e46f2c8c4f5780ab529eacc4e3432abf3ce5ebbc4a9  settings-extremes.lower
++70ee7fcca00aebf3c39232719f19994628dd6e6e393a696a22eff4a74ee55371  settings-extremes.top
++b242e8a1391f6998b7c120979c41156aa250eee8677a433f86ba3a35b0abf83e  settings-rows.appearance-00
++6c9e95e0ef9a72b911eecdbc516093bec6828016065b0334763016fd58443457  settings-rows.appearance-01
++0db46dea04ab5b066715325e51ac2f12f38137c977890ccb10762db9651b8f2a  settings-rows.appearance-02
++3ab9fa1da445d63eb5d7e7f36571f4e5ff576e13b80b4a7ecae6c80c0d35a30c  settings-rows.appearance-03
++8cbd206ef412ffec69d97e2a6dfa41e97f714a17eaa719b5b5665ca7f0782b9e  settings-rows.appearance-04
++1de7fb0fb582cfe3d64cd0fc30d5eab48ba24278664dea215cc7ff1e6e5d2b25  settings-rows.appearance-05
++dd3341249b43a11dc674947c646623249140dd788a127e9ea248bfc42ab7e69f  settings-rows.appearance-06
++b3414af6ad4ef2af482f18fcc4fe121434df46957178fcdaaa9518ff24f879c8  settings-rows.appearance-07
++b242e8a1391f6998b7c120979c41156aa250eee8677a433f86ba3a35b0abf83e  settings-rows.appearance-wrapped
++44da085ac4a68b9be09146f2ea9a5f9d6961ab123c5844b8715b465c1a16abf5  settings-rows.apps-00
++a5ba407dafb528bbd5020ed75b0211a39ee90f674623aa5898b1ed6ffedcac18  settings-rows.apps-01
++2ab495b4c25813ea6cdd740b439b7c93bf21d659a716e8c53e0170819f051613  settings-rows.apps-02
++3d7cf132f50edbff6eac7f0141b0de8b4d8ef3d70fdebcf5e7f323a3e25dfcad  settings-rows.apps-03
++44da085ac4a68b9be09146f2ea9a5f9d6961ab123c5844b8715b465c1a16abf5  settings-rows.apps-wrapped
 +7322677fe5fb9bf534e3386c3d2ffc8c1a226af975880b5959d46d7605c2ff19  settings-rows.closed
-+a5b43fbdfc82bd46e56dd2c08069cdf4e34bd26c21475582b14450ec5f142e43  settings-rows.general-00
-+9f114a96af5262d5b4cf72b97e9946fb27b0707cb5f18e7ca356aa01b9492bb0  settings-rows.general-01
-+0e7feaf8592461f8514d72e092df84a4e67df090610a8fa76ea66821c29b67b5  settings-rows.general-02
-+d78461147559d030fa51180f962062abee2e537f32c04af2fab014ab3efd4411  settings-rows.general-03
-+da599a1f17f2a7bf219893bf218ad122dd011fe362c1b9e00ad61a928e6c8ea4  settings-rows.general-04
-+80bccb31f419b56dc533457ff02b5f0f5f1ec4bfaaafcc213bde2cd57a18dcef  settings-rows.general-05
-+1b835df3de5a4ec670e84d6fa313c1d8253b93058b4c1c5917832cf4e86bf57e  settings-rows.general-06
-+6974adb3dd80d132a475aa14ef55529c35350935ca91acd010b9ff073a902994  settings-rows.general-07
-+90d28fa043a76d172c60794e5a4f96266d6cd0b3c0c80219478a5ecfeb47b57f  settings-rows.general-08
-+6bb08051b557ce0507e9d196783e6ec4bdaee4fb5e73447fbb97fa0933833204  settings-rows.general-09
-+a2e385983971c749bdfa137f370ca7ceaf5e3fde32a2a55b97835f3675069e2e  settings-rows.general-10
-+6906987645b757b57dcb71a1dff03fdff746b7de82fbe8e382b7a5020b3800f9  settings-rows.general-11
-+a2c3fe03ccd9fef5cb9283d3e1d6c4881cd2a32efc89cb8ec521494d29e33c7e  settings-rows.general-12
-+ce618b92f002e2a04d87386db3accc456dd174a54ac3c17ffa9f032cad509c89  settings-rows.general-13
-+a5b43fbdfc82bd46e56dd2c08069cdf4e34bd26c21475582b14450ec5f142e43  settings-rows.general-again
-+a5b43fbdfc82bd46e56dd2c08069cdf4e34bd26c21475582b14450ec5f142e43  settings-rows.general-wrapped
-+4562d027a57b3bc3c457ae700d788cef8ba97c977ec7668267f77d403c90347a  settings-rows.hotkeys-00
-+e9bf4773d90da93754a15254816c289094eb219bd88cfab842f0fc66b28b49ae  settings-rows.hotkeys-01
-+313c7e28dce25bce73893b8a8c9354b3ec255b6bfc025b75253af10f7209a61d  settings-rows.hotkeys-02
-+98bc0e82cffc229721f6e6bed95ff8c510892ac1664e3d6ce7af6cd5b67750a4  settings-rows.hotkeys-03
-+4a0d934c181617b014c84d91de6d6331253b639939f537bb99296b65b9b7a71d  settings-rows.hotkeys-04
-+9d75cd0abca62e0ebe9e8aec1e05e12a5df17e2f4baf7eccc74a220b39f2771d  settings-rows.hotkeys-05
-+99072a0f91e793dc92a2a650931060e0fc4df4da23b5506a7d4d8fe5d5ede279  settings-rows.hotkeys-06
-+c3520fc76c83b321adbd55e5c198f20feee270ce67ef0811c7ad2eb12fe2d5f5  settings-rows.hotkeys-07
-+7f835f0a6491cc99466e65051c2bfc23657e2e48cd6fb404690d1bb3e5a2890a  settings-rows.hotkeys-08
-+a16e0808194e6619aab48905c5e6083970bd90d093942f114fc92ce5ae6b6c08  settings-rows.hotkeys-09
-+30737188df5c6dca0ae3e54e8f2087dfcfba792239477cf34e083cdbb0645a5b  settings-rows.hotkeys-10
-+a0199dd2637c8e244efd69d5e1223d331b524452e45bb3fafba538af2e39e5c7  settings-rows.hotkeys-11
-+308258275ba711b80e180a96c7344708a413ab8e1b48f72876f5f78e20dc524f  settings-rows.hotkeys-12
-+b282101a3baf709539d192e85f0091a83fd0e0ce723e8b58e62627d3f13fc133  settings-rows.hotkeys-13
-+4562d027a57b3bc3c457ae700d788cef8ba97c977ec7668267f77d403c90347a  settings-rows.hotkeys-wrapped
-+2a5c8b7d87bd644420381e5997a39ce80ab23c6bdfcf31bf54ba1c26952b6fa9  settings-values.brightness-left
-+1cc72298e2b0efd454b58e3bf1e4816ffd6cd8e1329094c472a0815c5ac5640a  settings-values.brightness-right
-+681215206a0c2e241f20f023e14cf076156e2fbb8da2ea21092e9ea4de9decd5  settings-values.button_sounds-left
-+681215206a0c2e241f20f023e14cf076156e2fbb8da2ea21092e9ea4de9decd5  settings-values.button_sounds-right
-+b4f27bb2365d47599dd93ab67b58bc8a40c3380e7fe23fcfce92385ab649eba5  settings-values.clock-left
-+f7b90768f02db0a17825d5db98b0d5d5a8d8f01aaf92fd0b870e0261d1a6bba6  settings-values.clock-right
-+68f3f3ed5f05bcf33f4eae32d342f56e893701e4674faaf46c2c066f5c06d320  settings-values.focus-left
-+1a80b714ffc03d9cc1fbb2afa60174950e0ef17bb413d01f19084cacbd8053f2  settings-values.focus-right
-+eb8500abd0181ef1eeff760b9be923ef712fdd46de51cec6747ef9394fc63f47  settings-values.font-left
-+01ca4ee18414022ae1611b7d927ec10197a32cd7af4a2885921c216318d05054  settings-values.font-right
-+64f7455e30778f8ad3828fcb54bd062c7700fba1ab59767d6c582e9d7033e2a7  settings-values.game_switcher-left
-+64f7455e30778f8ad3828fcb54bd062c7700fba1ab59767d6c582e9d7033e2a7  settings-values.game_switcher-right
-+0499dc7ea3c7844831fbbd3ce86dfbe895c53e82a771bc001cb92f4d9d25712b  settings-values.game_video-left
-+0499dc7ea3c7844831fbbd3ce86dfbe895c53e82a771bc001cb92f4d9d25712b  settings-values.game_video-right
-+819936e588b2865af8b532ba374f2ff8bebe075f8859f897b1e57b2d70fad892  settings-values.game_video_audio-left
-+819936e588b2865af8b532ba374f2ff8bebe075f8859f897b1e57b2d70fad892  settings-values.game_video_audio-right
-+c7ec3476eb76623f27980d2e5b48236ebc4ae7b1f992d40b2dd6b57c43c5adbf  settings-values.resume_game-left
-+c7ec3476eb76623f27980d2e5b48236ebc4ae7b1f992d40b2dd6b57c43c5adbf  settings-values.resume_game-right
-+59f09c1e1d195839f0ae9d4dd1a02a61bdee9b8f1189bb222d5402717962fb48  settings-values.screen_off-left
-+f0a8bc5b806fd2d2bae4a278b88b382a2c4cf3174936f448130272c1e57c7358  settings-values.screen_off-right
-+5aabb9ffb0cda5eacc15dec39c93c85b8455820af41f58719316c6712f350f2d  settings-values.screensaver-left
-+c486e5a6528d74efd537183d7a61d7baa7f31cd942bde5441331f9f9e85270cc  settings-values.screensaver-right
-+da599a1f17f2a7bf219893bf218ad122dd011fe362c1b9e00ad61a928e6c8ea4  settings-values.screensaver_sound-left
-+dcb92f1bb07a1143cb458ae89caabf027e500bcd460d73160ce3706fb2c26052  settings-values.screensaver_sound-right
-+987c3c8a798fe093666b6190d0fa5e69a1e58943f95632f6fb3fd880d9dd7212  settings-values.theme-left
-+dd994f19ecfe02402e47785f70ab779628d01eaa503f3a069a542c4d344d605a  settings-values.theme-right
-+9d09dfb41625bf1136ed8d41c5f8816821db6535e7df15e757a85358bd0db3bf  settings-values.time_zone-left
-+54ffbffdc2b77484394eb7c7c01688933fd0f5d5808b38304ab278ef107353a4  settings-values.time_zone-right
-+668bafc26869c095bdeb81b8bbf55a6404aee001a9939290fbaf519560fe55a3  settings-values.volume-left
-+d106ecfc33feebf5be4fe025a83326178444da47df421eb41dfb7c025cf36eee  settings-values.volume-right
-+e051ec5ab5a4bd9ca4c48ef30252c5baf65ee7cb928fb3fe3ac98415ecc28eef  switcher-themes.artbook
++cd7eab086cb89c09cd039b09980c894cfa7b06e3a2db30b4f017b57f2107c0ba  settings-rows.general-00
++76d75cc7f6019089244e40c9ea00904f84d382f99adef5d5a880a9db0eb92f61  settings-rows.general-01
++f7385fbd816fd28e75031a893cfc2ef41da7ace242a266b024d66816ed635079  settings-rows.general-02
++2d40e74cf53bbd184d1e6d1494265fde24b82f83725c03ba243eaea68b7caafd  settings-rows.general-03
++4b63656307296c92fa87097c8482b6b101fe4fdc6c0eadebb2db836e0cc8b0e2  settings-rows.general-04
++e8fc7c489bbdfd1921da845e2195627f631762e505a6546d79a9bdf038f29434  settings-rows.general-05
++0584930dc203b808486d5f3bfd3a515944c1e8ad190dabf967029ac3440cbf0e  settings-rows.general-06
++9e415874b2554fd9b8f85d117ff7e0f7ea7ad764295dee7935519213f442d319  settings-rows.general-07
++1806ae839e80e5991365f383772b906a29d6e9c697fab6530765fd152413e109  settings-rows.general-08
++a2e1caa3869ff39c4295510bff765d4a37ac44bc903c24c178d2a1962cd7c893  settings-rows.general-09
++30a2648f9aad68ae231c59e5f2a663ad3b96668620c21796da036844fd143fcd  settings-rows.general-10
++ef0ff0a7f0128ce7fe0ac36a5982999a9a1dd8894489cf77c26f7a536fae6087  settings-rows.general-11
++ebab7a3a7588422d0e0059430fdf44856bc0f81517186e43ec627806a7d0e681  settings-rows.general-12
++67f4e07ae5df855591bbf985751bb1eb343df618fe502bb17fa67eaa53f36a62  settings-rows.general-13
++cd7eab086cb89c09cd039b09980c894cfa7b06e3a2db30b4f017b57f2107c0ba  settings-rows.general-again
++cd7eab086cb89c09cd039b09980c894cfa7b06e3a2db30b4f017b57f2107c0ba  settings-rows.general-wrapped
++96a8b7bcbfa6591d2c6d29931e278ae859132855730b1e00abaca4cea0c45289  settings-rows.hotkeys-00
++d8f56217e74b1817b4dafef995ac44e3319a1c353f66a9b5a92a0c6dca300bca  settings-rows.hotkeys-01
++81cca745e38fc7a08c06e3950240e6e27a90e05f9583101d65123ca618235a83  settings-rows.hotkeys-02
++e688f11958f0487c7ded708add5d1e78a81eadc4122040da8b0ffac6b578ca6f  settings-rows.hotkeys-03
++c44b7fdbe6dd9d4190a97c391ce63b8030d571a13fbb2bfcb43854eab76034e6  settings-rows.hotkeys-04
++07b06c03115053840956399f685c5690a41cd9364963851dd1cd958b38ce0b94  settings-rows.hotkeys-05
++983496fb60e036da652dc07613083ab8ff0f901883a1080fbec367cec95629cc  settings-rows.hotkeys-06
++b829f20e6fe380730f585300163b4d13681af63199a44abd4ee669673e72ebfe  settings-rows.hotkeys-07
++3921f27577cd31a0119a99a5f652e7ce75ea56af862b87dfc8094e7bdc2f03c6  settings-rows.hotkeys-08
++b6b5e9c7eba70c557ec8c59dd14e85d74621d328aa80290e637cfb8bf63a2e36  settings-rows.hotkeys-09
++9aba13e1470fbcee3651666ccf0af6dda5b86f1c51e4e344f6fbc8e5f3af5db4  settings-rows.hotkeys-10
++0d35982e5d07d7e78b40a30c8086be7fecbe747c681729eb6cdeea768d3bfb76  settings-rows.hotkeys-11
++1ab9b361c4ebfc2d86402b5f6f9e8e1eeb9b6fa623eb4feb070e93ecd34f9dc9  settings-rows.hotkeys-12
++08f51b4ee0d834a301131b9164ff80ab7ea441b424f8a852ee54bb8d0a7cecb7  settings-rows.hotkeys-13
++96a8b7bcbfa6591d2c6d29931e278ae859132855730b1e00abaca4cea0c45289  settings-rows.hotkeys-wrapped
++142cb1dc091cba32294bd39ed95f433b1fa42d3e5fdd692c77f92572feda6498  settings-values.brightness-left
++d8074211e9398c0d13bd4c8ff537b8a967e2ceea39113e340cba905d3cfc2e71  settings-values.brightness-right
++a6824a99f7b37856541512ab2979d17a117496266f721a1c907209867b4732ab  settings-values.button_sounds-left
++a6824a99f7b37856541512ab2979d17a117496266f721a1c907209867b4732ab  settings-values.button_sounds-right
++3d3aa96d2a472eef1147794d8870538f02c045c89264b75be0c563370c8443f7  settings-values.clock-left
++c1db9fe8eb7814a0e3768083789a1f04de946e9602cd80aded800459e8188698  settings-values.clock-right
++8ac1544aac7f0bded4aa1023e9cb09e1c12605b313ca93af8ed50ec13e563181  settings-values.focus-left
++24eed487e9a76345daccca10e50c139d9bcd68fab4869ddac715a0ccc53e6e8c  settings-values.focus-right
++a37017547781d579bc7cab7e9bf3b341dc2e5b74dba747753b053a889e5e0383  settings-values.font-left
++eee22cbc70140ee164be5485fca0a46e94ecb3e4ac968b00a51a4631bfeda861  settings-values.font-right
++4fbafbe1accfa74049aaf3e59278d7d009f62f0c8a9768b1f249dabf00ea62fe  settings-values.game_switcher-left
++4fbafbe1accfa74049aaf3e59278d7d009f62f0c8a9768b1f249dabf00ea62fe  settings-values.game_switcher-right
++2f5891903df359fbd7cae57d09b13bb414194476931a4b6c07c6c3d6391d9932  settings-values.game_video-left
++2f5891903df359fbd7cae57d09b13bb414194476931a4b6c07c6c3d6391d9932  settings-values.game_video-right
++ae4722b1c9aa1c1269c574b0554b8bedf9b60eebc2b52267ded9f35a8adcd941  settings-values.game_video_audio-left
++ae4722b1c9aa1c1269c574b0554b8bedf9b60eebc2b52267ded9f35a8adcd941  settings-values.game_video_audio-right
++f2a9f20c2669ac2f6ab16e4ccf616910e8cb57bf737711d7483bc158df049ac0  settings-values.resume_game-left
++f2a9f20c2669ac2f6ab16e4ccf616910e8cb57bf737711d7483bc158df049ac0  settings-values.resume_game-right
++a26ac27a4ebc88c13d9fe24067673b22d62c0568b20475bf25cba9d40e7cb776  settings-values.screen_off-left
++94a8c49dea26fdf524a75bbb1fd8593b115907c15cad2e9bb33a0cbfda235e50  settings-values.screen_off-right
++a6b9c99f9c7177e6ec53d677a044f70d46fd7edc66a06917e11b19a04470e9f6  settings-values.screensaver-left
++58ea9a43fb92fb9bd63846d98325a844a3b2d3af51755d9179a08fc5fe44a487  settings-values.screensaver-right
++4b63656307296c92fa87097c8482b6b101fe4fdc6c0eadebb2db836e0cc8b0e2  settings-values.screensaver_sound-left
++ee5d3ac0d571cc9bfb0b50a00305d35b54ac19500e8b948ef6780d2e6b9925ca  settings-values.screensaver_sound-right
++53c03d7c15bd22dd8c24d81a0718ff7fd7b0c44e6c70f9f7f4fc5ce670122161  settings-values.theme-left
++215e6d4143971db49645712d0f39fbd33f7e627e78aa6f0caea5176578183ff9  settings-values.theme-right
++ad4b9880c8e2ce03e5b89681f9dc489368390e3cb071be6f7c3dc05812cea19d  settings-values.time_zone-left
++21dcc235ddeab4154ca6b483098ed9224e6008c2ef5c9aa61d4dbcd3abf6abba  settings-values.time_zone-right
++dc896df5bf43c8e149129d1694c0f3b054407f6c46d39b25ab810d97967adc50  settings-values.volume-left
++45e3967cbf3e0c7e2f76b714818dd9af2c09e918fdb647f268f6694d25aa65be  settings-values.volume-right
++66ccf7de3cd79c930b49b3deb23e4b7f2a1607d9bd83c942a7faa2a541792d23  switcher-themes.artbook
 +8d5ca10e93b4dbd80f035ec0766c1d77eb5d56f9b51b0a71035d5a60d28ae2d0  switcher-themes.artbook-back
-+a8ea1ecebfee7f8117f4c0bcc442024bc90af1d24ef1305ccb22d599d8606032  switcher-themes.grid
-+7ba6a492e143254b29cf5d2c31ff0e00a3e7fe961477b038d03c302f665efa8e  switcher.again
++31313859e57d65e27cb85c8b9791a2f598fd06b00ccd817fc382c10cfacfe799  switcher-themes.grid
++eaffe439d94d51c88be98067e2f5882e422641f954076c5d593273588e155590  switcher.again
 +7322677fe5fb9bf534e3386c3d2ffc8c1a226af975880b5959d46d7605c2ff19  switcher.closed
 +7322677fe5fb9bf534e3386c3d2ffc8c1a226af975880b5959d46d7605c2ff19  switcher.f-closed
 +aacf151d8cf2a056ef138b184622c99ddb59618df745d23007fc9f7ffe7bb4f7  switcher.f-with-volume
-+0a8d73a7d5b86fb3f45090aeab6c572a8ebff8f96d08bfa289b034a0d3b69668  switcher.first
-+294b34bd74efd502c3f6b6e395af6a62295bece19e5da9aede229a29f8eb9377  switcher.last
-+3fce86918c5776fb4c9aefb536705087fc7f8d63ba6ade46937ed902163e1c01  switcher.removed
-+f7d85b3130806993caf2c156de99a93340e98fd0c46a2febdee2ed78c4ae9954  switcher.second
-+d9519402e8963c1482efc94362aaaf42bc66daf5e7a5a661bc0128bba92a72ec  switcher.third
-+4a1ceb13ffe5b1b031168a1ae12933a2d071510b2b1d2b49412812f24dcb1e75  update.back
++04757691af2c7398339da6f74c2c1979ee1ffbee1fa74e553bae8ab929c0b1e5  switcher.first
++1a5953ea17ec6ceb53a8efd63aa50739c9f267ba475997344f2fb82e51ff66f8  switcher.last
++a6c2086dd5cf8b92491c64d541126a8e3c188a9f7a5a8b178b2910344fee408a  switcher.removed
++1dbf5ee471f31d5cfb407c575c87eefddd696f9eed7316e8a9385b87f1a6312c  switcher.second
++8e3ad857fe5ee2a67e9193e4eaa319b5119d88feb79dedbc50ce653aad0c4710  switcher.third
++93dc1df2a1628dc95e22be80f94152ff73a6645f37f6392f3f0e7b2f90df2f6f  update.back
 +0ca34dbc7c0eac67bfe19bb2cd6e3a57f6cd6b8e8d4269cd77615393e91b9d79  update.checking
 +aca47e82b2c7593c2b516e8e84a94565b6fd2269efe30e634d2ba6623dca2209  update.none
-+4a1ceb13ffe5b1b031168a1ae12933a2d071510b2b1d2b49412812f24dcb1e75  update.row
-+19c934979e1363d8fde3ce5a727cf249232e3f5910222c95d38202ceb58dbb98  wifi-connected.already
-+46f734812ce5967e2adcdaeb063ea61006462e4d6f740937151e7af660f234a2  wifi-connected.games
-+94340a049058faa4d2b53b8d3def0e4ea160b61ad02676d5310da3c31a5f1f12  wifi-connected.home
++93dc1df2a1628dc95e22be80f94152ff73a6645f37f6392f3f0e7b2f90df2f6f  update.row
++8fdaa87f1afaa5011f8917b2944c459daeee01614a3ded1a70b6bdc754c2de13  wifi-connected.already
++94da5f69ba5c28cab377a9916a266e58b25850f3f31e24ec97a7dd376dc91511  wifi-connected.games
++00f6c4636aa2a34ada1d6e48d415b81b1c5c28b4fdc46378df77b3001f3ed0ac  wifi-connected.home
 +db56e90902768cb84b5b485cd4ae53870943470af4a3ad32c3dfca64fb8160ca  wifi-connected.list
-+1340bb586f9980c0a98f0092e208624f4ff244bd9cf8fb3bb65083c2a044c6fc  wifi-connected.screen
-+ca70dcc88ed3af4dc7dc17b5b88d2aacbe8edbf4fb23cc5a8f24f29a99375697  wifi-connected.settings
-+c389fa4a42cc3fe5326c08bbb7266a827aab9c6e9216eba5bab1dce32dd1c695  wifi-connected.settings-after
++2368aa40de43bce7bd0a665b848f7e5d819a3a30b66bace7228a856556310674  wifi-connected.screen
++cbdecbf1497c4a8c65c52109de981342400e4e92740da6814f5de6d0c6c149bd  wifi-connected.settings
++787aafe9c681ba037f93be087b767a235c1dfc7a18ab969e2974871cccec98e6  wifi-connected.settings-after
 diff --git a/tests/layout_tour.py b/tests/layout_tour.py
 index 5dd0a806f8898fb6dece6c7b8b254eca92515d47..6d69db018f6629dcdf2c71115c94458e3c739e19 100644
 --- a/tests/layout_tour.py
@@ -634,17 +634,18 @@ index b7d0f6e98f14380057c24fb88c4fbcb2c88d0a68..933cf82d0b379694953d19ef5ac81ea3
     "argv": [
 diff --git a/tests/test_cm4.py b/tests/test_cm4.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..22ea16864ce12109b6cddd3513036a5b8283e97b
+index 0000000000000000000000000000000000000000..e163fdafa3ffbcc6904935caf0800101ff801b28
 --- /dev/null
 +++ b/tests/test_cm4.py
-@@ -0,0 +1,247 @@
+@@ -0,0 +1,248 @@
 +#!/usr/bin/env python3
 +# SPDX-License-Identifier: GPL-3.0-or-later
 +"""The menu on the GBC CM4 AIO, a board that takes an Orange Pi CM4 (rk3566) or a Raspberry Pi CM4 (bcm2711):
 +src/chip/cm4/kernel_cm4_mainline.h. The host build runs as either chip ($PP_CHIP).
 +
 +The power switch (device_facts.h power_switch): off means a power-off at once, in the menu, a game, a port and while a
-+game already stops. The screens without shoulder buttons: Settings' tabs by Y, no hint names a button that is not there.
++game already stops. The screens without X, Y and shoulder buttons: Settings' tabs by Select, no hint names a button
++that is not there, X is Sel+A and Y is Sel+B.
 +The volume in software (softvol.h): the button sounds and the clips' sound scaled. Game Boy Advance's L and R on Y and X,
 +Nintendo 64's options. The modules each chip loads.
 +
@@ -729,7 +730,7 @@ index 0000000000000000000000000000000000000000..22ea16864ce12109b6cddd3513036a5b
 +        rows = tm.settings_rows(self.go("waitall\npress START\nquit\n"))
 +        tabs = [r for r in rows if r.startswith("tab-")]
 +        down = rows.index("ra-menu") - rows.index("tab-apps") - 1
-+        out = self.go("waitall\npress START\n" + "press Y\n" * tabs.index("tab-apps") + "press DOWN\n" * down +
++        out = self.go("waitall\npress START\n" + "press SELECT\n" * tabs.index("tab-apps") + "press DOWN\n" * down +
 +                      "press A\ningame " + OFF, FAKE_RA_MODE="wait")
 +        self.assertIn(" game_stop_poweroff reason=hold resume=0 ", out)
 +        self.assertIn(GONE, out)
@@ -759,7 +760,7 @@ index 0000000000000000000000000000000000000000..22ea16864ce12109b6cddd3513036a5b
 +
 +
 +@unittest.skipUnless(os.path.exists(BIN), SKIP)
-+class TestNoShoulderButtons(Cm4):
++class TestMissingButtons(Cm4):
 +    def texts(self, script, **env):
 +        """Every text the script's screens draw."""
 +        path = os.path.join(self.tmp, "texts")
@@ -773,16 +774,16 @@ index 0000000000000000000000000000000000000000..22ea16864ce12109b6cddd3513036a5b
 +        for row in ("sleep-after", "auto-off", "power-button", "tap-to-power"):
 +            self.assertNotIn(row, rows)
 +
-+    def test_y_goes_round_the_tabs(self):
-+        out = self.go("waitall\npress START\n" + "press Y\n" * 3 + "quit\n")
++    def test_select_goes_round_the_tabs(self):
++        out = self.go("waitall\npress START\n" + "press SELECT\n" * 3 + "quit\n")
 +        self.assertEqual(re.findall(r" host settings_tab (\S+)", out), ["Appearance", "Apps", "General"], out)
 +        texts = self.texts("waitall\npress START\nsnap tabs\nquit\n")
-+        self.assertIn("Y", texts)
++        self.assertIn("Select", texts)
 +        self.assertNotIn("L1", texts)
 +        self.assertNotIn("R1", texts)
 +
 +    def test_a_lists_line_ends_before_the_shoulder_buttons(self):
-+        for lang, line in (("en", "A Play    Y Restart"), ("es", "A Jugar    Y Reiniciar")):
++        for lang, line in (("en", "A Play    Sel+B Restart"), ("es", "A Jugar    Sel+B Reiniciar")):
 +            tm.settings_file(self.games, f"language={lang}\n")
 +            texts = self.texts("waitall\npress A\nwait\nsnap list\nquit\n", PP_LANG_DIR=os.path.join(ROOT, "out", "lang"))
 +            self.assertFalse([t for t in texts if "L/R" in t or "L2/R2" in t], texts)
@@ -1071,7 +1072,7 @@ index 3c1a483d937d014e6657df7461f23186dd4a3f7c..9c02fe1eeb5a59ac2e54ed7211777381
  OLD, NEW = 1_600_000_000, 1_700_000_000  # dates, even as FAT keeps them
  
 diff --git a/tests/tourlib.py b/tests/tourlib.py
-index 83b043ebc18c96c6e1892b6d44f89db1cb540de2..f129e0cb5e0723dac4b8e739371af6441ec34fbc 100644
+index 83b043ebc18c96c6e1892b6d44f89db1cb540de2..4de046d8edfbcb2675ee99922ec75e33e99a4dcd 100644
 --- a/tests/tourlib.py
 +++ b/tests/tourlib.py
 @@ -40,6 +40,9 @@ PLATFORMS = {
@@ -1098,7 +1099,7 @@ index 83b043ebc18c96c6e1892b6d44f89db1cb540de2..f129e0cb5e0723dac4b8e739371af644
          self.plat, self.tmp, self.bindir = plat, tmp, bindir
          self.h700 = plat == "h700"
 +        self.cm4 = plat == "rk3566"
-+        self.next_tab = "press Y\n" if self.cm4 else "press R1\n"  # Settings' next tab
++        self.next_tab = "press SELECT\n" if self.cm4 else "press R1\n"  # Settings' next tab
          self.systems = SYSTEMS_H700 if self.h700 else SYSTEMS
          self.games = os.path.join(tmp, "games")
          self.run = os.path.join(tmp, "run")

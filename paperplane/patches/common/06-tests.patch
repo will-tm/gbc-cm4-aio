@@ -292,7 +292,7 @@ index 82a73dbe60ad56f9e32473904289abd02a894d24..7a3590c85f66461c3372e7e081abf142
  
  if __name__ == "__main__":
 diff --git a/tests/unit/test_patch_series.py b/tests/unit/test_patch_series.py
-index c27aea717eb9a4b40826626b47e4fe758cd25400..a76456c850f646d8242cc4bbebdf90733f7fafe3 100644
+index c27aea717eb9a4b40826626b47e4fe758cd25400..683e1d37ecde5c64605b16664a2655946d5930a4 100644
 --- a/tests/unit/test_patch_series.py
 +++ b/tests/unit/test_patch_series.py
 @@ -26,9 +26,13 @@ SERIES = (
@@ -309,15 +309,16 @@ index c27aea717eb9a4b40826626b47e4fe758cd25400..a76456c850f646d8242cc4bbebdf9073
      ("chips/rk3326/loader-mainline/patches", "chips/rk3326/loader-mainline/loader.json", 1001, 1999),
      ("packages/sdl2/patches", "packages/sdl2/package.json", 1, 999),
      ("packages/mesa/patches", "packages/mesa/package.json", 1, 999),
-@@ -36,6 +40,7 @@ SERIES = (
+@@ -36,6 +40,8 @@ SERIES = (
      ("packages/libretro-flycastvl/patches", "packages/libretro-flycastvl/package.json", 1, 999),
      ("packages/libretro-ppsspp/patches", "packages/libretro-ppsspp/package.json", 1, 999),
      ("packages/libretro-stella/patches", "packages/libretro-stella/package.json", 1, 999),
++    ("packages/libretro-gpsp/patches", "packages/libretro-gpsp/package.json", 1, 999),
 +    ("packages/libretro-parallel-n64/patches", "packages/libretro-parallel-n64/package.json", 1, 999),
      ("packages/dosfstools/patches", "packages/dosfstools/package.json", 1, 999),
      ("packages/ppsspp-standalone/patches", "packages/ppsspp-standalone/package.json", 1, 999),
  )
-@@ -96,7 +101,7 @@ class Series(unittest.TestCase):
+@@ -96,7 +102,7 @@ class Series(unittest.TestCase):
                      o = e["origin"]
                      self.assertNotIn("url", o, "an origin record has no url (tools/fetch.py would take it as a download)")
                      if o["by"] == "ours":
@@ -326,7 +327,7 @@ index c27aea717eb9a4b40826626b47e4fe758cd25400..a76456c850f646d8242cc4bbebdf9073
                          self.assertEqual(e.get("fuzz", 0), 0)
                          continue
                      imported += 1
-@@ -104,7 +109,7 @@ class Series(unittest.TestCase):
+@@ -104,7 +110,7 @@ class Series(unittest.TestCase):
                      self.assertTrue(o["path"].split("/")[-1] in first or o["path"] in first, first)
                      if "sha256_as_published" in o:
                          self.assertEqual(sha(rest), o["sha256_as_published"])
@@ -335,7 +336,7 @@ index c27aea717eb9a4b40826626b47e4fe758cd25400..a76456c850f646d8242cc4bbebdf9073
  
      def test_imported_patches_name_their_licence_and_project(self):
          """Every imported patch's Origin: line names its licence, and THIRD_PARTY.md names every project patches are
-@@ -139,7 +144,7 @@ class SourcePins(unittest.TestCase):
+@@ -139,7 +145,7 @@ class SourcePins(unittest.TestCase):
      def test_linux(self):
          src = load("packages/linux/package.json")["source"]
          self.assertEqual(src["sha256"], "f9fef3d14c0df53819026f4be74459835c2a0b0dcbf5b5bbd9ea19f0829402b3")

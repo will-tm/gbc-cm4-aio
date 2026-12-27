@@ -2,8 +2,9 @@ bcm2711: the kernel
 
 Linux 7.2 with the mainboard's device tree, which includes Linux's own for
 the CM4. The patches add the JDI LT031MDZ4000 panel and, in vc4, the part of
-it that the shell's lens shows; the MAX17048's charge status; the D-pad as the
-left stick; and brcmfmac's vendor code in the module itself, as there is no
+it that the shell's lens shows; the MAX17048's charge status; for gpio-keys, a
+button that gives the others a second code while it is held, and the D-pad as
+the left stick; and brcmfmac's vendor code in the module itself, as there is no
 /sbin/modprobe for the kernel to load it with. Six more are for vc4: a 32-bit
 framebuffer device, which the menus draw on, and five from Raspberry Pi's
 kernel, four for the DSI host and one for fewer clock requests to the
@@ -11,10 +12,10 @@ firmware.
 
 diff --git a/chips/bcm2711/kernel/dts/bcm2711-pp-gbc-rpi-cm4-aio.dts b/chips/bcm2711/kernel/dts/bcm2711-pp-gbc-rpi-cm4-aio.dts
 new file mode 100644
-index 0000000000000000000000000000000000000000..5e8be3b772df632830c8f795861eaf7942d26cd4
+index 0000000000000000000000000000000000000000..83c5de1a183da0877e8576e1b723bed1a7c670d7
 --- /dev/null
 +++ b/chips/bcm2711/kernel/dts/bcm2711-pp-gbc-rpi-cm4-aio.dts
-@@ -0,0 +1,349 @@
+@@ -0,0 +1,360 @@
 +// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
 +/*
 + * GBC CM4 AIO mainboard (v1.1 and v1.2) with a Raspberry Pi CM4, for
@@ -36,7 +37,10 @@ index 0000000000000000000000000000000000000000..5e8be3b772df632830c8f795861eaf79
 +		mmc1 = &sdhci;
 +	};
 +
-+	/* The contacts short to ground; the SoC pulls them up. */
++	/*
++	 * The contacts short to ground; the SoC pulls them up. The shell covers X and Y and has no shoulder buttons: with
++	 * Select held, A is X, B is Y, and the D-pad is the shoulder buttons: left L, right R, down L2, up R2.
++	 */
 +	gamepad {
 +		compatible = "gpio-keys";
 +		label = "GBC AIO Gamepad";
@@ -46,36 +50,42 @@ index 0000000000000000000000000000000000000000..5e8be3b772df632830c8f795861eaf79
 +		button-up {
 +			label = "UP";
 +			linux,code = <BTN_DPAD_UP>;
++			paperplane,shift-code = <BTN_TR2>;
 +			gpios = <&gpio 23 GPIO_ACTIVE_LOW>;
 +		};
 +
 +		button-down {
 +			label = "DOWN";
 +			linux,code = <BTN_DPAD_DOWN>;
++			paperplane,shift-code = <BTN_TL2>;
 +			gpios = <&gpio 25 GPIO_ACTIVE_LOW>;
 +		};
 +
 +		button-left {
 +			label = "LEFT";
 +			linux,code = <BTN_DPAD_LEFT>;
++			paperplane,shift-code = <BTN_TL>;
 +			gpios = <&gpio 24 GPIO_ACTIVE_LOW>;
 +		};
 +
 +		button-right {
 +			label = "RIGHT";
 +			linux,code = <BTN_DPAD_RIGHT>;
++			paperplane,shift-code = <BTN_TR>;
 +			gpios = <&gpio 8 GPIO_ACTIVE_LOW>;
 +		};
 +
 +		button-a {
 +			label = "A";
 +			linux,code = <BTN_EAST>;
++			paperplane,shift-code = <BTN_NORTH>;
 +			gpios = <&gpio 16 GPIO_ACTIVE_LOW>;
 +		};
 +
 +		button-b {
 +			label = "B";
 +			linux,code = <BTN_SOUTH>;
++			paperplane,shift-code = <BTN_WEST>;
 +			gpios = <&gpio 12 GPIO_ACTIVE_LOW>;
 +		};
 +
@@ -100,6 +110,7 @@ index 0000000000000000000000000000000000000000..5e8be3b772df632830c8f795861eaf79
 +		button-select {
 +			label = "SELECT";
 +			linux,code = <BTN_SELECT>;
++			paperplane,shift;
 +			gpios = <&gpio 4 GPIO_ACTIVE_LOW>;
 +		};
 +
@@ -107,6 +118,7 @@ index 0000000000000000000000000000000000000000..5e8be3b772df632830c8f795861eaf79
 +		button-menu {
 +			label = "MENU";
 +			linux,code = <BTN_MODE>;
++			paperplane,shift-code = <BTN_MODE>;
 +			gpios = <&gpio 22 GPIO_ACTIVE_LOW>;
 +		};
 +	};
@@ -456,7 +468,7 @@ index 0000000000000000000000000000000000000000..39db123d69faadd06adaff7410681bf8
 +CONFIG_CONSOLE_LOGLEVEL_QUIET=2
 diff --git a/chips/bcm2711/kernel/kernels.json b/chips/bcm2711/kernel/kernels.json
 new file mode 100644
-index 0000000000000000000000000000000000000000..22f935bb71ac2922dd7994d2d7ba62bfab01ae79
+index 0000000000000000000000000000000000000000..82d24dd66c7ac21e2d3f62605223a1ff76148046
 --- /dev/null
 +++ b/chips/bcm2711/kernel/kernels.json
 @@ -0,0 +1,185 @@
@@ -547,11 +559,11 @@ index 0000000000000000000000000000000000000000..22f935bb71ac2922dd7994d2d7ba62bf
 +      }
 +    },
 +    {
-+      "file": "4004-input-gpio-keys-report-through-pp-dpad-event.patch",
++      "file": "4004-input-gpio-keys-a-shift-button-and-the-d-pad-as-the-left-stick.patch",
 +      "fuzz": 0,
 +      "origin": {
 +        "by": "ours",
-+        "same_as": "chips/rk3566/kernel/patches/3004-input-gpio-keys-report-through-pp-dpad-event.patch"
++        "same_as": "chips/rk3566/kernel/patches/3004-input-gpio-keys-a-shift-button-and-the-d-pad-as-the-left-stick.patch"
 +      }
 +    },
 +    {
@@ -7212,19 +7224,27 @@ index 0000000000000000000000000000000000000000..01f761c108aa049e7a1d0b6f61c45f8b
 + 	if (IS_ERR(chip->battery)) {
 + 		dev_err(&client->dev, "failed: power supply register\n");
 + 		return PTR_ERR(chip->battery);
-diff --git a/chips/bcm2711/kernel/patches/4004-input-gpio-keys-report-through-pp-dpad-event.patch b/chips/bcm2711/kernel/patches/4004-input-gpio-keys-report-through-pp-dpad-event.patch
+diff --git a/chips/bcm2711/kernel/patches/4004-input-gpio-keys-a-shift-button-and-the-d-pad-as-the-left-stick.patch b/chips/bcm2711/kernel/patches/4004-input-gpio-keys-a-shift-button-and-the-d-pad-as-the-left-stick.patch
 new file mode 100644
-index 0000000000000000000000000000000000000000..ade882fdf99aa9660cb457962594a92aa50a8400
+index 0000000000000000000000000000000000000000..dd8924ec63019e9644fcb93767f53adf12e71b48
 --- /dev/null
-+++ b/chips/bcm2711/kernel/patches/4004-input-gpio-keys-report-through-pp-dpad-event.patch
-@@ -0,0 +1,36 @@
++++ b/chips/bcm2711/kernel/patches/4004-input-gpio-keys-a-shift-button-and-the-d-pad-as-the-left-stick.patch
+@@ -0,0 +1,195 @@
 +Origin: ours (PaperPlane).
-+Subject: [PATCH] Input: gpio-keys: report through pp_dpad_event()
++Subject: [PATCH] Input: gpio-keys: a shift button, and the D-pad as the left stick
 +
-+As chips/h700/kernel/patches/2026 does for gpio-keys: a gpio-keys gamepad
-+reports its buttons through pp_dpad_event(), which can turn the D-pad into
-+the left stick. gpio-keys devices without a D-pad, such as the volume keys,
-+are not affected.
++A pad with fewer buttons than its games use can make one of them a shift
++key. In the device tree, the property "paperplane,shift" marks that button,
++and "paperplane,shift-code" gives another button the code it reports while
++the shift button is held. A button is released with the code it was pressed
++with, so the shift button can be let go once the other one is down. The
++shift button's own code is a short press when it is released without having
++shifted anything, or lasts as long as it is held together with a button that
++has no shift code: Select with Start stays Select with Start.
++
++A gamepad reports through pp_dpad_event(), as chips/h700/kernel/patches/2026
++has it do, which can turn the D-pad into the left stick. gpio-keys devices
++without a D-pad or a shift button, such as the volume keys, are not affected.
 +
 +diff --git a/drivers/input/keyboard/gpio_keys.c b/drivers/input/keyboard/gpio_keys.c
 +--- a/drivers/input/keyboard/gpio_keys.c
@@ -7237,16 +7257,167 @@ index 0000000000000000000000000000000000000000..ade882fdf99aa9660cb457962594a92a
 + #include <linux/gpio_keys.h>
 + #include <linux/workqueue.h>
 + #include <linux/gpio.h>
-+@@ -377,7 +378,7 @@ static void gpio_keys_gpio_report_event(struct gpio_button_data *bdata)
-+ 		if (state)
-+ 			input_event(input, type, button->code, button->value);
-+ 	} else {
-+-		input_event(input, type, *bdata->code, state);
-++		pp_dpad_event(input, type, *bdata->code, state);
-+ 	}
++@@ -30,12 +31,17 @@
++ #include <linux/spinlock.h>
++ #include <dt-bindings/input/gpio-keys.h>
++ 
+++#define SHIFT_PRESS_MS	50	/* a game that polls every other frame sees it */
+++
++ struct gpio_button_data {
++ 	const struct gpio_keys_button *button;
++ 	struct input_dev *input;
++ 	struct gpio_desc *gpiod;
++ 
++ 	unsigned short *code;
+++	unsigned int shift_code;	/* reported while the shift button is held */
+++	unsigned int sent;		/* the code it was pressed with */
+++	bool down;
++ 
++ 	struct hrtimer release_timer;
++ 	unsigned int release_delay;	/* in msecs, for IRQ-only buttons */
++@@ -55,11 +61,20 @@
++ 	bool debounce_use_hrtimer;
++ };
++ 
+++/* What the shift button is while it is held */
+++enum gpio_keys_shift {
+++	SHIFT_ALONE,		/* nothing yet: its own code if it is released so */
+++	SHIFT_USED,		/* a shift */
+++	SHIFT_PLAIN,		/* a button like any other */
+++};
+++
++ struct gpio_keys_drvdata {
++ 	const struct gpio_keys_platform_data *pdata;
++ 	struct input_dev *input;
++ 	struct mutex disable_lock;
++ 	unsigned short *keymap;
+++	struct gpio_button_data *shift;	/* the shift button, if any; its lock */
+++	enum gpio_keys_shift shift_is;
++ 	struct gpio_button_data data[];
++ };
++ 
++@@ -130,6 +145,7 @@
++ static void gpio_keys_quiesce_key(void *data)
++ {
++ 	struct gpio_button_data *bdata = data;
+++	struct gpio_keys_drvdata *ddata = input_get_drvdata(bdata->input);
++ 
++ 	if (!bdata->gpiod)
++ 		hrtimer_cancel(&bdata->release_timer);
++@@ -137,6 +153,9 @@
++ 		hrtimer_cancel(&bdata->debounce_timer);
++ 	else
++ 		cancel_delayed_work_sync(&bdata->work);
+++
+++	if (bdata == ddata->shift)
+++		hrtimer_cancel(&bdata->release_timer);
 + }
 + 
-+@@ -928,6 +929,7 @@ static int gpio_keys_probe(struct platform_device *pdev)
++ /**
++@@ -356,6 +375,72 @@
++ 	NULL,
++ };
++ ATTRIBUTE_GROUPS(gpio_keys);
+++
+++static bool gpio_keys_plain_down(struct gpio_keys_drvdata *ddata)
+++{
+++	int i;
+++
+++	for (i = 0; i < ddata->pdata->nbuttons; i++)
+++		if (ddata->data[i].down && !ddata->data[i].shift_code &&
+++		    &ddata->data[i] != ddata->shift)
+++			return true;
+++	return false;
+++}
+++
+++/*
+++ * A pad with fewer buttons than its games use. While the button with the
+++ * property "paperplane,shift" is held, the others report their
+++ * "paperplane,shift-code"; each is released with the code it was pressed
+++ * with. The shift button's own code comes as a short press when it is
+++ * released without having shifted, or for as long as it is held together
+++ * with a button that has no shift code.
+++ */
+++static void gpio_keys_report_key(struct gpio_button_data *bdata, bool down)
+++{
+++	struct input_dev *input = bdata->input;
+++	struct gpio_keys_drvdata *ddata = input_get_drvdata(input);
+++	struct gpio_button_data *shift = ddata->shift;
+++
+++	if (!shift) {
+++		pp_dpad_event(input, EV_KEY, *bdata->code, down);
+++		return;
+++	}
+++
+++	guard(spinlock_irqsave)(&shift->lock);
+++
+++	if (bdata->down == down)
+++		return;
+++	bdata->down = down;
+++
+++	if (bdata != shift) {
+++		if (down) {
+++			bdata->sent = *bdata->code;
+++			if (shift->down && ddata->shift_is != SHIFT_PLAIN) {
+++				if (bdata->shift_code) {
+++					bdata->sent = bdata->shift_code;
+++					ddata->shift_is = SHIFT_USED;
+++				} else if (ddata->shift_is == SHIFT_ALONE) {
+++					input_report_key(input, *shift->code, 1);
+++					ddata->shift_is = SHIFT_PLAIN;
+++				}
+++			}
+++		}
+++		pp_dpad_event(input, EV_KEY, bdata->sent, down);
+++	} else if (down) {
+++		ddata->shift_is = gpio_keys_plain_down(ddata) ?
+++					SHIFT_PLAIN : SHIFT_ALONE;
+++		input_report_key(input, *shift->code,
+++				 ddata->shift_is == SHIFT_PLAIN);
+++		shift->key_pressed = false;
+++	} else if (ddata->shift_is == SHIFT_ALONE) {
+++		input_report_key(input, *shift->code, 1);
+++		shift->key_pressed = true;
+++		hrtimer_start(&shift->release_timer,
+++			      ms_to_ktime(SHIFT_PRESS_MS), HRTIMER_MODE_REL);
+++	} else {
+++		input_report_key(input, *shift->code, 0);
+++	}
+++}
++ 
++ static void gpio_keys_gpio_report_event(struct gpio_button_data *bdata)
++ {
++@@ -376,6 +461,8 @@
++ 	if (type == EV_ABS) {
++ 		if (state)
++ 			input_event(input, type, button->code, button->value);
+++	} else if (type == EV_KEY) {
+++		gpio_keys_report_key(bdata, state);
++ 	} else {
++ 		input_event(input, type, *bdata->code, state);
++ 	}
++@@ -546,6 +633,20 @@
++ 
++ 		if (button->active_low ^ gpiod_is_active_low(bdata->gpiod))
++ 			gpiod_toggle_active_low(bdata->gpiod);
+++	}
+++
+++	if (child) {
+++		fwnode_property_read_u32(child, "paperplane,shift-code",
+++					 &bdata->shift_code);
+++		if (bdata->shift_code)
+++			input_set_capability(input, EV_KEY, bdata->shift_code);
+++
+++		if (bdata->gpiod &&
+++		    fwnode_property_read_bool(child, "paperplane,shift")) {
+++			hrtimer_setup(&bdata->release_timer, gpio_keys_irq_timer,
+++				      CLOCK_REALTIME, HRTIMER_MODE_REL);
+++			ddata->shift = bdata;
+++		}
++ 	}
++ 
++ 	if (bdata->gpiod) {
++@@ -928,6 +1029,7 @@
 + 
 + 	fwnode_handle_put(child);
 + 

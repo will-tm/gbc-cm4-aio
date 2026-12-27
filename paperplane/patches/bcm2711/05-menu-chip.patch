@@ -18,10 +18,10 @@ index 0000000000000000000000000000000000000000..f090e3edf78ec507e87aa6ef4bab5de9
 +}
 diff --git a/src/chip/bcm2711/chip_bcm2711.c b/src/chip/bcm2711/chip_bcm2711.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..cd5bc84d96ac8026bf8743814e27b953b65a3896
+index 0000000000000000000000000000000000000000..c0c5caa70028bf4d5cf1a33cfcc52e5185c4cf18
 --- /dev/null
 +++ b/src/chip/bcm2711/chip_bcm2711.c
-@@ -0,0 +1,44 @@
+@@ -0,0 +1,45 @@
 +/* SPDX-License-Identifier: GPL-3.0-or-later */
 +/* PaperPlane menu: the BCM2711's table (chip.h): the GBC CM4 AIO with a Raspberry Pi CM4 on PaperPlane's Linux 7.2. The
 + * board's values and their evidence are in kernel_cm4_mainline.h. */
@@ -44,6 +44,7 @@ index 0000000000000000000000000000000000000000..cd5bc84d96ac8026bf8743814e27b953
 +	.keys = g_keys, .nkeys = (int)(sizeof g_keys / sizeof g_keys[0]),
 +	.key_a = 305, /* BTN_EAST, the A button */
 +	.f_name = "Menu",
++	.x_name = "Sel+A", .y_name = "Sel+B",
 +	.thumbs = 0,
 +	.hwtest = 0,
 +	.gpu_device = "fec00000.gpu", /* the V3D 4.2: gpu@7ec00000 on the bus at 0xfc000000, arch/arm/boot/dts/broadcom/bcm2711.dtsi */

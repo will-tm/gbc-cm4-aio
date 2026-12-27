@@ -2,9 +2,9 @@ frontend: the Compute Module chips
 
 The build takes rk3566 and bcm2711 as platforms and packs a folder for each.
 The mainboard's settings are the same with both, so bcm2711.json takes them
-from rk3566.json: Menu, the navigation switch's click, is the hotkey, and as
-there are no shoulder buttons its other combinations are on the D-pad, the
-face buttons and Select.
+from rk3566.json: Menu, the navigation switch's click, is the hotkey, and its
+other combinations are on the D-pad, the face buttons and Select, as the
+shoulder buttons need Select held.
 
 diff --git a/frontend/chips/h700.json b/frontend/chips/h700.json
 index 07dd5f81def3184773c8923b3f15eaf171569c11..ff5b1ddd13db3795ef91d6bc547c9c15f52bd5cb 100644
@@ -110,10 +110,10 @@ index bea5fd713f964bb5a3e2005d800c6879ebfa9856..f17c14f2066060a835b1151799eb25c6
      ]
 diff --git a/frontend/chips/rk3566.json b/frontend/chips/rk3566.json
 new file mode 100644
-index 0000000000000000000000000000000000000000..d22d7b153df0d848c49eb46ad2ffdd7f56321e29
+index 0000000000000000000000000000000000000000..3221fc31869553f12f8751d259b15c1d62e89c84
 --- /dev/null
 +++ b/frontend/chips/rk3566.json
-@@ -0,0 +1,175 @@
+@@ -0,0 +1,183 @@
 +{
 +  "comment": "The RK3566's values for the frontend's templates (frontend/templates/*.in, scripts/render_frontend.py): the GBC CM4 AIO with an Orange Pi CM4. Text lines are lists; buttons are [name, joydev number] in the order of their retroarch.cfg lines.",
 +  "values": {
@@ -144,8 +144,9 @@ index 0000000000000000000000000000000000000000..d22d7b153df0d848c49eb46ad2ffdd7f
 +      "# ---- Buttons: /dev/input/js0 (GBC AIO Gamepad). No udev on this system, so the udev joypad driver",
 +      "# sees nothing. Numbers are joydev's order of the gamepad's key codes, ascending (Linux 7.2",
 +      "# drivers/input/joydev.c:953-965), from the codes its device tree gives: B 304, A 305, X 307, Y 308,",
-+      "# Select 314, Start 315, Menu 316 (the navigation switch pressed), Up 544, Down 545, Left 546,",
-+      "# Right 547. There are no shoulder buttons."
++      "# L 310, R 311, L2 312, R2 313, Select 314, Start 315, Menu 316 (the navigation switch pressed),",
++      "# Up 544, Down 545, Left 546, Right 547. The shell has no X, Y, L or R: with Select held, A is X, B is",
++      "# Y and the D-pad the shoulder buttons: Left L, Right R, Down L2, Up R2."
 +    ],
 +    "autodetect": "false",
 +    "max_users": "1",
@@ -155,13 +156,18 @@ index 0000000000000000000000000000000000000000..d22d7b153df0d848c49eb46ad2ffdd7f
 +      ["a", "1"],
 +      ["x", "2"],
 +      ["y", "3"],
-+      ["select", "4"],
-+      ["start", "5"],
-+      ["up", "7"],
-+      ["down", "8"],
-+      ["left", "9"],
-+      ["right", "10"]
++      ["l", "4"],
++      ["r", "5"],
++      ["l2", "6"],
++      ["r2", "7"],
++      ["select", "8"],
++      ["start", "9"],
++      ["up", "11"],
++      ["down", "12"],
++      ["left", "13"],
++      ["right", "14"]
 +    ],
++    "shifted": ["x", "y", "l", "r", "l2", "r2"],
 +    "sticks_why": [
 +      "# No sticks: joydev axes 0 X and 1 Y are the D-pad while D-pad as stick (Settings > Hotkeys) is on, + right",
 +      "# and down."
@@ -179,7 +185,7 @@ index 0000000000000000000000000000000000000000..d22d7b153df0d848c49eb46ad2ffdd7f
 +      "# RetroArch does nothing with);",
 +      "# Screenshot has no button. The menu's Settings > Hotkeys changes them in the saved settings on GAMES."
 +    ],
-+    "hotkey_btn": "6",
++    "hotkey_btn": "10",
 +    "protected_header": [
 +      "# PaperPlane: settings that games need on this device (the GBC CM4 AIO, platforms rk3566 and",
 +      "# bcm2711), applied again at every launch after the settings saved from RetroArch's menu",
@@ -256,7 +262,9 @@ index 0000000000000000000000000000000000000000..d22d7b153df0d848c49eb46ad2ffdd7f
 +      "  web page. Folders a computer shares appear on Folders as New."
 +    ],
 +    "menu_buttons": [
-+      "  A open or play, B back, Left/Right a page. Start: Settings, where Y goes to the next tab.",
++      "  A open or play, B back, Left/Right a page. Start: Settings, where Select goes to the next tab.",
++      "  X is Select held and A, Y is Select held and B, in games too. There the D-pad with Select held is",
++      "  the shoulder buttons: Left L, Right R, Down L2, Up R2. Game Boy Advance: Y is L, X is R.",
 +      "  Menu is the navigation switch pressed; pushed up or down, it is the volume keys."
 +    ],
 +    "menu_power": [
@@ -666,7 +674,7 @@ index 0bdb38834f99931f62213c894a361ff89f11f2f5..da62909c12861c54d71776f8125df6d9
  docker run --rm --name "pp-menu-ra-defaults-$CHIP-$$" --platform linux/arm64 --pull=never --network none \
    -e TZ=UTC -e LC_ALL=C -e CHIP="$CHIP" \
 diff --git a/scripts/render_frontend.py b/scripts/render_frontend.py
-index a17997b53ebb028e2a702b355a1260f757d1b591..0c63839dc1ebce12b33a6308fe8b70425a9ccba2 100644
+index a17997b53ebb028e2a702b355a1260f757d1b591..5ef9b5814afc991b2e831453d90e961945182f80 100644
 --- a/scripts/render_frontend.py
 +++ b/scripts/render_frontend.py
 @@ -1,7 +1,7 @@
@@ -678,7 +686,17 @@ index a17997b53ebb028e2a702b355a1260f757d1b591..0c63839dc1ebce12b33a6308fe8b7042
  
  Files (TEMPLATES): retroarch.cfg, retroarch-protected.cfg, etc/asound.conf and GAMES's README.txt (games-readme.txt).
  The packer (scripts/make_frontend.py) renders them into the chip's folder; make_ra_defaults.sh and the tests take them
-@@ -22,7 +22,7 @@ TEMPLATES = {"retroarch.cfg.in": "overlay/frontend/paperplane/retroarch.cfg",
+@@ -9,7 +9,8 @@ from out/frontend-files/<chip>[-<device>]/, the default --out.
+ 
+ A template's @NAME@ is the value NAME: a string in a line or, alone on a line, a list of lines (an empty list: no line).
+ Made here: <name>_btn for each of the chip's "buttons" ([name, joydev number]), "@buttons@" (their
+-input_player1_<name>_btn lines) and "@axes@" from its "axes". A NAME with no value, or a value not used, is refused."""
++input_player1_<name>_btn lines), "@axes@" from its "axes" and "@hotkeys@", for which "shifted" names the buttons that need
++another one held. A NAME with no value, or a value not used, is refused."""
+ import argparse
+ import json
+ import os
+@@ -22,7 +23,7 @@ TEMPLATES = {"retroarch.cfg.in": "overlay/frontend/paperplane/retroarch.cfg",
               "retroarch-protected.cfg.in": "overlay/frontend/paperplane/retroarch-protected.cfg",
               "asound.conf.in": "overlay/etc/asound.conf",
               "games-readme.txt.in": "games-readme.txt"}
@@ -687,7 +705,7 @@ index a17997b53ebb028e2a702b355a1260f757d1b591..0c63839dc1ebce12b33a6308fe8b7042
  NAME = re.compile(r"@([a-z0-9_]+)@")
  
  
-@@ -31,11 +31,13 @@ class RenderError(Exception):
+@@ -31,11 +32,13 @@ class RenderError(Exception):
  
  
  def values(chip, device=None):
@@ -706,21 +724,34 @@ index a17997b53ebb028e2a702b355a1260f757d1b591..0c63839dc1ebce12b33a6308fe8b7042
      if device:
          devices = doc.get("devices", {})
          if device not in devices:
-@@ -58,13 +60,15 @@ def values(chip, device=None):
- def hotkey_lines(v):
+@@ -49,22 +52,25 @@ def values(chip, device=None):
+         v.update(devices[device]["values"])
+     for name, number in v.get("buttons", []):
+         v[f"{name}_btn"] = number
+-    v["hotkeys"] = hotkey_lines(v)
++    v["hotkeys"] = hotkey_lines(v, v.pop("shifted", []))
+     v["buttons"] = [f'input_player1_{name}_btn = "{number}"' for name, number in v.get("buttons", [])]
+     v["axes"] = [f'input_player1_{name}_axis = "{value}"' for name, value in v.get("axes", [])]
+     return v
+ 
+ 
+-def hotkey_lines(v):
++def hotkey_lines(v, shifted):
      """RetroArch's hotkeys after the hotkey button, as Settings > Hotkeys shows them (the menu's src/features/hotkeys.h):
      the buttons by name (RetroArch's l and r are L1 and R1). A device without L2 and R2: save and load state on R1 and L1
 -    and no fast forward; any button a device does not have: "nul". Switch game and D-pad as stick are the menu's own:
 -    RetroArch does nothing with their lines."""
-+    and no fast forward; one without L1 and R1 either: save and load state on Up and Down, fast forward on or off on B;
-+    any button a device does not have: "nul". Switch game and D-pad as stick are the menu's own: RetroArch does nothing
-+    with their lines."""
++    and no fast forward; one without L1 and R1 either: save and load state on Up and Down, fast forward on or off on B.
++    Shoulder buttons that need another button held (shifted) count as none. Any button a device does not have: "nul".
++    Switch game and D-pad as stick are the menu's own: RetroArch does nothing with their lines."""
      have = {name for name, _ in v.get("buttons", [])}
-     shoulders2 = {"l2", "r2"} <= have
+-    shoulders2 = {"l2", "r2"} <= have
 -    want = [("exit_emulator", "start"), ("hold_fast_forward", "r" if shoulders2 else None),
 -            ("toggle_fast_forward", "l" if shoulders2 else None), ("save_state", "l2" if shoulders2 else "r"),
 -            ("load_state", "r2" if shoulders2 else "l"), ("state_slot_decrease", "left"), ("state_slot_increase", "right"),
-+    hold, toggle, save, load = (("r", "l", "l2", "r2") if shoulders2 else (None, None, "r", "l") if {"l", "r"} <= have
++    direct = have - set(shifted)
++    shoulders2 = {"l2", "r2"} <= direct
++    hold, toggle, save, load = (("r", "l", "l2", "r2") if shoulders2 else (None, None, "r", "l") if {"l", "r"} <= direct
 +                                else (None, "b", "up", "down"))
 +    want = [("exit_emulator", "start"), ("hold_fast_forward", hold), ("toggle_fast_forward", toggle), ("save_state", save),
 +            ("load_state", load), ("state_slot_decrease", "left"), ("state_slot_increase", "right"),

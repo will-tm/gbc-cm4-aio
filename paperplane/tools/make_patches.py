@@ -59,7 +59,13 @@ packages: RetroArch, the cores and PPSSPP for both modules
 
 PaperPlane builds them once per chip, with its CPU's flags: the RK3566 has
 the Cortex-A55, the BCM2711 the Cortex-A72. For both, ParaLLEl N64 has a patch
-that puts the Nintendo 64's buttons on a pad without shoulder buttons.
+that puts the C buttons on the shoulder buttons, as there is no right stick.
+
+gpSP, on every chip, runs code in video memory as the CPU's pipeline fetched
+it. The Classic NES Series games check that before they start. PPSSPP, on
+every chip, takes a button's release in its menus too, so the hotkey button
+that opened one is not held any more after it, and shows no mouse cursor as
+it quits, which vc4 would go on showing over the menu.
 """,
          ["packages/", "locks/packages/", "tools/pkg.py", "sdk/"]),
         ("system", """\
@@ -94,10 +100,12 @@ The lists of devices, chips and builds have the two modules'.
 menu: the mainboard with either Compute Module
 
 src/chip/cm4/ has what is the same with both: the buttons, the battery and the
-sound. The DAC has no volume control, so the menu makes a mixer control that
-alsa-lib's softvol scales every program's sound by. The DAC also powers down
-when its clocks stop, so the stream of the button sounds runs on with silence.
-The power switch shuts down at once, in a game too, and there is no sleep.
+sound. A chip can name what to press for X and Y, which the shell does not
+have: Select held with A or B. The DAC has no volume control, so the menu makes
+a mixer control that alsa-lib's softvol scales every program's sound by. The
+DAC also powers down when its clocks stop, so the stream of the button sounds
+runs on with silence. The power switch shuts down at once, in a game too, and
+there is no sleep.
 """,
          ["src/", "Makefile"]),
         ("menu-frontend", """\
@@ -105,9 +113,9 @@ frontend: the Compute Module chips
 
 The build takes rk3566 and bcm2711 as platforms and packs a folder for each.
 The mainboard's settings are the same with both, so bcm2711.json takes them
-from rk3566.json: Menu, the navigation switch's click, is the hotkey, and as
-there are no shoulder buttons its other combinations are on the D-pad, the
-face buttons and Select.
+from rk3566.json: Menu, the navigation switch's click, is the hotkey, and its
+other combinations are on the D-pad, the face buttons and Select, as the
+shoulder buttons need Select held.
 """,
          ["frontend/", "scripts/", "themes/", "fonts/", "lang/", "third_party/"]),
         ("menu-tests", """\
@@ -129,8 +137,9 @@ bcm2711: the kernel
 
 Linux 7.2 with the mainboard's device tree, which includes Linux's own for
 the CM4. The patches add the JDI LT031MDZ4000 panel and, in vc4, the part of
-it that the shell's lens shows; the MAX17048's charge status; the D-pad as the
-left stick; and brcmfmac's vendor code in the module itself, as there is no
+it that the shell's lens shows; the MAX17048's charge status; for gpio-keys, a
+button that gives the others a second code while it is held, and the D-pad as
+the left stick; and brcmfmac's vendor code in the module itself, as there is no
 /sbin/modprobe for the kernel to load it with. Six more are for vc4: a 32-bit
 framebuffer device, which the menus draw on, and five from Raspberry Pi's
 kernel, four for the DSI host and one for fewer clock requests to the
@@ -175,8 +184,9 @@ rk3566: the kernel
 
 Linux 7.2 with device trees for the module and the mainboard. The patches add
 the JDI LT031MDZ4000 panel and, in the DSI host and the VOP2, the part of it
-that the shell's lens shows; the MAX17048's charge status; the D-pad as the
-left stick; and brcmfmac's vendor code in the module itself, as there is no
+that the shell's lens shows; the MAX17048's charge status; for gpio-keys, a
+button that gives the others a second code while it is held, and the D-pad as
+the left stick; and brcmfmac's vendor code in the module itself, as there is no
 /sbin/modprobe for the kernel to load it with.
 """,
          ["chips/rk3566/kernel/", "locks/chips/rk3566/kernel/"]),
