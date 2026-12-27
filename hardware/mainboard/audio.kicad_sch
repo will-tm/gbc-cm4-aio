@@ -2990,6 +2990,17 @@
 		)
 		(uuid "9c84da21-df91-400c-b25b-52412a5cac6b")
 	)
+	(text "8 ohm speaker"
+		(exclude_from_sim no)
+		(at 106.68 129.54 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "b98afe75-90f2-5218-b4e7-d1d0e1238d4c")
+	)
 	(text "CPVDD"
 		(exclude_from_sim no)
 		(at 186.69 69.85 0)
@@ -3049,6 +3060,12 @@
 		(uuid "53fc1cc4-2733-47c3-8bbf-b938d2fc6e7f")
 	)
 	(junction
+		(at 182.88 85.09)
+		(diameter 0)
+		(color 0 0 0 0)
+		(uuid "69d2bf49-fc0e-5afc-a92d-de37f2c616d6")
+	)
+	(junction
 		(at 173.99 64.77)
 		(diameter 0.9144)
 		(color 0 0 0 0)
@@ -3059,12 +3076,6 @@
 		(diameter 0.9144)
 		(color 0 0 0 0)
 		(uuid "7ed8a96b-046f-48ee-9672-651e520ea50d")
-	)
-	(junction
-		(at 182.88 85.09)
-		(diameter 0)
-		(color 0 0 0 0)
-		(uuid "874d9d75-4efc-5393-b4b9-75ba4db421cd")
 	)
 	(junction
 		(at 43.18 59.69)
@@ -3366,6 +3377,16 @@
 	)
 	(wire
 		(pts
+			(xy 171.45 85.09) (xy 193.04 85.09)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "243d6284-8474-5db8-bb48-858af0beae6d")
+	)
+	(wire
+		(pts
 			(xy 74.93 52.07) (xy 74.93 53.34)
 		)
 		(stroke
@@ -3516,7 +3537,7 @@
 	)
 	(wire
 		(pts
-			(xy 171.45 85.09) (xy 193.04 85.09)
+			(xy 152.4 85.09) (xy 163.83 85.09)
 		)
 		(stroke
 			(width 0)
@@ -3873,16 +3894,6 @@
 			(type default)
 		)
 		(uuid "a2a5c099-688b-4bf0-a02b-7b8ca4210b11")
-	)
-	(wire
-		(pts
-			(xy 152.4 85.09) (xy 163.83 85.09)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "a41b73de-c7cf-5163-8112-44515174441f")
 	)
 	(wire
 		(pts
@@ -8936,7 +8947,7 @@
 				)
 			)
 		)
-		(property "LCSC" "C14663"
+		(property "LCSC" "C15849"
 			(at 120.65 156.21 0)
 			(hide yes)
 			(show_name no)
@@ -8947,7 +8958,7 @@
 				)
 			)
 		)
-		(property "MPN" "CC0603KRX7R9BB104"
+		(property "MPN" "CL10A105KB8NNNC"
 			(at 120.65 156.21 0)
 			(hide yes)
 			(show_name no)
@@ -8958,7 +8969,7 @@
 				)
 			)
 		)
-		(property "Manufacturer" "Yageo"
+		(property "Manufacturer" "Samsung"
 			(at 120.65 156.21 0)
 			(hide yes)
 			(show_name no)
@@ -8991,7 +9002,7 @@
 				(justify left)
 			)
 		)
-		(property "Type" "X7R"
+		(property "Type" "X5R"
 			(at 122.682 160.147 0)
 			(show_name no)
 			(do_not_autoplace no)

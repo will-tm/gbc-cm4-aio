@@ -70,7 +70,7 @@ Four layers, 1.6 mm, JLCPCB stackup JLC04161H-3313, ordered with impedance contr
 | USB_N, USB_P | 90 ohm differential | 0.16 / 0.19 mm | pair within 0.5 mm; 28 mm |
 | WIFI_USB_N, WIFI_USB_P | 90 ohm differential | 0.16 / 0.19 mm | pair within 0.5 mm; 24 mm |
 | antenna feed | 50 ohm | 0.16 mm | - |
-| SD_*, FSPI_* | 50 ohm | 0.16 mm | to the clock within 3.3 mm and 5.5 mm |
+| SD_*, FSPI_* | 50 ohm | 0.16 mm | to the clock within 3 mm and 5.5 mm |
 
 ### Assembly
 
@@ -89,6 +89,28 @@ Four layers, 1.6 mm, JLCPCB stackup JLC04161H-3313, ordered with impedance contr
 - P1's land pattern has two slots 0.10 mm from the board edge: accept them in the CAM question.
 - L9 to L11, C89 and C90 match the antenna (AE1); their values come from TDK's evaluation board and are to be trimmed with a
   network analyser in the closed shell.
+
+### Before ordering
+
+- Measure the room in the shell, whose limits are taken from photos: over U20 above the cartridge slot, over L8 and U21, at
+  the right middle screw post, over R7, R8, R16 and R35 at the battery opening, and 1.3 mm over U6.
+- Have a switch for SW1. Its land fits the XKB SK-1391L, whose lever springs back, but the board needs one that stays on.
+- Compare U20's land pattern and its pins 16 and 17, which are left open, with Quectel's Hardware Design and Footprint
+  documents for the FCU760K (login needed).
+- Measure the exposed pad of an RK3506G2: the footprint has the 7.8 x 7.0 mm of datasheet 1.3 and later, older ones say
+  9.1 x 9.1 mm.
+- Put an insulating film under the battery if it touches the board: VIN runs there on B.Cu.
+
+### First board
+
+| Check | Expected |
+| --- | --- |
+| First power-up from a bench supply at J7 with a 1.5 A limit; D12 passes a short on +5V by U10's current limit | supplies come up in the order of the table above |
+| +3V3 at U19 while the Wi-Fi module transmits | above 3.15 V; U19 resets the SoC at 3.02 to 3.14 V |
+| +3V3 after one of the core supplies was switched off for a moment | below 0.7 V before it returns, for the NAND flash |
+| DSI1_BL_K at R13 at full brightness | 0.24 to 0.30 V; higher means that the LED current is not regulated |
+| VBUS1 while a USB-C cable is plugged in | below 7 V, the limit of U9 |
+| +5V0 at a battery voltage of 3.4 V with a game, sound, Wi-Fi and full brightness | above 4.75 V, with less than 2 A from the battery, the limit of U9 |
 
 ## Mainboard v1.2 (Compute Module 4)
 
