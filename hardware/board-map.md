@@ -61,8 +61,8 @@ switches +3V3 off for 200 ms, and D14 pulls the reset low with it.
 
 ### Copper and impedance
 
-Four layers, 1.6 mm, JLCPCB stackup JLC04161H-3313, ordered with impedance control: signals on F.Cu and B.Cu, +3V3, +5V and
-0.9 V regions on In1, an unbroken ground plane on In2.
+Four layers, 1.6 mm, JLCPCB stackup JLC04161H-3313 with its free impedance control of ±20 %: signals on F.Cu and B.Cu, +3V3,
++5V and 0.9 V regions on In1, an unbroken ground plane on In2.
 
 | Lines | Impedance | Width / gap | Lengths |
 | --- | --- | --- | --- |
@@ -78,15 +78,16 @@ Four layers, 1.6 mm, JLCPCB stackup JLC04161H-3313, ordered with impedance contr
   SW2 and SW5 to SW13 in the same places are not fitted, and neither are C90 and R10.
 - Every part has its order number in the schematic, except SW1. Group the parts list by that number: the LEDs, and the 10 uF
   capacitors, share value and footprint but are different parts.
-- At JLCPCB: Standard PCBA; stackup JLC04161H-3313 with impedance control; all vias epoxy-filled and capped, because some
-  lie in pads; ENIG; no black or white solder mask, whose webs would be too narrow at U10.
+- At JLCPCB: Standard PCBA; stackup JLC04161H-3313 with the free impedance control of ±20 %; vias tented, neither plugged nor
+  filled; ENIG; no black or white solder mask, whose webs would be too narrow at U10.
 - Stencil: on the back 0.10 mm for U12's 0.35 mm pitch, with a 0.15 mm step at the Wi-Fi module U20; on the front 0.13 mm
   for D11.
 - Check rotation, offset and pin 1 of every part in the placement preview. Pad 1 of D3 to D7 and D10 is the cathode, which
   Kento's drawing calls 2: the green cathode mark lies on pad 1. D14 the wrong way round puts 5 V on the SoC's reset pin.
 - AE1's dot points to the top edge, towards C89; JLCPCB's part is turned by 90 degrees against the footprint. The other way
   round the antenna is mistuned, which no continuity test shows. Its copper without mask openings stays covered.
-- The six plated 0.2 mm holes in AE1 and U9 are vias, to be filled and capped like the others.
+- The seven plated 0.2 mm holes in AE1 and U9 are vias, tented like the others. Under U9 and U12 the solder mask opens in
+  windows and covers the vias between them: have it made as drawn.
 - X-ray of U12, for its exposed pad.
 - J2 is soldered by hand or selectively, because its pins come out beside the bare contacts of J6. No board cleaning: SW4
   must not be washed.

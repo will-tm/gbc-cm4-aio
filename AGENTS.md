@@ -36,9 +36,13 @@ capacitors and have their 3D model set on the board: updating them from the
 library resets it.
 
 The DRC rules are JLCPCB's limits for a 4-layer board with 1 oz outer and
-0.5 oz inner copper (jlcpcb.com/capabilities/pcb-capabilities): the board
-setup constraints for the limits every item shares, `gbc-cm4-aio.kicad_dru`
-for the rest. The rule file also holds two exceptions for P1, whose land
+0.5 oz inner copper (jlcpcb.com/capabilities/pcb-capabilities), short of what
+costs extra: tracks and gaps are 0.1 mm or more, vias 0.45 mm or more with a
+0.2 mm hole or more. The board setup constraints hold the limits every item
+shares, `gbc-cm4-aio.kicad_dru` the rest. Vias are tented, because filled ones
+cost extra too: no via hole comes closer than 0.15 mm to a pad, and the exposed
+pads of U9 and U12 open the solder mask in windows, with their vias in the webs
+between them. The rule file also holds two exceptions for P1, whose land
 pattern puts its shell stakes 0.1 mm from the board edge and its ground
 pads 0.19 mm from its locating holes, one for the names on the legend, which
 are 0.7 mm high where JLCPCB asks for 1 mm, and the design's own rules: pours

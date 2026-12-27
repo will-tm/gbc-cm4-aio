@@ -1,17 +1,19 @@
 (version 1)
 
-# JLCPCB's limits for a 4-layer board with 1 oz outer and 0.5 oz inner copper:
-# https://jlcpcb.com/capabilities/pcb-capabilities
+# JLCPCB's limits for a 4-layer board with 1 oz outer and 0.5 oz inner copper,
+# https://jlcpcb.com/capabilities/pcb-capabilities, short of what costs extra:
+# tracks and copper spacing of 3.5 mil or less, vias under 0.45 mm or with a
+# hole under 0.2 mm, filled vias.
 #
 # The limits that hold for every item are board setup constraints: copper
-# spacing and track width 3.5 mil, via 0.15 mm hole in 0.25 mm, via ring
+# spacing and track width 0.1 mm, via 0.2 mm hole in 0.45 mm, via ring
 # 0.05 mm, hole to copper 0.2 mm, hole to hole 0.2 mm, copper to board edge
 # 0.2 mm. The rules here are the limits that depend on what the item is.
 # A later rule overrides an earlier one.
 
 # Holes
 (rule "Hole size"
-	(constraint hole_size (min 0.15mm) (max 6.3mm)))
+	(constraint hole_size (min 0.2mm) (max 6.3mm)))
 
 (rule "Non-plated hole size"
 	(constraint hole_size (min 0.5mm))
@@ -29,6 +31,13 @@
 	(constraint hole_to_hole (min 0.45mm))
 	(condition "A.Type == 'pad' && B.Type == 'pad'"))
 
+# Vias are tented, not filled, so none lies in a pad, where it would drain the
+# solder. Under U12's exposed pad, number 129, they lie in the webs between the
+# openings of the solder mask.
+(rule "Via hole to pad"
+	(constraint physical_hole_clearance (min 0.15mm))
+	(condition "A.Type == 'via' && B.Type == 'pad' && B.Pad_Number != '129'"))
+
 # Copper around holes
 (rule "Plated hole to track"
 	(constraint hole_clearance (min 0.28mm))
@@ -41,10 +50,10 @@
 
 # Copper to copper. Without these the net class clearance of 0.127 mm applies.
 (rule "Track width"
-	(constraint track_width (min 3.5mil)))
+	(constraint track_width (min 0.1mm)))
 
 (rule "Track spacing"
-	(constraint clearance (min 3.5mil))
+	(constraint clearance (min 0.1mm))
 	(condition "A.Type == 'track' && B.Type == 'track'"))
 
 (rule "Pad to pad"
