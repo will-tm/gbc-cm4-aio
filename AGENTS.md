@@ -16,10 +16,10 @@ has its own guide in `qemu/AGENTS.md`.
   PaperPlane 0.2.0 and its menu (`paperplane/README.md`).
 - `assets/hero.png`: the README's device picture, rendered from the web UI.
 - `<module>/.circleci/config.yml`: the module's CI jobs and workflows, on the
-  self-hosted runner `will-tm/artemis`. `.circleci/config.yml` merges those of
+  self-hosted runner `will-tm/artemis`; PaperPlane's images build on
+  CircleCI's arm64 machines. `.circleci/config.yml` merges those of
   the modules a push changed; `utils/ci/` holds the boards' scripts and
-  `release.sh`, which also puts the images built on `main` in the GitHub
-  pre-release `images`.
+  `release.sh`.
 
 ## The mainboard project
 
@@ -69,6 +69,6 @@ hardware/render.sh    # writes hardware/mainboard/pcb-3d.png
 ```
 
 CI renders it on `main` and has `.github/workflows/pages.yml` put it on GitHub
-Pages, where the README shows it from. A `v*` tag exports every board's
-Gerbers and drill files (`utils/ci/gerbers.sh`) and publishes them as the
-tag's GitHub release.
+Pages, where the README shows it from. A `v*` tag on `main` builds every
+image, exports every board's Gerbers and drill files (`utils/ci/gerbers.sh`),
+and publishes them as the tag's GitHub release (`utils/ci/release.sh`).

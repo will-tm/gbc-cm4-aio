@@ -3,8 +3,9 @@ version: 2.1
 # The setup half of every pipeline. Each module has its jobs and workflows in
 # its own <module>/.circleci/config.yml; the pipeline continues with the
 # configs of the modules the push changed, merged. On main the push is compared
-# with the commit before it, elsewhere with main. A v* tag takes every
-# module: only the jobs with a tag filter run.
+# with the commit before it, elsewhere with main. A v* tag on a commit of main
+# takes every module: only the jobs with a tag filter run. They publish the
+# tag's GitHub release.
 
 setup: true
 
@@ -23,8 +24,14 @@ jobs:
           environment:
             BASE_REVISION: << pipeline.git.base_revision >>
           command: |
-            if [ -z "${CIRCLE_TAG:-}" ]; then
-              git fetch --quiet origin main
+            git fetch --quiet origin main
+            if [ -n "${CIRCLE_TAG:-}" ]; then
+              if ! git merge-base --is-ancestor HEAD origin/main; then
+                echo "$CIRCLE_TAG is not on main"
+                circleci-agent step halt
+                exit 0
+              fi
+            else
               if [ "$CIRCLE_BRANCH" = main ] && [ -n "$BASE_REVISION" ] &&
                  git cat-file -e "$BASE_REVISION^{commit}" 2>/dev/null &&
                  git merge-base --is-ancestor "$BASE_REVISION" HEAD; then

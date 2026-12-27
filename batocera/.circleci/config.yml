@@ -4,8 +4,8 @@ version: 2.1
 # batocera/ (.circleci/config.yml).
 #
 # Context (will-tm organization):
-#   github  GITHUB_TOKEN (contents: write on this repository): publish main's
-#           images
+#   github  GITHUB_TOKEN (contents: write on this repository): publish the
+#           images on a v* tag
 
 jobs:
   # One target's image, in the digest-pinned build image of Batocera 44.
@@ -42,22 +42,21 @@ jobs:
       - store_artifacts:
           path: /tmp/checksums
 
-  # Both targets' images as files of the GitHub pre-release "images", in place
-  # of those of the build before.
-  batocera-publish:
+  # Both targets' images as files of the tag's GitHub release.
+  batocera-release:
     docker:
       - image: cimg/base:current
     resource_class: will-tm/artemis
     steps:
       - checkout
       - run:
-          name: Publish the images
+          name: Publish << pipeline.git.tag >>
           command: |
             for target in gbc-rpi-cm4-aio gbc-opi-cm4-aio; do
               ln -s "$(ls /cache/batocera/images/$target/*-${CIRCLE_SHA1:0:7}/*.img.gz | tail -1)" \
                 batocera-$target.img.gz
             done
-            utils/ci/release.sh images batocera-*.img.gz
+            utils/ci/release.sh "$CIRCLE_TAG" batocera-*.img.gz
 
 # The targets build side by side; a target's next build waits for its last
 # (batocera/ci.sh).
@@ -67,12 +66,18 @@ workflows:
       - batocera:
           name: gbc-rpi-cm4-aio
           target: gbc-rpi-cm4-aio
+          filters: &batocera
+            tags:
+              only: /^v.*/
       - batocera:
           name: gbc-opi-cm4-aio
           target: gbc-opi-cm4-aio
-      - batocera-publish:
+          filters: *batocera
+      - batocera-release:
           requires: [gbc-rpi-cm4-aio, gbc-opi-cm4-aio]
           context: github
           filters:
+            tags:
+              only: /^v.*/
             branches:
-              only: main
+              ignore: /.*/

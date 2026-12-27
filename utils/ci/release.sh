@@ -1,7 +1,6 @@
 #!/bin/sh
 # Create or update the GitHub release of TAG and upload FILES to it,
-# replacing assets of the same name. A TAG other than v* makes a pre-release.
-# Needs GITHUB_TOKEN, curl and jq.
+# replacing assets of the same name. Needs GITHUB_TOKEN, curl and jq.
 #
 #   utils/ci/release.sh TAG FILE...
 set -eu
@@ -12,10 +11,13 @@ repo="$CIRCLE_PROJECT_USERNAME/$CIRCLE_PROJECT_REPONAME"
 api="https://api.github.com/repos/$repo"
 auth="Authorization: Bearer $GITHUB_TOKEN"
 
-release=$(curl -fsS -H "$auth" "$api/releases/tags/$tag" 2>/dev/null ||
+get() { curl -fsS -H "$auth" "$api/releases/tags/$tag" 2>/dev/null; }
+# The modules' jobs release at the same time: one creates the release, and the
+# others get it.
+release=$(get ||
     curl -fsS -H "$auth" -X POST "$api/releases" \
-        -d "$(jq -n --arg t "$tag" '($t | startswith("v")) as $v |
-            {tag_name: $t, name: $t, prerelease: ($v | not), generate_release_notes: $v}')")
+        -d "$(jq -n --arg t "$tag" '{tag_name: $t, name: $t, generate_release_notes: true}')" ||
+    get)
 id=$(printf '%s' "$release" | jq -r .id)
 
 for file in "$@"; do
