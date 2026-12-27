@@ -11,11 +11,16 @@ jobs:
     docker:
       - image: cimg/base:current
     resource_class: will-tm/artemis
+    working_directory: /tmp/project
     steps:
       - checkout
       - run:
           name: Check the series
-          command: paperplane/ci.sh
+          # The runner's user is root, who may write every file: PaperPlane's
+          # tests check that some cannot be written.
+          command: |
+            chown -R circleci .
+            su circleci -c paperplane/ci.sh
 
 workflows:
   paperplane:
