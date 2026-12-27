@@ -5,8 +5,8 @@ version: 2.1
 
 jobs:
   # The series on fresh clones of PaperPlane and its menu, and PaperPlane's
-  # tests of what it changes (paperplane/ci.sh). No image: PaperPlane builds
-  # them only on a Mac with Apple silicon.
+  # tests of what it changes (paperplane/ci.sh). The images are built by
+  # .github/workflows/paperplane.yml.
   paperplane:
     docker:
       - image: cimg/base:current

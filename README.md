@@ -111,7 +111,7 @@ cd paperplane
 ./build.sh gbc-opi-cm4-aio         # Orange Pi CM4
 ```
 
-PaperPlane builds only on a Mac with Apple silicon, and its Orange Pi CM4 image goes on the module's eMMC
+PaperPlane builds on an arm64 Mac or Ubuntu 24.04, and its Orange Pi CM4 image goes on the module's eMMC
 ([installing](paperplane/README.md#installing)).
 
 ## Emulator

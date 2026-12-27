@@ -426,7 +426,7 @@ index 0000000000000000000000000000000000000000..e19ae1a4496b57a1c9ef1712382a7442
 +    return [f"Kernel:   Linux {manifest['kernel']['release']}; tree {manifest['kernel']['device_tree']['file']}",
 +            f"Loader:   {loader['variant']} ({loader['kind']}, {where})"]
 diff --git a/image/common.py b/image/common.py
-index c9b71565939e7efa21c38e70211596fc3b817f36..80b714cb1b571156cc8309e142e6b4876fa8d7de 100644
+index c9b71565939e7efa21c38e70211596fc3b817f36..5b0e72e599f8bfab67b2b1bf417cf6d4ab001ea0 100644
 --- a/image/common.py
 +++ b/image/common.py
 @@ -766,7 +766,7 @@ DEVICE_FACTS_CONF = "etc/paperplane-device"
@@ -447,6 +447,24 @@ index c9b71565939e7efa21c38e70211596fc3b817f36..80b714cb1b571156cc8309e142e6b487
      # What the custom menu does on the device, for the menu to read after its first frame (a missing file or key is
      # the menu's built-in value for its platform). No script in system/ reads them. The lid; the headphone jack
      # switching the speaker; a Power tap or the lid sleeping on the charger; the first game's read-ahead; the
+@@ -2102,7 +2104,7 @@ def build_ext4(path: str, stage: str, config_file: str, mke2fs: str, *, sectors:
+ 
+ 
+ def remove_label_long_name(path: str, label: str = FAT_LABEL) -> None:
+-    """Drops the long-name entry that mformat puts before the volume label.
++    """Drops the long-name entry that mformat on a Mac puts before the volume label; on Linux it writes none.
+ 
+     U-Boot's directory walk would otherwise report the label as a file called
+     BOOT. That is harmless at source level, and a label with no long name is the
+@@ -2116,6 +2118,8 @@ def remove_label_long_name(path: str, label: str = FAT_LABEL) -> None:
+         root = (reserved + fats * fat_sectors) * SECTOR
+         fh.seek(root)
+         first, second = fh.read(32), fh.read(32)
++        if first[:12] == label.ljust(11).encode() + b"\x08":
++            return
+         if first[11] != 0x0F or second[11] != 0x08 or second[:11] != label.ljust(11).encode():
+             raise BuildError("unexpected first entries in the new FAT root directory")
+         fh.seek(root)
 diff --git a/image/devicedata.py b/image/devicedata.py
 index 49f5d085625a2fda61bf18f18e19f681d0b2e12b..8a5984ce018863b1611efb3ec98c094be601d183 100644
 --- a/image/devicedata.py
