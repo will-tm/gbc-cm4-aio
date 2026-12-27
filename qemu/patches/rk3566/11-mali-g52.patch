@@ -10670,7 +10670,7 @@ index 0000000..dabf880
 +#endif
 diff --git a/hw/display/mali/mali-mem.c b/hw/display/mali/mali-mem.c
 new file mode 100644
-index 0000000..cb8e9f3
+index 0000000..fb2973f
 --- /dev/null
 +++ b/hw/display/mali/mali-mem.c
 @@ -0,0 +1,76 @@
@@ -10696,7 +10696,7 @@ index 0000000..cb8e9f3
 +    uint32_t epoch = __atomic_load_n(&mem->control->tlb_epoch,
 +                                     __ATOMIC_ACQUIRE);
 +    uint64_t page = va / MALI_PAGE_SIZE;
-+    unsigned i = page % MALI_TLB_SIZE;
++    unsigned i = mali_tlb_index(page);
 +    uint8_t *host = NULL;
 +
 +    if (epoch != mem->tlb_epoch) {
@@ -20619,10 +20619,10 @@ index 0000000..322ee9d
 +}
 diff --git a/hw/display/mali/mali.h b/hw/display/mali/mali.h
 new file mode 100644
-index 0000000..265ab3d
+index 0000000..4634eb8
 --- /dev/null
 +++ b/hw/display/mali/mali.h
-@@ -0,0 +1,131 @@
+@@ -0,0 +1,140 @@
 +/*
 + * Arm Mali-G52 (Bifrost, architecture 7) command and shader execution
 + *
@@ -20711,11 +20711,20 @@ index 0000000..265ab3d
 +    return __atomic_load_n(&mem->control->stop, __ATOMIC_RELAXED);
 +}
 +
++/*
++ * Hashed: drivers align big allocations to 2 MiB, so that a texture's first
++ * page and the one with its descriptor often have the same low bits.
++ */
++static inline unsigned mali_tlb_index(uint64_t page)
++{
++    return (uint32_t)page * 0x9e3779b1u / (UINT32_MAX / MALI_TLB_SIZE + 1);
++}
++
 +/* Host address of a byte; valid up to the end of its page, never NULL */
 +static inline uint8_t *mali_mem_ptr(MaliMem *mem, uint64_t va, int access)
 +{
 +    uint64_t page = va / MALI_PAGE_SIZE;
-+    unsigned i = page % MALI_TLB_SIZE;
++    unsigned i = mali_tlb_index(page);
 +
 +    if (mem->tlb[i].page == page + 1 && mem->tlb[i].access & access) {
 +        return mem->tlb[i].host + va % MALI_PAGE_SIZE;

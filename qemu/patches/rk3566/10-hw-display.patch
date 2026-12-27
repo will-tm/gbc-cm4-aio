@@ -262,10 +262,10 @@ index 0000000..7273a94
 +DEFINE_TYPES(dsi_types)
 diff --git a/hw/display/lt031mdz4000.c b/hw/display/lt031mdz4000.c
 new file mode 100644
-index 0000000..176edb2
+index 0000000..48cf70e
 --- /dev/null
 +++ b/hw/display/lt031mdz4000.c
-@@ -0,0 +1,259 @@
+@@ -0,0 +1,275 @@
 +/*
 + * JDI LT031MDZ4000 720x720 MIPI DSI panel
 + *
@@ -301,6 +301,9 @@ index 0000000..176edb2
 +#define DCS_SET_BRIGHTNESS  0x51
 +#define DCS_GET_BRIGHTNESS  0x52
 +
++/* A PWM dims the backlight: shorter low pulses don't blank the picture */
++#define BACKLIGHT_OFF_NS    (20 * SCALE_MS)
++
 +struct LT031State {
 +    SysBusDevice parent_obj;
 +
@@ -311,6 +314,7 @@ index 0000000..176edb2
 +    uint32_t generation;
 +
 +    uint16_t brightness;
++    int64_t backlight_fell;
 +    bool reset, asleep, on, backlight, scanning;
 +};
 +
@@ -326,6 +330,9 @@ index 0000000..176edb2
 +    LT031State *s = opaque;
 +
 +    if (pin == 1) {
++        if (s->backlight && !level) {
++            s->backlight_fell = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
++        }
 +        s->backlight = level;
 +        return;
 +    }
@@ -380,9 +387,17 @@ index 0000000..176edb2
 +    return len;
 +}
 +
++static bool panel_backlit(LT031State *s)
++{
++    return s->backlight ||
++           (s->backlight_fell &&
++            qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) - s->backlight_fell <
++            BACKLIGHT_OFF_NS);
++}
++
 +static bool panel_scanout(LT031State *s, uint8_t *dst, unsigned stride)
 +{
-+    return !s->reset && !s->asleep && s->on && s->backlight &&
++    return !s->reset && !s->asleep && s->on && panel_backlit(s) &&
 +           s->brightness &&
 +           dw_mipi_dsi_scanout(s->host, dst, stride, LCD, LCD);
 +}
@@ -484,6 +499,7 @@ index 0000000..176edb2
 +        VMSTATE_BOOL(asleep, LT031State),
 +        VMSTATE_BOOL(on, LT031State),
 +        VMSTATE_BOOL(backlight, LT031State),
++        VMSTATE_INT64(backlight_fell, LT031State),
 +        VMSTATE_END_OF_LIST()
 +    },
 +};
