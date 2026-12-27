@@ -124,26 +124,6 @@
 		(uuid "a545802f-8f12-4a41-b285-e00def6d07e7")
 	)
 	(fp_line
-		(start -4.02 5)
-		(end -3.5 5)
-		(stroke
-			(width 0.12)
-			(type solid)
-		)
-		(layer "B.SilkS")
-		(uuid "ce0358dd-d5a1-4b04-92f8-8b9055a38f93")
-	)
-	(fp_line
-		(start -4 2.78)
-		(end -4 3.5)
-		(stroke
-			(width 0.12)
-			(type solid)
-		)
-		(layer "B.SilkS")
-		(uuid "ee2040db-e639-453e-a74b-29bd19967638")
-	)
-	(fp_line
 		(start -3.5 -6)
 		(end -3.5 -5)
 		(stroke
@@ -152,46 +132,6 @@
 		)
 		(layer "B.SilkS")
 		(uuid "b57b1344-6573-459e-8e36-b39dc5c2c4b7")
-	)
-	(fp_line
-		(start -3.5 -6)
-		(end 7.5 -6)
-		(stroke
-			(width 0.12)
-			(type solid)
-		)
-		(layer "B.SilkS")
-		(uuid "3e4039ce-2040-4323-8d00-cd0c228856db")
-	)
-	(fp_line
-		(start -3.5 5)
-		(end -3.5 6)
-		(stroke
-			(width 0.12)
-			(type solid)
-		)
-		(layer "B.SilkS")
-		(uuid "3f74a3ec-583f-4c9a-82aa-4dba52f89c2c")
-	)
-	(fp_line
-		(start 7.5 -6)
-		(end 7.5 6)
-		(stroke
-			(width 0.12)
-			(type solid)
-		)
-		(layer "B.SilkS")
-		(uuid "eb12fa20-4d0e-47b3-9eb4-e6d7d82c7370")
-	)
-	(fp_line
-		(start 7.5 6)
-		(end -3.5 6)
-		(stroke
-			(width 0.12)
-			(type solid)
-		)
-		(layer "B.SilkS")
-		(uuid "665a0454-5b25-4cb6-997c-a03ca6f2f0e0")
 	)
 	(fp_text user "${REFERENCE}"
 		(at 0.0762 -6.628 0)
