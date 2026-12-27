@@ -1597,6 +1597,12 @@
 		(uuid "0ede3574-ee88-5c7e-8e30-15a2f06d8e36")
 	)
 	(junction
+		(at 76.2 101.6)
+		(diameter 0)
+		(color 0 0 0 0)
+		(uuid "6837f7da-d039-59a8-8346-eaeb3e65241f")
+	)
+	(junction
 		(at 208.28 48.26)
 		(diameter 0)
 		(color 0 0 0 0)
@@ -1607,6 +1613,12 @@
 		(diameter 0)
 		(color 0 0 0 0)
 		(uuid "95fa93d3-180e-52c8-aa11-f93c9b74e2b0")
+	)
+	(junction
+		(at 76.2 109.22)
+		(diameter 0)
+		(color 0 0 0 0)
+		(uuid "d95cbdd2-e18c-5fc4-9b6d-5028ea59f478")
 	)
 	(junction
 		(at 60.96 101.6)
@@ -1678,7 +1690,7 @@
 	)
 	(wire
 		(pts
-			(xy 45.72 101.6) (xy 76.2 101.6)
+			(xy 45.72 101.6) (xy 91.44 101.6)
 		)
 		(stroke
 			(width 0)
@@ -1848,7 +1860,7 @@
 	)
 	(wire
 		(pts
-			(xy 45.72 109.22) (xy 76.2 109.22)
+			(xy 45.72 109.22) (xy 91.44 109.22)
 		)
 		(stroke
 			(width 0)
@@ -2015,7 +2027,7 @@
 				)
 			)
 		)
-		(property "Voltage" "10V"
+		(property "Voltage" "25V"
 			(at 45.72 105.41 0)
 			(hide yes)
 			(show_name no)
@@ -2048,6 +2060,39 @@
 				)
 			)
 		)
+		(property "Manufacturer" "Samsung"
+			(at 45.72 105.41 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" "CL21A226MAQNNNE"
+			(at 45.72 105.41 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" "C45783"
+			(at 45.72 105.41 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
 		(pin "1"
 			(uuid "73865d1d-6a11-5a42-85f1-821f521ff56e")
 		)
@@ -2058,83 +2103,6 @@
 			(project "gbc-cm4-aio"
 				(path "/4dda0f32-68f6-467e-9c4a-af7e2b8a8793/4b803d21-f587-5e13-aaf9-6e945e69a7f2"
 					(reference "C85")
-					(unit 1)
-				)
-			)
-		)
-	)
-	(symbol
-		(lib_id "gbc-cm4-aio:GND")
-		(at 191.77 58.42 0)
-		(unit 1)
-		(body_style 1)
-		(exclude_from_sim no)
-		(in_bom yes)
-		(on_board yes)
-		(in_pos_files yes)
-		(dnp no)
-		(uuid "030a5bda-12cc-5d71-af5f-7e469bfb8f66")
-		(property "Reference" "#PWR1095"
-			(at 191.77 58.42 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Value" "GND"
-			(at 191.77 63.5 0)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Footprint" ""
-			(at 191.77 58.42 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Datasheet" ""
-			(at 191.77 58.42 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Description" "Power symbol creates a global label with name \\\"GND\\\" , ground"
-			(at 191.77 58.42 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(pin "1"
-			(uuid "a2ad91a8-ef09-5696-a762-d47b5815c3d9")
-		)
-		(instances
-			(project "gbc-cm4-aio"
-				(path "/4dda0f32-68f6-467e-9c4a-af7e2b8a8793/4b803d21-f587-5e13-aaf9-6e945e69a7f2"
-					(reference "#PWR1095")
 					(unit 1)
 				)
 			)
@@ -2162,7 +2130,7 @@
 				(justify left)
 			)
 		)
-		(property "Value" "1.5pF"
+		(property "Value" "1.0pF"
 			(at 259.08 41.91 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -2207,6 +2175,39 @@
 			)
 		)
 		(property "Size" "0201"
+			(at 256.54 40.64 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Manufacturer" "Murata"
+			(at 256.54 40.64 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" "GJM0335C1E1R0BB01D"
+			(at 256.54 40.64 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" "C91603"
 			(at 256.54 40.64 0)
 			(hide yes)
 			(show_name no)
@@ -2312,7 +2313,7 @@
 	)
 	(symbol
 		(lib_id "gbc-cm4-aio:GND")
-		(at 66.04 63.5 0)
+		(at 191.77 58.42 0)
 		(unit 1)
 		(body_style 1)
 		(exclude_from_sim no)
@@ -2320,9 +2321,9 @@
 		(on_board yes)
 		(in_pos_files yes)
 		(dnp no)
-		(uuid "1a26a332-57ff-52cb-8b1f-3000de57e584")
-		(property "Reference" "#PWR1092"
-			(at 66.04 63.5 0)
+		(uuid "428d8cb3-77e3-5c3e-aa2f-88b5f9187b6b")
+		(property "Reference" "#PWR1113"
+			(at 191.77 58.42 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -2333,7 +2334,7 @@
 			)
 		)
 		(property "Value" "GND"
-			(at 66.04 68.58 0)
+			(at 191.77 63.5 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(effects
@@ -2343,7 +2344,7 @@
 			)
 		)
 		(property "Footprint" ""
-			(at 66.04 63.5 0)
+			(at 191.77 58.42 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -2354,7 +2355,7 @@
 			)
 		)
 		(property "Datasheet" ""
-			(at 66.04 63.5 0)
+			(at 191.77 58.42 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -2365,7 +2366,7 @@
 			)
 		)
 		(property "Description" "Power symbol creates a global label with name \\\"GND\\\" , ground"
-			(at 66.04 63.5 0)
+			(at 191.77 58.42 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -2376,12 +2377,12 @@
 			)
 		)
 		(pin "1"
-			(uuid "9bdd7cc7-29cb-564c-9c79-180c87f235da")
+			(uuid "ed63f031-672a-5c91-83e1-279f9ad82c38")
 		)
 		(instances
 			(project "gbc-cm4-aio"
 				(path "/4dda0f32-68f6-467e-9c4a-af7e2b8a8793/4b803d21-f587-5e13-aaf9-6e945e69a7f2"
-					(reference "#PWR1092")
+					(reference "#PWR1113")
 					(unit 1)
 				)
 			)
@@ -2389,7 +2390,7 @@
 	)
 	(symbol
 		(lib_id "gbc-cm4-aio:C")
-		(at 76.2 105.41 0)
+		(at 91.44 105.41 0)
 		(unit 1)
 		(body_style 1)
 		(exclude_from_sim no)
@@ -2399,7 +2400,7 @@
 		(dnp no)
 		(uuid "4cbe3f58-0523-532f-a998-18a254da2e1e")
 		(property "Reference" "C88"
-			(at 77.47 102.87 0)
+			(at 92.71 102.87 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(effects
@@ -2410,7 +2411,7 @@
 			)
 		)
 		(property "Value" "100nF"
-			(at 77.47 107.95 0)
+			(at 92.71 107.95 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(effects
@@ -2421,7 +2422,7 @@
 			)
 		)
 		(property "Footprint" "gbc-cm4-aio:C_0402_1005Metric"
-			(at 76.2 105.41 0)
+			(at 91.44 105.41 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -2432,7 +2433,7 @@
 			)
 		)
 		(property "Datasheet" ""
-			(at 76.2 105.41 0)
+			(at 91.44 105.41 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -2443,7 +2444,7 @@
 			)
 		)
 		(property "Description" "Unpolarized capacitor"
-			(at 76.2 105.41 0)
+			(at 91.44 105.41 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -2454,7 +2455,7 @@
 			)
 		)
 		(property "Voltage" "16V"
-			(at 76.2 105.41 0)
+			(at 91.44 105.41 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -2465,7 +2466,7 @@
 			)
 		)
 		(property "Size" "0402"
-			(at 76.2 105.41 0)
+			(at 91.44 105.41 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -2476,7 +2477,40 @@
 			)
 		)
 		(property "Type" "X7R"
-			(at 76.2 105.41 0)
+			(at 91.44 105.41 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Manufacturer" "Samsung"
+			(at 91.44 105.41 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" "CL05B104KO5NNNC"
+			(at 91.44 105.41 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" "C1525"
+			(at 91.44 105.41 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -2581,7 +2615,7 @@
 	)
 	(symbol
 		(lib_id "gbc-cm4-aio:C")
-		(at 60.96 105.41 0)
+		(at 76.2 105.41 0)
 		(unit 1)
 		(body_style 1)
 		(exclude_from_sim no)
@@ -2591,7 +2625,7 @@
 		(dnp no)
 		(uuid "4e040508-f705-5e60-a53f-cae1e7924556")
 		(property "Reference" "C87"
-			(at 62.23 102.87 0)
+			(at 77.47 102.87 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(effects
@@ -2602,7 +2636,7 @@
 			)
 		)
 		(property "Value" "1uF"
-			(at 62.23 107.95 0)
+			(at 77.47 107.95 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(effects
@@ -2613,7 +2647,7 @@
 			)
 		)
 		(property "Footprint" "gbc-cm4-aio:C_0402_1005Metric"
-			(at 60.96 105.41 0)
+			(at 76.2 105.41 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -2624,7 +2658,7 @@
 			)
 		)
 		(property "Datasheet" ""
-			(at 60.96 105.41 0)
+			(at 76.2 105.41 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -2635,7 +2669,7 @@
 			)
 		)
 		(property "Description" "Unpolarized capacitor"
-			(at 60.96 105.41 0)
+			(at 76.2 105.41 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -2645,8 +2679,8 @@
 				)
 			)
 		)
-		(property "Voltage" "10V"
-			(at 60.96 105.41 0)
+		(property "Voltage" "25V"
+			(at 76.2 105.41 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -2657,7 +2691,7 @@
 			)
 		)
 		(property "Size" "0402"
-			(at 60.96 105.41 0)
+			(at 76.2 105.41 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -2668,7 +2702,40 @@
 			)
 		)
 		(property "Type" "X5R"
-			(at 60.96 105.41 0)
+			(at 76.2 105.41 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Manufacturer" "Samsung"
+			(at 76.2 105.41 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" "CL05A105KA5NQNC"
+			(at 76.2 105.41 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" "C52923"
+			(at 76.2 105.41 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -2781,6 +2848,39 @@
 				)
 			)
 		)
+		(property "Manufacturer" "UNI-ROYAL"
+			(at 66.04 59.69 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" "0402WGF4701TCE"
+			(at 66.04 59.69 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" "C25900"
+			(at 66.04 59.69 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
 		(pin "1"
 			(uuid "47011663-78d6-57e3-b15a-9facd97505ed")
 		)
@@ -2791,6 +2891,237 @@
 			(project "gbc-cm4-aio"
 				(path "/4dda0f32-68f6-467e-9c4a-af7e2b8a8793/4b803d21-f587-5e13-aaf9-6e945e69a7f2"
 					(reference "R60")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "gbc-cm4-aio:+3V3")
+		(at 121.92 43.18 0)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(uuid "5964f666-088e-5171-82ef-3ac439d916f4")
+		(property "Reference" "#PWR1111"
+			(at 121.92 43.18 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "+3V3"
+			(at 121.92 38.1 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Footprint" ""
+			(at 121.92 43.18 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 121.92 43.18 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Description" "Power symbol creates a global label with name \\\"+3V3\\\""
+			(at 121.92 43.18 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "ec912ec7-d697-5d8e-aac9-a2fa016c7251")
+		)
+		(instances
+			(project "gbc-cm4-aio"
+				(path "/4dda0f32-68f6-467e-9c4a-af7e2b8a8793/4b803d21-f587-5e13-aaf9-6e945e69a7f2"
+					(reference "#PWR1111")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "gbc-cm4-aio:GND")
+		(at 45.72 109.22 0)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(uuid "5ce4dc7a-ebea-5ae2-bd69-1567def118ad")
+		(property "Reference" "#PWR1116"
+			(at 45.72 109.22 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "GND"
+			(at 45.72 114.3 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Footprint" ""
+			(at 45.72 109.22 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 45.72 109.22 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Description" "Power symbol creates a global label with name \\\"GND\\\" , ground"
+			(at 45.72 109.22 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "6fb20e26-fc9a-5883-86a5-bc33e564421d")
+		)
+		(instances
+			(project "gbc-cm4-aio"
+				(path "/4dda0f32-68f6-467e-9c4a-af7e2b8a8793/4b803d21-f587-5e13-aaf9-6e945e69a7f2"
+					(reference "#PWR1116")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "gbc-cm4-aio:GND")
+		(at 208.28 58.42 0)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(uuid "604df70a-82de-5efe-b341-869eec224ff1")
+		(property "Reference" "#PWR1114"
+			(at 208.28 58.42 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "GND"
+			(at 208.28 63.5 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Footprint" ""
+			(at 208.28 58.42 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 208.28 58.42 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Description" "Power symbol creates a global label with name \\\"GND\\\" , ground"
+			(at 208.28 58.42 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "c346ad6f-8301-515d-84bf-e19bda1e783f")
+		)
+		(instances
+			(project "gbc-cm4-aio"
+				(path "/4dda0f32-68f6-467e-9c4a-af7e2b8a8793/4b803d21-f587-5e13-aaf9-6e945e69a7f2"
+					(reference "#PWR1114")
 					(unit 1)
 				)
 			)
@@ -2889,83 +3220,6 @@
 		)
 	)
 	(symbol
-		(lib_id "gbc-cm4-aio:GND")
-		(at 121.92 83.82 0)
-		(unit 1)
-		(body_style 1)
-		(exclude_from_sim no)
-		(in_bom yes)
-		(on_board yes)
-		(in_pos_files yes)
-		(dnp no)
-		(uuid "6b4e05ef-d479-5a1a-a183-5876a094e8f5")
-		(property "Reference" "#PWR1094"
-			(at 121.92 83.82 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Value" "GND"
-			(at 121.92 88.9 0)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Footprint" ""
-			(at 121.92 83.82 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Datasheet" ""
-			(at 121.92 83.82 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Description" "Power symbol creates a global label with name \\\"GND\\\" , ground"
-			(at 121.92 83.82 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(pin "1"
-			(uuid "f21073c0-ee05-5ee8-9ce1-1951036bdcbb")
-		)
-		(instances
-			(project "gbc-cm4-aio"
-				(path "/4dda0f32-68f6-467e-9c4a-af7e2b8a8793/4b803d21-f587-5e13-aaf9-6e945e69a7f2"
-					(reference "#PWR1094")
-					(unit 1)
-				)
-			)
-		)
-	)
-	(symbol
 		(lib_id "gbc-cm4-aio:+3V3")
 		(at 45.72 101.6 0)
 		(unit 1)
@@ -2975,8 +3229,8 @@
 		(on_board yes)
 		(in_pos_files yes)
 		(dnp no)
-		(uuid "6bd180d1-99f0-5851-85ec-20e237ea3740")
-		(property "Reference" "#PWR1097"
+		(uuid "775572f9-e890-5daa-88df-170941ea10c9")
+		(property "Reference" "#PWR1115"
 			(at 45.72 101.6 0)
 			(hide yes)
 			(show_name no)
@@ -3031,20 +3285,20 @@
 			)
 		)
 		(pin "1"
-			(uuid "a066f613-d209-5d9b-972d-c7bf59663e50")
+			(uuid "2f9f2042-6a53-54b5-adf0-9b359f267688")
 		)
 		(instances
 			(project "gbc-cm4-aio"
 				(path "/4dda0f32-68f6-467e-9c4a-af7e2b8a8793/4b803d21-f587-5e13-aaf9-6e945e69a7f2"
-					(reference "#PWR1097")
+					(reference "#PWR1115")
 					(unit 1)
 				)
 			)
 		)
 	)
 	(symbol
-		(lib_id "gbc-cm4-aio:GND")
-		(at 45.72 109.22 0)
+		(lib_id "gbc-cm4-aio:C")
+		(at 60.96 105.41 0)
 		(unit 1)
 		(body_style 1)
 		(exclude_from_sim no)
@@ -3052,30 +3306,31 @@
 		(on_board yes)
 		(in_pos_files yes)
 		(dnp no)
-		(uuid "7dbdbc30-6d31-5183-b40b-c2f46e080f3a")
-		(property "Reference" "#PWR1098"
-			(at 45.72 109.22 0)
-			(hide yes)
+		(uuid "7fc9b841-f8a5-55c1-b600-6a012034df62")
+		(property "Reference" "C110"
+			(at 62.23 102.87 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(effects
 				(font
 					(size 1.27 1.27)
 				)
+				(justify left)
 			)
 		)
-		(property "Value" "GND"
-			(at 45.72 114.3 0)
+		(property "Value" "22uF"
+			(at 62.23 107.95 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(effects
 				(font
 					(size 1.27 1.27)
 				)
+				(justify left)
 			)
 		)
-		(property "Footprint" ""
-			(at 45.72 109.22 0)
+		(property "Footprint" "gbc-cm4-aio:C_0805_2012Metric"
+			(at 60.96 105.41 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -3086,7 +3341,7 @@
 			)
 		)
 		(property "Datasheet" ""
-			(at 45.72 109.22 0)
+			(at 60.96 105.41 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -3096,8 +3351,8 @@
 				)
 			)
 		)
-		(property "Description" "Power symbol creates a global label with name \\\"GND\\\" , ground"
-			(at 45.72 109.22 0)
+		(property "Description" "Unpolarized capacitor"
+			(at 60.96 105.41 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -3107,51 +3362,8 @@
 				)
 			)
 		)
-		(pin "1"
-			(uuid "eaf44e0a-1bbc-57d5-b322-71b1d074ca30")
-		)
-		(instances
-			(project "gbc-cm4-aio"
-				(path "/4dda0f32-68f6-467e-9c4a-af7e2b8a8793/4b803d21-f587-5e13-aaf9-6e945e69a7f2"
-					(reference "#PWR1098")
-					(unit 1)
-				)
-			)
-		)
-	)
-	(symbol
-		(lib_id "gbc-cm4-aio:R")
-		(at 200.66 48.26 90)
-		(unit 1)
-		(body_style 1)
-		(exclude_from_sim no)
-		(in_bom yes)
-		(on_board yes)
-		(in_pos_files yes)
-		(dnp no)
-		(uuid "93c236b2-5dec-5d74-8d4b-60861a97dac2")
-		(property "Reference" "R66"
-			(at 200.66 45.72 90)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Value" "0R"
-			(at 200.66 50.8 90)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Footprint" "gbc-cm4-aio:R_0201_0603Metric"
-			(at 200.66 48.26 0)
+		(property "Voltage" "25V"
+			(at 60.96 105.41 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -3161,8 +3373,8 @@
 				)
 			)
 		)
-		(property "Datasheet" ""
-			(at 200.66 48.26 0)
+		(property "Size" "0805"
+			(at 60.96 105.41 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -3172,8 +3384,8 @@
 				)
 			)
 		)
-		(property "Description" "Resistor"
-			(at 200.66 48.26 0)
+		(property "Type" "X5R"
+			(at 60.96 105.41 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -3183,8 +3395,30 @@
 				)
 			)
 		)
-		(property "Size" "0201"
-			(at 200.66 48.26 0)
+		(property "Manufacturer" "Samsung"
+			(at 60.96 105.41 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" "CL21A226MAQNNNE"
+			(at 60.96 105.41 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" "C45783"
+			(at 60.96 105.41 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -3195,92 +3429,15 @@
 			)
 		)
 		(pin "1"
-			(uuid "6e6f34c9-2b41-52e5-b20d-37f4915b41e6")
+			(uuid "2a298a19-232a-5013-8177-56895b4bc550")
 		)
 		(pin "2"
-			(uuid "6f5b944a-ddf2-5872-86b0-1b51b2d57ade")
+			(uuid "8ea28d29-b8ab-58d9-b0ca-3b3fc19b8b2a")
 		)
 		(instances
 			(project "gbc-cm4-aio"
 				(path "/4dda0f32-68f6-467e-9c4a-af7e2b8a8793/4b803d21-f587-5e13-aaf9-6e945e69a7f2"
-					(reference "R66")
-					(unit 1)
-				)
-			)
-		)
-	)
-	(symbol
-		(lib_id "gbc-cm4-aio:GND")
-		(at 208.28 58.42 0)
-		(unit 1)
-		(body_style 1)
-		(exclude_from_sim no)
-		(in_bom yes)
-		(on_board yes)
-		(in_pos_files yes)
-		(dnp no)
-		(uuid "afdd11fb-ff67-585a-a332-047ca5bf3551")
-		(property "Reference" "#PWR1096"
-			(at 208.28 58.42 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Value" "GND"
-			(at 208.28 63.5 0)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Footprint" ""
-			(at 208.28 58.42 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Datasheet" ""
-			(at 208.28 58.42 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Description" "Power symbol creates a global label with name \\\"GND\\\" , ground"
-			(at 208.28 58.42 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(pin "1"
-			(uuid "1ebd7cbd-1866-58b7-a181-0e6065bbf6e0")
-		)
-		(instances
-			(project "gbc-cm4-aio"
-				(path "/4dda0f32-68f6-467e-9c4a-af7e2b8a8793/4b803d21-f587-5e13-aaf9-6e945e69a7f2"
-					(reference "#PWR1096")
+					(reference "C110")
 					(unit 1)
 				)
 			)
@@ -3308,7 +3465,7 @@
 				(justify left)
 			)
 		)
-		(property "Value" "2.2nH"
+		(property "Value" "3.3nH"
 			(at 269.24 64.77 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -3363,6 +3520,39 @@
 				)
 			)
 		)
+		(property "Manufacturer" "Murata"
+			(at 266.7 63.5 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" "LQP03TN3N3B02D"
+			(at 266.7 63.5 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" "C98045"
+			(at 266.7 63.5 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
 		(pin "1"
 			(uuid "2b8284fc-e269-5825-988d-b799eeca21f0")
 		)
@@ -3373,6 +3563,83 @@
 			(project "gbc-cm4-aio"
 				(path "/4dda0f32-68f6-467e-9c4a-af7e2b8a8793/4b803d21-f587-5e13-aaf9-6e945e69a7f2"
 					(reference "L9")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "gbc-cm4-aio:GND")
+		(at 121.92 83.82 0)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(uuid "d1a752eb-710a-5d1a-a0ea-8dbd0f948f6e")
+		(property "Reference" "#PWR1112"
+			(at 121.92 83.82 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "GND"
+			(at 121.92 88.9 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Footprint" ""
+			(at 121.92 83.82 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 121.92 83.82 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Description" "Power symbol creates a global label with name \\\"GND\\\" , ground"
+			(at 121.92 83.82 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "13da41d1-2dcd-5396-9b23-11220e51d9c4")
+		)
+		(instances
+			(project "gbc-cm4-aio"
+				(path "/4dda0f32-68f6-467e-9c4a-af7e2b8a8793/4b803d21-f587-5e13-aaf9-6e945e69a7f2"
+					(reference "#PWR1112")
 					(unit 1)
 				)
 			)
@@ -3503,8 +3770,8 @@
 		)
 	)
 	(symbol
-		(lib_id "gbc-cm4-aio:+3V3")
-		(at 121.92 43.18 0)
+		(lib_id "gbc-cm4-aio:L")
+		(at 200.66 48.26 90)
 		(unit 1)
 		(body_style 1)
 		(exclude_from_sim no)
@@ -3512,10 +3779,9 @@
 		(on_board yes)
 		(in_pos_files yes)
 		(dnp no)
-		(uuid "e75de3a5-a5c9-5eec-a472-2b4017379bfd")
-		(property "Reference" "#PWR1093"
-			(at 121.92 43.18 0)
-			(hide yes)
+		(uuid "e9c85ddf-cd7f-5e37-ac49-3dcea2201746")
+		(property "Reference" "L11"
+			(at 200.66 45.72 90)
 			(show_name no)
 			(do_not_autoplace no)
 			(effects
@@ -3524,8 +3790,8 @@
 				)
 			)
 		)
-		(property "Value" "+3V3"
-			(at 121.92 38.1 0)
+		(property "Value" "1.2nH"
+			(at 200.66 50.8 90)
 			(show_name no)
 			(do_not_autoplace no)
 			(effects
@@ -3534,8 +3800,8 @@
 				)
 			)
 		)
-		(property "Footprint" ""
-			(at 121.92 43.18 0)
+		(property "Footprint" "gbc-cm4-aio:L_0201_0603Metric"
+			(at 200.66 48.26 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -3546,7 +3812,7 @@
 			)
 		)
 		(property "Datasheet" ""
-			(at 121.92 43.18 0)
+			(at 200.66 48.26 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -3556,8 +3822,52 @@
 				)
 			)
 		)
-		(property "Description" "Power symbol creates a global label with name \\\"+3V3\\\""
-			(at 121.92 43.18 0)
+		(property "Description" "Inductor"
+			(at 200.66 48.26 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Size" "0201"
+			(at 200.66 48.26 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Manufacturer" "Murata"
+			(at 200.66 48.26 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" "LQP03TN1N2B02D"
+			(at 200.66 48.26 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" "C77113"
+			(at 200.66 48.26 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -3568,12 +3878,92 @@
 			)
 		)
 		(pin "1"
-			(uuid "f1b20d9c-40ea-5c45-9613-739f2cd1181b")
+			(uuid "b457b377-6a4a-5562-bea9-521f6f4393b0")
+		)
+		(pin "2"
+			(uuid "f1c16419-b8e2-529c-9d67-947fbcb31881")
 		)
 		(instances
 			(project "gbc-cm4-aio"
 				(path "/4dda0f32-68f6-467e-9c4a-af7e2b8a8793/4b803d21-f587-5e13-aaf9-6e945e69a7f2"
-					(reference "#PWR1093")
+					(reference "L11")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "gbc-cm4-aio:GND")
+		(at 66.04 63.5 0)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(uuid "ed36ce0f-ac79-589f-9cb0-596f4069f8cc")
+		(property "Reference" "#PWR1110"
+			(at 66.04 63.5 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "GND"
+			(at 66.04 68.58 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Footprint" ""
+			(at 66.04 63.5 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 66.04 63.5 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Description" "Power symbol creates a global label with name \\\"GND\\\" , ground"
+			(at 66.04 63.5 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "8f9fbc3f-8dbb-5014-8376-2fb006cd07bc")
+		)
+		(instances
+			(project "gbc-cm4-aio"
+				(path "/4dda0f32-68f6-467e-9c4a-af7e2b8a8793/4b803d21-f587-5e13-aaf9-6e945e69a7f2"
+					(reference "#PWR1110")
 					(unit 1)
 				)
 			)
@@ -3775,7 +4165,7 @@
 				(justify left)
 			)
 		)
-		(property "Value" "1.8nH"
+		(property "Value" "2.2nH"
 			(at 210.82 55.88 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -3820,6 +4210,39 @@
 			)
 		)
 		(property "Size" "0201"
+			(at 208.28 54.61 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Manufacturer" "Murata"
+			(at 208.28 54.61 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" "LQP03TN2N2B02D"
+			(at 208.28 54.61 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" "C98041"
 			(at 208.28 54.61 0)
 			(hide yes)
 			(show_name no)

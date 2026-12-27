@@ -7,7 +7,7 @@
 	(property "Reference" "REF**"
 		(at 0 -2.45 0)
 		(layer "F.SilkS")
-		(uuid "a216fcd3-8cc8-4d77-9019-7fb476dfbdd5")
+		(uuid "8fcea098-1dbb-4f2b-922e-96d77bb70210")
 		(effects
 			(font
 				(size 1 1)
@@ -18,7 +18,7 @@
 	(property "Value" "Crystal_SMD_3225-4Pin_3.2x2.5mm"
 		(at 0 2.45 0)
 		(layer "F.Fab")
-		(uuid "9da3dd5a-28c9-46e0-add9-47f6abc99351")
+		(uuid "56685e36-d204-4842-bf9e-5ac5bd95a41e")
 		(effects
 			(font
 				(size 1 1)
@@ -30,7 +30,7 @@
 		(at 0 0 0)
 		(layer "F.Fab")
 		(hide yes)
-		(uuid "568c229f-00b2-4d87-9b80-1357cfd03985")
+		(uuid "d133501f-b15c-408a-ae04-ef2167882bdd")
 		(effects
 			(font
 				(size 1.27 1.27)
@@ -41,7 +41,7 @@
 		(at 0 0 0)
 		(layer "F.Fab")
 		(hide yes)
-		(uuid "a54314aa-9b16-4bbc-9f2f-d26493d4883f")
+		(uuid "a0f725b8-c078-4e1b-9c89-6409e9b6a14e")
 		(effects
 			(font
 				(size 1.27 1.27)
@@ -52,7 +52,7 @@
 		(at 0 0 0)
 		(layer "F.SilkS")
 		(hide yes)
-		(uuid "2e0924e1-3a4d-4c04-81ed-b04440bc1465")
+		(uuid "3a07b34a-63d4-43df-92e9-2609d4768c52")
 		(effects
 			(font
 				(size 1 1)
@@ -70,7 +70,7 @@
 			(type solid)
 		)
 		(layer "F.SilkS")
-		(uuid "c3e8ba6b-9fa1-4eee-b056-be003232117c")
+		(uuid "f3cb4286-4718-416c-ba6a-da5f2ac8c5bb")
 	)
 	(fp_line
 		(start -2.06 1.71)
@@ -80,7 +80,7 @@
 			(type solid)
 		)
 		(layer "F.SilkS")
-		(uuid "9e3c2fb8-7067-4fc5-b72a-66db01fe9ef1")
+		(uuid "ae9e8e61-baa2-4d6d-9fb5-63701e4ac23a")
 	)
 	(fp_rect
 		(start -2.1 -1.75)
@@ -91,7 +91,7 @@
 		)
 		(fill no)
 		(layer "F.CrtYd")
-		(uuid "105a39d0-8588-421b-922a-34cdbe4e14f0")
+		(uuid "24a68edd-051b-4262-ae36-047c3ee87064")
 	)
 	(fp_poly
 		(pts
@@ -103,12 +103,12 @@
 		)
 		(fill no)
 		(layer "F.Fab")
-		(uuid "5b55f211-7c84-4243-a5d5-2068693a6783")
+		(uuid "0da14102-9592-4a14-a7c6-2e653cb6a344")
 	)
 	(fp_text user "${REFERENCE}"
 		(at 0 0 0)
 		(layer "F.Fab")
-		(uuid "c1441c29-98b1-4922-bfa7-4c2748dc2407")
+		(uuid "6f4c69fd-7ca6-49dd-ae35-fcda87fdd660")
 		(effects
 			(font
 				(size 0.8 0.8)
@@ -121,28 +121,28 @@
 		(size 1.4 1.2)
 		(layers "F.Cu" "F.Mask" "F.Paste")
 		(roundrect_rratio 0.208333)
-		(uuid "a2fb36ff-0f94-40f6-8313-49f6bf3594eb")
+		(uuid "7091cae9-93f9-43ab-9c9f-f65a1de3e7eb")
 	)
 	(pad "2" smd roundrect
 		(at 1.1 0.85)
 		(size 1.4 1.2)
 		(layers "F.Cu" "F.Mask" "F.Paste")
 		(roundrect_rratio 0.208333)
-		(uuid "7c02c15b-7802-46c4-9cc6-fa5499b71b53")
+		(uuid "ba4cee49-773a-4e33-a022-385d9c9daaf5")
 	)
 	(pad "3" smd roundrect
 		(at 1.1 -0.85)
 		(size 1.4 1.2)
 		(layers "F.Cu" "F.Mask" "F.Paste")
 		(roundrect_rratio 0.208333)
-		(uuid "85eeac59-7c26-46f5-957a-baf1507bdfd4")
+		(uuid "5b1d4511-f5b4-449e-872f-f5a731952892")
 	)
 	(pad "4" smd roundrect
 		(at -1.1 -0.85)
 		(size 1.4 1.2)
 		(layers "F.Cu" "F.Mask" "F.Paste")
 		(roundrect_rratio 0.208333)
-		(uuid "9dff524c-c25f-44ee-861c-0337f4a5f92e")
+		(uuid "7e50c3c8-cbed-4796-bb0a-115e2f642b1f")
 	)
 	(embedded_fonts no)
 	(model "${KICAD10_3DMODEL_DIR}/Crystal.3dshapes/Crystal_SMD_3225-4Pin_3.2x2.5mm.step"
