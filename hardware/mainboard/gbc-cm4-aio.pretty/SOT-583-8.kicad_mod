@@ -256,7 +256,7 @@
 		(uuid "77544228-05eb-4149-902d-4b0b425a4e2b")
 	)
 	(embedded_fonts no)
-	(model "${KICAD10_3DMODEL_DIR}/Package_TO_SOT_SMD.3dshapes/SOT-583-8.step"
+	(model "${KIPRJMOD}/3d/SOT-583-8.step"
 		(offset
 			(xyz 0 0 0)
 		)

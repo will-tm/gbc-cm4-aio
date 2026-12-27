@@ -467,7 +467,7 @@
 		(uuid "c1e359ee-7c16-4b9a-823b-48eaa254e9bb")
 	)
 	(embedded_fonts no)
-	(model "${KICAD10_3DMODEL_DIR}/Package_DFN_QFN.3dshapes/QFN-20-1EP_4x4mm_P0.5mm_EP2.5x2.5mm.step"
+	(model "${KIPRJMOD}/3d/QFN-20-1EP_4x4mm_P0.5mm_EP2.5x2.5mm_ThermalVias.step"
 		(offset
 			(xyz 0 0 0)
 		)

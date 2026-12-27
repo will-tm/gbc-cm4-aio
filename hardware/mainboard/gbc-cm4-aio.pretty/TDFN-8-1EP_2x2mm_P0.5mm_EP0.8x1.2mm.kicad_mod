@@ -279,12 +279,12 @@
 		(uuid "3fc164d1-786c-4f8b-bc65-25b98fb0ecac")
 	)
 	(embedded_fonts no)
-	(model "${KICAD10_3DMODEL_DIR}/Package_DFN_QFN.3dshapes/QFN-20-1EP_4x4mm_P0.5mm_EP2.5x2.5mm.step"
+	(model "${KIPRJMOD}/3d/TDFN-8-1EP_2x2mm_P0.5mm_EP0.8x1.2mm.step"
 		(offset
 			(xyz 0 0 0)
 		)
 		(scale
-			(xyz 0.6 0.6 0.6)
+			(xyz 1 1 1)
 		)
 		(rotate
 			(xyz 0 0 0)

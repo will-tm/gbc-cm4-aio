@@ -1188,4 +1188,15 @@
 		(uuid "18b836e2-2910-4b9e-8fb9-0492f131991e")
 	)
 	(embedded_fonts no)
+	(model "${KIPRJMOD}/3d/QFN-128-1EP_12.3x12.3mm_P0.35mm_EP7.8x7mm.step"
+		(offset
+			(xyz 0 0 0)
+		)
+		(scale
+			(xyz 1 1 1)
+		)
+		(rotate
+			(xyz 0 0 0)
+		)
+	)
 )

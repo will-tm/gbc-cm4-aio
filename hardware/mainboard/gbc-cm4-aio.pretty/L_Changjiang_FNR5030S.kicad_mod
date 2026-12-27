@@ -218,15 +218,4 @@
 			(xyz 0 0 0)
 		)
 	)
-	(model "${KIPRJMOD}/3d/PDS3226  Series SDM Power Inductor.STEP"
-		(offset
-			(xyz 0 0 0)
-		)
-		(scale
-			(xyz 1 0.8 1.2)
-		)
-		(rotate
-			(xyz -90 0 0)
-		)
-	)
 )

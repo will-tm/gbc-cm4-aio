@@ -228,15 +228,4 @@
 			(xyz 0 0 0)
 		)
 	)
-	(model "${KIPRJMOD}/3d/PSMT3012.STEP"
-		(offset
-			(xyz 0 0 1)
-		)
-		(scale
-			(xyz 0.9 1 1)
-		)
-		(rotate
-			(xyz 90 0 0)
-		)
-	)
 )

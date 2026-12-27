@@ -371,7 +371,7 @@
 		(uuid "daccbeb7-0c45-41b0-a099-72bad2eb1c41")
 	)
 	(embedded_fonts no)
-	(model "${KICAD10_3DMODEL_DIR}/Package_SON.3dshapes/WSON-8-1EP_8x6mm_P1.27mm_EP3.4x4.3mm.step"
+	(model "${KIPRJMOD}/3d/WSON-8-1EP_8x6mm_P1.27mm_EP3.4x4.3mm.step"
 		(offset
 			(xyz 0 0 0)
 		)

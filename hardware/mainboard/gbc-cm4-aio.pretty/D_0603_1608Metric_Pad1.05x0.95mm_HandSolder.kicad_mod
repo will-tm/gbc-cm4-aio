@@ -199,7 +199,7 @@
 		(uuid "f504474b-9dc1-4a43-90f7-b18cd07715b4")
 	)
 	(embedded_fonts no)
-	(model "${KICAD10_3DMODEL_DIR}/Diode_SMD.3dshapes/D_0603_1608Metric.step"
+	(model "${KIPRJMOD}/3d/D_0603_1608Metric_Pad1.05x0.95mm_HandSolder.step"
 		(offset
 			(xyz 0 0 0)
 		)

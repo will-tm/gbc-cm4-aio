@@ -429,7 +429,7 @@
 	(embedded_fonts no)
 	(model "${KIPRJMOD}/3d/SLLB510100.STEP"
 		(offset
-			(xyz 0 -3.4 7)
+			(xyz 0 -3.175 7.2)
 		)
 		(scale
 			(xyz 1 1 1)

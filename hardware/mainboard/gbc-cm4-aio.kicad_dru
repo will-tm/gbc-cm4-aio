@@ -95,16 +95,21 @@
 	(condition "(A.hasNetclass('DSI100') || A.hasNetclass('USB90')) && A.Type == 'track' && B.Type == 'track' && B.NetName != 'GND' && !AB.isCoupledDiffPair() && !A.intersectsArea('SoC fan-out') && !B.intersectsArea('SoC fan-out') && !A.intersectsCourtyard('J1') && !B.intersectsCourtyard('J1') && !A.intersectsCourtyard('P1') && !B.intersectsCourtyard('P1')"))
 
 # Length matching. KiCad applies one skew rule to a net, the last that matches, so
-# the window between DSI lanes is a length rule: once the lanes are placed, set min
-# to the longest lane minus 0.9 mm and max to the longest lane.
+# the window between the DSI lanes is a length rule: 0.9 mm wide. KiCad
+# counts the height of the two vias of a line, 3.1 mm.
 (rule "DSI pair skew"
 	(constraint skew (max 0.3mm) (within_diff_pairs))
 	(condition "A.hasNetclass('DSI100')"))
 
 (rule "DSI lane length"
-	(constraint length (min 0mm) (max 150mm))
+	(constraint length (min 30.2mm) (max 31.1mm))
 	(condition "A.hasNetclass('DSI100')"))
 
 (rule "USB pair skew"
 	(constraint skew (max 0.5mm) (within_diff_pairs))
 	(condition "A.hasNetclass('USB90')"))
+
+# Switching converters, ESD array, radio module beside its antenna pads: these ground pads join the pour without spokes.
+(rule "Solid ground"
+	(constraint zone_connection solid)
+	(condition "A.Type == 'pad' && A.NetName == 'GND' && A.intersectsArea('U?? ground')"))

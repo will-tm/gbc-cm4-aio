@@ -9174,7 +9174,7 @@
 				)
 			)
 		)
-		(property "Footprint" "gbc-cm4-aio:D_1206_3216Metric"
+		(property "Footprint" "gbc-cm4-aio:D_SOD-123"
 			(at 173.99 45.72 0)
 			(hide yes)
 			(show_name no)

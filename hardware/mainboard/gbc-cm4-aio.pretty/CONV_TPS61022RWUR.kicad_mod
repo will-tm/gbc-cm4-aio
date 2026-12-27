@@ -372,12 +372,12 @@
 		(uuid "0bce5e43-8aef-4a63-9392-e79b4ca6cf9c")
 	)
 	(embedded_fonts no)
-	(model "${KICAD10_3DMODEL_DIR}/Package_DFN_QFN.3dshapes/QFN-20-1EP_4x4mm_P0.5mm_EP2.5x2.5mm.step"
+	(model "${KIPRJMOD}/3d/CONV_TPS61022RWUR.step"
 		(offset
 			(xyz 0 0 0)
 		)
 		(scale
-			(xyz 0.5 0.5 0.5)
+			(xyz 1 1 1)
 		)
 		(rotate
 			(xyz 0 0 0)

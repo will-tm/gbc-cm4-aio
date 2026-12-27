@@ -364,4 +364,15 @@
 		(uuid "b25f5da4-29ba-409c-89fd-2ceb6161b71e")
 	)
 	(embedded_fonts no)
+	(model "${KIPRJMOD}/3d/Quectel_FCU760K.step"
+		(offset
+			(xyz 0 0 0)
+		)
+		(scale
+			(xyz 1 1 1)
+		)
+		(rotate
+			(xyz 0 0 0)
+		)
+	)
 )

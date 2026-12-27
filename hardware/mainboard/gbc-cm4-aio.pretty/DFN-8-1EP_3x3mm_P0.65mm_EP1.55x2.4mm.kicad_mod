@@ -363,7 +363,7 @@
 		(uuid "97305974-563b-48c0-be4d-559bfbde0905")
 	)
 	(embedded_fonts no)
-	(model "${KICAD10_3DMODEL_DIR}/Package_DFN_QFN.3dshapes/DFN-8-1EP_3x3mm_P0.65mm_EP1.55x2.4mm.step"
+	(model "${KIPRJMOD}/3d/DFN-8-1EP_3x3mm_P0.65mm_EP1.55x2.4mm.step"
 		(offset
 			(xyz 0 0 0)
 		)
