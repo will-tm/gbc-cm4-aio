@@ -19,8 +19,7 @@ has its own guide in `qemu/AGENTS.md`.
   self-hosted runner `will-tm/artemis`. `.circleci/config.yml` merges those of
   the modules a push changed; `utils/ci/` holds the boards' scripts and
   `release.sh`, which also puts the images built on `main` in the GitHub
-  pre-release `images`. PaperPlane's images build on GitHub's arm64 runners
-  (`.github/workflows/paperplane.yml`).
+  pre-release `images`.
 
 ## The mainboard project
 

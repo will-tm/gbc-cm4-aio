@@ -17,8 +17,7 @@ The image goes to `images/`, with its SHA-256 and a manifest. The build needs
 an arm64 computer with Docker and Python 3.12 or later: a Mac with the Xcode
 command line tools and
 `brew install e2fsprogs mtools lz4 ffmpeg freetype librsvg`, or Ubuntu 24.04
-with what `packages.sh` installs. CI builds both images on GitHub's arm64
-runners (`.github/workflows/paperplane.yml`).
+with what `packages.sh` installs, where both scripts run as root.
 
 `build.sh` runs the steps of PaperPlane's `tools/clean_build.sh` that the
 device needs, then `tools/make_image.sh`. Compilers run in containers without
