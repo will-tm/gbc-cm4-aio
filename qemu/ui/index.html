@@ -447,7 +447,7 @@
       <h2>Keys</h2>
       <div><kbd>&larr;</kbd><kbd>&uarr;</kbd><kbd>&rarr;</kbd><kbd>&darr;</kbd> D-pad &nbsp;<kbd>X</kbd> A &nbsp;<kbd>Z</kbd> B &nbsp;<kbd>S</kbd> X &nbsp;<kbd>A</kbd> Y</div>
       <div><kbd>Enter</kbd> Start &nbsp;<kbd>&#x232B;</kbd> Select &nbsp;<kbd>P</kbd> power</div>
-      <div><kbd>PgUp</kbd><kbd>PgDn</kbd> nav up/down &nbsp;<kbd>Home</kbd> nav click</div>
+      <div><kbd>PgUp</kbd><kbd>PgDn</kbd> nav up/down &nbsp;<kbd>Esc</kbd> nav click</div>
     </div>
   </div>
 
@@ -476,6 +476,7 @@ const KEYMAP = {
   KeyX: "a", KeyZ: "b", KeyS: "x", KeyA: "y",
   Enter: "start", Backspace: "select", ShiftRight: "select",
   PageUp: "nav_up", PageDown: "nav_down", Home: "nav_click",
+  Escape: "nav_click",
 };
 
 const state = { power: false, usb: false, jack: false, battery: 80, leds: {} };
