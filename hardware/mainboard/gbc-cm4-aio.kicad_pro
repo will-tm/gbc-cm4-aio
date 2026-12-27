@@ -570,25 +570,6 @@
       {
         "bus_width": 6,
         "clearance": 0.127,
-        "diff_pair_gap": 0.19,
-        "diff_pair_via_gap": 0.25,
-        "diff_pair_width": 0.16,
-        "line_style": 0,
-        "microvia_diameter": 0.3,
-        "microvia_drill": 0.1,
-        "name": "USB90",
-        "pcb_color": "rgba(0, 0, 0, 0.000)",
-        "priority": 1,
-        "schematic_color": "rgba(0, 0, 0, 0.000)",
-        "track_width": 0.16,
-        "tuning_profile": "USB90",
-        "via_diameter": 0.5,
-        "via_drill": 0.25,
-        "wire_width": 6
-      },
-      {
-        "bus_width": 6,
-        "clearance": 0.127,
         "diff_pair_gap": 0.2,
         "diff_pair_via_gap": 0.25,
         "diff_pair_width": 0.16,
@@ -620,6 +601,25 @@
         "schematic_color": "rgba(0, 0, 0, 0.000)",
         "track_width": 0.16,
         "tuning_profile": "SE50",
+        "via_diameter": 0.5,
+        "via_drill": 0.25,
+        "wire_width": 6
+      },
+      {
+        "bus_width": 6,
+        "clearance": 0.127,
+        "diff_pair_gap": 0.19,
+        "diff_pair_via_gap": 0.25,
+        "diff_pair_width": 0.16,
+        "line_style": 0,
+        "microvia_diameter": 0.3,
+        "microvia_drill": 0.1,
+        "name": "USB90",
+        "pcb_color": "rgba(0, 0, 0, 0.000)",
+        "priority": 1,
+        "schematic_color": "rgba(0, 0, 0, 0.000)",
+        "track_width": 0.16,
+        "tuning_profile": "USB90",
         "via_diameter": 0.5,
         "via_drill": 0.25,
         "wire_width": 6
@@ -868,66 +868,66 @@
     },
     "tuning_profiles_impedance_geometric": [
       {
-        "profile_name": "DSI100",
-        "type": 1,
-        "target_impedance": 100.0,
         "enable_time_domain_tuning": true,
         "layer_entries": [
           {
-            "signal_layer": "B.Cu",
-            "top_reference_layer": "In2.Cu",
             "bottom_reference_layer": "UNDEFINED",
-            "width": 130000,
+            "delay": 5770000,
             "diff_pair_gap": 220000,
-            "delay": 5770000
-          }
-        ],
-        "via_prop_delay": 7900000,
-        "via_overrides": []
-      },
-      {
-        "profile_name": "USB90",
-        "type": 1,
-        "target_impedance": 90.0,
-        "enable_time_domain_tuning": true,
-        "layer_entries": [
-          {
             "signal_layer": "B.Cu",
             "top_reference_layer": "In2.Cu",
-            "bottom_reference_layer": "UNDEFINED",
-            "width": 160000,
-            "diff_pair_gap": 190000,
-            "delay": 5780000
+            "width": 130000
           }
         ],
-        "via_prop_delay": 7900000,
-        "via_overrides": []
+        "profile_name": "DSI100",
+        "target_impedance": 100.0,
+        "type": 1,
+        "via_overrides": [],
+        "via_prop_delay": 7900000
       },
       {
-        "profile_name": "SE50",
-        "type": 0,
-        "target_impedance": 50.0,
         "enable_time_domain_tuning": true,
         "layer_entries": [
           {
+            "bottom_reference_layer": "UNDEFINED",
+            "delay": 5780000,
+            "diff_pair_gap": 190000,
+            "signal_layer": "B.Cu",
+            "top_reference_layer": "In2.Cu",
+            "width": 160000
+          }
+        ],
+        "profile_name": "USB90",
+        "target_impedance": 90.0,
+        "type": 1,
+        "via_overrides": [],
+        "via_prop_delay": 7900000
+      },
+      {
+        "enable_time_domain_tuning": true,
+        "layer_entries": [
+          {
+            "bottom_reference_layer": "In1.Cu",
+            "delay": 5960000,
+            "diff_pair_gap": 0,
             "signal_layer": "F.Cu",
             "top_reference_layer": "UNDEFINED",
-            "bottom_reference_layer": "In1.Cu",
-            "width": 160000,
-            "diff_pair_gap": 0,
-            "delay": 5960000
+            "width": 160000
           },
           {
+            "bottom_reference_layer": "UNDEFINED",
+            "delay": 5960000,
+            "diff_pair_gap": 0,
             "signal_layer": "B.Cu",
             "top_reference_layer": "In2.Cu",
-            "bottom_reference_layer": "UNDEFINED",
-            "width": 160000,
-            "diff_pair_gap": 0,
-            "delay": 5960000
+            "width": 160000
           }
         ],
-        "via_prop_delay": 7900000,
-        "via_overrides": []
+        "profile_name": "SE50",
+        "target_impedance": 50.0,
+        "type": 0,
+        "via_overrides": [],
+        "via_prop_delay": 7900000
       }
     ]
   }
