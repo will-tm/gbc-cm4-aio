@@ -11,7 +11,7 @@ version: 2.1
 executors:
   kicad:
     docker:
-      - image: ghcr.io/kicad/kicad:nightly-full
+      - image: ghcr.io/kicad/kicad:10.0-full
         user: root
     resource_class: will-tm/artemis
 
