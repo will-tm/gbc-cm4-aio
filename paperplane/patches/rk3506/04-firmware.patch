@@ -1,0 +1,220 @@
+rk3506: the Wi-Fi and Bluetooth firmware
+
+The files of the FCU760KAAMD module's AIC8800D80, from a repository of AICSemi's
+driver.
+
+diff --git a/manifest/rk3506-firmware.json b/manifest/rk3506-firmware.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..764c563ce32d5528f525aa9f757e2aaf03cd4b2a
+--- /dev/null
++++ b/manifest/rk3506-firmware.json
+@@ -0,0 +1,121 @@
++{
++ "note": "Firmware for the RK3506 images: the AIC8800D80's files at the commits pinned in packages/aic8800-firmware/package.json, with the licence the repository names beside them; the builder checks sha256 and bytes (image/wireless.py load_firmware). aic8800_load gives the chip the files of its revision, for Wi-Fi and for Bluetooth: aic8800d80/ to MCU0, aic8800d80/mcu1/ to MCU1.",
++ "source": {
++  "name": "aic8800d80",
++  "repository": "https://github.com/shenmintao/aic8800d80",
++  "commit": "63985565ce827cf522d42a7c20a07cd40acb8015",
++  "commit_mcu1": "40fba01d87192367ee9cc2a982e1da8e6cae1cbe",
++  "checked": "Each file fetched at its commit and hashed."
++ },
++ "files": [
++  {
++   "name": "aic8800d80/fw_patch_table_8800d80_u02.bin",
++   "package": "aic8800-firmware",
++   "file": "fw/aic8800D80/fw_patch_table_8800d80_u02.bin",
++   "image_path": "/lib/firmware/aic8800d80/fw_patch_table_8800d80_u02.bin",
++   "sha256": "9decb77435b7e9713e33e32da483d683b7329ed93b672b2d1b134031d7da5f67",
++   "bytes": 1384,
++   "licence": "LICENSE.aic8800d80",
++   "for": "aic8800_load, revision MCU0: the Bluetooth patch table"
++  },
++  {
++   "name": "aic8800d80/fw_adid_8800d80_u02.bin",
++   "package": "aic8800-firmware",
++   "file": "fw/aic8800D80/fw_adid_8800d80_u02.bin",
++   "image_path": "/lib/firmware/aic8800d80/fw_adid_8800d80_u02.bin",
++   "sha256": "a526cbd02fcdc495f049f3ad6b5933cb08cd984b16790c716a060d582fee1a56",
++   "bytes": 1708,
++   "licence": "LICENSE.aic8800d80",
++   "for": "aic8800_load, revision MCU0: Bluetooth patch"
++  },
++  {
++   "name": "aic8800d80/fw_patch_8800d80_u02.bin",
++   "package": "aic8800-firmware",
++   "file": "fw/aic8800D80/fw_patch_8800d80_u02.bin",
++   "image_path": "/lib/firmware/aic8800d80/fw_patch_8800d80_u02.bin",
++   "sha256": "f0e2f5bbc17bc327ca7f1574ff55370dfd863d931514347bb4abc18a74f6218f",
++   "bytes": 32700,
++   "licence": "LICENSE.aic8800d80",
++   "for": "aic8800_load, revision MCU0: Bluetooth patch"
++  },
++  {
++   "name": "aic8800d80/fw_patch_8800d80_u02_ext0.bin",
++   "package": "aic8800-firmware",
++   "file": "fw/aic8800D80/fw_patch_8800d80_u02_ext0.bin",
++   "image_path": "/lib/firmware/aic8800d80/fw_patch_8800d80_u02_ext0.bin",
++   "sha256": "ca738f5ea5aca6021c4f48b60ff35e835dfdaf072a8490e3ba8ba0a42440e3e5",
++   "bytes": 16136,
++   "licence": "LICENSE.aic8800d80",
++   "for": "aic8800_load, revision MCU0: Bluetooth patch"
++  },
++  {
++   "name": "aic8800d80/fmacfw_8800d80_u02.bin",
++   "package": "aic8800-firmware",
++   "file": "fw/aic8800D80/fmacfw_8800d80_u02.bin",
++   "image_path": "/lib/firmware/aic8800d80/fmacfw_8800d80_u02.bin",
++   "sha256": "23f2bed2ac0e8f7bda8f36df7defd30d9b928c97867f6f0f01f28d89dd78d670",
++   "bytes": 358072,
++   "licence": "LICENSE.aic8800d80",
++   "for": "aic8800_load, revision MCU0: the Wi-Fi firmware, which also carries Bluetooth's USB interface"
++  },
++  {
++   "name": "aic8800d80/fmacfw_8800d80_h_u02.bin",
++   "package": "aic8800-firmware",
++   "file": "fw/aic8800D80/fmacfw_8800d80_h_u02.bin",
++   "image_path": "/lib/firmware/aic8800d80/fmacfw_8800d80_h_u02.bin",
++   "sha256": "c5c8c774dfae93aed71f8da7489e35159192135e4929591ea8a945b76deba6bd",
++   "bytes": 358640,
++   "licence": "LICENSE.aic8800d80",
++   "for": "aic8800_load, revision MCU0: the same for chips with bits 22 and 23 of the identification set"
++  },
++  {
++   "name": "aic8800d80/mcu1/fw_patch_table_8800d80_u02.bin",
++   "package": "aic8800-firmware",
++   "file": "mcu1/fw/aic8800D80/fw_patch_table_8800d80_u02.bin",
++   "image_path": "/lib/firmware/aic8800d80/mcu1/fw_patch_table_8800d80_u02.bin",
++   "sha256": "58c07eb4c79de6e6beff683686495dec152688f7de59816cfbe71a0c664ca7c8",
++   "bytes": 984,
++   "licence": "LICENSE.aic8800d80",
++   "for": "aic8800_load, revision MCU1: the Bluetooth patch table"
++  },
++  {
++   "name": "aic8800d80/mcu1/fw_adid_8800d80_u02.bin",
++   "package": "aic8800-firmware",
++   "file": "mcu1/fw/aic8800D80/fw_adid_8800d80_u02.bin",
++   "image_path": "/lib/firmware/aic8800d80/mcu1/fw_adid_8800d80_u02.bin",
++   "sha256": "a526cbd02fcdc495f049f3ad6b5933cb08cd984b16790c716a060d582fee1a56",
++   "bytes": 1708,
++   "licence": "LICENSE.aic8800d80",
++   "for": "aic8800_load, revision MCU1: Bluetooth patch"
++  },
++  {
++   "name": "aic8800d80/mcu1/fw_patch_8800d80_u02.bin",
++   "package": "aic8800-firmware",
++   "file": "mcu1/fw/aic8800D80/fw_patch_8800d80_u02.bin",
++   "image_path": "/lib/firmware/aic8800d80/mcu1/fw_patch_8800d80_u02.bin",
++   "sha256": "3c5fa5bb678b835adbe42cfe0326074cf8aa5c6d3b93d16d2943b63ad4106b72",
++   "bytes": 25300,
++   "licence": "LICENSE.aic8800d80",
++   "for": "aic8800_load, revision MCU1: Bluetooth patch"
++  },
++  {
++   "name": "aic8800d80/mcu1/fmacfw_8800d80_u02.bin",
++   "package": "aic8800-firmware",
++   "file": "mcu1/fw/aic8800D80/fmacfw_8800d80_u02.bin",
++   "image_path": "/lib/firmware/aic8800d80/mcu1/fmacfw_8800d80_u02.bin",
++   "sha256": "1ec680c2b63dcaa0e5d33c5fb6d1857d030f8145c05c385e243760388a61a0da",
++   "bytes": 327037,
++   "licence": "LICENSE.aic8800d80",
++   "for": "aic8800_load, revision MCU1: the Wi-Fi firmware, which also carries Bluetooth's USB interface"
++  },
++  {
++   "name": "LICENSE.aic8800d80",
++   "package": "aic8800-firmware",
++   "file": "LICENSE",
++   "image_path": "/lib/firmware/aic8800d80/LICENSE.aic8800d80",
++   "sha256": "edaef632cbb643e4e7a221717a6c441a4c1a7c918e6e4d56debc3d8739b233f6",
++   "bytes": 17984,
++   "for": "aic8800-firmware's stated licence, beside the files it ships."
++  }
++ ]
++}
+diff --git a/packages/aic8800-firmware/package.json b/packages/aic8800-firmware/package.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..f6f78f38fdfe1a9099665b15cf819e88d8aecb0f
+--- /dev/null
++++ b/packages/aic8800-firmware/package.json
+@@ -0,0 +1,82 @@
++{
++  "comment": "aic8800-firmware: the AIC8800D80's firmware (the Quectel FCU760KAAMD of the mainboard with an RK3506G2, its Wi-Fi and Bluetooth), which linux-firmware does not carry, from a repository of AICSemi's USB driver. No build: each file is a download pin (GitHub's raw view at a commit), in the download cache (tools/fetch.py), read as data. The chip's revision MCU1 takes older files than MCU0: those are at commit_mcu1, with mcu1/ in front of their path. manifest/rk3506-firmware.json names the files with their image paths. Licence: the repository's LICENSE (GPL-2.0, its stated licence), carried beside the files.",
++  "format": 1,
++  "name": "aic8800-firmware",
++  "version": "63985565",
++  "licence": "the repository's LICENSE (GPL-2.0)",
++  "source": {
++    "name": "aic8800d80",
++    "repository": "https://github.com/shenmintao/aic8800d80",
++    "commit": "63985565ce827cf522d42a7c20a07cd40acb8015",
++    "commit_mcu1": "40fba01d87192367ee9cc2a982e1da8e6cae1cbe",
++    "checked": "Each file fetched at its commit and hashed."
++  },
++  "files": [
++    {
++      "path": "fw/aic8800D80/fw_patch_table_8800d80_u02.bin",
++      "url": "https://raw.githubusercontent.com/shenmintao/aic8800d80/63985565ce827cf522d42a7c20a07cd40acb8015/fw/aic8800D80/fw_patch_table_8800d80_u02.bin",
++      "sha256": "9decb77435b7e9713e33e32da483d683b7329ed93b672b2d1b134031d7da5f67",
++      "bytes": 1384
++    },
++    {
++      "path": "fw/aic8800D80/fw_adid_8800d80_u02.bin",
++      "url": "https://raw.githubusercontent.com/shenmintao/aic8800d80/63985565ce827cf522d42a7c20a07cd40acb8015/fw/aic8800D80/fw_adid_8800d80_u02.bin",
++      "sha256": "a526cbd02fcdc495f049f3ad6b5933cb08cd984b16790c716a060d582fee1a56",
++      "bytes": 1708
++    },
++    {
++      "path": "fw/aic8800D80/fw_patch_8800d80_u02.bin",
++      "url": "https://raw.githubusercontent.com/shenmintao/aic8800d80/63985565ce827cf522d42a7c20a07cd40acb8015/fw/aic8800D80/fw_patch_8800d80_u02.bin",
++      "sha256": "f0e2f5bbc17bc327ca7f1574ff55370dfd863d931514347bb4abc18a74f6218f",
++      "bytes": 32700
++    },
++    {
++      "path": "fw/aic8800D80/fw_patch_8800d80_u02_ext0.bin",
++      "url": "https://raw.githubusercontent.com/shenmintao/aic8800d80/63985565ce827cf522d42a7c20a07cd40acb8015/fw/aic8800D80/fw_patch_8800d80_u02_ext0.bin",
++      "sha256": "ca738f5ea5aca6021c4f48b60ff35e835dfdaf072a8490e3ba8ba0a42440e3e5",
++      "bytes": 16136
++    },
++    {
++      "path": "fw/aic8800D80/fmacfw_8800d80_u02.bin",
++      "url": "https://raw.githubusercontent.com/shenmintao/aic8800d80/63985565ce827cf522d42a7c20a07cd40acb8015/fw/aic8800D80/fmacfw_8800d80_u02.bin",
++      "sha256": "23f2bed2ac0e8f7bda8f36df7defd30d9b928c97867f6f0f01f28d89dd78d670",
++      "bytes": 358072
++    },
++    {
++      "path": "fw/aic8800D80/fmacfw_8800d80_h_u02.bin",
++      "url": "https://raw.githubusercontent.com/shenmintao/aic8800d80/63985565ce827cf522d42a7c20a07cd40acb8015/fw/aic8800D80/fmacfw_8800d80_h_u02.bin",
++      "sha256": "c5c8c774dfae93aed71f8da7489e35159192135e4929591ea8a945b76deba6bd",
++      "bytes": 358640
++    },
++    {
++      "path": "mcu1/fw/aic8800D80/fw_patch_table_8800d80_u02.bin",
++      "url": "https://raw.githubusercontent.com/shenmintao/aic8800d80/40fba01d87192367ee9cc2a982e1da8e6cae1cbe/fw/aic8800D80/fw_patch_table_8800d80_u02.bin",
++      "sha256": "58c07eb4c79de6e6beff683686495dec152688f7de59816cfbe71a0c664ca7c8",
++      "bytes": 984
++    },
++    {
++      "path": "mcu1/fw/aic8800D80/fw_adid_8800d80_u02.bin",
++      "url": "https://raw.githubusercontent.com/shenmintao/aic8800d80/40fba01d87192367ee9cc2a982e1da8e6cae1cbe/fw/aic8800D80/fw_adid_8800d80_u02.bin",
++      "sha256": "a526cbd02fcdc495f049f3ad6b5933cb08cd984b16790c716a060d582fee1a56",
++      "bytes": 1708
++    },
++    {
++      "path": "mcu1/fw/aic8800D80/fw_patch_8800d80_u02.bin",
++      "url": "https://raw.githubusercontent.com/shenmintao/aic8800d80/40fba01d87192367ee9cc2a982e1da8e6cae1cbe/fw/aic8800D80/fw_patch_8800d80_u02.bin",
++      "sha256": "3c5fa5bb678b835adbe42cfe0326074cf8aa5c6d3b93d16d2943b63ad4106b72",
++      "bytes": 25300
++    },
++    {
++      "path": "mcu1/fw/aic8800D80/fmacfw_8800d80_u02.bin",
++      "url": "https://raw.githubusercontent.com/shenmintao/aic8800d80/40fba01d87192367ee9cc2a982e1da8e6cae1cbe/fw/aic8800D80/fmacfw_8800d80_u02.bin",
++      "sha256": "1ec680c2b63dcaa0e5d33c5fb6d1857d030f8145c05c385e243760388a61a0da",
++      "bytes": 327037
++    },
++    {
++      "path": "LICENSE",
++      "url": "https://raw.githubusercontent.com/shenmintao/aic8800d80/63985565ce827cf522d42a7c20a07cd40acb8015/LICENSE",
++      "sha256": "edaef632cbb643e4e7a221717a6c441a4c1a7c918e6e4d56debc3d8739b233f6",
++      "bytes": 17984
++    }
++  ]
++}

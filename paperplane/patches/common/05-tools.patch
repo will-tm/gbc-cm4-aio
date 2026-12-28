@@ -1,57 +1,577 @@
-tools: the Compute Module chips' builds and locks
+tools: the mainboards' builds and locks
 
-The full build and the tests' inputs have both chips' kernels and loaders. The
-RK3566's kernel patches are numbered from 3001, the BCM2711's from 4001.
-lock_cm4.py writes the hashes that the image builder expects of a chip's
-kernel and loader.
+The full build and the tests' inputs have the chips' kernels and loaders. The
+RK3566's kernel patches are numbered from 3001, the BCM2711's from 4001, the
+RK3506's from 5001. lock_cm4.py writes the hashes that the image builder
+expects of a chip's kernel, loader and packages. The kernel's build, the
+package builds and the library checks know 32-bit ARM.
 
+diff --git a/tools/build_kernel.sh b/tools/build_kernel.sh
+index 60f3908ce5c2f49e878504f03a0b7f483c82bf0e..4e21b328ea8aaa98b8feef6564b0b62eb73197d7 100755
+--- a/tools/build_kernel.sh
++++ b/tools/build_kernel.sh
+@@ -1,5 +1,6 @@
+ #!/bin/bash
+-# Build one Linux kernel and its device trees for a chip, inside a throwaway arm64 Docker container.
++# Build one Linux kernel and its device trees for a chip, inside a throwaway arm64 Docker container (a 32-bit chip's
++# with its cross compiler).
+ #
+ #   tools/build_kernel.sh rk3326 g7     # the A10 Mini V4's and the R36S's kernel
+ #   tools/build_kernel.sh h700 h1       # every H700 device's kernel
+@@ -10,8 +11,9 @@
+ # the result back instead), and every output with a pin must match it, or the build fails.
+ #
+ # The container runs with --rm, --network none and a name starting pp-kernel-; nothing else is touched. Build user,
+-# host, time and path (/build/linux-<version>) are fixed. Output: <OUT_ROOT>/<kernel>/ (Image, Image.gz, Image.lz4,
+-# .config, modules.tgz, the DTBs, reports, pins.json); REPRO=1 builds again into <OUT_ROOT>/repro/ and compares.
++# host, time and path (/build/linux-<version>) are fixed. Output: <OUT_ROOT>/<kernel>/ (Image, Image.gz and Image.lz4,
++# or zImage for a 32-bit chip, .config, modules.tgz, the DTBs, reports, pins.json); REPRO=1 builds again into
++# <OUT_ROOT>/repro/ and compares.
+ #
+ # Environment: JOBS (default 12), OUT_ROOT (default the chip's out_dir), REPRO and UPDATE_CONFIG (0 or 1, default 0),
+ # SRC_DIR (default work/src/linux-<version>).
+@@ -25,16 +27,17 @@ REPRO="${REPRO:-0}"
+ UPDATE_CONFIG="${UPDATE_CONFIG:-0}"
+ [ -n "$CHIP" ] && [ -n "$KERNEL" ] || { echo "usage: $0 CHIP KERNEL (a kernel of chips/<chip>/kernel/kernels.json)" >&2; exit 2; }
+ 
+-# The build environment: the glibc SDK with the kernel's build packages (sdk/glibc, set kernel: Debian trixie, arm64,
+-# packages at one snapshot date), made offline from the download cache by tools/sdk.py when missing.
+-IMAGE="$(python3 -I "$ROOT/tools/sdk.py" tag glibc kernel)"
+-
+ PLAN="$(mktemp "${TMPDIR:-/tmp}/pp-kernel-plan.XXXXXX")"
+ CURRENT=""
+ cleanup() { [ -z "$CURRENT" ] || docker stop -t 0 "$CURRENT" >/dev/null 2>&1 || true; rm -f "$PLAN"; }
+ trap cleanup EXIT
+ python3 -I "$ROOT/tools/kernel_recipe.py" plan "$CHIP" "$KERNEL" "$PLAN"
+ plan_set() { awk -v k="$1" '$1 == "set" && $2 == k { sub(/^set [^ ]+ /, ""); print }' "$PLAN"; }
++# The build environment: the glibc SDK, or the armhf SDK for a 32-bit chip, with the kernel's build packages (set
++# kernel: Debian trixie on arm64, packages at one snapshot date), made offline from the download cache by tools/sdk.py
++# when missing.
++case "$(plan_set arch)" in arm) SDK=armhf ;; *) SDK=glibc ;; esac
++IMAGE="$(python3 -I "$ROOT/tools/sdk.py" tag "$SDK" kernel)"
+ VERSION="$(plan_set version)"
+ OUT_ROOT="${OUT_ROOT:-$ROOT/$(plan_set out_dir)}"
+ SRC_DIR="${SRC_DIR:-$ROOT/work/src/linux-$VERSION}"
+@@ -45,7 +48,7 @@ mkdir -p "$OUT_ROOT" "$SRC_DIR"
+ python3 -I "$ROOT/tools/fetch.py" get --url "$(plan_set url)" --out "$SRC_DIR/linux-$VERSION.tar.xz" \
+   --sha256 "$(plan_set sha256)"
+ 
+-ensure_image() { python3 -I "$ROOT/tools/sdk.py" image glibc kernel >/dev/null; }
++ensure_image() { python3 -I "$ROOT/tools/sdk.py" image "$SDK" kernel >/dev/null; }
+ 
+ # build_one <output dir> <run name>
+ build_one() {
+@@ -69,6 +72,8 @@ start=$(date +%s)
+ setting() { awk -v k="$1" '$1 == "set" && $2 == k { sub(/^set [^ ]+ /, ""); print }' /out/plan.txt; }
+ DTS_ARCH="$(setting dts_arch)"
+ PREFIX="$(setting dts_prefix)"
++export ARCH="$(setting arch)"
++case "$ARCH" in arm) export CROSS_COMPILE=arm-linux-gnueabihf- ;; esac
+ mkdir -p /build
+ cd /build
+ tar -xJf "/src/linux-$LINUX_VERSION.tar.xz"
+@@ -95,7 +100,7 @@ if find . -name '*.rej' -o -name '*.orig' | grep -q .; then
+ fi
+ 
+ # Device trees: the chip's includes (and trees), and the devices' trees.
+-DTSDIR="arch/arm64/boot/dts/$DTS_ARCH"
++DTSDIR="arch/$ARCH/boot/dts/$DTS_ARCH"
+ cp /dts/* "$DTSDIR/"
+ TREES=""
+ while read -r what a b; do
+@@ -112,7 +117,6 @@ while read -r what a _; do
+ done < /out/plan.txt
+ 
+ # The config: the pinned file, resolved; it must not change.
+-export ARCH=arm64
+ MAKEARGS=(-j"$JOBS")
+ cp /pinned.config .config
+ make "${MAKEARGS[@]}" olddefconfig >/dev/null
+@@ -123,8 +127,8 @@ if ! cmp -s /pinned.config .config; then
+ fi
+ 
+ echo "== building"
+-make "${MAKEARGS[@]}" Image modules
+-cp arch/arm64/boot/Image System.map /out/
++case "$ARCH" in arm) make "${MAKEARGS[@]}" zImage modules; cp arch/arm/boot/zImage /out/ ;; *) make "${MAKEARGS[@]}" Image modules ;; esac
++cp "arch/$ARCH/boot/Image" System.map /out/
+ make -s kernelrelease > /out/uname-r
+ make "${MAKEARGS[@]}" INSTALL_MOD_PATH=/build/modinst INSTALL_MOD_STRIP=1 modules_install >/dev/null
+ rm -f /build/modinst/lib/modules/*/build /build/modinst/lib/modules/*/source
+@@ -143,9 +147,9 @@ fi
+ # Where the built-in code is: each directory's built-in.a (text+data, no bss, decimal), largest first, and the
+ # kernel's sections.
+ find . -mindepth 2 -maxdepth 4 -name built-in.a | sort | while read -r a; do
+-  printf '%s %s\n' "$(size -t "$a" 2>/dev/null | tail -1 | awk '{print $1 + $2}')" "${a#./}"
++  printf '%s %s\n' "$("${CROSS_COMPILE:-}size" -t "$a" 2>/dev/null | tail -1 | awk '{print $1 + $2}')" "${a#./}"
+ done | sort -rn > /out/size-by-dir.txt || true
+-size -A vmlinux > /out/size-sections.txt 2>&1 || true
++"${CROSS_COMPILE:-}size" -A vmlinux > /out/size-sections.txt 2>&1 || true
+ 
+ # The trees, each built and decompiled.
+ for t in $TREES; do
+@@ -155,7 +159,8 @@ for t in $TREES; do
+ done
+ 
+ # Compressed kernels for U-Boot: gzip, and LZ4 frame format (magic 04 22 4d 18; ulz4fn() needs independent blocks,
+-# lib/lz4_wrapper.c).
++# lib/lz4_wrapper.c). A 32-bit kernel's zImage unpacks itself.
++if [ "$ARCH" = arm64 ]; then
+ gzip -9 -n -c /out/Image > /out/Image.gz
+ lz4 -9 -q -c /out/Image > /out/Image.lz4
+ hdr="$(od -An -tx1 -N6 /out/Image.lz4 | tr -d ' \n')"
+@@ -167,19 +172,24 @@ if [ $(( 0x${hdr:8:2} & 0x20 )) = 0 ]; then echo "Image.lz4 has dependent blocks
+ gzip -t /out/Image.gz
+ lz4 -d -q -c /out/Image.lz4 | cmp - /out/Image
+ gzip -d -c /out/Image.gz | cmp - /out/Image
++fi
+ 
+ # Sizes, strings and tools for pins.json.
+ {
+-  echo "lz4_header $(od -An -tx1 -N7 /out/Image.lz4 | tr -d ' \n')"
+   echo "gzip_version $(gzip --version | head -1)"
+   echo "lz4_version $(lz4 --version 2>&1 | head -1)"
+   echo "image_size $(stat -c %s /out/Image)"
+-  echo "image_lz4_9_size $(stat -c %s /out/Image.lz4)"
+-  echo "image_gzip9_size $(stat -c %s /out/Image.gz)"
++  if [ "$ARCH" = arm64 ]; then
++    echo "lz4_header $(od -An -tx1 -N7 /out/Image.lz4 | tr -d ' \n')"
++    echo "image_lz4_9_size $(stat -c %s /out/Image.lz4)"
++    echo "image_gzip9_size $(stat -c %s /out/Image.gz)"
++  else
++    echo "zimage_size $(stat -c %s /out/zImage)"
++  fi
+   while read -r what _min text; do
+     if [ "$what" = string ]; then echo "string_count $(grep -a -c -F "$text" /out/Image) $text"; fi
+   done < /out/plan.txt
+-  v="$(cat /out/uname-r) SMP preempt pp1 mod_unload modversions aarch64"
++  v="$(cat /out/uname-r) $(setting vermagic)"
+   echo "string_count $(grep -a -c -F "$v" /out/Image) $v"
+   for p in $(sed -n 's/^CONFIG_EXTRA_FIRMWARE="\(.*\)"$/\1/p' .config); do
+     echo "string_count $(grep -a -c -F "$p" /out/Image) $p"
+@@ -188,8 +198,8 @@ gzip -d -c /out/Image.gz | cmp - /out/Image
+   echo "uname_r $(cat /out/uname-r)"
+   echo "initcalls $(grep -c ' __initcall__' /out/System.map)"
+   echo "banner $(grep -a -o 'Linux version 7\.2\.0[^ ]* ([^)]*)[^%]*UTC 2026' /out/Image | head -1)"
+-  echo "gcc $(gcc --version | head -1)"
+-  echo "ld $(ld --version | head -1)"
++  echo "gcc $("${CROSS_COMPILE:-}gcc" --version | head -1)"
++  echo "ld $("${CROSS_COMPILE:-}ld" --version | head -1)"
+   echo "make $(make --version | head -1)"
+   echo "dtc $(dtc --version)"
+   echo "modules $(wc -l < /out/modules.list)"
+diff --git a/tools/build_ppbt_agent.sh b/tools/build_ppbt_agent.sh
+index cbe72e107e08212cce81076f6e3e8a3a355d9fa9..a043140da0e383206bc44341dc001ecb1252acd3 100755
+--- a/tools/build_ppbt_agent.sh
++++ b/tools/build_ppbt_agent.sh
+@@ -1,41 +1,55 @@
+ #!/bin/bash
+-# ppbt-agent (packages/ppbt-agent/ppbt-agent.c), the H700 images' Bluetooth helper, built twice with
++# ppbt-agent (packages/ppbt-agent/ppbt-agent.c), the Bluetooth helper of the images with Bluetooth, built twice with
+ # the image's toolchain and compared: Debian trixie's gcc 14.2 and glibc 2.41 in PaperPlane's games container
+ # (the glibc SDK's set games, sdk/glibc: the snapshot of the games set's glibc), linked against the shipped libdbus-1.so.3.
+ #
+ #   tools/build_ppbt_agent.sh         build into work/ppbt-agent/out/ppbt-agent (+ toolchain.txt), print its sha256
++#   tools/build_ppbt_agent.sh armhf   the same for a 32-bit chip, into work/ppbt-agent/armhf/, in the armhf SDK's set
++#                                     btaudio, which has libdbus-1-dev's headers
+ #
+ # Inputs (read only, not in git): work/h700-bt-libs/root (packages/debian-sets/bt-libs.json: libdbus-1.so.3 and what it
+ # needs, for the link) and work/ppbt-agent/sysroot/root (packages/ppbt-agent/build-debs.json: libdbus-1-dev's
+-# headers), both from tools/fetch_debian_set.sh. The container runs with --rm and --network none; nothing is pruned.
++# headers), both from tools/fetch_debian_set.sh; for armhf work/armhf-bt-libs/root (bt-libs-armhf.json). The container
++# runs with --rm and --network none; nothing is pruned.
+ # The result's sha256 and size are pinned in the device manifests' bluetooth.agent; the image builder checks them.
+ set -euo pipefail
+ 
+ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+ W="$ROOT/work/ppbt-agent"
+-LIBS="${BT_LIBS:-$ROOT/work/h700-bt-libs/root}"
+-DEV="${BT_AGENT_SYSROOT:-$W/sysroot/root}"
+-IMAGE="$(python3 -I "$ROOT/tools/sdk.py" image glibc games)"
+-[ -f "$LIBS/usr/lib/aarch64-linux-gnu/libdbus-1.so.3" ] || { echo "no $LIBS (LIBS_MANIFEST=packages/debian-sets/bt-libs.json tools/fetch_debian_set.sh)" >&2; exit 1; }
+-[ -f "$DEV/usr/include/dbus-1.0/dbus/dbus.h" ] || { echo "no $DEV (LIBS_MANIFEST=packages/ppbt-agent/build-debs.json tools/fetch_debian_set.sh)" >&2; exit 1; }
++case "${1:-}" in
++  "")
++    T=aarch64-linux-gnu; SET=bt-libs; OUT="$W/out"
++    LIBS="${BT_LIBS:-$ROOT/work/h700-bt-libs/root}"
++    DEV="${BT_AGENT_SYSROOT:-$W/sysroot/root}"
++    IMAGE="$(python3 -I "$ROOT/tools/sdk.py" image glibc games)"
++    [ -f "$DEV/usr/include/dbus-1.0/dbus/dbus.h" ] || { echo "no $DEV (LIBS_MANIFEST=packages/ppbt-agent/build-debs.json tools/fetch_debian_set.sh)" >&2; exit 1; }
++    ENV=(-v "$DEV:/dev-root:ro" -e DEV=/dev-root) ;;
++  armhf)
++    T=arm-linux-gnueabihf; SET=bt-libs-armhf; OUT="$W/armhf"
++    LIBS="${BT_LIBS:-$ROOT/work/armhf-bt-libs/root}"
++    IMAGE="$(python3 -I "$ROOT/tools/sdk.py" image armhf btaudio)"
++    ENV=(-e DEV= -e PATH=/opt/pp/glibc/bin:/usr/bin:/bin) ;;
++  *) echo "usage: $0 [armhf]" >&2; exit 2 ;;
++esac
++[ -f "$LIBS/usr/lib/$T/libdbus-1.so.3" ] || { echo "no $LIBS (LIBS_MANIFEST=packages/debian-sets/$SET.json tools/fetch_debian_set.sh)" >&2; exit 1; }
+ 
+ for run in a b; do
+   rm -rf "$W/build-$run"
+   mkdir -p "$W/build-$run"
+   docker run --rm --pull=never --platform linux/arm64 --network none -v "$ROOT/packages/ppbt-agent:/src:ro" \
+-    -v "$LIBS:/libs:ro" -v "$DEV:/dev-root:ro" -v "$W/build-$run:/out" "$IMAGE" bash -euc '
++    -v "$LIBS:/libs:ro" "${ENV[@]}" -e T="$T" -v "$W/build-$run:/out" "$IMAGE" bash -euc '
+       mkdir -p /tmp/b && cp /src/ppbt-agent.c /tmp/b/ && cd /tmp/b
+-      L=/libs/usr/lib/aarch64-linux-gnu
++      L=/libs/usr/lib/$T
+       gcc -std=gnu11 -O2 -mcpu=cortex-a53 -Wall -Wextra -Werror -fPIE -pie -D_FORTIFY_SOURCE=2 -fstack-protector-strong \
+-        -ffile-prefix-map=/tmp/b=. -I/dev-root/usr/include/dbus-1.0 \
+-        -I/dev-root/usr/lib/aarch64-linux-gnu/dbus-1.0/include -o ppbt-agent ppbt-agent.c \
++        -ffile-prefix-map=/tmp/b=. -I$DEV/usr/include/dbus-1.0 \
++        -I$DEV/usr/lib/$T/dbus-1.0/include -o ppbt-agent ppbt-agent.c \
+         -Wl,--build-id=none -Wl,-z,relro,-z,now -Wl,--as-needed -L"$L" -Wl,-rpath-link,"$L" -l:libdbus-1.so.3 -s
+       cp ppbt-agent /out/
+       dpkg-query -W -f "\${Package} \${Version}\n" gcc-14 libc6-dev binutils >/out/toolchain.txt'
+ done
+ cmp "$W/build-a/ppbt-agent" "$W/build-b/ppbt-agent" || { echo "the two builds differ" >&2; exit 1; }
+ cmp "$W/build-a/toolchain.txt" "$W/build-b/toolchain.txt"
+-mkdir -p "$W/out"
+-cp "$W/build-a/ppbt-agent" "$W/build-a/toolchain.txt" "$W/out/"
++mkdir -p "$OUT"
++cp "$W/build-a/ppbt-agent" "$W/build-a/toolchain.txt" "$OUT/"
+ rm -rf "$W/build-a" "$W/build-b"
+-echo "ppbt-agent: built twice, identical: $(shasum -a 256 "$W/out/ppbt-agent" | cut -d' ' -f1) $(wc -c <"$W/out/ppbt-agent" | tr -d ' ') bytes"
++echo "ppbt-agent: built twice, identical: $(shasum -a 256 "$OUT/ppbt-agent" | cut -d' ' -f1) $(wc -c <"$OUT/ppbt-agent" | tr -d ' ') bytes"
 diff --git a/tools/clean_build.sh b/tools/clean_build.sh
-index 38c2919155df3713da555898a196e06bef8cf913..708e80e55ee12a42085497b7abc39d48b594d20d 100755
+index 38c2919155df3713da555898a196e06bef8cf913..c2d0ed091190fd8dff31867aaa33eab13381d17a 100755
 --- a/tools/clean_build.sh
 +++ b/tools/clean_build.sh
-@@ -224,8 +224,12 @@ step debs-btaudio debs packages/debian-sets/btaudio-libs.json work/h700-btaudio-
+@@ -222,14 +222,24 @@ step debs-gl-build debs packages/debian-sets/gl-build-debs.json work/gl-build-de
+ step debs-bt debs packages/debian-sets/bt-libs.json work/h700-bt-libs
+ step debs-btaudio debs packages/debian-sets/btaudio-libs.json work/h700-btaudio-libs
  step debs-ppbt-build debs packages/ppbt-agent/build-debs.json work/ppbt-agent/sysroot
++step debs-games-armhf debs packages/debian-sets/games-libs-armhf.json work/armhf-libs
++step debs-bt-armhf debs packages/debian-sets/bt-libs-armhf.json work/armhf-bt-libs
++step debs-btaudio-armhf debs packages/debian-sets/btaudio-libs-armhf.json work/armhf-btaudio-libs
  step kernel-rk3326 tools/build_kernel.sh rk3326 g7
  step kernel-h700 tools/build_kernel.sh h700 h1
 +step kernel-rk3566 tools/build_kernel.sh rk3566 opi
 +step kernel-bcm2711 tools/build_kernel.sh bcm2711 rpi
++step kernel-rk3506 tools/build_kernel.sh rk3506 aio
  step loader-h700 tools/build_loader_h700.sh
  step loader-rk3326 tools/build_loader_rk3326.sh
 +step loader-rk3566 tools/build_loader_rk3566.sh
 +step loader-bcm2711 tools/build_loader_bcm2711.sh
++step loader-rk3506 tools/build_loader_rk3506.sh
  step mesa tools/build_mesa.sh
  step portlibs tools/build_portlibs.sh
  step ports tools/build_ports.sh
+ step ppbt-agent tools/build_ppbt_agent.sh
++step ppbt-agent-armhf tools/build_ppbt_agent.sh armhf
+ step packages packages
+ step menu-parts menu_parts
+ step media-rk3326 media rk3326
+diff --git a/tools/elf_deps.py b/tools/elf_deps.py
+index b4c40eaef9158c8443c58c1be0be7e5c70056e08..f0e7af8064801948560d496d83b5894a28087de4 100644
+--- a/tools/elf_deps.py
++++ b/tools/elf_deps.py
+@@ -25,30 +25,57 @@ DT_VERNEED, DT_VERNEEDNUM = 0x6ffffffe, 0x6fffffff
+ EM_NAMES = {3: "x86", 40: "ARM", 62: "x86-64", 183: "AArch64"}
+ 
+ 
++# What differs between the 64-bit and the 32-bit format, by the header's class byte: its name; where the program
++# headers' offset and their size and count are; a program header and the places in it of the type, file offset, address,
++# file size and alignment; a dynamic entry; a symbol (its name, info and section index); a word of the GNU hash table's
++# bloom filter.
++CLASSES = {2: {"name": "ELF64", "phoff": ("<Q", 32), "phnum": 54, "ph": ("<IIQQQQQQ", (0, 2, 3, 5, 7)), "dyn": "<qQ",
++               "sym": ("<IBBHQQ", (0, 1, 3)), "bloom": 8},
++           1: {"name": "ELF32", "phoff": ("<I", 28), "phnum": 42, "ph": ("<IIIIIIII", (0, 1, 2, 4, 7)), "dyn": "<iI",
++               "sym": ("<IIIBBH", (0, 3, 5)), "bloom": 4}}
++
++
+ class NotElf(Exception):
+     pass
+ 
+ 
++def elf_class(blob: bytes):
++    """The CLASSES entry of a little-endian ELF file; None for anything else."""
++    if len(blob) < 64 or blob[:4] != b"\x7fELF" or blob[5] != 1:
++        return None
++    return CLASSES.get(blob[4])
++
++
++def program_headers(blob: bytes) -> list:
++    """[(type, file offset, address, file size, alignment)] of a file elf_class knows. Raises NotElf on a header past
++    the file's end."""
++    form = elf_class(blob)
++    e_phoff = struct.unpack_from(form["phoff"][0], blob, form["phoff"][1])[0]
++    e_phentsize, e_phnum = struct.unpack_from("<HH", blob, form["phnum"])
++    layout, places = form["ph"]
++    out = []
++    for i in range(e_phnum):
++        try:
++            fields = struct.unpack_from(layout, blob, e_phoff + i * e_phentsize)
++        except struct.error:
++            raise NotElf("truncated program header")
++        out.append(tuple(fields[p] for p in places))
++    return out
++
++
+ def parse_elf(blob: bytes) -> dict:
+     """Returns the fields of one ELF image. Raises NotElf for anything else."""
+     if len(blob) < 64 or blob[:4] != b"\x7fELF":
+         raise NotElf("no ELF magic")
+-    if blob[4] != 2 or blob[5] != 1:
+-        # Only 64-bit little-endian matters here. A 32-bit file is reported as such.
+-        return {"class": "ELF32" if blob[4] == 1 else "other", "machine": None,
++    form = elf_class(blob)
++    if form is None:
++        return {"class": "other", "machine": None,
+                 "interp": None, "needed": [], "soname": None, "runpath": [], "verneed": {}}
+     e_type, e_machine = struct.unpack("<HH", blob[16:20])
+-    e_phoff = struct.unpack("<Q", blob[32:40])[0]
+-    e_phentsize, e_phnum = struct.unpack("<HH", blob[54:58])
+     interp = None
+     dynamic = None
+     loads = []
+-    for i in range(e_phnum):
+-        ph = blob[e_phoff + i * e_phentsize:e_phoff + (i + 1) * e_phentsize]
+-        if len(ph) < 56:
+-            raise NotElf("truncated program header")
+-        p_type = struct.unpack("<I", ph[:4])[0]
+-        p_offset, p_vaddr, _paddr, p_filesz = struct.unpack("<QQQQ", ph[8:40])
++    for p_type, p_offset, p_vaddr, p_filesz, _align in program_headers(blob):
+         if p_type == PT_INTERP:
+             interp = blob[p_offset:p_offset + p_filesz].rstrip(b"\0").decode("utf-8", "replace")
+         elif p_type == PT_DYNAMIC:
+@@ -66,10 +93,11 @@ def parse_elf(blob: bytes) -> dict:
+     strtab = None
+     verneed_addr, verneed_num = None, 0
+     if dynamic:
++        size = struct.calcsize(form["dyn"])
+         pos, end = dynamic[0], dynamic[0] + dynamic[1]
+-        while pos + 16 <= end:
+-            tag, val = struct.unpack("<qQ", blob[pos:pos + 16])
+-            pos += 16
++        while pos + size <= end:
++            tag, val = struct.unpack_from(form["dyn"], blob, pos)
++            pos += size
+             if tag == DT_NULL:
+                 break
+             if tag == DT_NEEDED:
+@@ -108,7 +136,7 @@ def parse_elf(blob: bytes) -> dict:
+             at += nxt
+ 
+     return {
+-        "class": "ELF64",
++        "class": form["name"],
+         "machine": EM_NAMES.get(e_machine, str(e_machine)),
+         "e_type": e_type,
+         "interp": interp,
+@@ -128,17 +156,11 @@ def dynamic_imports(blob: bytes):
+     same. Returns an empty set for a file with no dynamic symbol table (a static program), and
+     None when there is a table but no hash table to size it (a caller must treat that as
+     unknown)."""
+-    if len(blob) < 64 or blob[:4] != b"\x7fELF" or blob[4] != 2 or blob[5] != 1:
+-        raise NotElf("not a 64-bit little-endian ELF")
+-    e_phoff = struct.unpack("<Q", blob[32:40])[0]
+-    e_phentsize, e_phnum = struct.unpack("<HH", blob[54:58])
++    form = elf_class(blob)
++    if form is None:
++        raise NotElf("not a little-endian ELF")
+     dynamic, loads = None, []
+-    for i in range(e_phnum):
+-        ph = blob[e_phoff + i * e_phentsize:e_phoff + i * e_phentsize + 56]
+-        if len(ph) < 56:
+-            raise NotElf("truncated program header")
+-        p_type = struct.unpack("<I", ph[:4])[0]
+-        p_offset, p_vaddr, _paddr, p_filesz = struct.unpack("<QQQQ", ph[8:40])
++    for p_type, p_offset, p_vaddr, p_filesz, _align in program_headers(blob):
+         if p_type == PT_DYNAMIC:
+             dynamic = (p_offset, p_filesz)
+         elif p_type == PT_LOAD:
+@@ -152,11 +174,11 @@ def dynamic_imports(blob: bytes):
+                 return addr - vaddr + offset
+         raise NotElf(f"address {addr:#x} is in no PT_LOAD")
+ 
+-    tags = {}
++    tags, size = {}, struct.calcsize(form["dyn"])
+     pos, end = dynamic[0], dynamic[0] + dynamic[1]
+-    while pos + 16 <= end:
+-        tag, val = struct.unpack("<qQ", blob[pos:pos + 16])
+-        pos += 16
++    while pos + size <= end:
++        tag, val = struct.unpack_from(form["dyn"], blob, pos)
++        pos += size
+         if tag == DT_NULL:
+             break
+         tags.setdefault(tag, val)
+@@ -164,13 +186,14 @@ def dynamic_imports(blob: bytes):
+         return set()
+     if DT_STRTAB not in tags:
+         raise NotElf("DT_SYMTAB without DT_STRTAB")
+-    symtab, strtab, entsize = at(tags[DT_SYMTAB]), at(tags[DT_STRTAB]), tags.get(DT_SYMENT, 24)
++    layout, places = form["sym"]
++    symtab, strtab, entsize = at(tags[DT_SYMTAB]), at(tags[DT_STRTAB]), tags.get(DT_SYMENT, struct.calcsize(layout))
+     if DT_HASH in tags:
+         count = struct.unpack("<I", blob[at(tags[DT_HASH]) + 4:at(tags[DT_HASH]) + 8])[0]
+     elif DT_GNU_HASH in tags:
+         h = at(tags[DT_GNU_HASH])
+         nbuckets, symoffset, bloom_size, _shift = struct.unpack("<IIII", blob[h:h + 16])
+-        buckets_at = h + 16 + 8 * bloom_size
++        buckets_at = h + 16 + form["bloom"] * bloom_size
+         buckets = struct.unpack(f"<{nbuckets}I", blob[buckets_at:buckets_at + 4 * nbuckets])
+         count = max([symoffset] + list(buckets))
+         if count > symoffset:
+@@ -182,8 +205,8 @@ def dynamic_imports(blob: bytes):
+         return None
+     names = set()
+     for index in range(1, count):
+-        sym = symtab + index * entsize
+-        name_off, _info, _other, shndx = struct.unpack("<IBBH", blob[sym:sym + 8])
++        fields = struct.unpack_from(layout, blob, symtab + index * entsize)
++        name_off, _info, shndx = (fields[p] for p in places)
+         if shndx != 0 or not name_off:
+             continue
+         stop = blob.index(b"\0", strtab + name_off)
+diff --git a/tools/fetch_debian_set.sh b/tools/fetch_debian_set.sh
+index c7844b3c27aadad40e39e08c7c90ea63f66f69b2..538fcbfd2efbfe39f1a56539875ee6dcd78f32da 100755
+--- a/tools/fetch_debian_set.sh
++++ b/tools/fetch_debian_set.sh
+@@ -23,7 +23,8 @@
+ # PAPERPLANE_MENU, else ../paperplane-menu), V4_RETROARCH (check only, optional), H700_RA_CFG (smoke only).
+ # LIBS_MANIFEST (pin and all only): another set of the same form, with its OUT_ROOT:
+ # packages/debian-sets/games-glvnd.json (work/h700-glvnd), ports-libs.json (work/h700-ports-libs), gl-build-debs.json
+-# (work/gl-build-debs) or packages/mesa/build-debs.json (work/mesa-build-debs); unset, the games set.
++# (work/gl-build-debs) or packages/mesa/build-debs.json (work/mesa-build-debs); unset, the games set. The 32-bit
++# chips' sets are games-libs-armhf.json, bt-libs-armhf.json and btaudio-libs-armhf.json (snapshot.architecture armhf).
+ set -euo pipefail
+ 
+ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+@@ -88,6 +89,10 @@ for s in m["snapshot"]["suites"]:
+ HOSTPY
+ }
+ 
++# The set's architecture (snapshot.architecture; arm64 when it has none).
++ARCH="$(python3 -I -c 'import json, sys
++print(json.load(open(sys.argv[1]))["snapshot"].get("architecture", "arm64"))' "$MANIFEST")"
++
+ # index_sha <suite> <inrelease|packages_xz>: the manifest's recorded SHA-256, empty in pin mode or when there is none.
+ index_sha() {
+   [ "$WHAT" = pin ] && return 0
+@@ -101,8 +106,8 @@ fetch_index() {
+   local archive suite date
+   while read -r archive suite date; do
+     get "$SNAP/$archive/$date/dists/$suite/InRelease" "$DL/index/$suite/InRelease" "$(index_sha "$suite" inrelease)"
+-    get "$SNAP/$archive/$date/dists/$suite/main/binary-arm64/Packages.xz" \
+-      "$DL/index/$suite/main-binary-arm64-Packages.xz" "$(index_sha "$suite" packages_xz)"
++    get "$SNAP/$archive/$date/dists/$suite/main/binary-$ARCH/Packages.xz" \
++      "$DL/index/$suite/main-binary-$ARCH-Packages.xz" "$(index_sha "$suite" packages_xz)"
+   done < <(manifest_suites)
+ }
+ 
+@@ -167,6 +172,7 @@ def fields(block):
+ 
+ def read_index(m):
+     """Signed Release (sqv's authenticated output) -> Packages.xz hash -> the stanzas the manifest names."""
++    binary = "binary-" + m["snapshot"].get("architecture", "arm64")
+     names = {p["name"] for p in m["packages"]} | {p["name"] for p in m.get("not_taken", [])}
+     index = {}
+     for s in m["snapshot"]["suites"]:
+@@ -185,8 +191,8 @@ def read_index(m):
+                 sums[name] = (digest, int(size))
+             elif line:
+                 in_sha = line.startswith("SHA256:")
+-        want = sums.get("main/binary-arm64/Packages.xz")
+-        raw = open(f"/idx/{suite}/main-binary-arm64-Packages.xz", "rb").read()
++        want = sums.get(f"main/{binary}/Packages.xz")
++        raw = open(f"/idx/{suite}/main-{binary}-Packages.xz", "rb").read()
+         if want is None or (sha256(raw), len(raw)) != want:
+             die(f"{suite}: Packages.xz does not match the signed Release")
+         entries = {}
 diff --git a/tools/kernel_recipe.py b/tools/kernel_recipe.py
-index cfd1cb187054432ae3cb0a711b5359d6c4591ea7..8df9857ff9537f112b6c098da4c894e9a3341d97 100644
+index cfd1cb187054432ae3cb0a711b5359d6c4591ea7..3996392d72ff93a07d65a9fd83065a33ba0d5030 100644
 --- a/tools/kernel_recipe.py
 +++ b/tools/kernel_recipe.py
-@@ -172,9 +172,10 @@ def plan(chip, kernel, root=ROOT):
+@@ -32,6 +32,10 @@ SHARED = "packages/linux/patches"
+ NAME = re.compile(r"[0-9]{4}-[A-Za-z0-9._-]+\.patch")
+ CHIP_KEYS = {"family", "dts_arch", "dts_prefix", "out_dir", "build_timestamp", "source_date_epoch", "image_strings",
+              "dtb_report"}
++# The kernel's architecture (chip.arch, optional: arm64 without it): the compressed kernels built from its Image, and
++# the end of its modules' version string.
++ARCHS = {"arm64": {"compressed": ["Image.gz", "Image.lz4"], "vermagic": "aarch64"},
++         "arm": {"compressed": ["zImage"], "vermagic": "ARMv7 thumb2 p2v8"}}
+ 
+ 
+ class RecipeError(Exception):
+@@ -142,8 +146,9 @@ def plan(chip, kernel, root=ROOT):
+     if data.get("format") != 2 or not isinstance(data.get("kernels"), dict) or not isinstance(data.get("chip"), dict):
+         raise RecipeError(f"{where}: not format 2 with chip and kernels objects")
+     c = data["chip"]
+-    if set(c) != CHIP_KEYS:
+-        raise RecipeError(f"{where}: chip must have exactly {', '.join(sorted(CHIP_KEYS))}")
++    if set(c) - {"arch"} != CHIP_KEYS or c.get("arch", "arm64") not in ARCHS:
++        raise RecipeError(f"{where}: chip must have exactly {', '.join(sorted(CHIP_KEYS))}, and arch "
++                          f"({', '.join(ARCHS)}) when it is not arm64")
+     if kernel not in data["kernels"]:
+         raise RecipeError(f"{where}: no kernel {kernel!r}: the kernels are {', '.join(data['kernels'])}")
+     k = data["kernels"][kernel]
+@@ -162,6 +167,8 @@ def plan(chip, kernel, root=ROOT):
+     if not re.fullmatch(r"[A-Za-z0-9: ]+", c["build_timestamp"]):
+         raise RecipeError(f"{where}: chip.build_timestamp {c['build_timestamp']!r}")
+     lines.append(f"set build_timestamp {c['build_timestamp']}")
++    arch = c.get("arch", "arm64")
++    lines += [f"set arch {arch}", f"set vermagic SMP preempt pp1 mod_unload modversions {ARCHS[arch]['vermagic']}"]
+     cfg = k.get("config")
+     if cfg != f"chips/{chip}/kernel/linux.config" or not os.path.isfile(os.path.join(root, cfg)):
+         raise RecipeError(f"{where}: {kernel}: config must be chips/{chip}/kernel/linux.config, a file")
+@@ -172,9 +179,10 @@ def plan(chip, kernel, root=ROOT):
      if config_values(os.path.join(root, cfg)).get("CONFIG_LOCALVERSION") != f'"-pp1-{kernel}"':
          raise RecipeError(f"{cfg}: CONFIG_LOCALVERSION is not \"-pp1-{kernel}\"")
      lines.append(f"config {cfg}")
 -    first = {"rk3326": 1001, "h700": 2001}.get(chip)
-+    first = {"rk3326": 1001, "h700": 2001, "rk3566": 3001, "bcm2711": 4001}.get(chip)
++    first = {"rk3326": 1001, "h700": 2001, "rk3566": 3001, "bcm2711": 4001, "rk3506": 5001}.get(chip)
      if first is None:
 -        raise RecipeError(f"{chip}: no patch number range (rk3326 1001-1999, h700 2001-2999)")
 +        raise RecipeError(f"{chip}: no patch number range (rk3326 1001-1999, h700 2001-2999, rk3566 3001-3999, "
-+                          "bcm2711 4001-4999)")
++                          "bcm2711 4001-4999, rk3506 5001-5999)")
      for label, rel_dir, entries, lo, hi in (("shared", SHARED, pkg.get("patches"), 1, 999),
                                              ("chip", f"chips/{chip}/kernel/patches", data.get("patches"), first,
                                               first + 998)):
+@@ -359,7 +367,7 @@ def record(chip, kernel, out_root, repro, image_tag, image_id, root=ROOT):
+ 
+     pins = pins_for(chip, kernel, root)
+     trees = [(x[1], x[2]) for x in lines if x[0] == "tree"]
+-    outputs = ["Image", "Image.gz", "Image.lz4", "modules.tgz"] + [f"{t}.dtb" for _, t in trees]
++    outputs = ["Image"] + ARCHS[sets["arch"]]["compressed"] + ["modules.tgz"] + [f"{t}.dtb" for _, t in trees]
+     checked, unpinned, bad = {}, [], []
+     for name in outputs:
+         got = sha(os.path.join(d, name))
+@@ -376,7 +384,7 @@ def record(chip, kernel, out_root, repro, image_tag, image_id, root=ROOT):
+         want, text = int(x[1]), " ".join(x[2:])
+         if strings.get(text, 0) < want:
+             bad.append(f"the Image holds {strings.get(text, 0)} of '{text}', wanted {want}")
+-    vermagic = f"{found.get('uname_r')} SMP preempt pp1 mod_unload modversions aarch64"
++    vermagic = f"{found.get('uname_r')} {sets['vermagic']}"
+     if strings.get(vermagic, 0) < 1:
+         bad.append(f"no '{vermagic}' in the Image")
+     cfg = [x[1] for x in lines if x[0] == "config"][0]
+@@ -413,7 +421,8 @@ def record(chip, kernel, out_root, repro, image_tag, image_id, root=ROOT):
+         "builtin": found.get("builtin"),
+         "strings": strings,
+         "lz4_header": found.get("lz4_header"),
+-        "sizes": {k: int(found[k]) for k in ("image_size", "image_lz4_9_size", "image_gzip9_size") if k in found},
++        "sizes": {k: int(found[k]) for k in ("image_size", "image_lz4_9_size", "image_gzip9_size", "zimage_size")
++                  if k in found},
+         "outputs": {n: entry(os.path.join(d, n), out_root) for n in outputs + ["System.map", ".config", "modules.list"]},
+         "trees": {f"{t}.dtb": dev for dev, t in trees},
+         "checked_against_pins": checked,
 diff --git a/tools/lock_cm4.py b/tools/lock_cm4.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..3ef51e654b271813d7783e5d32b23c4846fc3366
+index 0000000000000000000000000000000000000000..8203e83e40af45604ce17d8583f8d4b3119296ae
 --- /dev/null
 +++ b/tools/lock_cm4.py
-@@ -0,0 +1,128 @@
+@@ -0,0 +1,155 @@
 +#!/usr/bin/env python3
-+"""lock_cm4.py CHIP: the locks of a Compute Module 4 chip (rk3566, bcm2711) from its builds.
++"""lock_cm4.py CHIP: the locks of a GBC AIO board's chip (rk3566, bcm2711, rk3506) from its builds.
 +
 +Writes locks/chips/<chip>/chip.json (the kernel's and tree's hashes, the .config's, every module set's files from the
-+kernel build's modules.tgz, the static programs' hashes copied from the H700's lock) and
-+locks/chips/<chip>/loader/pins.json (the loader build's outputs, from work/loader-build/<chip>/pins.json). Run it
-+after tools/build_kernel.sh and the chip's loader build, then review the locks' diff. Host only, standard library.
++kernel build's modules.tgz, the static programs' hashes: copied from the H700's lock, or the chip's own builds' where
++the pin names the chip) and locks/chips/<chip>/loader/pins.json (the loader build's outputs, from
++work/loader-build/<chip>/pins.json). Run it after tools/build_kernel.sh and the chip's loader build, then review the
++locks' diff. Host only, standard library.
 +"""
 +from __future__ import annotations
 +
@@ -62,8 +582,11 @@ index 0000000000000000000000000000000000000000..3ef51e654b271813d7783e5d32b23c48
 +import tarfile
 +
 +ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-+# The packages' outputs are the same static AArch64 programs on every chip: their hashes are the H700's.
-+COPIED = ("busybox_boot", "games_setup", "boot_control", "update", "fat_repair")
++sys.path.insert(0, os.path.join(ROOT, "tools"))
++import pkg  # noqa: E402  (tools/pkg.py: the packages' builds)
++
++# The static programs: the same AArch64 files on every arm64 chip, so their hashes are the H700's.
++PROGRAMS = ("busybox_boot", "games_setup", "boot_control", "update", "fat_repair")
 +
 +
 +def sha(data: bytes) -> str:
@@ -82,6 +605,17 @@ index 0000000000000000000000000000000000000000..3ef51e654b271813d7783e5d32b23c48
 +        json.dump({"format": 1, "of": rel, "comment": comment, "locked": locked}, fh, indent=1)
 +        fh.write("\n")
 +    print(f"wrote locks/{rel}")
++
++
++def programs(item: dict, h700: dict) -> dict:
++    """The locked values of a pin, or of an item with binaries: the package's build for the pin's chip, else h700."""
++    if "binaries" in item:
++        return {"binaries": {name: programs(pin, h700["binaries"].get(name)) for name, pin in item["binaries"].items()}}
++    if "chip" not in item:
++        return h700
++    with open(pkg.path(f"{item['package']}:{item['chip']}", item["output"]), "rb") as fh:
++        data = fh.read()
++    return {"sha256": sha(data), "bytes": len(data)}
 +
 +
 +def module_tree(archive: str):
@@ -129,20 +663,22 @@ index 0000000000000000000000000000000000000000..3ef51e654b271813d7783e5d32b23c48
 +    kp = chip["kernel"]
 +    kdir = os.path.join(ROOT, kp["default_dir"])
 +    locked = {"kernel": {"pins": {}}}
-+    for name in (kp["image"], kp["tree"]):
++    for name in [kp[key] for key in ("image", "boot_image", "tree") if key in kp]:
 +        with open(os.path.join(kdir, name), "rb") as fh:
 +            locked["kernel"]["pins"][name] = sha(fh.read())
 +    with open(os.path.join(ROOT, kp["config"]), "rb") as fh:
 +        locked["kernel"]["config_sha256"] = sha(fh.read())
-+    for key in COPIED:
++    for key in PROGRAMS:
 +        if key in chip:
-+            locked[key] = h700[key]
-+    games, wifi, ports, netapps = {}, {}, {}, {}
++            locked[key] = programs(chip[key], h700[key])
++    games, wifi, bluetooth, bt_audio, ports, netapps = {}, {}, {}, {}, {}, {}
 +    for build, item in chip["games"]["modules"].items():
 +        archive = os.path.join(kdir, item["archive"])
 +        files, deps = module_tree(archive)
 +        with open(archive, "rb") as fh:
-+            entry = {"archive_sha256": sha(fh.read()), "files": closure([item["load"]], files, deps)}
++            entry = {"archive_sha256": sha(fh.read())}
++        if item.get("load"):
++            entry["files"] = closure([item["load"]], files, deps)
 +        if item.get("sets"):
 +            entry["sets"] = {name: {"files": closure(one["load"], files, deps)} for name, one in item["sets"].items()}
 +        games[build] = entry
@@ -150,11 +686,21 @@ index 0000000000000000000000000000000000000000..3ef51e654b271813d7783e5d32b23c48
 +        if record:
 +            want = [m["path"] for m in record["modules"]]
 +            wifi[build] = {p: sha(files[p]) for p in want}
-+        ports[build] = closure(["loop", "squashfs"], files, deps)
-+        netapps[build] = closure(["tun"], files, deps)
++        if "bluetooth" in chip:
++            bluetooth[build] = {m["path"]: sha(files[m["path"]]) for m in record["bluetooth"]["modules"]}
++            bt_audio[build] = closure(["snd-aloop"], files, deps)
++        if "ports" in chip:
++            ports[build] = closure(["loop", "squashfs"], files, deps)
++        if "netapps" in chip:
++            netapps[build] = closure(["tun"], files, deps)
 +    locked["games"] = {"modules": games}
 +    if "wireless" in chip:
-+        locked["wireless"] = {"modules": wifi, "tools": h700["wireless"]["tools"]}
++        locked["wireless"] = {"modules": wifi, "tools": programs(chip["wireless"]["tools"], h700["wireless"]["tools"])}
++    if "bluetooth" in chip:
++        with open(os.path.join(ROOT, chip["bluetooth"]["agent"]["path"]), "rb") as fh:
++            agent = fh.read()
++        locked["bluetooth"] = {"agent": {"sha256": sha(agent), "bytes": len(agent)}, "modules": bluetooth}
++        locked["bt_audio"] = {"modules": bt_audio, **programs(chip["bt_audio"], h700["bt_audio"])}
 +    if "ports" in chip:
 +        locked["ports"] = {"modules": ports}
 +    if "netapps" in chip:
@@ -174,10 +720,18 @@ index 0000000000000000000000000000000000000000..3ef51e654b271813d7783e5d32b23c48
 +if __name__ == "__main__":
 +    sys.exit(main(sys.argv))
 diff --git a/tools/locks.py b/tools/locks.py
-index 0089935faae3c150d6b9ddc5c5f1559e796feaf0..f716b86d7748303e8a5a45e92ea4a9b1c580efea 100644
+index 0089935faae3c150d6b9ddc5c5f1559e796feaf0..df9c873080d5a40b541a18de99d4a937ee194b19 100644
 --- a/tools/locks.py
 +++ b/tools/locks.py
-@@ -44,6 +44,10 @@ SPEC = {
+@@ -37,6 +37,7 @@ _CHIP = [
+     ("*", "binaries", "*", "sha256"), ("*", "binaries", "*", "bytes"),
+     ("bluetooth", "agent", "sha256"), ("bluetooth", "agent", "bytes"),
+ ]
++_CHIP_NO_GPU = [path for path in _CHIP if path != ("games", "modules", "*", "files")]
+ _LOADER = [("outputs*", "*", "*", "sha256"), ("outputs*", "*", "*", "size")]
+ # The paths of each pins file that belong in its lock ("*" and the like match a key, fnmatch).
+ SPEC = {
+@@ -44,6 +45,12 @@ SPEC = {
      "chips/h700/chip.json": _CHIP,
      "chips/h700/loader/pins.json": _LOADER,
      "chips/rk3326/loader-mainline/pins.json": _LOADER,
@@ -185,23 +739,29 @@ index 0089935faae3c150d6b9ddc5c5f1559e796feaf0..f716b86d7748303e8a5a45e92ea4a9b1
 +    "chips/rk3566/loader/pins.json": _LOADER,
 +    "chips/bcm2711/chip.json": _CHIP,
 +    "chips/bcm2711/loader/pins.json": _LOADER,
++    "chips/rk3506/chip.json": _CHIP_NO_GPU,
++    "chips/rk3506/loader/pins.json": _LOADER,
      "manifest/a10mini-v4-image-inputs.json": [("kernel", "pins")],
      "manifest/r36s-image-inputs.json": [("kernel", "pins")],
      "manifest/r36s-universal-image-inputs.json": [("kernel", "pins")],
 diff --git a/tools/prepare_tests.py b/tools/prepare_tests.py
-index fbd3e418d5313dd9addd12ff1d11b0909b84eefc..62b7bd17e736365a0ec879d0338d4327cba0d439 100755
+index fbd3e418d5313dd9addd12ff1d11b0909b84eefc..1ac87c1a997644fb33437e0ffc85c2301dd5f33f 100755
 --- a/tools/prepare_tests.py
 +++ b/tools/prepare_tests.py
-@@ -47,7 +47,7 @@ DEBIAN_SETS = (
+@@ -46,8 +46,11 @@ DEBIAN_SETS = (
+     ("debs-bt", "packages/debian-sets/bt-libs.json", "work/h700-bt-libs"),
      ("debs-btaudio", "packages/debian-sets/btaudio-libs.json", "work/h700-btaudio-libs"),
      ("debs-ppbt-build", "packages/ppbt-agent/build-debs.json", "work/ppbt-agent/sysroot"),
++    ("debs-games-armhf", "packages/debian-sets/games-libs-armhf.json", "work/armhf-libs"),
++    ("debs-bt-armhf", "packages/debian-sets/bt-libs-armhf.json", "work/armhf-bt-libs"),
++    ("debs-btaudio-armhf", "packages/debian-sets/btaudio-libs-armhf.json", "work/armhf-btaudio-libs"),
  )
 -H700_LOADER = ("chips/h700/loader/pins.json", "work/loader-build/h700", "tools/build_loader_h700.sh")
-+LOADERS = ("h700", "rk3566", "bcm2711")   # chips/<chip>/loader/pins.json, tools/build_loader_<chip>.sh
++LOADERS = ("h700", "rk3566", "bcm2711", "rk3506")   # chips/<chip>/loader/pins.json, tools/build_loader_<chip>.sh
  MENU_ENV = {"MESA_TARBALL": "work/mesa-build/h700/mesa-install.tar.gz", "MESA_INSTALL": "work/mesa-build/h700/install",
              "GL_BUILD_DIR": "work/gl-build-debs", "GLVND_DIR": "work/h700-glvnd", "GAMES_LIBS": "work/h700-libs/root"}
  
-@@ -82,7 +82,7 @@ def sha256(path):
+@@ -82,7 +85,7 @@ def sha256(path):
  
  def pinned_builds(pp):
      """The builds an image reads by their pins: each chip's current kernels (chips/*/kernel/kernels.json), the
@@ -210,7 +770,7 @@ index fbd3e418d5313dd9addd12ff1d11b0909b84eefc..62b7bd17e736365a0ec879d0338d4327
      out = []
      for chip in sorted(os.listdir(os.path.join(pp, "chips"))):
          path = os.path.join(pp, "chips", chip, "kernel", "kernels.json")
-@@ -107,10 +107,11 @@ def pinned_builds(pp):
+@@ -107,10 +110,11 @@ def pinned_builds(pp):
                  seen.add(folder)
                  outputs = locks.read(pp, v["pins_file"])["outputs"][v["loader"]]
                  out.append(Input(f"loader-{chip}-{v['loader']}", folder, v["built_by"], pins=file_pins(outputs)))
@@ -223,6 +783,21 @@ index fbd3e418d5313dd9addd12ff1d11b0909b84eefc..62b7bd17e736365a0ec879d0338d4327
 +            if isinstance(outputs, dict):
 +                out.append(Input(f"loader-{chip}-{loader}", f"work/loader-build/{chip}/{loader}",
 +                                 f"tools/build_loader_{chip}.sh", pins=file_pins(outputs)))
+     return out
+ 
+ 
+@@ -131,9 +135,11 @@ def inputs(pp):
+                      paths=["work/portlibs-build/h700/install"]))
+     out.append(Input("ports", "work/ports-build/aarch64", "tools/build_ports.sh",
+                      paths=["work/ports-build/aarch64/install"]))
+-    agent = locks.read(pp, "chips/h700/chip.json")["bluetooth"]["agent"]
+-    out.append(Input("ppbt-agent", "work/ppbt-agent/out", "tools/build_ppbt_agent.sh", paths=[agent["path"]],
+-                     pins={os.path.relpath(agent["path"], "work/ppbt-agent/out"): agent["sha256"]}))
++    for name, chip, args in (("ppbt-agent", "h700", ""), ("ppbt-agent-armhf", "rk3506", " armhf")):
++        agent = locks.read(pp, f"chips/{chip}/chip.json")["bluetooth"]["agent"]
++        folder, file = os.path.split(agent["path"])
++        out.append(Input(name, folder, f"tools/build_ppbt_agent.sh{args}", paths=[agent["path"]],
++                         pins={file: agent["sha256"]}))
      return out
  
  

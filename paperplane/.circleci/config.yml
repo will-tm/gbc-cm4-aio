@@ -82,13 +82,16 @@ jobs:
           command: |
             mkdir images
             xz -T0 -c paperplane/images/*.img > images/paperplane-<< parameters.target >>.img.xz
+            for dir in paperplane/images/*-flash; do
+              [ ! -d "$dir" ] || tar -cJf images/paperplane-<< parameters.target >>-flash.tar.xz -C "$dir" .
+            done
       - store_artifacts:
           path: images
       - persist_to_workspace:
           root: .
           paths: [images]
 
-  # Both targets' images as files of the tag's GitHub release.
+  # All targets' images as files of the tag's GitHub release.
   paperplane-release:
     docker:
       - image: cimg/base:current
@@ -99,7 +102,7 @@ jobs:
           at: .
       - run:
           name: Publish << pipeline.git.tag >>
-          command: utils/ci/release.sh "$CIRCLE_TAG" images/paperplane-*.img.xz
+          command: utils/ci/release.sh "$CIRCLE_TAG" images/paperplane-*.xz
 
 workflows:
   paperplane:
@@ -119,8 +122,13 @@ workflows:
           target: gbc-opi-cm4-aio
           chip: rk3566
           filters: *paperplane
+      - paperplane-image:
+          name: paperplane-gbc-rk3506-aio
+          target: gbc-rk3506-aio
+          chip: rk3506
+          filters: *paperplane
       - paperplane-release:
-          requires: [paperplane-gbc-rpi-cm4-aio, paperplane-gbc-opi-cm4-aio]
+          requires: [paperplane-gbc-rpi-cm4-aio, paperplane-gbc-opi-cm4-aio, paperplane-gbc-rk3506-aio]
           context: github
           filters:
             tags:

@@ -1,43 +1,188 @@
-image: the Compute Module 4 family
+image: the GBC AIO mainboards' family
 
-cm4-extlinux is the family of both modules' chips. An image has the chip's
+cm4-extlinux is the family of the mainboards' chips. An image has the chip's
 kernel and device tree in the system partition's /boot, where U-Boot finds
 them by an extlinux.conf. In front of it the loader is raw sectors, where the
-RK3566's boot ROM looks, or files on BOOT, where the BCM2711's does.
+boot ROMs of the RK3566 and the RK3506 look, or files on BOOT, where the
+BCM2711's does.
+
+A chip can be a 32-bit one: its data names the architecture, which decides the
+library folder, glibc's loader and the programs the builder takes.
 
 A device can say that its power key is a slide switch, pressed while it is
 off: the menus then shut down at once. The ID of an SDIO Wi-Fi chip can name
-the vendor alone, as Broadcom gives one chip several device IDs.
+the vendor alone, as Broadcom gives one chip several device IDs. A Wi-Fi chip
+on USB can have Bluetooth, on the modules that Wi-Fi loads for it.
 
 diff --git a/image/bluetooth.py b/image/bluetooth.py
-index 620ac7291a61366d06d11b21f358f7a05ce443db..d41931dbf3ded9e20575a74e52d0687955087190 100644
+index 620ac7291a61366d06d11b21f358f7a05ce443db..2c2c49cc22f2a3f184aab3d78f48b0a2d5b2dde4 100644
 --- a/image/bluetooth.py
 +++ b/image/bluetooth.py
-@@ -173,7 +173,7 @@ def device_conf(wifi_record: dict, bt: dict, trees: dict) -> str:
-         f"PPBT_UART={rec['uart']}",
-         "# The Wi-Fi host (the wireless section's host): it powers the chip, Bluetooth too. ppbt binds it while Bluetooth is on.",
-         f"PPBT_HOST={wifi_record['host']}",
+@@ -13,14 +13,17 @@ import os
+ import re
+ 
+ from image import common
+-from image.games import GAMES_LIB_DIR, MODULES_ROOT, check_tree_against, read_json, read_tree
++from image.games import MODULES_ROOT, check_tree_against, read_json, read_tree
+ from image.wireless import RELEASE_NAME
+ 
+ BuildError = common.BuildError
+ inside = common.inside
+ sha256_bytes = common.sha256_bytes
+ 
+-BT_KEYS = {"chip", "uart", "host_shared", "enable", "device_wake", "radio_module", "modules", "firmware_files"}
++# The block's keys, by the chip's bus: beside SDIO Wi-Fi a UART; on USB the same USB device, which Wi-Fi's modules power
++# and give its firmware.
++BT_KEYS = {"sdio": {"chip", "uart", "host_shared", "enable", "device_wake", "radio_module", "modules", "firmware_files"},
++           "usb": {"chip", "radio_module", "modules"}}
+ BT_PROGRAMS = ("usr/libexec/bluetooth/bluetoothd", "usr/bin/dbus-daemon")
+ BT_AGENT_PATH = "usr/sbin/ppbt-agent"
+ BT_DEVICE_CONF = "etc/ppbt/device.conf"
+@@ -40,29 +43,13 @@ def load_record(wireless: dict, firmware_manifest: str) -> dict:
+ 
+     if not isinstance(bt, dict):
+         bad("this device's record has no Bluetooth block (bluetooth is false)")
+-    if set(bt) - BT_KEYS:
+-        bad(f"unknown keys {sorted(set(bt) - BT_KEYS)}")
++    bus = wireless["record"]["bus"]
++    if set(bt) - BT_KEYS[bus]:
++        bad(f"unknown keys {sorted(set(bt) - BT_KEYS[bus])}")
+     if not re.fullmatch(r"[A-Za-z0-9_.-]{1,32}", str(bt.get("chip", ""))):
+         bad("chip must be a plain name")
+-    if not re.fullmatch(r"[0-9a-f]{1,8}\.serial", str(bt.get("uart", ""))):
+-        bad("uart must be the UART's platform device, like 5000400.serial")
+-    if bt.get("host_shared") is not True:
+-        bad("host_shared must be true: this builder knows only a chip whose Wi-Fi host powers it")
+-    enable = bt.get("enable")
+-    if not (isinstance(enable, dict) and set(enable) == {"chip", "offset", "pin", "low_ms"} and
+-            GPIO_CHIP.fullmatch(str(enable["chip"])) and isinstance(enable["offset"], int) and
+-            0 <= enable["offset"] < 1024 and re.fullmatch(r"P[A-Z][0-9]{1,2}", str(enable["pin"])) and
+-            isinstance(enable["low_ms"], int) and 0 < enable["low_ms"] <= 5000):
+-        bad("enable: {chip (like 300b000.pinctrl), offset (its line), pin (like PG19), low_ms (1-5000)}")
+-    wake = bt.get("device_wake")
+-    if not (isinstance(wake, dict) and set(wake) == {"chip", "offset", "pin"} and GPIO_CHIP.fullmatch(str(wake["chip"])) and
+-            isinstance(wake["offset"], int) and 0 <= wake["offset"] < 1024 and
+-            re.fullmatch(r"P[A-Z][0-9]{1,2}", str(wake["pin"]))):
+-        bad("device_wake: {chip (like 300b000.pinctrl), offset (its line), pin (like PG17)}")
+-    for key, pin in (("enable", enable), ("device_wake", wake)):
+-        bank, line = ord(pin["pin"][1]) - ord("A"), int(pin["pin"][2:])
+-        if bank * 32 + line != pin["offset"]:
+-            bad(f"{key}: {pin['pin']} is line {bank * 32 + line} of the pin controller, not {pin['offset']}")
++    if bus == "sdio":
++        check_uart(bt, bad)
+     modules = bt.get("modules")
+     if not isinstance(modules, list) or not modules:
+         bad("modules must list the modules in load order")
+@@ -79,14 +66,37 @@ def load_record(wireless: dict, firmware_manifest: str) -> dict:
+     wifi_names = {m["name"] for m in wireless["record"]["modules"]}
+     if wifi_names & set(names):
+         bad(f"{sorted(wifi_names & set(names))} are Wi-Fi's modules too")
+-    files = bt.get("firmware_files")
+-    if not isinstance(files, list) or not files or not all(isinstance(f, str) and f for f in files) or \
+-            len(set(files)) != len(files):
++    files = bt.get("firmware_files", [])
++    if not isinstance(files, list) or (bus == "sdio" and not files) or \
++            not all(isinstance(f, str) and f for f in files) or len(set(files)) != len(files):
+         bad(f"firmware_files must list names from {firmware_manifest}, once each")
+     return {"record": bt, "modules": modules, "firmware_files": files, "where": where,
+             "origin": wireless["bt_origin"]}
+ 
+ 
++def check_uart(bt: dict, bad) -> None:
++    """The keys of a chip on a UART whose Wi-Fi host powers it: the UART and its enable and device-wake pins."""
++    if not re.fullmatch(r"[0-9a-f]{1,8}\.serial", str(bt.get("uart", ""))):
++        bad("uart must be the UART's platform device, like 5000400.serial")
++    if bt.get("host_shared") is not True:
++        bad("host_shared must be true: this builder knows only a chip whose Wi-Fi host powers it")
++    enable = bt.get("enable")
++    if not (isinstance(enable, dict) and set(enable) == {"chip", "offset", "pin", "low_ms"} and
++            GPIO_CHIP.fullmatch(str(enable["chip"])) and isinstance(enable["offset"], int) and
++            0 <= enable["offset"] < 1024 and re.fullmatch(r"P[A-Z][0-9]{1,2}", str(enable["pin"])) and
++            isinstance(enable["low_ms"], int) and 0 < enable["low_ms"] <= 5000):
++        bad("enable: {chip (like 300b000.pinctrl), offset (its line), pin (like PG19), low_ms (1-5000)}")
++    wake = bt.get("device_wake")
++    if not (isinstance(wake, dict) and set(wake) == {"chip", "offset", "pin"} and GPIO_CHIP.fullmatch(str(wake["chip"])) and
++            isinstance(wake["offset"], int) and 0 <= wake["offset"] < 1024 and
++            re.fullmatch(r"P[A-Z][0-9]{1,2}", str(wake["pin"]))):
++        bad("device_wake: {chip (like 300b000.pinctrl), offset (its line), pin (like PG17)}")
++    for key, pin in (("enable", enable), ("device_wake", wake)):
++        bank, line = ord(pin["pin"][1]) - ord("A"), int(pin["pin"][2:])
++        if bank * 32 + line != pin["offset"]:
++            bad(f"{key}: {pin['pin']} is line {bank * 32 + line} of the pin controller, not {pin['offset']}")
++
++
+ def load_pins(pins: dict, pins_file: str) -> dict:
+     """The manifest's bluetooth section: libs {manifest, default_dir}, agent {path, sha256, bytes, source, build},
+     modules {<games.modules build>: {path: sha256}}."""
+@@ -139,8 +149,8 @@ def load_libs(bt_pins: dict, repo_root: str) -> dict:
+             raise BuildError(f"bluetooth libs: {rel}: {path} has mode {oct(mode)}")
+     out = {p: ({"link": t["link"]} if "link" in t else {"data": t["data"], "mode": modes[p]}) for p, t in tree.items()}
+     for path in out:
+-        if not (path.startswith(GAMES_LIB_DIR + "/") or path in BT_PROGRAMS):
+-            raise BuildError(f"bluetooth libs: {path} is outside {GAMES_LIB_DIR} and {', '.join(BT_PROGRAMS)}")
++        if not (path.startswith(common.arch().lib_dir + "/") or path in BT_PROGRAMS):
++            raise BuildError(f"bluetooth libs: {path} is outside {common.arch().lib_dir} and {', '.join(BT_PROGRAMS)}")
+     for path in BT_PROGRAMS:
+         if path not in out or "link" in out[path]:
+             raise BuildError(f"bluetooth libs: {rel} has no program {path}")
+@@ -170,17 +180,27 @@ def device_conf(wifi_record: dict, bt: dict, trees: dict) -> str:
+     lines = [
+         f"# Written by tools/build_image.py from {bt['origin']}. ppbt sources it.",
+         f"PPBT_CHIP={rec['chip']}",
+-        f"PPBT_UART={rec['uart']}",
+-        "# The Wi-Fi host (the wireless section's host): it powers the chip, Bluetooth too. ppbt binds it while Bluetooth is on.",
+-        f"PPBT_HOST={wifi_record['host']}",
 -        "PPBT_HOST_MATCH=v{}d{}".format(*wifi_record["sdio_id"].upper().split(":")),
-+        "PPBT_HOST_MATCH=v{}d{}".format(*wifi_record["sdio_id"].upper().split(":")).rstrip("*"),
-         "# BT_EN: held low before the radio module's load.",
-         f"PPBT_ENABLE_CHIP={rec['enable']['chip']}",
-         f"PPBT_ENABLE_OFFSET={rec['enable']['offset']}",
+-        "# BT_EN: held low before the radio module's load.",
+-        f"PPBT_ENABLE_CHIP={rec['enable']['chip']}",
+-        f"PPBT_ENABLE_OFFSET={rec['enable']['offset']}",
+-        f"PPBT_ENABLE_LOW_MS={rec['enable']['low_ms']}",
+-        "# Device-wake: with BT_EN, left undriven after the radio module's unload.",
+-        f"PPBT_WAKE_CHIP={rec['device_wake']['chip']}",
+-        f"PPBT_WAKE_OFFSET={rec['device_wake']['offset']}",
++    ]
++    if wifi_record["bus"] == "usb":
++        lines += [
++            "# A USB chip: Wi-Fi's modules power it and give it its firmware. ppbt has them loaded while Bluetooth is on.",
++            "PPBT_USB=1",
++        ]
++    else:
++        lines += [
++            f"PPBT_UART={rec['uart']}",
++            "# The Wi-Fi host (the wireless section's host): it powers the chip, Bluetooth too. ppbt binds it while Bluetooth is on.",
++            f"PPBT_HOST={wifi_record['host']}",
++            "PPBT_HOST_MATCH=v{}d{}".format(*wifi_record["sdio_id"].upper().split(":")).rstrip("*"),
++            "# BT_EN: held low before the radio module's load.",
++            f"PPBT_ENABLE_CHIP={rec['enable']['chip']}",
++            f"PPBT_ENABLE_OFFSET={rec['enable']['offset']}",
++            f"PPBT_ENABLE_LOW_MS={rec['enable']['low_ms']}",
++            "# Device-wake: with BT_EN, left undriven after the radio module's unload.",
++            f"PPBT_WAKE_CHIP={rec['device_wake']['chip']}",
++            f"PPBT_WAKE_OFFSET={rec['device_wake']['offset']}",
++        ]
++    lines += [
+         f"PPBT_RADIO_MODULE={rec['radio_module']}",
+         "PPBT_RELEASE=",
+         'read -r PPBT_RELEASE _ 2>/dev/null <"${PROC:-/proc}/sys/kernel/osrelease" || :',
 diff --git a/image/boot/cm4.py b/image/boot/cm4.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..e19ae1a4496b57a1c9ef1712382a74424a36944f
+index 0000000000000000000000000000000000000000..cf6ae6a5db01424820cee0f7ecea1288edfeeb8e
 --- /dev/null
 +++ b/image/boot/cm4.py
-@@ -0,0 +1,397 @@
+@@ -0,0 +1,404 @@
 +#!/usr/bin/env python3
-+"""The Compute Module 4 boot module (family cm4-extlinux: the GBC CM4 AIO with an Orange Pi CM4, RK3566, or a
-+Raspberry Pi CM4, BCM2711): the loader range and BOOT of the device's image, Linux 7.2 started by U-Boot's
-+extlinux.conf in the system partition. Run through tools/build_image.py --device gbc-opi-cm4-aio|gbc-rpi-cm4-aio.
++"""The GBC AIO boards' boot module (family cm4-extlinux: the mainboard for a Compute Module 4 with an Orange Pi CM4,
++RK3566, or a Raspberry Pi CM4, BCM2711, and mainboard v2.0 with its own RK3506G2): the loader range and BOOT of the
++device's image, Linux 7.2 started by U-Boot's extlinux.conf in the system partition. Run through
++tools/build_image.py --device gbc-opi-cm4-aio|gbc-rpi-cm4-aio|gbc-rk3506-aio.
 +
 +One plain image per device, no test kits: the chip's pinned loader, kernel and tree (chips/<chip>/chip.json loader and
-+kernel), one extlinux entry in the system's /boot. The loader is either raw bytes at LOADER_FIRST_SECTOR, where the
-+RK3566's boot ROM looks (u-boot-rockchip.bin), or files on BOOT, where the bootloader in the BCM2711 module's SPI flash
-+looks (the Raspberry Pi firmware, its config.txt and U-Boot), with the loader range left empty. Either U-Boot runs
-+ppslot and boots the system partition the boot control record names, as the RK3326's does.
++kernel), one extlinux entry in the system's /boot. The loader is either raw bytes at LOADER_FIRST_SECTOR, where
++Rockchip's boot ROMs look (the RK3566's u-boot-rockchip.bin, the RK3506's loader.img), or files on BOOT, where the
++bootloader in the BCM2711 module's SPI flash looks (the Raspberry Pi firmware, its config.txt and U-Boot), with the
++loader range left empty. Each U-Boot runs ppslot and boots the system partition the boot control record names, as the
++RK3326's does. U-Boot starts the raw Image (booti); on a 32-bit chip the pins also name the zImage it starts in its
++place (kernel.boot_image, bootz).
 +"""
 +
 +from __future__ import annotations
@@ -52,7 +197,7 @@ index 0000000000000000000000000000000000000000..e19ae1a4496b57a1c9ef1712382a7442
 +from image import pipeline  # noqa: E402  (the build's one sequence)
 +from image import release as release_lib  # noqa: E402  (BOOT's card.txt)
 +from image import testkit  # noqa: E402  (the kernel word pattern, the test words a plain image refuses)
-+from image import wireless as wireless_lib  # noqa: E402  (WIRELESS_KEY, PAGE_SIZE_SYMBOLS)
++from image import wireless as wireless_lib  # noqa: E402  (WIRELESS_KEY)
 +
 +FAMILY = "cm4-extlinux"
 +
@@ -66,8 +211,8 @@ index 0000000000000000000000000000000000000000..e19ae1a4496b57a1c9ef1712382a7442
 +DEVICE_PART_KEYS = {"comment", "format", common.CHIP_KEY, "image_prefix", "device"}
 +
 +LAYOUT = common.LAYOUT
-+# The RK3566's boot ROM reads the loader from sector 64 (U-Boot doc/board/rockchip/rockchip.rst); u-boot-rockchip.bin
-+# holds the TPL and SPL there and U-Boot's FIT at sector 16384.
++# The RK3566's and RK3506's boot ROMs read the loader from sector 64 (U-Boot doc/board/rockchip/rockchip.rst); the file
++# holds the first stages there and U-Boot's FIT at sector 16384.
 +LOADER_FIRST_SECTOR = 64
 +LOADER_END_SECTOR = 32768  # exclusive: p1 starts here
 +LOADER_RANGE_BYTES = (LOADER_END_SECTOR - LOADER_FIRST_SECTOR) * SECTOR
@@ -90,7 +235,8 @@ index 0000000000000000000000000000000000000000..e19ae1a4496b57a1c9ef1712382a7442
 +# Set by the builder only (frontend=, pp_screen=): never a word of the device's boot section.
 +ARG_RESERVED = ("frontend", "pp_screen", "pp_entry", "pp_rotate", "pp_panel")
 +REQUIRED_KERNEL_STRING = b"pp_boot:"
-+ARM64_IMAGE_MAGIC = b"ARM\x64"
++# What U-Boot starts, by architecture: its file name, and its magic number's place and bytes.
++BOOT_IMAGES = {"arm64": ("Image", 56, b"ARM\x64"), "arm": ("zImage", 36, b"\x18\x28\x6f\x01")}
 +DTB_MAGIC = b"\xd0\x0d\xfe\xed"
 +
 +TEST_WORD_NAMES = tuple(sorted(common.test_word_names(common.load_test_words(), FAMILY)))
@@ -179,23 +325,24 @@ index 0000000000000000000000000000000000000000..e19ae1a4496b57a1c9ef1712382a7442
 +# --------------------------------------------------------------- kernel ---
 +
 +def kernel_page_size(config_path: str) -> int:
-+    """The kernel's page size from its .config (CONFIG_ARM64_<n>K_PAGES=y)."""
++    """The kernel's page size from its .config (CONFIG_PAGE_SHIFT)."""
 +    with open(config_path) as fh:
-+        text = fh.read()
-+    found = [size for symbol, size in wireless_lib.PAGE_SIZE_SYMBOLS.items() if f"\n{symbol}=y\n" in f"\n{text}"]
++        found = re.findall(r"^CONFIG_PAGE_SHIFT=([0-9]+)$", fh.read(), re.M)
 +    if len(found) != 1:
-+        raise BuildError(f"{config_path}: no single CONFIG_ARM64_*K_PAGES=y")
-+    return found[0]
++        raise BuildError(f"{config_path}: no single CONFIG_PAGE_SHIFT")
++    return 1 << int(found[0])
 +
 +
 +def load_kernel(pins: dict, kernel_dir: str) -> dict:
-+    """The pinned Image and the device's tree from kernel_dir (default the pins' kernel.default_dir), each its pin;
-+    the Image's banner names the release the pins give (uname_r), it holds the required strings, and its .config
-+    (kernel.config, its hash pinned) gives the page size. Returns {blob, tree, release, banner, kernels} (kernels: the
-+    shared code's view, {"Image": {report, raw, page_size}})."""
++    """The pinned Image, what U-Boot starts (kernel.boot_image, or the Image itself) and the device's tree from
++    kernel_dir (default the pins' kernel.default_dir), each its pin; the Image's banner names the release the pins give
++    (uname_r), it holds the required strings, and its .config (kernel.config, its hash pinned) gives the page size.
++    Returns {file, blob, name, tree, tree_name, release, banner, kernels} (file, blob, name: what U-Boot starts, its pin
++    and its name in /boot; kernels: the shared code's view, {"Image": {report, raw, page_size}})."""
 +    kp = pins["kernel"]
 +    out = {}
-+    for key, rel in (("image", kp["image"]), ("tree", kp["tree"])):
++    boot_image = kp.get("boot_image", kp["image"])
++    for key, rel in (("image", kp["image"]), ("boot_image", boot_image), ("tree", kp["tree"])):
 +        path = os.path.join(kernel_dir, *rel.split("/"))
 +        if not os.path.isfile(path):
 +            raise BuildError(f"{path} is missing: run {kp['built_by']}")
@@ -206,8 +353,9 @@ index 0000000000000000000000000000000000000000..e19ae1a4496b57a1c9ef1712382a7442
 +                             f"({pins[common.CHIP_KEY]} kernel.pins)")
 +        out[key] = blob
 +    image, tree = out["image"], out["tree"]
-+    if image[56:60] != ARM64_IMAGE_MAGIC:
-+        raise BuildError(f"{kp['image']}: not an arm64 Image (no ARM\\x64 at byte 56)")
++    name, at, magic = BOOT_IMAGES[pins.get("arch", "arm64")]
++    if out["boot_image"][at:at + len(magic)] != magic:
++        raise BuildError(f"{boot_image}: not an {pins.get('arch', 'arm64')} {name} (no {magic!r} at byte {at})")
 +    if tree[:4] != DTB_MAGIC:
 +        raise BuildError(f"{kp['tree']}: not a flattened device tree")
 +    for wanted in kp["required_strings"]:
@@ -223,8 +371,8 @@ index 0000000000000000000000000000000000000000..e19ae1a4496b57a1c9ef1712382a7442
 +    banner = banner.group(0).decode("ascii", "replace")
 +    kernels = {KERNEL_NAME: {"report": {"sha256": kp["pins"][kp["image"]], "banner": banner, "source": kp["image"]},
 +                             "raw": image, "page_size": kernel_page_size(config)}}
-+    return {"blob": image, "tree": tree, "tree_name": os.path.basename(kp["tree"]), "release": release,
-+            "banner": banner, "kernels": kernels}
++    return {"file": boot_image, "blob": out["boot_image"], "name": name, "tree": tree,
++            "tree_name": os.path.basename(kp["tree"]), "release": release, "banner": banner, "kernels": kernels}
 +
 +
 +def check_kernel_args(words: list, where: str) -> list:
@@ -242,8 +390,8 @@ index 0000000000000000000000000000000000000000..e19ae1a4496b57a1c9ef1712382a7442
 +    return list(words)
 +
 +
-+def extlinux_conf(append: str, tree_name: str) -> bytes:
-+    """The system's one extlinux entry: the Image and the tree in /boot, APPEND with the loader's root words (the
++def extlinux_conf(append: str, tree_name: str, kernel_name: str = KERNEL_NAME) -> bytes:
++    """The system's one extlinux entry: the kernel and the tree in /boot, APPEND with the loader's root words (the
 +    only words U-Boot expands: the rest has no "$", quote or backslash)."""
 +    own = " ".join(w for w in append.split(" ") if w not in common.SYSTEM_ROOT_WORDS)
 +    if re.search(r"[$\"'\\\n\r\t]", own) or any(append.split().count(w) != 1 for w in common.SYSTEM_ROOT_WORDS):
@@ -253,7 +401,7 @@ index 0000000000000000000000000000000000000000..e19ae1a4496b57a1c9ef1712382a7442
 +    if not re.fullmatch(r"[A-Za-z0-9._-]+", tree_name):
 +        raise BuildError(f"{tree_name}: not a plain file name for extlinux")
 +    boot = common.SYSTEM_BOOT_DIR
-+    return (f"LABEL {EXTLINUX_LABEL}\n  LINUX /{boot}/{KERNEL_NAME}\n  FDT /{boot}/{tree_name}\n"
++    return (f"LABEL {EXTLINUX_LABEL}\n  LINUX /{boot}/{kernel_name}\n  FDT /{boot}/{tree_name}\n"
 +            f"  APPEND {append}\n").encode("ascii")
 +
 +
@@ -280,7 +428,8 @@ index 0000000000000000000000000000000000000000..e19ae1a4496b57a1c9ef1712382a7442
 +    kernels = kernel["kernels"]
 +    wireless = data.get(wireless_lib.WIRELESS_KEY)
 +    wireless_on = wireless is not None
-+    bluetooth_on = bool(wireless and wireless.get("bluetooth"))
++    # bluetoothd and dbus-daemon are glibc programs: an image without a frontend has no libraries for them.
++    bluetooth_on = bool(frontend and wireless and wireless.get("bluetooth"))
 +    bluetooth_where = where
 +    # The GAMES README's device name (root.games_readme_text): the device's title.
 +    games_readme_name = device_facts["facts"]["PP_TITLE"]
@@ -289,12 +438,12 @@ index 0000000000000000000000000000000000000000..e19ae1a4496b57a1c9ef1712382a7442
 +
 +def kernel_words(*, kernel, kernel_args, screen, word, **_):
 +    """The kernel's command line: the device's words with the loader's root words in place of the root word, then
-+    frontend=<word> and the panel's size (common.SCREEN_WORD); the system's /boot: the Image, the tree and
++    frontend=<word> and the panel's size (common.SCREEN_WORD); the system's /boot: the kernel, the tree and
 +    extlinux.conf."""
 +    words = common.system_root_words(kernel_args) + [f"frontend={word}", common.SCREEN_WORD.format(*screen)]
 +    bootargs = " ".join(words)
-+    extlinux = extlinux_conf(bootargs, kernel["tree_name"])
-+    system_boot = {KERNEL_NAME: kernel["blob"], kernel["tree_name"]: kernel["tree"], EXTLINUX_NAME: extlinux}
++    extlinux = extlinux_conf(bootargs, kernel["tree_name"], kernel["name"])
++    system_boot = {kernel["name"]: kernel["blob"], kernel["tree_name"]: kernel["tree"], EXTLINUX_NAME: extlinux}
 +    return locals()
 +
 +
@@ -360,8 +509,8 @@ index 0000000000000000000000000000000000000000..e19ae1a4496b57a1c9ef1712382a7442
 +        "kernel": {
 +            "release": kernel["release"],
 +            "banner": kernel["banner"],
-+            "file": kp["image"],
-+            "image_sha256": kp["pins"][kp["image"]],
++            "file": kernel["file"],
++            "image_sha256": kp["pins"][kernel["file"]],
 +            "dir": os.path.relpath(kernel_dir, REPO_ROOT) if os.path.realpath(kernel_dir).startswith(
 +                os.path.realpath(REPO_ROOT) + os.sep) else kernel_dir,
 +            "built_by": kp["built_by"],
@@ -425,11 +574,146 @@ index 0000000000000000000000000000000000000000..e19ae1a4496b57a1c9ef1712382a7442
 +             f"{len(loader['files'])} files on BOOT")
 +    return [f"Kernel:   Linux {manifest['kernel']['release']}; tree {manifest['kernel']['device_tree']['file']}",
 +            f"Loader:   {loader['variant']} ({loader['kind']}, {where})"]
+diff --git a/image/btaudio.py b/image/btaudio.py
+index 92c60ea38acf0c6533bb59ab2632136a9ea75b34..e901587f534df5512b9908c998516cad0bf5fa2c 100644
+--- a/image/btaudio.py
++++ b/image/btaudio.py
+@@ -19,7 +19,7 @@ import os
+ import re
+ 
+ from image import common
+-from image.games import GAMES_LIB_DIR, check_tree_against, read_json, read_tree
++from image.games import check_tree_against, read_json, read_tree
+ 
+ BuildError = common.BuildError
+ inside = common.inside
+@@ -27,11 +27,12 @@ sha256_bytes = common.sha256_bytes
+ 
+ KIT_KEY = "bt_audio_test"
+ PINS_KEY = "bt_audio"
+-# The programs and their places on the root (the pins' bt_audio.binaries name these, and only these).
++# The programs and their places on the root, {lib} the library folder (the pins' bt_audio.binaries name these, and only
++# these).
+ BINARIES = {
+     "bluealsad": "usr/bin/bluealsad",
+     "bluealsactl": "usr/bin/bluealsactl",
+-    "pcm_plugin": GAMES_LIB_DIR + "/alsa-lib/libasound_module_pcm_bluealsa.so",
++    "pcm_plugin": "{lib}/alsa-lib/libasound_module_pcm_bluealsa.so",
+     "ppbt-audio": "usr/sbin/ppbt-audio",
+     "licence": "usr/share/doc/bluez-alsa/LICENSE",
+ }
+@@ -200,8 +201,8 @@ def load_libs(pins: dict, repo_root: str) -> dict:
+     check_tree_against(tree, files, links, "bluetooth audio libs", rel)
+     out = {p: ({"link": t["link"]} if "link" in t else {"data": t["data"], "mode": modes[p]}) for p, t in tree.items()}
+     for path, item in out.items():
+-        if not path.startswith(GAMES_LIB_DIR + "/"):
+-            raise BuildError(f"bluetooth audio libs: {path} is outside {GAMES_LIB_DIR}")
++        if not path.startswith(common.arch().lib_dir + "/"):
++            raise BuildError(f"bluetooth audio libs: {path} is outside {common.arch().lib_dir}")
+         if "mode" in item and item["mode"] & ~0o755:
+             raise BuildError(f"bluetooth audio libs: {rel}: {path} has mode {oct(item['mode'])}")
+     return {"files": out, "manifest": rel, "manifest_sha256": digest, "dir": tree_dir}
+@@ -214,7 +215,8 @@ def read_binaries(pins: dict, repo_root: str) -> dict:
+         data = common.read_pinned(repo_root, pin, f"{PINS_KEY} {name}")
+         if len(data) != pin["bytes"]:
+             raise BuildError(f"{PINS_KEY}: {pin['package']} {pin['output']} is {len(data)} bytes, pinned {pin['bytes']}")
+-        out[name] = {"data": data, "sha256": pin["sha256"], "bytes": len(data), "path": BINARIES[name],
++        out[name] = {"data": data, "sha256": pin["sha256"], "bytes": len(data),
++                     "path": BINARIES[name].format(lib=common.arch().lib_dir),
+                      "from": f"{pin['package']} {pin['output']}"}
+     return out
+ 
 diff --git a/image/common.py b/image/common.py
-index c9b71565939e7efa21c38e70211596fc3b817f36..5b0e72e599f8bfab67b2b1bf417cf6d4ab001ea0 100644
+index c9b71565939e7efa21c38e70211596fc3b817f36..3c63dbd35a7d6c3392a4caab01c115f99b0bf5b0 100644
 --- a/image/common.py
 +++ b/image/common.py
-@@ -766,7 +766,7 @@ DEVICE_FACTS_CONF = "etc/paperplane-device"
+@@ -154,7 +154,7 @@ REQUIRED_APPLETS = (
+ # "/bin/busybox reboot -f". Both are still required to exist in the binary.
+ APPLETS_WITHOUT_SYMLINK = ("poweroff", "reboot")
+ ROOT_DIRS = ("bin", "sbin", "etc", "lib", "lib/paperplane", "proc", "sys", "dev", "run", "tmp",
+-             "mnt/games", "usr/bin", "usr/lib/aarch64-linux-gnu")
++             "mnt/games", "usr/bin")
+ 
+ # Kernel: EXT4_FEATURE_{COMPAT,INCOMPAT,RO_COMPAT}_SUPP in linux/fs/ext4/ext4.h
+ # limit what may be set. Everything else is off, including the journal.
+@@ -187,8 +187,32 @@ HOSTS_FILE = "etc/hosts"
+ CA_BUNDLE = "etc/ssl/certs/ca-certificates.crt"
+ CA_BUNDLE_COUNT = (80, 400)
+ PEM_BEGIN, PEM_END = b"-----BEGIN CERTIFICATE-----", b"-----END CERTIFICATE-----"
+-# Where the root's glibc and its NSS modules are looked up: Debian's multiarch folder (the games root's libraries).
+-LIBRARY_DIRS = ("usr/lib/aarch64-linux-gnu",)
++
++@dataclasses.dataclass(frozen=True)
++class Arch:
++    """The processor a chip's root is for: its name in tools/elf_deps.py, the ELF header's class and machine, Debian's
++    multiarch name (the library folder) and glibc's loader."""
++    title: str
++    elf_class: str
++    machine: int
++    multiarch: str
++    interpreter: str
++
++    @property
++    def lib_dir(self) -> str:
++        return "usr/lib/" + self.multiarch
++
++
++# chip.json's arch, arm64 for a chip that names none.
++ARCHS = {"arm64": Arch("AArch64", "ELF64", 183, "aarch64-linux-gnu", "/lib/ld-linux-aarch64.so.1"),
++         "arm": Arch("ARM", "ELF32", 40, "arm-linux-gnueabihf", "/lib/ld-linux-armhf.so.3")}
++_ARCH = ARCHS["arm64"]
++
++
++def arch() -> Arch:
++    """The architecture of the chip whose pins were read last (load_pins_parts)."""
++    return _ARCH
++
+ 
+ # Where to look for host tools, when they are not on PATH (Homebrew's e2fsprogs is keg-only).
+ EXTRA_TOOL_DIRS = ("/opt/homebrew/bin", "/opt/homebrew/opt/e2fsprogs/sbin", "/usr/local/bin",
+@@ -369,25 +393,21 @@ def extract_deb_member(deb_path: str, member: str) -> bytes:
+ 
+ 
+ def inspect_elf(blob: bytes) -> dict:
+-    """Parses the ELF headers only. Raises unless it is a static AArch64 executable."""
++    """Parses the ELF headers only. Raises unless it is a static executable of the root's architecture."""
+     if blob[:4] != b"\x7fELF":
+         raise BuildError("BusyBox is not an ELF file")
+-    if blob[4] != 2 or blob[5] != 1:
+-        raise BuildError("BusyBox is not a 64-bit little-endian ELF")
++    form = elf_deps.elf_class(blob)
++    if form is None or form["name"] != arch().elf_class:
++        raise BuildError(f"BusyBox is not a little-endian {arch().elf_class}")
+     e_type, e_machine = struct.unpack("<HH", blob[16:20])
+-    if e_machine != 183:
+-        raise BuildError(f"BusyBox e_machine is {e_machine}, expected 183 (AArch64)")
++    if e_machine != arch().machine:
++        raise BuildError(f"BusyBox e_machine is {e_machine}, expected {arch().machine} ({arch().title})")
+     if e_type not in (2, 3):
+         raise BuildError(f"BusyBox e_type is {e_type}, not an executable")
+-    e_phoff = struct.unpack("<Q", blob[32:40])[0]
+-    e_phentsize, e_phnum = struct.unpack("<HH", blob[54:58])
+     has_interp = False
+     has_dynamic = False
+     min_kernel = None
+-    for i in range(e_phnum):
+-        ph = blob[e_phoff + i * e_phentsize:e_phoff + (i + 1) * e_phentsize]
+-        p_type = struct.unpack("<I", ph[:4])[0]
+-        p_offset, _vaddr, _paddr, p_filesz = struct.unpack("<QQQQ", ph[8:40])
++    for p_type, p_offset, _vaddr, p_filesz, _align in elf_deps.program_headers(blob):
+         if p_type == 3:
+             has_interp = True
+         elif p_type == 2:
+@@ -409,7 +429,7 @@ def inspect_elf(blob: bytes) -> dict:
+         raise BuildError("BusyBox has no GNU ABI note, so its minimum kernel is unknown")
+     if min_kernel > MAX_MINIMUM_KERNEL:
+         raise BuildError(f"BusyBox needs kernel {min_kernel}, newer than {'.'.join(map(str, MAX_MINIMUM_KERNEL))}")
+-    return {"class": "ELF64", "machine": "AArch64", "e_type": e_type,
++    return {"class": arch().elf_class, "machine": arch().title, "e_type": e_type,
+             "static": True, "minimum_kernel": ".".join(map(str, min_kernel))}
+ 
+ 
+@@ -766,7 +786,7 @@ DEVICE_FACTS_CONF = "etc/paperplane-device"
  DEVICE_HOOKS_PATH = "lib/paperplane/device-hooks.sh"
  # chips/<chip>/chip.json's "family" (the chip device.json names): the boot module of image/boot/ that writes the
  # device's BOOT and loader range (tools/build_image.py).
@@ -438,7 +722,24 @@ index c9b71565939e7efa21c38e70211596fc3b817f36..5b0e72e599f8bfab67b2b1bf417cf6d4
  # device.json's "pins": the device's own pins file, a .json file of manifest/
  # (manifest/a10mini-v4-image-inputs.json for the A10 Mini V4, manifest/rg-sp-image-inputs.json for the RG SP). Its
  # device.path must be the device's folder. A family builds any device that names its own pins, and refuses one
-@@ -943,6 +943,8 @@ DEVICE_FACT_KEYS = {
+@@ -861,13 +881,15 @@ def merge_pins(chip: dict, part: dict, where: str, path: str = "") -> dict:
+ 
+ def load_pins_parts(repo_root: str, manifest: str, check_part) -> dict:
+     """The device's pins: its own part (manifest) checked by the family's check_part(part, where), merged with the chip
+-    part it names; the chip part names no chip and no device."""
++    part it names; the chip part names no chip and no device. The chip's architecture is arch() from here on."""
++    global _ARCH
+     part = read_pins_part(repo_root, manifest)
+     check_part(part, manifest)
+     chip_rel = part[CHIP_KEY]
+     chip = read_pins_part(repo_root, chip_rel)
+     if CHIP_KEY in chip or "device" in chip:
+         raise BuildError(f"{chip_rel}: a chip part names no chip and no device")
++    _ARCH = ARCHS[chip.get("arch", "arm64")]
+     return merge_pins(chip, part, f"{manifest} and {chip_rel}")
+ 
+ 
+@@ -943,6 +965,8 @@ DEVICE_FACT_KEYS = {
      "PP_GPU_MODULES": r"(?:[a-z0-9_]{1,40}(?: [a-z0-9_]{1,40}){0,15})?",
      "PP_SLEEP_STUB_REGS": r"(?:0x[0-9a-f]{8}(?: 0x[0-9a-f]{8}){0,31})?",
      "PP_WIFI_HOST_NODE": r"(?:[a-z0-9_][A-Za-z0-9_,.@-]{0,63}(?:/[A-Za-z0-9_][A-Za-z0-9_,.@-]{0,63}){0,7})?",
@@ -447,7 +748,113 @@ index c9b71565939e7efa21c38e70211596fc3b817f36..5b0e72e599f8bfab67b2b1bf417cf6d4
      # What the custom menu does on the device, for the menu to read after its first frame (a missing file or key is
      # the menu's built-in value for its platform). No script in system/ reads them. The lid; the headphone jack
      # switching the speaker; a Power tap or the lid sleeping on the charger; the first game's read-ahead; the
-@@ -2102,7 +2104,7 @@ def build_ext4(path: str, stage: str, config_file: str, mke2fs: str, *, sectors:
+@@ -1329,7 +1353,7 @@ def stage_rootfs(stage: str, overlay: str, busybox: bytes, build_id: str, skip=(
+     if os.path.exists(stage):
+         shutil.rmtree(stage)
+     os.makedirs(stage)
+-    for rel in ROOT_DIRS:
++    for rel in ROOT_DIRS + (arch().lib_dir,):
+         os.makedirs(os.path.join(stage, rel), exist_ok=True)
+ 
+     target = os.path.join(stage, "bin", "busybox")
+@@ -1445,8 +1469,8 @@ def stage_games_setup(stage: str, pins: dict, repo_root: str, readme: bytes, dir
+     for rel, tool in tools.items():
+         data = read_pinned(repo_root, tool, "games setup")
+         info = elf_deps.parse_elf(data)
+-        if info["machine"] != "AArch64" or info.get("interp") or info.get("needed"):
+-            raise BuildError(f"{pin_label(tool)}: must be a static AArch64 program")
++        if info["machine"] != arch().title or info.get("interp") or info.get("needed"):
++            raise BuildError(f"{pin_label(tool)}: must be a static {arch().title} program")
+         blobs[rel] = data
+     for rel in (GAMES_TOOL, FAT_REPAIR_TOOL, EXFAT_REPAIR_TOOL, GAMES_LAYOUT_FILE, GAMES_SKEL_DIR):
+         if os.path.lexists(os.path.join(stage, rel)):
+@@ -1490,12 +1514,12 @@ UPDATE_TOOL = "usr/sbin/ppupdate"
+ 
+ 
+ def stage_static_tool(stage: str, rel: str, pin: dict, repo_root: str, what: str) -> bytes:
+-    """A pinned static AArch64 program from the build cache at rel on the root, mode 0755. Refused if anything is
++    """A pinned static program from the build cache at rel on the root, mode 0755. Refused if anything is
+     there already. Returns its bytes."""
+     data = read_pinned(repo_root, pin, what)
+     info = elf_deps.parse_elf(data)
+-    if info["machine"] != "AArch64" or info.get("interp") or info.get("needed"):
+-        raise BuildError(f"{pin_label(pin)}: must be a static AArch64 program")
++    if info["machine"] != arch().title or info.get("interp") or info.get("needed"):
++        raise BuildError(f"{pin_label(pin)}: must be a static {arch().title} program")
+     target = os.path.join(stage, rel)
+     if os.path.lexists(target):
+         raise BuildError(f"{rel} is already on the root: only the builder writes it")
+@@ -1726,12 +1750,19 @@ BUILTIN_NSS_GLIBC = (2, 34)
+ 
+ def elf_version_definitions(blob: bytes) -> list:
+     """The version names an ELF defines (its SHT_GNU_verdef section), read as data. [] if none."""
+-    if blob[:4] != b"\x7fELF" or blob[4] != 2 or blob[5] != 1:
++    form = elf_deps.elf_class(blob)
++    if form is None:
+         return []
+     try:
+-        shoff, = struct.unpack_from("<Q", blob, 0x28)
+-        shentsize, shnum = struct.unpack_from("<HH", blob, 0x3A)
+-        sections = [struct.unpack_from("<IIQQQQIIQQ", blob, shoff + i * shentsize) for i in range(shnum)]
++        if form["name"] == "ELF64":
++            shoff, = struct.unpack_from("<Q", blob, 0x28)
++            shentsize, shnum = struct.unpack_from("<HH", blob, 0x3A)
++            header = "<IIQQQQIIQQ"
++        else:
++            shoff, = struct.unpack_from("<I", blob, 0x20)
++            shentsize, shnum = struct.unpack_from("<HH", blob, 0x2E)
++            header = "<IIIIIIIIII"
++        sections = [struct.unpack_from(header, blob, shoff + i * shentsize) for i in range(shnum)]
+         names = []
+         for sh in sections:
+             if sh[1] != 0x6FFFFFFD:  # SHT_GNU_verdef
+@@ -1766,11 +1797,8 @@ def glibc_of_libc(name: str, blob: bytes):
+ 
+ def root_glibc(root):
+     """The same for a root (StageRoot or Ext4Root)."""
+-    for directory in LIBRARY_DIRS:
+-        final = resolve_in_root(root, f"/{directory}/libc.so.6")
+-        if final is not None:
+-            return glibc_of_libc(final, root.read(final))
+-    return None
++    final = resolve_in_root(root, f"/{arch().lib_dir}/libc.so.6")
++    return None if final is None else glibc_of_libc(final, root.read(final))
+ 
+ 
+ def stage_name_lookup(stage: str, users: dict) -> dict:
+@@ -2004,18 +2032,14 @@ def check_network_root(root) -> tuple:
+     for name in users["unknown"]:
+         problems.append(f"{name}: dynamic, but its imports can't be read (no DT_HASH or DT_GNU_HASH)")
+ 
+-    libc = None
+-    for directory in LIBRARY_DIRS:
+-        libc = libc or resolve_in_root(root, f"/{directory}/libc.so.6")
++    libc = resolve_in_root(root, f"/{arch().lib_dir}/libc.so.6")
+     version = re.fullmatch(r"libc-(\d+\.\d+)\.so", os.path.basename(libc or "")) if libc else None
+     glibc = root_glibc(root)
+     modules = {}
+     # From glibc 2.34 (BUILTIN_NSS_GLIBC) the files and dns lookups are inside libc.so.6: no module is loaded by
+     # name, so none is needed; the files below still are.
+     for soname in () if glibc is not None and glibc >= BUILTIN_NSS_GLIBC else nss_modules_for(users):
+-        final = None
+-        for directory in LIBRARY_DIRS:
+-            final = final or resolve_in_root(root, f"/{directory}/{soname}")
++        final = resolve_in_root(root, f"/{arch().lib_dir}/{soname}")
+         modules[soname] = final
+         stem = soname.split(".so", 1)[0]
+         if final is None:
+@@ -2024,8 +2048,8 @@ def check_network_root(root) -> tuple:
+             problems.append(f"{soname}: libc.so.6 is not a libc-X.Y.so, so the glibc build can't be matched")
+         elif os.path.basename(final) != f"{stem}-{version.group(1)}.so":
+             problems.append(f"{soname} is {final}, not from libc's glibc {version.group(1)}")
+-        elif elf_deps.parse_elf(root.read(final)).get("machine") != "AArch64":
+-            problems.append(f"{soname} is not AArch64")
++        elif elf_deps.parse_elf(root.read(final)).get("machine") != arch().title:
++            problems.append(f"{soname} is not {arch().title}")
+     report["nss_modules"] = modules
+     if glibc is not None and glibc >= BUILTIN_NSS_GLIBC:
+         report["nss_modules"] = {"built_in": f"glibc {glibc[0]}.{glibc[1]}: files and dns are inside libc.so.6; no "
+@@ -2102,7 +2126,7 @@ def build_ext4(path: str, stage: str, config_file: str, mke2fs: str, *, sectors:
  
  
  def remove_label_long_name(path: str, label: str = FAT_LABEL) -> None:
@@ -456,7 +863,7 @@ index c9b71565939e7efa21c38e70211596fc3b817f36..5b0e72e599f8bfab67b2b1bf417cf6d4
  
      U-Boot's directory walk would otherwise report the label as a file called
      BOOT. That is harmless at source level, and a label with no long name is the
-@@ -2116,6 +2118,8 @@ def remove_label_long_name(path: str, label: str = FAT_LABEL) -> None:
+@@ -2116,6 +2140,8 @@ def remove_label_long_name(path: str, label: str = FAT_LABEL) -> None:
          root = (reserved + fats * fat_sectors) * SECTOR
          fh.seek(root)
          first, second = fh.read(32), fh.read(32)
@@ -477,11 +884,597 @@ index 49f5d085625a2fda61bf18f18e19f681d0b2e12b..8a5984ce018863b1611efb3ec98c094b
      ("PP_CAP_LID", ("capabilities.lid", _flag)),
      ("PP_CAP_JACK_SPEAKER", ("capabilities.jack_speaker", _flag)),
      ("PP_CAP_SLEEP_ON_CHARGER", ("capabilities.sleep_on_charger", _flag)),
+diff --git a/image/games.py b/image/games.py
+index 1854a9a9fc8b772be384e7e455bc0597c87ba2b9..e279a716395bbeffc66d5a82fa7cb90547a931c3 100644
+--- a/image/games.py
++++ b/image/games.py
+@@ -40,21 +40,22 @@ SYMLINK_HOPS = 16
+ 
+ 
+ def check_no_libraries(stage: str) -> dict:
+-    """No libraries: every ELF on the root must be static AArch64. Returns {path: sha256}."""
++    """No libraries: every ELF on the root must be static and of its architecture. Returns {path: sha256}."""
+     found, problems = {}, []
++    title = common.arch().title
+     root = common.StageRoot(stage)
+     for path in root.files():
+         blob = root.read(path)
+         if blob[:4] != b"\x7fELF":
+             continue
+         info = elf_deps.parse_elf(blob)
+-        if info.get("machine") != "AArch64":
+-            problems.append(f"{path} is not AArch64")
++        if info.get("machine") != title:
++            problems.append(f"{path} is not {title}")
+         elif info.get("interp") or info.get("needed"):
+             problems.append(f"{path} needs {info.get('interp') or ''} {' '.join(info.get('needed') or [])}".rstrip())
+         found[path] = sha256_bytes(blob)
+     if problems:
+-        raise BuildError("these images have no libraries, so every program must be static AArch64: "
++        raise BuildError(f"these images have no libraries, so every program must be static {title}: "
+                          + "; ".join(problems))
+     return found
+ 
+@@ -64,18 +65,26 @@ def check_no_libraries(stage: str) -> dict:
+ # and the frontend's programs may be dynamic. Without --libs nothing here runs and the image has no libraries
+ # (check_no_libraries).
+ 
+-# glibc 2.41's default search path for aarch64, in order, with no ld.so.cache (`ld.so --help` of this glibc,
+-# "Search path"). The builder resolves with exactly this path.
+-GAMES_SEARCH_PATH = ("lib/aarch64-linux-gnu", "usr/lib/aarch64-linux-gnu", "lib", "usr/lib")
+-GAMES_INTERPRETER = "/lib/ld-linux-aarch64.so.1"
+-# Paths only the builder writes when games are on: the library folder, ALSA's data, the modules and
+-# the loader's two links. A frontend or overlay file there is refused.
+-GAMES_LIB_DIR = "usr/lib/aarch64-linux-gnu"
+ # glvnd's EGL vendor folder: Mesa's 50_mesa.json, which glvnd's libEGL.so.1 reads to find libEGL_mesa.so.0.
+ GLVND_VENDOR_DIR = "usr/share/glvnd/egl_vendor.d"
+-GAMES_OWNED_PREFIXES = (GAMES_LIB_DIR + "/", "usr/share/alsa/", "lib/modules/", "lib/aarch64-linux-gnu/",
+-                        GLVND_VENDOR_DIR + "/")
+-GAMES_OWNED_FILES = ("lib/ld-linux-aarch64.so.1", "usr/lib/ld-linux-aarch64.so.1")
++
++
++def search_path() -> tuple:
++    """glibc 2.41's default search path, in order, with no ld.so.cache (`ld.so --help` of this glibc, "Search path").
++    The builder resolves with exactly this path."""
++    multiarch = common.arch().multiarch
++    return (f"lib/{multiarch}", f"usr/lib/{multiarch}", "lib", "usr/lib")
++
++
++def owned_paths() -> tuple:
++    """(prefixes, files) only the builder writes when games are on: the library folder, ALSA's data, the modules and
++    the loader's two links. A frontend or overlay file there is refused."""
++    arch = common.arch()
++    loader = arch.interpreter.lstrip("/")
++    return ((arch.lib_dir + "/", "usr/share/alsa/", "lib/modules/", f"lib/{arch.multiarch}/", GLVND_VENDOR_DIR + "/"),
++            (loader, "usr/" + loader))
++
++
+ MODULES_ROOT = "lib/modules"
+ MODULES_DEP = "modules.dep"
+ MODULES_LIST_FILE = common.MODULES_LIST_CONF   # boot.sh's list, loaded before the menu: stays empty
+@@ -91,30 +100,31 @@ DT_VERDEF, DT_VERDEFNUM, DT_VERNEED, DT_VERNEEDNUM = 0x6ffffffc, 0x6ffffffd, 0x6
+ STB_WEAK = 2
+ VER_FLG_WEAK = 2
+ VERSYM_HIDDEN = 0x8000
+-EM_AARCH64 = 183
+ 
+ 
+ def load_games_pins(pins: dict, where: str = PINS) -> dict:
+     """The manifest's games section: libs {manifest, default_dir}, mesa {manifest, default_dir,
+-    device_files}, modules {<kernel build>: {archive, archive_sha256, kernel_raw, uname_r, vermagic,
++    device_files} (none for a chip without a GPU, whose module builds have no load and files), modules {<kernel build>: {archive, archive_sha256, kernel_raw, uname_r, vermagic,
+     load, files}}; optional glvnd {manifest, default_dir} (glvnd's run-time libraries, a set of their own
+     beside the library set). A module build may name more sets the menu loads after its first frame (such as the
+     RK3326's sound and DDR rate drivers): sets {name: {load: [module names], files: {path.ko: sha256}, why}}, each
+     set's files exactly the modules.dep closure of its load names (load_module_tree)."""
+     games = pins.get("games")
+-    if not isinstance(games, dict) or not all(isinstance(games.get(k), dict) for k in ("libs", "mesa", "modules")):
++    if not isinstance(games, dict) or not all(isinstance(games.get(k), dict) for k in ("libs", "modules")) or \
++            not isinstance(games.get("mesa", {}), dict):
+         raise BuildError(f"{where}: games needs libs, mesa and modules")
++    gpu = "mesa" in games
+     if "glvnd" in games and not isinstance(games["glvnd"], dict):
+         raise BuildError(f"{where}: games needs libs, mesa and modules")
+-    for key in ("libs", "mesa") + (("glvnd",) if "glvnd" in games else ()):
++    for key in ("libs",) + tuple(k for k in ("mesa", "glvnd") if k in games):
+         item = games[key]
+         if not (_inside(item.get("manifest")) and _inside(item.get("default_dir"))):
+             raise BuildError(f"{where}: games.{key} needs manifest and default_dir inside the repository")
+-    files = games["mesa"].get("device_files")
+-    if not (isinstance(files, list) and files and all(_inside(f) for f in files)):
++    files = games["mesa"].get("device_files") if gpu else None
++    if gpu and not (isinstance(files, list) and files and all(_inside(f) for f in files)):
+         raise BuildError(f"{where}: games.mesa.device_files must list the run-time files")
+     for build, item in games["modules"].items():
+-        keys = {"archive", "archive_sha256", "kernel_raw", "uname_r", "vermagic", "load", "files"}
++        keys = {"archive", "archive_sha256", "kernel_raw", "uname_r", "vermagic"} | ({"load", "files"} if gpu else set())
+         if isinstance(item, dict) and "hdmi_audio" in item:
+             keys = keys | {"hdmi_audio"}
+             audio = item["hdmi_audio"]
+@@ -141,13 +151,13 @@ def load_games_pins(pins: dict, where: str = PINS) -> dict:
+                     for name, one in named.items()):
+                 raise BuildError(f"{where}: games.modules.{build}.sets: {{name: {{load: [module names], files "
+                                  "{path.ko: sha256}, why}}}, a name of its own (not gpu, wifi, bt, ports, hdmi_audio)")
+-        if not isinstance(item, dict) or set(item) != keys or not isinstance(item["files"], dict) or \
++        if not isinstance(item, dict) or set(item) != keys or (gpu and (not isinstance(item["files"], dict) or \
+                 not item["files"] or not all(_inside(p) and p.endswith(".ko") and re.fullmatch(r"[0-9a-f]{64}", str(s))
+                                              for p, s in item["files"].items()) or \
++                not ENTRY_NAME.fullmatch(str(item["load"])))) or \
+                 not re.fullmatch(r"[0-9a-f]{64}", str(item["archive_sha256"])) or \
+                 not (_inside(item["archive"]) and _inside(item["kernel_raw"])) or \
+-                str(item["vermagic"]).split(" ")[0] != item["uname_r"] or \
+-                not ENTRY_NAME.fullmatch(str(item["load"])):
++                str(item["vermagic"]).split(" ")[0] != item["uname_r"]:
+             raise BuildError(f"{where}: games.modules.{build}: {sorted(keys)}, files {{path.ko: sha256}}, "
+                              "the vermagic starting with uname_r")
+     return games
+@@ -269,9 +279,10 @@ def load_lib_set(libs_dir: str, rel: str) -> dict:
+             raise BuildError(f"libs: {rel}: {path} has mode {oct(mode)}")
+     out = {p: ({"link": t["link"]} if "link" in t else {"data": t["data"], "mode": modes[p]})
+            for p, t in tree.items()}
++    prefixes, names = owned_paths()
+     for path in out:
+-        if not (path.startswith(GAMES_OWNED_PREFIXES) or path in GAMES_OWNED_FILES):
+-            raise BuildError(f"libs: {path} is outside the library paths {GAMES_OWNED_PREFIXES + GAMES_OWNED_FILES}")
++        if not (path.startswith(prefixes) or path in names):
++            raise BuildError(f"libs: {path} is outside the library paths {prefixes + names}")
+     return {"files": out, "manifest": rel, "manifest_sha256": digest, "dir": libs_dir}
+ 
+ 
+@@ -286,6 +297,7 @@ def load_games_mesa(mesa_dir: str, games: dict) -> dict:
+     links = {i["path"]: i["target"] for i in install.get("links") or []}
+     tree = read_tree(mesa_dir, "mesa")
+     check_tree_against(tree, files, links, "mesa", rel)
++    lib_dir = common.arch().lib_dir
+     out = {}
+     for path in games["mesa"]["device_files"]:
+         if path not in files:
+@@ -296,12 +308,12 @@ def load_games_mesa(mesa_dir: str, games: dict) -> dict:
+                 library = vendor["ICD"]["library_path"]
+             except (ValueError, KeyError, TypeError):
+                 raise BuildError(f"mesa: {path} is not a glvnd EGL vendor file")
+-            if "/" in library or f"{GAMES_LIB_DIR}/{library}" not in [l for l in links] + list(files):
++            if "/" in library or f"{lib_dir}/{library}" not in [l for l in links] + list(files):
+                 raise BuildError(f"mesa: {path} names {library!r}, which is not a library of {rel}")
+             out[path] = {"data": tree[path]["data"], "mode": 0o644}
+             continue
+-        if not path.startswith(GAMES_LIB_DIR + "/"):
+-            raise BuildError(f"mesa: {path} is outside {GAMES_LIB_DIR}")
++        if not path.startswith(lib_dir + "/"):
++            raise BuildError(f"mesa: {path} is outside {lib_dir}")
+         out[path] = {"data": tree[path]["data"], "mode": 0o644}
+         info = elf_dynamic(out[path]["data"], path)
+         soname = info["soname"]
+@@ -375,7 +387,7 @@ def load_module_tree(kernel_dir: str, build: str, item: dict, kernels: dict, gpu
+     files the closure of its load names). wifi: None or {"order": [{name, path}], "files": {path: sha256}}: the
+     closure of the last module (with "closure_of_all", of every module: a USB chip's host controller is no dependency
+     of its driver), each module after its dependencies. bt: None or the same form with no single top module: every
+-    dependency in the set, before it. ports: None or {path: sha256}, loop and squashfs. netapps: None or {path: sha256},
++    dependency in the set (a USB chip's: or in Wi-Fi's), before it. ports: None or {path: sha256}, loop and squashfs. netapps: None or {path: sha256},
+     tun (Tailscale's TUN driver).
+     Returns {build, uname_r, vermagic, files {rel: data}, dep_text, report, sets}."""
+     uname, magic = item["uname_r"], item["vermagic"]
+@@ -394,7 +406,7 @@ def load_module_tree(kernel_dir: str, build: str, item: dict, kernels: dict, gpu
+         raise BuildError(f"modules: {path} is {found[:12]}, not the pinned {build} archive "
+                          f"{item['archive_sha256'][:12]} ({where})")
+     prefix = f"{MODULES_ROOT}/{uname}/"
+-    pinned = dict(item["files"]) if gpu else {}
++    pinned = dict(item.get("files", {})) if gpu else {}
+     # The TV's sound: the audio hub's modules of a kernel that has them (h1), staged with the
+     # GPU's so that the menu can load them at the first plug (BusyBox's modprobe, modules.dep); never loaded at boot.
+     audio = item.get("hdmi_audio") if gpu else None
+@@ -434,8 +446,8 @@ def load_module_tree(kernel_dir: str, build: str, item: dict, kernels: dict, gpu
+             if not m or m.group(1).decode("utf-8", "replace") != magic:
+                 raise BuildError(f"modules: {rel} has vermagic {m and m.group(1).decode('utf-8', 'replace')!r}, "
+                                  f"not {magic!r}: a module of another kernel")
+-            if data[:4] != b"\x7fELF" or struct.unpack_from("<H", data, 18)[0] != EM_AARCH64:
+-                raise BuildError(f"modules: {rel} is not an AArch64 ELF file")
++            if data[:4] != b"\x7fELF" or struct.unpack_from("<H", data, 18)[0] != common.arch().machine:
++                raise BuildError(f"modules: {rel} is not an {common.arch().title} ELF file")
+             files[rel] = data
+             report[f"/{prefix}{rel}"] = {"sha256": sha, "bytes": len(data), "vermagic": magic, "mode": "0644"}
+     deps = {}
+@@ -444,7 +456,7 @@ def load_module_tree(kernel_dir: str, build: str, item: dict, kernels: dict, gpu
+             mod, rest = line.split(":", 1)
+             deps[mod.strip()] = rest.split()
+     sets, staged = {}, set()
+-    if gpu:
++    if gpu and "load" in item:
+         load = [r for r in item["files"] if os.path.basename(r) == item["load"] + ".ko"]
+         if len(load) != 1:
+             raise BuildError(f"modules: games.modules.{build}.load {item['load']} is not one of its files")
+@@ -494,7 +506,9 @@ def load_module_tree(kernel_dir: str, build: str, item: dict, kernels: dict, gpu
+         if not order or set(order) != set(bt["files"]):
+             raise BuildError(f"modules: the wireless section's bluetooth modules {sorted(order)} are not the files pinned for "
+                              f"{build} {sorted(bt['files'])} ({where} bluetooth.modules.{build})")
+-        names_before, paths_before = [], []
++        # A USB chip's load after Wi-Fi's (ppbt host_need), the host controller's among them.
++        first = wifi["order"] if wifi and wifi.get("closure_of_all") else []
++        names_before, paths_before = [m["name"] for m in first], [m["path"] for m in first]
+         for m in bt["order"]:
+             info = common.module_info(files[m["path"]])
+             if info["name"] not in (None, m["name"]):
+@@ -553,7 +567,7 @@ def load_module_tree(kernel_dir: str, build: str, item: dict, kernels: dict, gpu
+     dep_text = "".join(line + "\n" for line in dep_lines if ":" in line and line.split(":", 1)[0].strip() in staged)
+     return {"build": build, "uname_r": uname, "vermagic": magic, "files": {r: files[r] for r in sorted(staged)},
+             "dep_text": dep_text, "archive": item["archive"], "archive_sha256": found,
+-            "load": item["load"] if gpu else None, "report": {k: v for k, v in report.items()
++            "load": item.get("load") if gpu else None, "report": {k: v for k, v in report.items()
+                                                               if k[len(prefix) + 1:] in staged},
+             "sets": sets}
+ 
+@@ -621,11 +635,10 @@ def load_games_modules(kernel_dir: str, kernels: dict, games: dict, pins: dict,
+ 
+ def stage_games(stage: str, libs, mesa, trees: dict) -> dict:
+     """Writes the library set, Mesa's run-time files (both None when games are off) and the module
+-    trees onto the staged root. Refused: anything already at a path the builder owns (GAMES_OWNED_*
++    trees onto the staged root. Refused: anything already at a path the builder owns (owned_paths
+     with games on, lib/modules/ always), a path given twice, a module list (/etc/paperplane-modules)
+     that is not empty. Returns the report."""
+-    owned_prefixes = GAMES_OWNED_PREFIXES if libs is not None else (MODULES_ROOT + "/",)
+-    owned_files = GAMES_OWNED_FILES if libs is not None else ()
++    owned_prefixes, owned_files = owned_paths() if libs is not None else ((MODULES_ROOT + "/",), ())
+     for base, _dirs, names in os.walk(stage):
+         for name in names:
+             rel = os.path.relpath(os.path.join(base, name), stage).replace(os.sep, "/")
+@@ -664,30 +677,26 @@ def stage_games(stage: str, libs, mesa, trees: dict) -> dict:
+ 
+ 
+ def elf_dynamic(blob: bytes, label: str) -> dict:
+-    """What the dynamic loader reads from an ELF64 little-endian file, as data: machine, type,
++    """What the dynamic loader reads from a little-endian ELF file, as data: machine, type,
+     interpreter, DT_NEEDED, DT_SONAME, RUNPATH/RPATH, the version needs {file: {index: (name, weak)}},
+     the version definitions {index: name}, and the dynamic symbols (name, bind, defined, version
+     index, hidden). Sizes come from DT_HASH or DT_GNU_HASH, as the loader finds them."""
+     if len(blob) < 64 or blob[:4] != b"\x7fELF":
+         raise BuildError(f"{label}: not an ELF file")
+-    if blob[4] != 2 or blob[5] != 1:
+-        return {"machine": None, "elf64": False}
++    form = common.elf_deps.elf_class(blob)
++    if form is None:
++        return {"machine": None}
+     e_type, e_machine = struct.unpack_from("<HH", blob, 16)
+-    e_phoff = struct.unpack_from("<Q", blob, 32)[0]
+-    e_phentsize, e_phnum = struct.unpack_from("<HH", blob, 54)
+     interp, dynamic, loads = None, None, []
+     try:
+-        for i in range(e_phnum):
+-            at = e_phoff + i * e_phentsize
+-            p_type = struct.unpack_from("<I", blob, at)[0]
+-            p_offset, p_vaddr, _paddr, p_filesz = struct.unpack_from("<QQQQ", blob, at + 8)
++        for p_type, p_offset, p_vaddr, p_filesz, _align in common.elf_deps.program_headers(blob):
+             if p_type == 3:
+                 interp = blob[p_offset:p_offset + p_filesz].rstrip(b"\0").decode("utf-8", "replace")
+             elif p_type == 2:
+                 dynamic = (p_offset, p_filesz)
+             elif p_type == 1:
+                 loads.append((p_vaddr, p_offset, p_filesz))
+-        out = {"machine": e_machine, "elf64": True, "type": e_type, "interp": interp, "needed": [],
++        out = {"machine": e_machine, "type": e_type, "interp": interp, "needed": [],
+                "soname": None, "runpath": [], "verneed": {}, "verdef": {}, "symbols": []}
+         if dynamic is None:
+             return out
+@@ -701,9 +710,10 @@ def elf_dynamic(blob: bytes, label: str) -> dict:
+         tags, needed, runs = {}, [], []
+         pos, end = dynamic
+         end += pos
+-        while pos + 16 <= end:
+-            tag, val = struct.unpack_from("<qQ", blob, pos)
+-            pos += 16
++        size = struct.calcsize(form["dyn"])
++        while pos + size <= end:
++            tag, val = struct.unpack_from(form["dyn"], blob, pos)
++            pos += size
+             if tag == 0:
+                 break
+             if tag == DT_NEEDED:
+@@ -746,13 +756,14 @@ def elf_dynamic(blob: bytes, label: str) -> dict:
+                     break
+                 p += vd_next
+         if DT_SYMTAB in tags:
+-            symtab, entsize = at(tags[DT_SYMTAB]), tags.get(DT_SYMENT, 24)
++            layout, places = form["sym"]
++            symtab, entsize = at(tags[DT_SYMTAB]), tags.get(DT_SYMENT, struct.calcsize(layout))
+             if DT_HASH in tags:
+                 count = struct.unpack_from("<I", blob, at(tags[DT_HASH]) + 4)[0]
+             elif DT_GNU_HASH in tags:
+                 h = at(tags[DT_GNU_HASH])
+                 nbuckets, symoffset, bloom_size, _shift = struct.unpack_from("<IIII", blob, h)
+-                buckets_at = h + 16 + 8 * bloom_size
++                buckets_at = h + 16 + form["bloom"] * bloom_size
+                 buckets = struct.unpack_from(f"<{nbuckets}I", blob, buckets_at)
+                 count = max([symoffset] + list(buckets))
+                 if count > symoffset:
+@@ -764,27 +775,29 @@ def elf_dynamic(blob: bytes, label: str) -> dict:
+                 raise BuildError(f"{label}: a dynamic symbol table with no hash table: its size is unknown")
+             versym = at(tags[DT_VERSYM]) if DT_VERSYM in tags else None
+             for index in range(1, count):
+-                s = symtab + index * entsize
+-                name_off, info, _other, shndx = struct.unpack_from("<IBBH", blob, s)
++                fields = struct.unpack_from(layout, blob, symtab + index * entsize)
++                name_off, info, shndx = (fields[p] for p in places)
+                 if not name_off:
+                     continue
+                 ver = struct.unpack_from("<H", blob, versym + 2 * index)[0] if versym is not None else 1
+                 out["symbols"].append((text(name_off), info >> 4, shndx != 0, ver & 0x7FFF,
+                                        bool(ver & VERSYM_HIDDEN)))
+         return out
+-    except (struct.error, ValueError, IndexError) as exc:
++    except (struct.error, ValueError, IndexError, common.elf_deps.NotElf) as exc:
+         raise BuildError(f"{label}: unreadable ELF dynamic section: {exc}")
+ 
+ 
+ def check_games_root(stage: str, frontend, extra: tuple = (), ports: dict = None, only=None,
+-                     search_path: tuple = GAMES_SEARCH_PATH) -> dict:
+-    """Every ELF on the root is AArch64. Those in the library folder, under the frontend's folder, in extra
++                     search: tuple = None) -> dict:
++    """Every ELF on the root is of its architecture. Those in the library folder, under the frontend's folder, in extra
+     (Bluetooth's BT_PROGRAMS) and, with Ports, those of ports.LOAD_RULES may be dynamic and must load as glibc would:
+-    the interpreter /lib/ld-linux-aarch64.so.1 on the root, every DT_NEEDED found on search_path (links followed
++    the architecture's interpreter on the root, every DT_NEEDED found on the search path (links followed
+     inside the root), every needed version and non-weak undefined symbol defined in its load scope (breadth first),
+     RUNPATH absent or empty. Every other ELF must be static. only: these root paths in place of the walk of the root
+-    (the RK3326's Ports check). search_path defaults to glibc's (GAMES_SEARCH_PATH); the RK3326's start.sh puts the
+-    frontend's ml/ first. Returns the report; refuses with every problem found."""
++    (the RK3326's Ports check). search: the search path, glibc's when None; the RK3326's start.sh puts the frontend's
++    ml/ first. Returns the report; refuses with every problem found."""
++    arch, folders = common.arch(), search or search_path()
++    lib_dir = arch.lib_dir
+     front = frontend_folder(frontend) + "/" if frontend else None
+     parsed, problems, warnings, consumers = {}, [], [], []
+ 
+@@ -795,8 +808,8 @@ def check_games_root(stage: str, frontend, extra: tuple = (), ports: dict = None
+         return parsed[rel]
+ 
+     for rel in only or ():
+-        if info_for(rel).get("machine") != EM_AARCH64:
+-            problems.append(f"/{rel} is not AArch64")
++        if info_for(rel).get("machine") != arch.machine:
++            problems.append(f"/{rel} is not {arch.title}")
+         else:
+             consumers.append(rel)
+     for base, _dirs, names in os.walk(stage) if only is None else ():
+@@ -809,11 +822,11 @@ def check_games_root(stage: str, frontend, extra: tuple = (), ports: dict = None
+                 if fh.read(4) != b"\x7fELF":
+                     continue
+             info = info_for(rel)
+-            if info.get("machine") != EM_AARCH64:
+-                problems.append(f"/{rel} is not AArch64")
++            if info.get("machine") != arch.machine:
++                problems.append(f"/{rel} is not {arch.title}")
+                 continue
+             dynamic = bool(info["interp"] or info["needed"])
+-            if rel.startswith(GAMES_LIB_DIR + "/") or (front and rel.startswith(front)) or rel in extra or \
++            if rel.startswith(lib_dir + "/") or (front and rel.startswith(front)) or rel in extra or \
+                     (ports and (rel in ports["programs"] or rel.startswith(ports["dynload"]))):
+                 consumers.append(rel)
+             elif dynamic:
+@@ -827,13 +840,13 @@ def check_games_root(stage: str, frontend, extra: tuple = (), ports: dict = None
+         out = []
+         for run in info_for(owner)["runpath"] or ():
+             for e in run.split(":"):
+-                if e.startswith("/" + GAMES_LIB_DIR + "/") and ".." not in e.split("/") and \
++                if e.startswith("/" + lib_dir + "/") and ".." not in e.split("/") and \
+                         os.path.isdir(os.path.join(stage, *e.strip("/").split("/"))):
+                     out.append(e.strip("/"))
+         return tuple(out)
+ 
+     def lookup(soname, owner=None):
+-        for folder in (own_path(owner) if owner else ()) + tuple(search_path):
++        for folder in (own_path(owner) if owner else ()) + tuple(folders):
+             final = resolve_on_stage(stage, f"/{folder}/{soname}")
+             if final is not None and os.path.isfile(os.path.join(stage, *final.split("/"))):
+                 return final
+@@ -845,9 +858,9 @@ def check_games_root(stage: str, frontend, extra: tuple = (), ports: dict = None
+         entry = {"interp": info["interp"], "needed": info["needed"], "libraries": {}}
+         if info["interp"] is not None:
+             target = resolve_on_stage(stage, info["interp"]) if info["interp"].startswith("/") else None
+-            if info["interp"] != GAMES_INTERPRETER:
+-                problems.append(f"/{rel} names the interpreter {info['interp']}, not {GAMES_INTERPRETER}")
+-            elif target is None or info_for(target).get("machine") != EM_AARCH64:
++            if info["interp"] != arch.interpreter:
++                problems.append(f"/{rel} names the interpreter {info['interp']}, not {arch.interpreter}")
++            elif target is None or info_for(target).get("machine") != arch.machine:
+                 problems.append(f"/{rel}: its interpreter {info['interp']} is not on the root")
+             else:
+                 entry["interp_resolves_to"] = "/" + target
+@@ -856,9 +869,9 @@ def check_games_root(stage: str, frontend, extra: tuple = (), ports: dict = None
+             inside = set(own_path(rel))
+             if any(e and e.strip("/") not in inside for e in entries):
+                 problems.append(f"/{rel} has RUNPATH/RPATH {info['runpath']}: libraries come from the default path "
+-                                f"only, or a folder of /{GAMES_LIB_DIR}/ on the root")
++                                f"only, or a folder of /{lib_dir}/ on the root")
+             elif any(entries):
+-                warnings.append(f"/{rel} has the RUNPATH {info['runpath']} (a folder of /{GAMES_LIB_DIR}/ on the root); "
++                warnings.append(f"/{rel} has the RUNPATH {info['runpath']} (a folder of /{lib_dir}/ on the root); "
+                                 "its own libraries are looked up there first, as glibc does")
+             else:
+                 warnings.append(f"/{rel} has a RUNPATH of empty entries {info['runpath']!r} (glibc reads an empty "
+@@ -876,11 +889,11 @@ def check_games_root(stage: str, frontend, extra: tuple = (), ports: dict = None
+                 final = lookup(soname, owner)
+                 if final is None:
+                     problems.append(f"/{rel}: {soname} (needed by /{owner}) is not found in "
+-                                    f"{', '.join('/' + f for f in search_path)}")
++                                    f"{', '.join('/' + f for f in folders)}")
+                     by_name[soname] = None
+                     continue
+-                if info_for(final).get("machine") != EM_AARCH64:
+-                    problems.append(f"/{rel}: {soname} at /{final} is not AArch64")
++                if info_for(final).get("machine") != arch.machine:
++                    problems.append(f"/{rel}: {soname} at /{final} is not {arch.title}")
+                     by_name[soname] = None
+                     continue
+                 by_name[soname] = final
+@@ -931,7 +944,7 @@ def check_games_root(stage: str, frontend, extra: tuple = (), ports: dict = None
+         raise BuildError("libraries: " + "; ".join(dict.fromkeys(problems)))
+     used = sorted({lib for e in report.values() for lib in e["libraries"].values()})
+     return {"consumers": report, "libraries_used": used, "warnings": warnings,
+-            "search_path": ["/" + f for f in search_path], "interpreter": GAMES_INTERPRETER}
++            "search_path": ["/" + f for f in folders], "interpreter": arch.interpreter}
+ 
+ # The root's room (PaperPlane's mke2fs, common.build_ext4: 4 KiB blocks; the family's layout and inodes, 16384 of 256
+ # bytes, 4 MiB of tables, for the Ports libraries' many files): checked before the root is packed, so that a root
+@@ -1052,14 +1065,14 @@ def code_lines(text: str):
+ # the build's own pins file) and its bytes, read as data. Every chip's.
+ 
+ def load_busybox_boot_pin(pins: dict, manifest: str, repo_root: str) -> dict:
+-    """The small start-up BusyBox's pin: the manifest's busybox_boot (package and output: the build cache's file,
+-    variant, sha256, bytes, pins_file) and the build's own pins file (packages/busybox/pins.json, read only:
+-    outputs.<variant> and config.applets), which must agree. Returns {package, output, variant, sha256,
+-    bytes, applets, pins_file}."""
++    """The small start-up BusyBox's pin: the manifest's busybox_boot (package and output, and chip for a chip's own
++    build: the build cache's file; variant, sha256, bytes, pins_file) and the build's own pins file
++    (packages/busybox/pins.json, read only: outputs.<variant> and config.applets), which must agree. Returns {package,
++    chip, output, variant, sha256, bytes, applets, pins_file}."""
+     item = pins.get("busybox_boot")
+     keys = {"comment", "package", "output", "variant", "sha256", "bytes", "pins_file"}
+-    if not isinstance(item, dict) or set(item) != keys:
+-        raise common.BuildError(f"{manifest}: busybox_boot needs exactly {sorted(keys)}")
++    if not isinstance(item, dict) or set(item) - {"chip"} != keys:
++        raise common.BuildError(f"{manifest}: busybox_boot needs exactly {sorted(keys)}, and chip for a chip's own build")
+     if not (isinstance(item["package"], str) and isinstance(item["output"], str) and common.inside(item["pins_file"])
+             and isinstance(item["variant"], str) and re.fullmatch(r"[0-9a-f]{64}", str(item["sha256"]))
+             and isinstance(item["bytes"], int)):
+@@ -1082,9 +1095,8 @@ def load_busybox_boot_pin(pins: dict, manifest: str, repo_root: str) -> dict:
+                                                           for a in applets)):
+         raise common.BuildError(f"busybox-boot: {item['pins_file']} has no config.applets list")
+     # pinned_by: the pins file that holds busybox_boot, the chip part (load_pins).
+-    return {"package": item["package"], "output": item["output"], "variant": item["variant"], "sha256": item["sha256"],
+-            "bytes": item["bytes"], "applets": sorted(applets), "pins_file": item["pins_file"],
+-            "pinned_by": pins.get(common.CHIP_KEY, manifest)}
++    return {**{key: item[key] for key in ("package", "chip", "output", "variant", "sha256", "bytes") if key in item},
++            "applets": sorted(applets), "pins_file": item["pins_file"], "pinned_by": pins.get(common.CHIP_KEY, manifest)}
+ 
+ 
+ def busybox_boot_file(pin: dict, repo_root: str) -> str:
+diff --git a/image/netapps.py b/image/netapps.py
+index 0d2315cb42750bb1fdc80bbd547e8e2a0384bee4..1b48da40e898e9b09ba99abc9be4e655ba9f8096 100644
+--- a/image/netapps.py
++++ b/image/netapps.py
+@@ -71,7 +71,7 @@ def read_member(archive: str, member: str, label: str) -> bytes:
+ 
+ def read_binaries(netapps: dict, kernels: dict, repo_root: str = None) -> dict:
+     """Each program from its tarball in the download cache, checked against its pin (sha256 and bytes) and as a
+-    static AArch64 program every kernel of the image runs (wireless.check_static_program)."""
++    static program every kernel of the image runs (wireless.check_static_program)."""
+     out, tarballs = {}, {}
+     for name, pin in netapps["binaries"].items():
+         label = f"{NETAPPS_KEY}: {pin['package']} {pin['member']}"
+diff --git a/image/ports.py b/image/ports.py
+index 1710a309206405a6a4f02cfea4524b8601a3175a..075c81d5d8afb030b199c8463b0e974ecdac18b3 100644
+--- a/image/ports.py
++++ b/image/ports.py
+@@ -12,11 +12,13 @@ import os
+ import re
+ 
+ from image import common
+-from image.games import GAMES_LIB_DIR, PINS, read_json, read_tree, check_tree_against, resolve_on_stage
++from image.games import PINS, read_json, read_tree, check_tree_against, resolve_on_stage
+ 
+ BuildError = common.BuildError
+ sha256_bytes = common.sha256_bytes
+ _inside = common.inside
++# PortMaster's userland and the ports themselves are arm64 programs.
++GAMES_LIB_DIR = common.ARCHS["arm64"].lib_dir
+ 
+ 
+ # ----------------------------------------------------------------- Ports ---
+diff --git a/image/root.py b/image/root.py
+index 1fc943721eb8c8717b6e1b7fa9b7076e74913b74..72e69dfd24f08233369400e37dba93dfda0d0489 100644
+--- a/image/root.py
++++ b/image/root.py
+@@ -264,7 +264,7 @@ def load_inputs(*, bluetooth_on, device_dir, device_facts, frontend, frontend_di
+         games_in = {"libs": games_lib.load_games_libs(libs_dir or os.path.join(repo_root, games_pins["libs"]["default_dir"]),
+                                                       games_pins, repo_root),
+                     "mesa": games_lib.load_games_mesa(mesa_dir or os.path.join(repo_root, games_pins["mesa"]["default_dir"]),
+-                                                      games_pins)}
++                                                      games_pins) if "mesa" in games_pins else None}
+     # Ports (the frontend's "ports": true): the Ports userland on top of games (PortMaster, plan option A).
+     ports_on = bool(frontend and frontend.get("ports"))
+     ports = ports_pins = None
+@@ -287,9 +287,9 @@ def load_inputs(*, bluetooth_on, device_dir, device_facts, frontend, frontend_di
+                       for name in wireless_lib.WIFI_TOOL_NAMES}
+         for name, tool in wifi_tools.items():
+             tool["report"] = wireless_lib.check_static_program(tool["data"], f"wifi tools: {tool['path']}", kernels)
+-    # The network services (Tailscale, Syncthing) with Wi-Fi: their programs; tun.ko below.
++    # The network services (Tailscale, Syncthing) with Wi-Fi, on a chip that has them: their programs; tun.ko below.
+     netapps = netapps_pins = None
+-    if wireless_on:
++    if wireless_on and netapps_lib.NETAPPS_KEY in pins:
+         netapps_pins = netapps_lib.load_pins(pins, pins_file)
+         netapps = netapps_lib.read_binaries(netapps_pins, kernels, repo_root)
+     # Bluetooth: its record, BlueZ and D-Bus, ppbt-agent, the firmware; its modules below.
+@@ -382,7 +382,7 @@ def identify(*, boot_identity, bt_audio, bt_in, code, debian_copyrights, device_
+                 "boot": boot_identity}
+     if games_in:
+         identity["games"] = {k: {r: i.get("link") or sha256_bytes(i["data"]) for r, i in games_in[k]["files"].items()}
+-                             for k in ("libs", "mesa")}
++                             for k in ("libs", "mesa") if games_in[k]}
+     if ports:
+         identity["ports"] = {s: {r: i.get("link") or sha256_bytes(i["data"]) for r, i in ports[s]["files"].items()}
+                              for s in ("libs", "build", "extra") if s in ports}
+@@ -540,8 +540,9 @@ def manifest_part(*, applets, bb, bb_boot, boot_control_report, bt_audio_report,
+             "libs": {"dir": libs_dir or games_pins["libs"]["default_dir"], "manifest": games_in["libs"]["manifest"],
+                      "manifest_sha256": games_in["libs"]["manifest_sha256"]},
+             "glvnd": games_in["libs"].get("glvnd"),
+-            "mesa": {"dir": mesa_dir or games_pins["mesa"]["default_dir"], "manifest": games_in["mesa"]["manifest"],
+-                     "manifest_sha256": games_in["mesa"]["manifest_sha256"]},
++            "mesa": games_in["mesa"] and {
++                "dir": mesa_dir or games_pins["mesa"]["default_dir"], "manifest": games_in["mesa"]["manifest"],
++                "manifest_sha256": games_in["mesa"]["manifest_sha256"]},
+             "staged": games_staged,
+         },
+         "ports": ports and {
 diff --git a/image/wireless.py b/image/wireless.py
-index 4c33cc82dc36df8793319e9c25245d331b04dd5f..586ff45e837c1e2d7ae64485c83e24aeca5547ea 100644
+index 4c33cc82dc36df8793319e9c25245d331b04dd5f..2f3b1a1e7d6ab67db2fb99e0de886051c6391de9 100644
 --- a/image/wireless.py
 +++ b/image/wireless.py
-@@ -218,7 +218,7 @@ def device_conf(record: dict, trees: dict, sleep_hook: bool,
+@@ -16,7 +16,7 @@ import struct
+ from image import common
+ from image import devicedata
+ from image.common import MODULE_NAME, MODULE_PATH, IFACE_NAME, WPA_DRIVERS, check_module_parameters
+-from image.games import MODULES_ROOT, PINS, EM_AARCH64, elf_dynamic, read_json
++from image.games import MODULES_ROOT, PINS, elf_dynamic, read_json
+ 
+ BuildError = common.BuildError
+ sha256_bytes = common.sha256_bytes
+@@ -147,28 +147,24 @@ def kernel_version(kernel: dict) -> tuple:
+ 
+ def check_static_program(blob: bytes, label: str, kernels: dict) -> dict:
+     """What the kernel itself needs to run a program with no libraries (fs/binfmt_elf.c), checked as
+-    data for every kernel of the image: an ELF64 little-endian AArch64 executable (ET_EXEC, or ET_DYN
++    data for every kernel of the image: an executable of the root's architecture (ET_EXEC, or ET_DYN
+     without an interpreter: static PIE), no PT_INTERP and no DT_NEEDED, every PT_LOAD aligned to a
+     multiple of the kernel's page size (its .config), and a GNU ABI note, if any, asking for no newer
+     kernel than the image's (the banner). Returns the report; refuses with every problem."""
+     problems = []
+-    if len(blob) < 64 or blob[:4] != b"\x7fELF" or blob[4] != 2 or blob[5] != 1:
+-        raise BuildError(f"{label}: not an ELF64 little-endian file")
++    arch, form = common.arch(), common.elf_deps.elf_class(blob)
++    if form is None or form["name"] != arch.elf_class:
++        raise BuildError(f"{label}: not an {arch.elf_class} little-endian file")
+     e_type, e_machine = struct.unpack_from("<HH", blob, 16)
+     info = elf_dynamic(blob, label)
+-    if e_machine != EM_AARCH64:
+-        problems.append(f"e_machine {e_machine}, not AArch64")
++    if e_machine != arch.machine:
++        problems.append(f"e_machine {e_machine}, not {arch.title}")
+     if e_type not in (2, 3):
+         problems.append(f"e_type {e_type} is not an executable")
+     if info.get("interp") or info.get("needed"):
+         problems.append(f"needs {info.get('interp') or ''} {' '.join(info.get('needed') or [])}".rstrip())
+-    e_phoff = struct.unpack_from("<Q", blob, 32)[0]
+-    e_phentsize, e_phnum = struct.unpack_from("<HH", blob, 54)
+     aligns, min_kernel = [], None
+-    for i in range(e_phnum):
+-        at = e_phoff + i * e_phentsize
+-        p_type = struct.unpack_from("<I", blob, at)[0]
+-        p_offset, _vaddr, _paddr, p_filesz, _memsz, p_align = struct.unpack_from("<QQQQQQ", blob, at + 8)
++    for p_type, p_offset, _vaddr, p_filesz, p_align in common.elf_deps.program_headers(blob):
+         if p_type == 1:
+             aligns.append(p_align)
+         elif p_type == 4:
+@@ -218,7 +214,7 @@ def device_conf(record: dict, trees: dict, sleep_hook: bool,
              f"PPWIFI_SDIO_ID={record['sdio_id']}",
              "# The shared ppwifi's probe retry: the function's modalias holds this (sdio:c<class>v<VVVV>d<DDDD>,",
              "# Linux 7.2 drivers/mmc/core/sdio_bus.c), and this driver (the last module) binds it.",
@@ -490,7 +1483,7 @@ index 4c33cc82dc36df8793319e9c25245d331b04dd5f..586ff45e837c1e2d7ae64485c83e24ae
              f"PPWIFI_SDIO_DRIVER={record['modules'][-1]['name']}",
              "# The Wi-Fi host's platform device (the wireless section's host), which the shared ppwifi unbinds",
              "# while Wi-Fi is off and binds again at on (/sys/bus/platform/devices/<host>).",
-@@ -326,7 +326,8 @@ USB_PATH = re.compile(r"[0-9]{1,2}-[0-9]{1,2}(\.[0-9]{1,2}){0,3}")
+@@ -326,7 +322,8 @@ USB_PATH = re.compile(r"[0-9]{1,2}-[0-9]{1,2}(\.[0-9]{1,2}){0,3}")
  USB_HOST = re.compile(r"[0-9a-f]{1,16}\.usb")
  CHIP_NAME = re.compile(r"[A-Za-z0-9_.-]{1,32}")
  PARAM_INT_TYPES = {"int", "uint", "short", "ushort", "long", "ulong", "byte"}
@@ -500,7 +1493,25 @@ index 4c33cc82dc36df8793319e9c25245d331b04dd5f..586ff45e837c1e2d7ae64485c83e24ae
  SDIO_HOST = re.compile(r"[0-9a-f]{1,8}\.mmc")
  MMC_ALIAS = re.compile(r"mmc[0-9]")
  WIRELESS_KEY = "wireless"
-@@ -419,7 +420,7 @@ def check_sdio_record(record: dict, bad) -> None:
+@@ -404,22 +401,22 @@ def load_record(device_dir: str, pins: dict, firmware_manifest: str, required: b
+ 
+ def check_usb_record(record: dict, bad) -> None:
+     """A USB chip's own keys (the RK3326 devices' rtl8xxxu chip): usb_id, usb_path, host (the controller), chip and
+-    driver; no Bluetooth."""
++    driver, and bluetooth (false or the Bluetooth block, image/bluetooth.py load_record)."""
+     if not USB_ID.fullmatch(str(record.get("usb_id", ""))):
+         bad("this builder takes a USB chip with a usb_id like 0bda:f179 (vendor:product, lower-case hex)")
+     if not USB_PATH.fullmatch(str(record.get("usb_path", ""))) or not USB_HOST.fullmatch(str(record.get("host", ""))):
+         bad("usb_path (like 1-1) and host (the controller's platform device, like ff300000.usb) are needed")
+     if not CHIP_NAME.fullmatch(str(record.get("chip", ""))) or not MODULE_NAME.fullmatch(str(record.get("driver", ""))):
+         bad("chip and driver must be plain names")
+-    if record.get("bluetooth") is not False:
+-        bad("bluetooth must be false: the RK3326 devices have no Bluetooth")
++    if record.get("bluetooth") is not False and not isinstance(record.get("bluetooth"), dict):
++        bad("bluetooth must be false or the Bluetooth block")
+ 
+ 
+ def check_sdio_record(record: dict, bad) -> None:
      """An SDIO chip's own keys (the H700 devices' RTL8821CS): sdio_id, host (like 4021000.mmc) and host_alias, chip,
      and bluetooth (false or the Bluetooth block, image/bluetooth.py load_record)."""
      if not SDIO_ID.fullmatch(str(record.get("sdio_id", ""))):
@@ -510,10 +1521,10 @@ index 4c33cc82dc36df8793319e9c25245d331b04dd5f..586ff45e837c1e2d7ae64485c83e24ae
          bad("host (like 4021000.mmc) and host_alias (like mmc2) are needed")
      if record.get("bluetooth") is not False and not isinstance(record.get("bluetooth"), dict):
 diff --git a/schema/chip.schema.json b/schema/chip.schema.json
-index db775129d9fcb63320881126fd492c6b023fd7ef..7c3f5e80c72aa8e08c45b425bffbefeff80967a8 100644
+index db775129d9fcb63320881126fd492c6b023fd7ef..38996089d6a827a6b41df6e19a3d0a4e058d243f 100644
 --- a/schema/chip.schema.json
 +++ b/schema/chip.schema.json
-@@ -9,8 +9,8 @@
+@@ -9,8 +9,10 @@
    "properties": {
      "comment": {"type": "string"},
      "format": {"const": 1},
@@ -521,11 +1532,13 @@ index db775129d9fcb63320881126fd492c6b023fd7ef..7c3f5e80c72aa8e08c45b425bffbefef
 -               "description": "The boot module of image/boot/ that writes this chip's BOOT and loader range (image/boot/rockchip.py, image/boot/extlinux.py; common.FAMILIES)."},
 +    "family": {"enum": ["rk3326-extlinux", "h700-extlinux", "cm4-extlinux"],
 +               "description": "The boot module of image/boot/ that writes this chip's BOOT and loader range (image/boot/rockchip.py, image/boot/extlinux.py, image/boot/cm4.py; common.FAMILIES)."},
++    "arch": {"enum": ["arm64", "arm"],
++             "description": "The processor the chip's root is for (image/common.py ARCHS); arm64 when it is not given."},
      "device_defaults": {
        "type": "object", "additionalProperties": false,
        "properties": {
 diff --git a/schema/device.schema.json b/schema/device.schema.json
-index 7dc8106cd12a806f1727bfc8009c4f2d3fbc8ceb..ab752bd4bdcb80238f3755ccf34cf23240d989ff 100644
+index 7dc8106cd12a806f1727bfc8009c4f2d3fbc8ceb..1e5c7138999e57bafb7015dba2990b9ab5f3a347 100644
 --- a/schema/device.schema.json
 +++ b/schema/device.schema.json
 @@ -34,7 +34,7 @@
@@ -554,3 +1567,19 @@ index 7dc8106cd12a806f1727bfc8009c4f2d3fbc8ceb..ab752bd4bdcb80238f3755ccf34cf232
          "host": {"type": "string", "pattern": "^[0-9a-f]{1,16}\\.[a-z]{2,8}$"},
          "host_alias": {"type": "string", "pattern": "^mmc[0-9]$"},
          "driver": {"type": "string", "pattern": "^[A-Za-z0-9_]{1,56}$"},
+@@ -274,7 +275,14 @@
+         "bluetooth": {
+           "anyOf": [
+             {"const": false},
+-            {"type": "object", "additionalProperties": false,
++            {"type": "object", "additionalProperties": false, "description": "A USB chip: on Wi-Fi's USB device.",
++             "required": ["chip", "radio_module", "modules"],
++             "properties": {
++               "chip": {"type": "string", "pattern": "^[A-Za-z0-9_.-]{1,32}$"},
++               "radio_module": {"type": "string", "pattern": "^[A-Za-z0-9_]{1,56}$"},
++               "modules": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/module"}}
++             }},
++            {"type": "object", "additionalProperties": false, "description": "A UART chip that the Wi-Fi host powers.",
+              "required": ["chip", "uart", "host_shared", "enable", "device_wake", "radio_module", "modules", "firmware_files"],
+              "properties": {
+                "chip": {"type": "string", "pattern": "^[A-Za-z0-9_.-]{1,32}$"},

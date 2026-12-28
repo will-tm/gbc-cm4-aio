@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Write the changes to PaperPlane and its menu v0.2.0 as patches/CPU/, one per subsystem.
 
-patches/common/ has what both Compute Modules use; the other directories have
-what only the one with that CPU uses. Every file that paperplane-src and
+patches/common/ has what the mainboards share; the other directories have what
+only the one with that CPU uses. Every file that paperplane-src and
 paperplane-menu change, add or delete belongs to exactly one group below, so
 no two patches touch the same file and they apply in any order. Groups named
 menu-* are paperplane-menu's, the others paperplane-src's; what the clones'
@@ -34,16 +34,21 @@ BASE = "v0.2.0"
 GROUPS = {
     "common": [
         ("image", """\
-image: the Compute Module 4 family
+image: the GBC AIO mainboards' family
 
-cm4-extlinux is the family of both modules' chips. An image has the chip's
+cm4-extlinux is the family of the mainboards' chips. An image has the chip's
 kernel and device tree in the system partition's /boot, where U-Boot finds
 them by an extlinux.conf. In front of it the loader is raw sectors, where the
-RK3566's boot ROM looks, or files on BOOT, where the BCM2711's does.
+boot ROMs of the RK3566 and the RK3506 look, or files on BOOT, where the
+BCM2711's does.
+
+A chip can be a 32-bit one: its data names the architecture, which decides the
+library folder, glibc's loader and the programs the builder takes.
 
 A device can say that its power key is a slide switch, pressed while it is
 off: the menus then shut down at once. The ID of an SDIO Wi-Fi chip can name
-the vendor alone, as Broadcom gives one chip several device IDs.
+the vendor alone, as Broadcom gives one chip several device IDs. A Wi-Fi chip
+on USB can have Bluetooth, on the modules that Wi-Fi loads for it.
 """,
          ["image/", "schema/", "manifest/", "locks/"]),
         ("mesa", """\
@@ -55,11 +60,16 @@ device, which hands a program that opens that device to V3D.
 """,
          ["packages/mesa/", "locks/packages/mesa/", "tools/build_mesa.sh"]),
         ("packages", """\
-packages: RetroArch, the cores and PPSSPP for both modules
+packages: RetroArch, the cores and PPSSPP for the mainboards
 
 PaperPlane builds them once per chip, with its CPU's flags: the RK3566 has
 the Cortex-A55, the BCM2711 the Cortex-A72. For both, ParaLLEl N64 has a patch
 that puts the C buttons on the shoulder buttons, as there is no right stick.
+
+The RK3506's Cortex-A7 is 32-bit. A chip's packages.json can give its packages
+another SDK and environment, so the same recipes build them. It has no GPU:
+RetroArch gets the video driver ppkms, which scales the games on the CPU as
+PaperPlane's shader does on the other chips, and shows them through KMS.
 
 gpSP, on every chip, runs code in video memory as the CPU's pipeline fetched
 it. The Classic NES Series games check that before they start. PPSSPP, on
@@ -69,65 +79,86 @@ it quits, which vc4 would go on showing over the menu.
 """,
          ["packages/", "locks/packages/", "tools/pkg.py", "sdk/"]),
         ("system", """\
-system: a power switch in the text menu
+system: a power switch, a system on flash, Bluetooth on USB
 
-Switched off, the mainboard's power switch shuts down, so no screen uses the
-power key as a button.
+Switched off, the mainboard's power switch shuts down, so no screen of the text
+menu uses the power key as a button.
+
+The system can be on the mainboard's SPI NAND, a UBIFS volume that is only
+read. GAMES is the volume beside it, mounted before the frontend starts, and
+the card in the slot is the games card.
+
+The Bluetooth of a USB chip runs on the modules that Wi-Fi loads: ppbt has
+ppwifi load them, and a Wi-Fi that is switched off leaves them until Bluetooth
+is off too. The shell reads input events of a 32-bit kernel.
 """,
          ["system/"]),
         ("tools", """\
-tools: the Compute Module chips' builds and locks
+tools: the mainboards' builds and locks
 
-The full build and the tests' inputs have both chips' kernels and loaders. The
-RK3566's kernel patches are numbered from 3001, the BCM2711's from 4001.
-lock_cm4.py writes the hashes that the image builder expects of a chip's
-kernel and loader.
+The full build and the tests' inputs have the chips' kernels and loaders. The
+RK3566's kernel patches are numbered from 3001, the BCM2711's from 4001, the
+RK3506's from 5001. lock_cm4.py writes the hashes that the image builder
+expects of a chip's kernel, loader and packages. The kernel's build, the
+package builds and the library checks know 32-bit ARM.
 """,
          ["tools/"]),
         ("tests", """\
-tests: the Compute Module devices
+tests: the mainboards' devices
 
-The tests name every device, chip, patch series and package build.
+The tests name every device, chip, patch series and package build. They have
+the flash's GAMES and the USB chip's Bluetooth too. boot.sh and common.sh, on
+the way to the first frame, are larger by what a system on flash needs.
 """,
          ["tests/"]),
         ("docs", """\
-docs: the Compute Module devices
+docs: the mainboards' devices
 
-The lists of devices, chips and builds have the two modules'.
+The list of third-party software has what is in their images.
 """,
          ["docs/", "README.md", "CHANGELOG.md", "CONTRIBUTING.md", "THIRD_PARTY.md", "LICENSES/"]),
         ("menu-src", """\
-menu: the mainboard with either Compute Module
+menu: the GBC AIO mainboards
 
-src/chip/cm4/ has what is the same with both: the buttons, the battery and the
-sound. A chip can name what to press for X and Y, which the shell does not
+src/chip/cm4/ has what is the same on all of them: the buttons, the battery and
+the sound. A chip can name what to press for X and Y, which the shell does not
 have: Select held with A or B. The DAC has no volume control, so the menu makes
 a mixer control that alsa-lib's softvol scales every program's sound by. The
 DAC also powers down when its clocks stop, so the stream of the button sounds
 runs on with silence. The power switch shuts down at once, in a game too, and
 there is no sleep.
+
+A chip can leave systems out. With less than 256 MB of memory the menu keeps
+fewer covers, and none while a game runs. A display without overlay planes
+shows the game switcher in the game's place. The carousel's NEON loops are for
+32-bit ARM too.
 """,
          ["src/", "Makefile"]),
         ("menu-frontend", """\
-frontend: the Compute Module chips
+frontend: the mainboards' chips
 
-The build takes rk3566 and bcm2711 as platforms and packs a folder for each.
-The mainboard's settings are the same with both, so bcm2711.json takes them
-from rk3566.json: Menu, the navigation switch's click, is the hotkey, and its
-other combinations are on the D-pad, the face buttons and Select, as the
-shoulder buttons need Select held.
+The build takes rk3566, bcm2711 and rk3506 as platforms and packs a folder for
+each. The mainboards' settings are the same, so bcm2711.json and rk3506.json
+take them from rk3566.json: Menu, the navigation switch's click, is the hotkey,
+and its other combinations are on the D-pad, the face buttons and Select, as
+the shoulder buttons need Select held.
+
+The RK3506's programs are 32-bit, from PaperPlane's armhf SDK. Its RetroArch
+does not draw with GL, so its folder has no shaders and none of RetroArch's
+assets. A template's line can be for the chips with one system only.
 """,
          ["frontend/", "scripts/", "themes/", "fonts/", "lang/", "third_party/"]),
         ("menu-tests", """\
-tests: the Compute Module chips
+tests: the mainboards' chips
 
-The tests run for the two chips too.
+The tests run for the three chips too, the unit tests and the drawing loops also
+as 32-bit programs.
 """,
-         ["tests/"]),
+         ["tests/", "bench/"]),
         ("menu-docs", """\
-docs: the Compute Module chips
+docs: the mainboards' chips
 
-The lists of chips and platforms have the two modules'.
+The lists of chips and platforms have the three.
 """,
          ["docs/", "README.md", "CHANGELOG.md", "THIRD_PARTY.md"]),
     ],
@@ -177,6 +208,66 @@ The names Linux has for its display (vc4), its GPU (V3D) and its I2S
 controller.
 """,
          ["src/chip/bcm2711/", "frontend/chips/bcm2711.json", "frontend/bcm2711/"]),
+    ],
+    "rk3506": [
+        ("sdk", """\
+rk3506: the 32-bit SDK and libraries
+
+Debian's cross compilers for armhf, in one image per use, as sdk/glibc has
+them for arm64, and the Debian libraries of the games, of Bluetooth and of its
+sound.
+""",
+         ["sdk/armhf/", "packages/debian-sets/games-libs-armhf.json", "packages/debian-sets/bt-libs-armhf.json",
+          "packages/debian-sets/btaudio-libs-armhf.json"]),
+        ("kernel", """\
+rk3506: the kernel
+
+Linux 7.2 with device trees for the RK3506G2 and the mainboard v2.0. The
+patches add what 7.2 lacks of the SoC, the pin matrix, the USB PHY, the PWM,
+the temperature sensor, the fuses and the CPU's clock, and the AIC8800 driver
+for the Wi-Fi module. The panel, its visible part, the MAX17048's charge status
+and the gpio-keys driver's Select layer are the other mainboard's.
+""",
+         ["chips/rk3506/kernel/", "locks/chips/rk3506/kernel/"]),
+        ("loader", """\
+rk3506: the boot loader
+
+Rockchip's memory setup, SPL and OP-TEE, then mainline U-Boot. The same build
+starts a card and the mainboard's SPI NAND: U-Boot starts the system partition
+that the card's boot control record names, or else the flash's UBIFS volume.
+""",
+         ["chips/rk3506/loader/", "locks/chips/rk3506/loader/", "tools/build_loader_rk3506.sh",
+          "tools/rk3506_loader.py"]),
+        ("firmware", """\
+rk3506: the Wi-Fi and Bluetooth firmware
+
+The files of the FCU760KAAMD module's AIC8800D80, from a repository of AICSemi's
+driver.
+""",
+         ["manifest/rk3506-firmware.json", "packages/aic8800-firmware/"]),
+        ("flash", """\
+rk3506: the package for the SPI NAND
+
+make_flash_rk3506.py writes the files that Rockchip's USB flash tools take from
+a card image: the loader, the partitions and a UBI image with the system and
+GAMES.
+""",
+         ["tools/make_flash_rk3506.py", "tests/unit/test_flash_rk3506.py"]),
+        ("device", """\
+rk3506: the gbc-rk3506-aio device
+
+The chip's data, its locks and the device: the mainboard v2.0, with the
+RK3506G2 in place of a Compute Module.
+""",
+         ["chips/rk3506/", "locks/chips/rk3506/", "devices/gbc-rk3506-aio/", "manifest/gbc-rk3506-aio",
+          "locks/manifest/gbc-rk3506-aio"]),
+        ("menu-chip", """\
+rk3506: the menu's data for the chip
+
+The names Linux has for its display (rockchip) and its sound card, and what a
+chip without a GPU and with 128 MB of memory runs.
+""",
+         ["src/chip/rk3506/", "frontend/chips/rk3506.json", "frontend/rk3506/"]),
     ],
     "rk3566": [
         ("kernel", """\

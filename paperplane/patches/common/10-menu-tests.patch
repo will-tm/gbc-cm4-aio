@@ -1,7 +1,30 @@
-tests: the Compute Module chips
+tests: the mainboards' chips
 
-The tests run for the two chips too.
+The tests run for the three chips too, the unit tests and the drawing loops also
+as 32-bit programs.
 
+diff --git a/bench/gfx_check.c b/bench/gfx_check.c
+index d4bce910f688b4207a2ee800fd7182565061ab5a..80ff44c0edfe8175bc8d46b080d57d8d82118295 100644
+--- a/bench/gfx_check.c
++++ b/bench/gfx_check.c
+@@ -1,7 +1,7 @@
+ /* SPDX-License-Identifier: GPL-3.0-or-later */
+ /* PaperPlane menu, test only (make gfx-check, tests/run_tests_linux.sh): the NEON row loops give the same bytes
+  * as the C ones (gfx_rows.h), and the whole-frame copy (pp_blit_full) the same scanout bytes as blit.c's pp_blit,
+- * both orientations. aarch64 only (the arm64 container). Exit 0 when every byte matches. */
++ * both orientations. aarch64 (the arm64 container) and ARMv7. Exit 0 when every byte matches. */
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
+@@ -11,7 +11,7 @@
+ #include "../src/features/gfx_rows.h"
+ 
+ #ifndef PP_GFX_HAVE_NEON
+-int main(void) { puts("gfx-check: not aarch64, nothing to compare"); return 0; }
++int main(void) { puts("gfx-check: no NEON, nothing to compare"); return 0; }
+ #else
+ static unsigned g_seed = 12345;
+ static unsigned rnd(void) { g_seed = g_seed * 1103515245u + 12345u; return g_seed >> 8; }
 diff --git a/tests/alsa_open/guest_init.sh b/tests/alsa_open/guest_init.sh
 index b4cfcc04bdb35125b780e77f580f43764cc87226..3d7a6b72a2aad024f01d7d86229cd9853d348f4f 100644
 --- a/tests/alsa_open/guest_init.sh
@@ -134,6 +157,149 @@ index 0000000000000000000000000000000000000000..6af12450fb5d743c4129af4d282d2989
 +	printf("RESULT volume %d of %d ok\n", ok, PP_SOFTVOL_MAX + 1);
 +	return 0;
 +}
+diff --git a/tests/check_frontend.py b/tests/check_frontend.py
+index e6f5d4be839df049508824a4ec60a063d3a5662d..e29684d72238f32f4234e674cd528fcd7525bef2 100644
+--- a/tests/check_frontend.py
++++ b/tests/check_frontend.py
+@@ -10,8 +10,9 @@ data: nothing here runs a target binary.
+       The folder alone against reference roots holding PaperPlane's library set and Mesa at their image paths; by
+       default GAMES_LIBS, MESA_INSTALL and GLVND_DIR's root/ (REFS; with none of them and no --ref, it stops).
+ 
+-The ELF rules are those of PaperPlane's builder for a frontend with games: every ELF is 64-bit AArch64; pp-menu,
+-pp-media, the theme converter bin/ppthemec, the scraper bin/pp-scrape and bin/pp-raproxy are static; a dynamic one names /lib/ld-linux-aarch64.so.1 if it names an interpreter, has no RUNPATH or
++The ELF rules are those of PaperPlane's builder for a frontend with games: every ELF is for pp-menu's machine (MACHINES:
++64-bit AArch64, or 32-bit ARM on the RK3506); pp-menu,
++pp-media, the theme converter bin/ppthemec, the scraper bin/pp-scrape and bin/pp-raproxy are static; a dynamic one names glibc's loader if it names an interpreter, has no RUNPATH or
+ RPATH (empty entries: a warning), and finds every DT_NEEDED, transitively, on the root's glibc default path, not in the
+ frontend's folder; every symbol version it needs is defined by the library that resolves it, and every undefined
+ symbol that is not weak is defined in its load scope (a core's includes RetroArch's). The folder holds no libraries,
+@@ -31,8 +32,10 @@ FOLDER = os.path.join(ROOT, "out", "frontend-rk3326")
+ # glvnd's, a set of their own in PaperPlane (packages/debian-sets/games-glvnd.json).
+ REFS = [p for p in (os.environ.get("GAMES_LIBS"), os.environ.get("MESA_INSTALL"),
+                     os.environ.get("GLVND_DIR") and os.path.join(os.environ["GLVND_DIR"], "root")) if p]
+-LIB_DIRS = ("lib/aarch64-linux-gnu", "usr/lib/aarch64-linux-gnu", "lib", "usr/lib")
+-INTERP = "/lib/ld-linux-aarch64.so.1"
++LIB_DIRS = ("lib/aarch64-linux-gnu", "usr/lib/aarch64-linux-gnu", "lib/arm-linux-gnueabihf", "usr/lib/arm-linux-gnueabihf",
++            "lib", "usr/lib")
++# By an ELF's class and e_machine: the machine's name and its glibc's loader.
++MACHINES = {(2, 183): ("64-bit AArch64", "/lib/ld-linux-aarch64.so.1"), (1, 40): ("32-bit ARM", "/lib/ld-linux-armhf.so.3")}
+ EXECUTABLE = ("pp-menu", "pp-media", "bin/ppthemec", "bin/pp-scrape", "bin/pp-raproxy", "retroarch", "ppsspp-standalone/PPSSPPSDL")  # and standalone PPSSPP (make_frontend.py)
+ 
+ PT_LOAD, PT_DYNAMIC, PT_INTERP = 1, 2, 3
+@@ -49,19 +52,22 @@ class Elf:
+     dynamic symbols from .dynsym's section header."""
+ 
+     def __init__(self, blob):
+-        self.ok = len(blob) >= 64 and blob[:4] == b"\x7fELF" and blob[4] == 2 and blob[5] == 1
+-        self.machine = struct.unpack_from("<H", blob, 18)[0] if self.ok else None
++        self.machine = None
++        if len(blob) >= 64 and blob[:4] == b"\x7fELF" and blob[5] == 1:
++            self.machine = (blob[4], struct.unpack_from("<H", blob, 18)[0])
++        self.ok = self.machine in MACHINES
+         self.interp, self.needed, self.paths, self.soname = None, [], [], None
+         self.verneed, self.verdef = {}, set()
+         self.defined, self.undefined = set(), {}
+         if not self.ok:
+             return
+-        phoff, = struct.unpack_from("<Q", blob, 32)
+-        phentsize, phnum = struct.unpack_from("<HH", blob, 54)
++        elf64 = self.machine[0] == 2
++        phoff, shoff = struct.unpack_from("<QQ" if elf64 else "<II", blob, 32 if elf64 else 28)
++        phentsize, phnum, shentsize, shnum = struct.unpack_from("<HHHH", blob, 54 if elf64 else 42)
+         dynamic, loads = None, []
+         for i in range(phnum):
+             p_type, = struct.unpack_from("<I", blob, phoff + i * phentsize)
+-            off, vaddr, _pa, filesz = struct.unpack_from("<QQQQ", blob, phoff + i * phentsize + 8)
++            off, vaddr, _pa, filesz = struct.unpack_from("<8xQQQQ" if elf64 else "<4xIIII", blob, phoff + i * phentsize)
+             if p_type == PT_INTERP:
+                 self.interp = blob[off:off + filesz].rstrip(b"\0").decode()
+             elif p_type == PT_DYNAMIC:
+@@ -75,8 +81,8 @@ class Elf:
+                         return addr - vaddr + off
+                 raise ValueError(hex(addr))
+             tags, entries = {}, []
+-            for pos in range(dynamic[0], dynamic[0] + dynamic[1], 16):
+-                tag, val = struct.unpack_from("<qQ", blob, pos)
++            for pos in range(dynamic[0], dynamic[0] + dynamic[1], 16 if elf64 else 8):
++                tag, val = struct.unpack_from("<qQ" if elf64 else "<iI", blob, pos)
+                 if tag == 0:
+                     break
+                 tags.setdefault(tag, val)
+@@ -109,16 +115,15 @@ class Elf:
+                     if not nxt:
+                         break
+                     pos += nxt
+-        shoff, = struct.unpack_from("<Q", blob, 40)
+-        shentsize, shnum = struct.unpack_from("<HH", blob, 58)
++        section, sym, symsize = ("<IIQQQQIIQQ", "<IBBH", 24) if elf64 else ("<IIIIIIIIII", "<I8xBBH", 16)
+         for i in range(shnum if shoff else 0):
+-            sh = struct.unpack_from("<IIQQQQIIQQ", blob, shoff + i * shentsize)
++            sh = struct.unpack_from(section, blob, shoff + i * shentsize)
+             if sh[1] != 11:  # SHT_DYNSYM
+                 continue
+             off, size, link = sh[4], sh[5], sh[6]
+-            stroff = struct.unpack_from("<IIQQQQIIQQ", blob, shoff + link * shentsize)[4]
+-            for pos in range(off + 24, off + size, 24):
+-                name_off, info, _other, shndx = struct.unpack_from("<IBBH", blob, pos)
++            stroff = struct.unpack_from(section, blob, shoff + link * shentsize)[4]
++            for pos in range(off + symsize, off + size, symsize):
++                name_off, info, _other, shndx = struct.unpack_from(sym, blob, pos)
+                 name = blob[stroff + name_off:blob.index(b"\0", stroff + name_off)].decode("utf-8", "replace")
+                 if not name:
+                     continue
+@@ -177,8 +182,8 @@ def closure(elf, libs, problems, who):
+                 out[lib] = None
+                 continue
+             path, parsed = found
+-            if not parsed.ok or parsed.machine != 183:
+-                problems.append(f"{who}: {lib} at {path} is not AArch64")
++            if parsed.machine != elf.machine:
++                problems.append(f"{who}: {lib} at {path} is not {MACHINES[elf.machine][0]}")
+                 out[lib] = None
+                 continue
+             out[lib] = parsed
+@@ -189,12 +194,17 @@ def closure(elf, libs, problems, who):
+ def check_elfs(blobs, libs, problems, warnings):
+     """blobs: {name in the frontend folder: bytes}. Every rule above, for every ELF among them."""
+     elfs = {}
++    machine = Elf(blobs.get("pp-menu", b"")).machine
++    if machine not in MACHINES:
++        problems.append(f"pp-menu: not an ELF for {' or '.join(m[0] for m in MACHINES.values())}")
++        return elfs
++    title, loader = MACHINES[machine]
+     for name, data in sorted(blobs.items()):
+         if data[:4] != b"\x7fELF":
+             continue
+         e = Elf(data)
+-        if not e.ok or e.machine != 183:
+-            problems.append(f"{name}: not a 64-bit AArch64 ELF")
++        if e.machine != machine:
++            problems.append(f"{name}: not a {title} ELF")
+             continue
+         elfs[name] = e
+     for static in ("pp-menu", "pp-media", "bin/ppthemec", "bin/pp-scrape", "bin/pp-raproxy"):
+@@ -204,8 +214,8 @@ def check_elfs(blobs, libs, problems, warnings):
+     for name, e in elfs.items():
+         if not e.needed and not e.interp:
+             continue
+-        if e.interp and e.interp != INTERP:
+-            problems.append(f"{name}: interpreter {e.interp}, not {INTERP}")
++        if e.interp and e.interp != loader:
++            problems.append(f"{name}: interpreter {e.interp}, not {loader}")
+         if e.interp and not libs.exists(e.interp):
+             problems.append(f"{name}: its interpreter {e.interp} is in no root")
+         for p in e.paths:
+@@ -268,8 +278,8 @@ def package(folder, refs):
+         base = os.path.basename(rel)
+         if rel.startswith(("ml/", "lib/", "mesa/")) or ".so" in base and not rel.startswith("cores/") or base.endswith(".ko"):
+             problems.append(f"{rel}: a library, Mesa or a kernel module in the frontend (PaperPlane's)")
+-    if spec.get("ports") is not True:
+-        problems.append('frontend.json: "ports" is not true')
++    if spec.get("ports") is not ("overlay/usr/bin/retroarch" in blobs):
++        problems.append('frontend.json: "ports" does not say whether the overlay has the Ports\' files')
+     for r in refs:
+         if not os.path.isdir(r):
+             problems.append(f"{r}: no such reference root")
 diff --git a/tests/h700_mainline_check.c b/tests/h700_mainline_check.c
 index 508afaf78effb2567c7898271c823a8a4fea2151..b70d2edf70a099fc7f4716ba512d1ebf05a585cb 100644
 --- a/tests/h700_mainline_check.c
@@ -555,7 +721,7 @@ index 5dd0a806f8898fb6dece6c7b8b254eca92515d47..6d69db018f6629dcdf2c71115c94458e
          try:
              sw, sh = (int(v) for v in args.size.lower().split("x"))
 diff --git a/tests/run_alsa_open.sh b/tests/run_alsa_open.sh
-index 624b1ed8886c3cf9876fd8e3eb36aee3c0cf8389..284ff8cae06e481bc0c052376b818ebe2d3ea018 100644
+index 624b1ed8886c3cf9876fd8e3eb36aee3c0cf8389..729ae89620d97888d24b6c2d3de497ce56f95988 100644
 --- a/tests/run_alsa_open.sh
 +++ b/tests/run_alsa_open.sh
 @@ -1,7 +1,8 @@
@@ -564,7 +730,7 @@ index 624b1ed8886c3cf9876fd8e3eb36aee3c0cf8389..284ff8cae06e481bc0c052376b818ebe
  #
 -# Each chip's rendered asound.conf (default: plug -> pp_rate -> dmix at 44100 in periods of 512) against alsa-lib
 +# Each chip's rendered asound.conf (default: plug -> pp_rate -> dmix at 44100 in periods of 512; the RK3566's, which
-+# is the BCM2711's too, with a softvol before the dmix) against alsa-lib
++# is the BCM2711's and the RK3506's too, with a softvol before the dmix) against alsa-lib
  # 1.2.14 (the devices' pinned one) and Linux 6.12's snd-aloop (tests/h700_ra_alsa's test image): not the devices'
  # codecs, but the mixers' settings are the same, and the client side, where alsa-lib chooses a program's
  # configuration, is all alsa-lib's.
@@ -603,11 +769,45 @@ index 624b1ed8886c3cf9876fd8e3eb36aee3c0cf8389..284ff8cae06e481bc0c052376b818ebe
    for out in $outs; do
      c="CONF $chip $out:"
      ok=$(grep -c "^$c RESULT sdl .* ok " $O || true)
+diff --git a/tests/run_tests_linux.sh b/tests/run_tests_linux.sh
+index b79eb74a089c85a9a26911f677bc4f95f84c120c..3540a8b8f3924b1cb83b8068bb5fa94e278b65e2 100755
+--- a/tests/run_tests_linux.sh
++++ b/tests/run_tests_linux.sh
+@@ -8,7 +8,7 @@
+ #                                            (0-based; PaperPlane's tools/run_suites.py shares out its tests, by
+ #                                            the times in PP_SUITE_TIMES, a times.json of the runner's, if set)
+ #   sh tests/run_tests_linux.sh device       tests/test_device_path.py, the real device sources through the shim
+-#   sh tests/run_tests_linux.sh checks       h700-mainline-check and gfx-check
++#   sh tests/run_tests_linux.sh checks       h700-mainline-check and gfx-check, and gfx-check and make unit as 32-bit programs
+ #   sh tests/run_tests_linux.sh gamescard    gamescard-check: the games card on loop devices, so a privileged container
+ # The parts after build read what it built; tests/run_suites.sh runs them in parallel (tests/suites.json).
+ set -eu
+@@ -64,6 +64,11 @@ checks() {
+ 	# The carousel's NEON row loops and whole-frame copy, byte for byte against the C ones and blit.c's.
+ 	docker run --rm --name "pp-menu-gfx-check-$id" --platform linux/arm64 -v "$PWD":/w -w /w "$MENU_IMG" \
+ 	  make CC=cc gfx-check
++	# The same and make unit as the RK3506's 32-bit programs: built by its SDK, run by qemu-arm in the set that has it.
++	docker run --rm --name "pp-menu-build-32-$id" --platform linux/arm64 $ARMHF_MUSL -v "$PWD":/w -w /w "$(sdk_image armhf musl)" \
++	  make HOSTOUT=out/host-musl32 SAN=-static CC='cc -static' RUN=: gfx-check unit
++	docker run --rm --name "pp-menu-check-32-$id" --platform linux/arm64 -v "$PWD":/w -w /w "$(sdk_image armhf btaudio)" \
++	  sh -ec 'qemu-arm out/gfx-check/gfx-check; qemu-arm out/host-musl32/pp-unit'
+ }
+ 
+ gamescard() {
 diff --git a/tests/suites.json b/tests/suites.json
-index b7d0f6e98f14380057c24fb88c4fbcb2c88d0a68..933cf82d0b379694953d19ef5ac81ea393ea7166 100644
+index b7d0f6e98f14380057c24fb88c4fbcb2c88d0a68..3af7b82c8daf3ff4c06ee3d5a5a5749f59aebbac 100644
 --- a/tests/suites.json
 +++ b/tests/suites.json
-@@ -343,6 +343,24 @@
+@@ -123,6 +123,8 @@
+   "out/lang",
+   "out/host-h700",
+   "out/host-musl",
++  "out/host-musl32",
++  "out/gfx-check",
+   "out/shim",
+   "out/theme",
+   "out/theme-tmp",
+@@ -343,6 +345,24 @@
      "testmedia"
     ]
    },
@@ -634,20 +834,21 @@ index b7d0f6e98f14380057c24fb88c4fbcb2c88d0a68..933cf82d0b379694953d19ef5ac81ea3
     "argv": [
 diff --git a/tests/test_cm4.py b/tests/test_cm4.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..e163fdafa3ffbcc6904935caf0800101ff801b28
+index 0000000000000000000000000000000000000000..7bd3ab8bcaecf6418a4980c60ee63948bee58553
 --- /dev/null
 +++ b/tests/test_cm4.py
-@@ -0,0 +1,248 @@
+@@ -0,0 +1,275 @@
 +#!/usr/bin/env python3
 +# SPDX-License-Identifier: GPL-3.0-or-later
-+"""The menu on the GBC CM4 AIO, a board that takes an Orange Pi CM4 (rk3566) or a Raspberry Pi CM4 (bcm2711):
-+src/chip/cm4/kernel_cm4_mainline.h. The host build runs as either chip ($PP_CHIP).
++"""The menu on the GBC CM4 AIO, a board that takes an Orange Pi CM4 (rk3566) or a Raspberry Pi CM4 (bcm2711), and on
++the GBC AIO with an RK3506G2 (rk3506), the same board but for the chip: src/chip/cm4/kernel_cm4_mainline.h. The host
++build runs as any of them ($PP_CHIP).
 +
 +The power switch (device_facts.h power_switch): off means a power-off at once, in the menu, a game, a port and while a
 +game already stops. The screens without X, Y and shoulder buttons: Settings' tabs by Select, no hint names a button
 +that is not there, X is Sel+A and Y is Sel+B.
 +The volume in software (softvol.h): the button sounds and the clips' sound scaled. Game Boy Advance's L and R on Y and X,
-+Nintendo 64's options. The modules each chip loads.
++Nintendo 64's options. The modules each chip loads. The systems the RK3506 leaves out, and what it reads ahead.
 +
 +  make host media-host
 +  python3 -I tests/test_cm4.py"""
@@ -668,7 +869,7 @@ index 0000000000000000000000000000000000000000..e163fdafa3ffbcc6904935caf0800101
 +from test_h700 import read  # noqa: E402
 +
 +SKIP = "no host build (make host media-host)"
-+CHIPS = ("rk3566", "bcm2711")
++CHIPS = ("rk3566", "bcm2711", "rk3506")
 +BOARD = {"PP_FAKE_NO_BUTTONS": "L1,R1,L2,R2"}  # what the board's keys leave out (PP_CM4_KEYS)
 +LAUNCH = "waitall\npress A\nwait\npress A\n"
 +# After the switch, longer than a run may take: a power-off that waits for anything but the game fails the test.
@@ -867,11 +1068,18 @@ index 0000000000000000000000000000000000000000..e163fdafa3ffbcc6904935caf0800101
 +                             f'parallel-n64-gfxplugin-accuracy = "{accuracy}"\nparallel-n64-pak1 = "memory"\n', chip)
 +            os.remove(path)
 +
++    def test_the_rk3506_has_no_n64_dreamcast_psp_and_ports(self):
++        for folder, name in (("n64", "Wave Race.z64"), ("dreamcast", "Rez.chd"), ("psp", "Lumines.iso"), ("ports", "Game.sh")):
++            tm.touch(os.path.join(self.games, "Roms", folder, name))
++        for chip, count in (("rk3566", 6), ("rk3506", 2)):
++            self.assertIn(f" systems_ready count={count} ", self.go("waitall\nquit\n", chip), chip)
++
 +
 +@unittest.skipUnless(os.path.exists(BIN), SKIP)
 +class TestModules(Cm4):
++    """The RK3506's kernel has its sound built in, and there is no GPU: no module is loaded."""
 +    SETS = {"rk3566": "modprobe -a snd_soc_rockchip_i2s_tdm snd_soc_pcm5102a snd_soc_simple_card\nmodprobe panfrost\n",
-+            "bcm2711": "modprobe -a snd_soc_bcm2835_i2s snd_soc_pcm5102a snd_soc_simple_card\nmodprobe v3d\n"}
++            "bcm2711": "modprobe -a snd_soc_bcm2835_i2s snd_soc_pcm5102a snd_soc_simple_card\nmodprobe v3d\n", "rk3506": ""}
 +
 +    def test_the_sound_after_the_first_frame_then_the_gpu(self):
 +        for chip in CHIPS:
@@ -879,15 +1087,34 @@ index 0000000000000000000000000000000000000000..e163fdafa3ffbcc6904935caf0800101
 +            with open(prog, "w") as fh:  # for BusyBox (PP_GPU_MODPROBE): each run's arguments one line
 +                fh.write(f'#!/bin/sh\necho "$*" >> "{args}"\n')
 +            os.chmod(prog, 0o755)
++            tm.touch(args)
 +            out = self.go(LAUNCH + "waitlog menu_back\nquit\n", chip, PP_GPU_MODPROBE=prog, pp_testlog="1")
 +            self.assertEqual(read(args), self.SETS[chip])
-+            self.assertLess(out.index(" first_frame "), out.index(" module_set set=sound rc=0 "))
++            if self.SETS[chip]:
++                self.assertLess(out.index(" first_frame "), out.index(" module_set set=sound rc=0 "))
++
++
++@unittest.skipUnless(os.path.exists(BIN), SKIP)
++class TestReadahead(Cm4):
++    def test_the_rk3506_reads_its_32_bit_libraries_and_no_mesa(self):
++        """The first game's files (src/core/readahead.h) in a stand-in image that has only them: none is missing."""
++        root = os.path.join(self.tmp, "image")
++        cfg, protected = "frontend/retroarch.cfg", "frontend/retroarch-protected.cfg"
++        files = ["usr/lib/arm-linux-gnueabihf/" + n for n in (
++            "ld-linux-armhf.so.3", "libm.so.6", "libasound.so.2", "libdrm.so.2", "libgcc_s.so.1", "libc.so.6", "libstdc++.so.6")]
++        files += ["etc/asound.conf", "usr/share/alsa/alsa.conf", cfg, protected]
++        for rel in files:
++            tm.touch(os.path.join(root, rel), b"x")
++        out = self.go("wait\nwaitlog readahead end\nquit\n", "rk3506", pp_testlog="1", PP_READAHEAD_ROOT=root,
++                      PP_RETROARCH_CFG=os.path.join(root, cfg), PP_RETROARCH_PROTECTED=os.path.join(root, protected))
++        self.assertRegex(out, rf" readahead start files={len(files) + 1} bytes=\d+ cached=-1 missing=0 ")
++        self.assertNotIn(" readahead skip ", out)
 +
 +
 +if __name__ == "__main__":
 +    unittest.main()
 diff --git a/tests/test_gamescard.py b/tests/test_gamescard.py
-index 506ed52c2c5608bc22b3207361888e0d1b39ebae..02a2ac97ed00c16d81b49e6434898ec0bcf0845b 100644
+index 506ed52c2c5608bc22b3207361888e0d1b39ebae..688164ef8fbef55f160b5fca26979353ca37c3b5 100644
 --- a/tests/test_gamescard.py
 +++ b/tests/test_gamescard.py
 @@ -22,8 +22,9 @@ FOLDERS = [system_folders()[k] for k in chip_systems("h700")]
@@ -897,7 +1124,7 @@ index 506ed52c2c5608bc22b3207361888e0d1b39ebae..02a2ac97ed00c16d81b49e6434898ec0
 -    "src/chip/rk3326/chip_rk3326.c", "src/chip/h700/chip_h700.c"]
 -INC = ["-Isrc/core", "-Isrc/features", "-Isrc/chip/mainline", "-Isrc/chip/rk3326", "-Isrc/chip/h700", "-Isrc/scrape"]
 +    "src/chip/rk3326/chip_rk3326.c", "src/chip/h700/chip_h700.c", "src/chip/rk3566/chip_rk3566.c",
-+    "src/chip/bcm2711/chip_bcm2711.c"]
++    "src/chip/bcm2711/chip_bcm2711.c", "src/chip/rk3506/chip_rk3506.c"]
 +INC = ["-Isrc/core", "-Isrc/features", "-Isrc/chip/mainline", "-Isrc/chip/rk3326", "-Isrc/chip/h700", "-Isrc/chip/cm4", "-Isrc/scrape"]
  CUT = 77  # the program's exit code when PP_FAKE_GAMESCARD_CUT ended it
  OURS = ("Roms", "Saves", "States", "Screenshots")
@@ -925,19 +1152,20 @@ index a662fc4db1086109fed66b3420b1566149a726b9..6daa20478191385f71e4df568b6e21d2
  
  def tv_write_png(path, data):
 diff --git a/tests/test_h700_package.py b/tests/test_h700_package.py
-index 141172711a4d9ee1ed109cd71b1f268d8db780f3..535233e8006eb9744d731e50a42dbd87f596bf63 100644
+index 141172711a4d9ee1ed109cd71b1f268d8db780f3..bb8c2d9f39a0e2ad5903253f34a533572e472ace 100644
 --- a/tests/test_h700_package.py
 +++ b/tests/test_h700_package.py
-@@ -850,7 +850,7 @@ class TestSoundBuffer(unittest.TestCase):
+@@ -850,7 +850,8 @@ class TestSoundBuffer(unittest.TestCase):
          """alsa-lib 1.2.14 finds no configuration for SDL2 at 48000 Hz in float (an OpenAL on SDL2: a GameMaker port's)
          when one plug does both on a mixer of 512-frame periods (tests/run_alsa_open.sh): default only converts the
          format and pp_rate only changes the rate, on every device."""
 -        for chip in ("rk3326", "h700"):
-+        for chip, slave in (("rk3326", "pp_mix"), ("h700", "pp_mix"), ("rk3566", "pp_vol"), ("bcm2711", "pp_vol")):
++        for chip, slave in (("rk3326", "pp_mix"), ("h700", "pp_mix"), ("rk3566", "pp_vol"), ("bcm2711", "pp_vol"),
++                            ("rk3506", "pp_vol")):
              with open(os.path.join(ROOT, "frontend", "chips", chip + ".json")) as fh:
                  devices = [None] + sorted(json.load(fh).get("devices", {}))
              for device in devices:
-@@ -858,14 +858,14 @@ class TestSoundBuffer(unittest.TestCase):
+@@ -858,14 +859,14 @@ class TestSoundBuffer(unittest.TestCase):
                      pcms = dict(re.findall(r"^pcm\.(\S+) \{\n(.*?)^\}", fh.read(), re.M | re.S))
                  self.assertEqual(pcms["!default"], '\ttype plug\n\tslave {\n\t\tpcm "pp_rate"\n\t\tformat S16_LE\n'
                                   '\t\trate "unchanged"\n\t}\n', (chip, device))
@@ -950,23 +1178,28 @@ index 141172711a4d9ee1ed109cd71b1f268d8db780f3..535233e8006eb9744d731e50a42dbd87
              systems = [int(n) for n in re.findall(r'audio_latency = \\"(\d+)\\"', fh.read())]
          self.assertTrue(systems)  # the PSP's
 -        for chip, tv in (("rk3326", False), ("h700", True)):
-+        for chip, tv in (("rk3326", False), ("h700", True), ("rk3566", False), ("bcm2711", False)):
++        for chip, tv in (("rk3326", False), ("h700", True), ("rk3566", False), ("bcm2711", False), ("rk3506", False)):
              with open(os.path.join(ROOT, "frontend", "chips", chip + ".json")) as fh:
                  devices = [None] + sorted(json.load(fh).get("devices", {}))
              for device in devices:
-@@ -882,26 +882,30 @@ class TestSoundBuffer(unittest.TestCase):
+@@ -881,27 +882,33 @@ class TestSoundBuffer(unittest.TestCase):
+ 
  
  class TestOneMenu(unittest.TestCase):
-     """One pp-menu for every chip. The binary has one list of systems, so the chips' lists are the same;
+-    """One pp-menu for every chip. The binary has one list of systems, so the chips' lists are the same;
 -    scripts/build_menu.sh builds it once and puts the same file in both chips' folders; no build flag names a chip
-+    scripts/build_menu.sh builds it once and puts the same file in every chip's folder; no build flag names a chip
-     (src/core/chip.h finds it at run time)."""
+-    (src/core/chip.h finds it at run time)."""
++    """One pp-menu for every chip. The binary has one list of systems, so the chips' lists are the same, but for the
++    RK3506's, which leaves some out of it; scripts/build_menu.sh builds it once for the 64-bit chips and puts the same
++    file in each one's folder; no build flag names a chip (src/core/chip.h finds it at run time)."""
  
      def test_the_chips_lists_are_one(self):
          import systems_list
 -        self.assertEqual(systems_list.chip_systems("rk3326"), systems_list.chip_systems("h700"))
++        every = systems_list.chip_systems("rk3326")
 +        for chip in systems_list.CHIPS:
-+            self.assertEqual(systems_list.chip_systems(chip), systems_list.chip_systems("rk3326"), chip)
++            left_out = ("N64", "DC", "PSP", "PORTS") if chip == "rk3506" else ()
++            self.assertEqual(systems_list.chip_systems(chip), [s for s in every if s not in left_out], chip)
  
 -    def test_one_build_for_both_folders(self):
 +    def test_one_build_for_every_folder(self):
@@ -994,36 +1227,78 @@ index 141172711a4d9ee1ed109cd71b1f268d8db780f3..535233e8006eb9744d731e50a42dbd87
  
  
  class TestTemplates(unittest.TestCase):
-@@ -911,7 +915,8 @@ class TestTemplates(unittest.TestCase):
+@@ -911,7 +918,8 @@ class TestTemplates(unittest.TestCase):
      def test_every_chip_and_device_renders_every_file(self):
          for chip, device in (("rk3326", None), ("h700", None), ("h700", "rg34xx"), ("h700", "rg40xxh"),
                               ("h700", "rg35xx-plus"), ("h700", "rg35xx-sp"), ("h700", "rg40xxv"), ("h700", "rgcubexx"),
 -                             ("h700", "rg35xx-h"), ("h700", "rg35xx-pro"), ("h700", "rg34xx-sp"), ("h700", "rg28xx")):
 +                             ("h700", "rg35xx-h"), ("h700", "rg35xx-pro"), ("h700", "rg34xx-sp"), ("h700", "rg28xx"),
-+                             ("rk3566", None), ("bcm2711", None)):
++                             ("rk3566", None), ("bcm2711", None), ("rk3506", None)):
              out = render_frontend.render(chip, device)
              self.assertEqual(sorted(out), sorted(render_frontend.TEMPLATES.values()))
              for rel, text in out.items():
-@@ -957,7 +962,7 @@ class TestRetroArchFromPaperPlane(unittest.TestCase):
+@@ -942,6 +950,18 @@ class TestTemplates(unittest.TestCase):
+         self.assertIn("Roms/ports/            Ports (PortMaster)                 .sh\n", text)
+         self.assertIn("Ports: Settings > Install PortMaster, or copy the PortMaster folder from PortMaster.zip\n", text)
+ 
++    def test_the_rk3506s_files_name_nothing_it_lacks(self):
++        """No GPU: RetroArch draws with PaperPlane's driver ppkms, without shaders. And neither the systems it leaves out
++        nor the network apps are in GAMES's README."""
++        out = render_frontend.render("rk3506")
++        for name in ("retroarch.cfg", "retroarch-protected.cfg"):
++            text = out["overlay/frontend/paperplane/" + name]
++            self.assertIn('\nvideo_driver = "ppkms"\nvideo_context_driver = ""\n', text, name)
++            self.assertNotRegex(text, r"Mesa|Panfrost|GLES|glslp", name)
++        self.assertIn('\nvideo_shader_enable = "false"\n', out["overlay/frontend/paperplane/retroarch.cfg"])
++        self.assertNotRegex(out["games-readme.txt"],
++                            r"(?i)\b(n64|nintendo 64|dreamcast|psp|ppsspp|ports?|portmaster|tailscale|syncthing)\b")
++
+ 
+ class TestRetroArchFromPaperPlane(unittest.TestCase):
+     """RetroArch, its patches and the cores are PaperPlane's packages (its packages/retroarch, packages/libretro-*;
+@@ -957,15 +977,15 @@ class TestRetroArchFromPaperPlane(unittest.TestCase):
          import stage_packages as sp
          if not BASE:
              self.skipTest("set PAPERPLANE_BASE to a PaperPlane checkout")
 -        for chip in ("rk3326", "h700"):
-+        for chip in ("rk3326", "h700", "rk3566", "bcm2711"):
++        for chip in ("rk3326", "h700", "rk3566", "bcm2711", "rk3506"):
              want = sp.wanted(chip)
              # RetroArch, the cores, then the files for the system folder from the same packages, then standalone PPSSPP
-             # (its own package).
-@@ -973,7 +978,7 @@ class TestRetroArchFromPaperPlane(unittest.TestCase):
+-            # (its own package).
+-            self.assertEqual([w[2] for w in want], ["retroarch"] + sp.cores_of(chip) +
+-                             ["fbneo-system.tar", "ppsspp-system.tar", "ppsspp-standalone.tar"])
+-            self.assertEqual(want[-3][1], f"libretro-fbneo:{chip}")
+-            self.assertEqual(want[-2][1], f"libretro-ppsspp:{chip}")
+-            self.assertEqual(want[-1][1], f"ppsspp-standalone:{chip}")
++            # (its own package); the RK3506 has no PSP.
++            files = {"fbneo-system.tar": "libretro-fbneo"}
++            if chip != "rk3506":
++                files.update({"ppsspp-system.tar": "libretro-ppsspp", "ppsspp-standalone.tar": "ppsspp-standalone"})
++            self.assertEqual([w[2] for w in want], ["retroarch"] + sp.cores_of(chip) + list(files))
++            self.assertEqual([w[1] for w in want[-len(files):]], [f"{name}:{chip}" for name in files.values()])
+             for _rel, target, output in want:
+                 name = target.split(":")[0]
+                 with open(os.path.join(BASE, "packages", name, "package.json")) as fh:
+@@ -973,12 +993,12 @@ class TestRetroArchFromPaperPlane(unittest.TestCase):
                  both = {"libretro-ppsspp": ["ppsspp_libretro.so", "ppsspp-system.tar"],
                          "libretro-fbneo": ["fbneo_libretro.so", "fbneo-system.tar"]}
                  self.assertEqual(recipe["build"]["outputs"], both.get(name, [output]), target)
 -                self.assertEqual(sorted(recipe["build"]["chips"]), ["h700", "rk3326"], target)
 +                self.assertEqual(sorted(recipe["build"]["chips"]), ["bcm2711", "h700", "rk3326", "rk3566"], target)
              pins = sp.pins(chip)
-             self.assertEqual(sorted(pins), sorted(["retroarch"] + ["cores/" + c for c in sp.cores_of(chip)]
-                                                   + ["system-files/fbneo-system.tar", "system-files/ppsspp-system.tar",
+-            self.assertEqual(sorted(pins), sorted(["retroarch"] + ["cores/" + c for c in sp.cores_of(chip)]
+-                                                  + ["system-files/fbneo-system.tar", "system-files/ppsspp-system.tar",
+-                                                     "standalone/ppsspp-standalone.tar"]))
+-            self.assertTrue(set(sp.sources(chip)) >= {"retroarch", "gpsp", "picodrive_libchdr", "sdl3", "ppsspp_nanosvg"})
++            self.assertEqual(sorted(pins), sorted(["retroarch"] + ["cores/" + c for c in sp.cores_of(chip)] + [
++                ("standalone/" if "standalone" in f else "system-files/") + f for f in files]))
++            self.assertTrue(set(sp.sources(chip)) >= {"retroarch", "gpsp", "picodrive_libchdr"} | (
++                {"sdl3", "ppsspp_nanosvg"} if chip != "rk3506" else set()))
+ 
+ 
+ if __name__ == "__main__":
 diff --git a/tests/test_menu.py b/tests/test_menu.py
-index 66f283fc8d35f90713a16babdfa3951a095a743c..e877b974585f8996e9ab4d97ef903e0a54c209de 100755
+index 66f283fc8d35f90713a16babdfa3951a095a743c..2e807816b665138b609bac4356a333877b1e7379 100755
 --- a/tests/test_menu.py
 +++ b/tests/test_menu.py
 @@ -10095,9 +10095,9 @@ class TestDeviceFactsDefault(unittest.TestCase):
@@ -1033,14 +1308,35 @@ index 66f283fc8d35f90713a16babdfa3951a095a743c..e877b974585f8996e9ab4d97ef903e0a
 -        self.assertEqual(text.count("#define PP_FACTS_DEFAULT_RK3326 "), 1)
 -        self.assertEqual(text.count("#define PP_FACTS_DEFAULT_H700 "), 1)
 -        for name in ("kernel_h700_mainline.h", "kernel_rk3326_mainline.h", "device_facts.c"):
-+        for chip in ("RK3326", "H700", "RK3566", "BCM2711"):
++        for chip in ("RK3326", "H700", "RK3566", "BCM2711", "RK3506"):
 +            self.assertEqual(text.count(f"#define PP_FACTS_DEFAULT_{chip} "), 1)
 +        for name in ("kernel_h700_mainline.h", "kernel_rk3326_mainline.h", "kernel_cm4_mainline.h", "device_facts.c"):
              with open(src_file(name)) as fh:
                  self.assertNotIn("#define PP_FACTS_DEFAULT", fh.read(), name)
  
+@@ -13953,6 +13953,20 @@ class TestShelf(Base):
+         self.assertEqual(len([ln for ln in reads if f"/{order[-2]}/" in ln]), 1, out)
+         self.assertEqual(self.field(opens[-1], "in_memory"), "1", out)  # one of the last: still in
+ 
++    @linux(LINUX_STACK)
++    def test_with_little_memory_no_cover_is_kept_while_a_game_runs(self):
++        """The covers in memory are still there after a game; on a device with little memory (PP_SMALL_RAM, platform.h
++        pp_small_ram) they went after the launch's motion, so the Shelf reads them again, and looks as before."""
++        self.theme()
++        self.games_in("GBA", self.KEYS_GAMES[:3], art=range(3))
++        script = self.open_system(["GBA"], "GBA")
++        self.go(script + "quit\n")  # makes the covers
++        for env, reads in (({}, 3), ({"PP_SMALL_RAM": "1"}, 6)):
++            out = self.go(script + "snap before\npress A\nwaitlog menu_back\npress X\nwaitshelf\nsnap after\nquit\n",
++                          env={"FAKE_RA_SLEEP": "0.8", **env})
++            self.assertEqual(len([ln for ln in self.lines(out, "cover_read") if self.field(ln, "ok") == "1"]), reads, out)
++            self.assertEqual(self.pixels("after"), self.pixels("before"))
++
+     # ---- the opening zoom (shelf.open = zoom: Cart) ----
+ 
+     def cart(self, systems=("GBA", "NES")):
 diff --git a/tests/test_names_rename.py b/tests/test_names_rename.py
-index b7a32a5f122792db84751453ecf993c168625f9b..7ebadccf8f074bc6ac1e7de7921b45637af3cd86 100644
+index b7a32a5f122792db84751453ecf993c168625f9b..9a94ad0e28416c7fbb94773b9c9c30c1912c721f 100644
 --- a/tests/test_names_rename.py
 +++ b/tests/test_names_rename.py
 @@ -22,8 +22,9 @@ MOVED = [k for k in KEYS if k.lower() != FOLDERS[k]]
@@ -1050,13 +1346,13 @@ index b7a32a5f122792db84751453ecf993c168625f9b..7ebadccf8f074bc6ac1e7de7921b4563
 -    "src/chip/rk3326/chip_rk3326.c", "src/chip/h700/chip_h700.c"]
 -INC = ["-Isrc/core", "-Isrc/features", "-Isrc/chip/mainline", "-Isrc/chip/rk3326", "-Isrc/chip/h700", "-Isrc/scrape"]
 +    "src/chip/rk3326/chip_rk3326.c", "src/chip/h700/chip_h700.c", "src/chip/rk3566/chip_rk3566.c",
-+    "src/chip/bcm2711/chip_bcm2711.c"]
++    "src/chip/bcm2711/chip_bcm2711.c", "src/chip/rk3506/chip_rk3506.c"]
 +INC = ["-Isrc/core", "-Isrc/features", "-Isrc/chip/mainline", "-Isrc/chip/rk3326", "-Isrc/chip/h700", "-Isrc/chip/cm4", "-Isrc/scrape"]
  CUT = 77  # the check program's exit code when PP_RENAME_STOP ended it
  
  
 diff --git a/tests/test_save_fetch.py b/tests/test_save_fetch.py
-index 3c1a483d937d014e6657df7461f23186dd4a3f7c..9c02fe1eeb5a59ac2e54ed721177738134f7471d 100644
+index 3c1a483d937d014e6657df7461f23186dd4a3f7c..60eb0b8a5f834ff5147c469cb6ab9fdc5260c1da 100644
 --- a/tests/test_save_fetch.py
 +++ b/tests/test_save_fetch.py
 @@ -20,8 +20,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -1066,7 +1362,7 @@ index 3c1a483d937d014e6657df7461f23186dd4a3f7c..9c02fe1eeb5a59ac2e54ed7211777381
 -    "src/scrape/ss_ident.c", "src/chip/rk3326/chip_rk3326.c", "src/chip/h700/chip_h700.c"]
 -INC = ["-Isrc/core", "-Isrc/features", "-Isrc/chip/mainline", "-Isrc/chip/rk3326", "-Isrc/chip/h700", "-Isrc/scrape"]
 +    "src/scrape/ss_ident.c", "src/chip/rk3326/chip_rk3326.c", "src/chip/h700/chip_h700.c", "src/chip/rk3566/chip_rk3566.c",
-+    "src/chip/bcm2711/chip_bcm2711.c"]
++    "src/chip/bcm2711/chip_bcm2711.c", "src/chip/rk3506/chip_rk3506.c"]
 +INC = ["-Isrc/core", "-Isrc/features", "-Isrc/chip/mainline", "-Isrc/chip/rk3326", "-Isrc/chip/h700", "-Isrc/chip/cm4", "-Isrc/scrape"]
  CUT = 77  # the program's exit code when PP_FETCH_STOP ended it
  OLD, NEW = 1_600_000_000, 1_700_000_000  # dates, even as FAT keeps them
@@ -1161,7 +1457,7 @@ index 83b043ebc18c96c6e1892b6d44f89db1cb540de2..4de046d8edfbcb2675ee99922ec75e33
  
  def cover_png(w, h, seed):
 diff --git a/tests/unit/chip_test.c b/tests/unit/chip_test.c
-index 6d06964f84010ffdd648dffb3a511032cb0d56f7..0cb14404f143595c39f32ec29ab967d61c1da8c5 100644
+index 6d06964f84010ffdd648dffb3a511032cb0d56f7..46829f66f16fd220b6fae21ad0f0ff928e1d47a7 100644
 --- a/tests/unit/chip_test.c
 +++ b/tests/unit/chip_test.c
 @@ -12,7 +12,7 @@
@@ -1169,12 +1465,16 @@ index 6d06964f84010ffdd648dffb3a511032cb0d56f7..0cb14404f143595c39f32ec29ab967d6
  void test_chip_tables(void)
  {
 -	const struct pp_chip *chips[] = { &pp_chip_rk3326, &pp_chip_h700 };
-+	const struct pp_chip *chips[] = { &pp_chip_rk3326, &pp_chip_h700, &pp_chip_rk3566, &pp_chip_bcm2711 };
++	const struct pp_chip *chips[] = { &pp_chip_rk3326, &pp_chip_h700, &pp_chip_rk3566, &pp_chip_bcm2711, &pp_chip_rk3506 };
  	for (size_t i = 0; i < sizeof chips / sizeof chips[0]; i++) {
  		const struct pp_chip *c = chips[i];
  		CHECK(!c->sleep_tests || (c->wake_alarm_rtc1 && c->game_wake_light_first));
-@@ -23,19 +23,28 @@ void test_chip_tables(void)
- 		CHECK(c->kms_driver && c->gpu_device && c->f_name);
+@@ -20,22 +20,32 @@ void test_chip_tables(void)
+ 		int a = 0;
+ 		for (int k = 0; k < c->nkeys; k++) a |= c->keys[k].code == c->key_a && c->keys[k].btn == B_A;
+ 		CHECK(a);
+-		CHECK(c->kms_driver && c->gpu_device && c->f_name);
++		CHECK(c->kms_driver && c->f_name && (c->gpu_device || c == &pp_chip_rk3506));
  		CHECK(c->bat_capacity && c->bat_status && c->bat_voltage && c->bat_usb_online);
  		CHECK(c->panel_w >= 320 && c->panel_h >= 240);
 +		for (size_t j = 0; j < i; j++) CHECK(strcmp(c->compatible, chips[j]->compatible) && strcmp(c->name, chips[j]->name));
@@ -1185,8 +1485,9 @@ index 6d06964f84010ffdd648dffb3a511032cb0d56f7..0cb14404f143595c39f32ec29ab967d6
 -	/* The RK3326's as the start's (chip.c), and each chip's built-in facts: the TV and Bluetooth only on the H700. */
 +	CHECK_EQ(pp_chip_rk3566.id, PP_CHIP_ID_RK3566);
 +	CHECK_EQ(pp_chip_bcm2711.id, PP_CHIP_ID_BCM2711);
-+	/* The RK3326's as the start's (chip.c), and each chip's built-in facts: the TV and Bluetooth only on the H700, the
-+	 * power switch only on the CM4 board's two. */
++	CHECK_EQ(pp_chip_rk3506.id, PP_CHIP_ID_RK3506);
++	/* The RK3326's as the start's (chip.c), and each chip's built-in facts: the TV only on the H700, the power switch
++	 * only on the GBC AIO's three. */
  	CHECK(pp_chip == &pp_chip_rk3326);
  	struct pp_facts f;
  	pp_facts_default(&f);
@@ -1201,11 +1502,32 @@ index 6d06964f84010ffdd648dffb3a511032cb0d56f7..0cb14404f143595c39f32ec29ab967d6
 +	for (size_t i = 2; i < sizeof chips / sizeof chips[0]; i++) {
 +		pp_chip = chips[i];
 +		pp_facts_default(&f);
-+		CHECK(pp_on_cm4() && f.power_switch && !f.hdmi && !f.bluetooth && !f.lid);
++		CHECK(pp_on_cm4() && f.power_switch && !f.hdmi && !f.lid);
 +		CHECK(!strcmp(f.joypad, "GBC AIO Gamepad"));
 +	}
  	pp_chip = &pp_chip_rk3326;
  }
+diff --git a/tests/unit/covers_test.c b/tests/unit/covers_test.c
+index 86be8ca05cc5ce6c59239870be44609c7d22de36..bf485ccca4a25a9f6e5162e818a0683b9d57429c 100644
+--- a/tests/unit/covers_test.c
++++ b/tests/unit/covers_test.c
+@@ -1,7 +1,7 @@
+ /* SPDX-License-Identifier: GPL-3.0-or-later */
+ /* Unit tests: the cover cache's pure parts (covers.h: the .ppc path, the fill order, the area average) and the
+  * Shelf's launch easing (shelf.h), the copied runs of covers with alpha (gfx.h pp_img_core). covers.c and shelf.c are linked whole; what they call of the media helper, the
+- * worker and the theme pack's loader is stood in for below (never reached by these tests). */
++ * worker, the platform and the theme pack's loader is stood in for below (never reached by these tests). */
+ #include <math.h>
+ 
+ #include "carousel.h"
+@@ -26,6 +26,7 @@ int pp_media_cover_busy(void) { return 0; }
+ int pp_media_cover_paused(void) { return 0; }
+ const char *pp_games_root(void) { return g_dir; }
+ void pp_worker_wake_ui(void) {}
++int pp_small_ram(void) { return 0; }
+ const struct pp_img *cr_picture(const char *name, int *in, uint64_t *ready)
+ {
+ 	(void)name;
 diff --git a/tests/unit/device_facts_test.c b/tests/unit/device_facts_test.c
 index 9199e9c33ba18b176badc21e4d2aba8d7293cfab..be195a5b9d0b4f72fca67c7728acf6e1f9ca56a9 100644
 --- a/tests/unit/device_facts_test.c
@@ -1242,6 +1564,19 @@ index e610641c14c40e594336682d347b9a89d7469b29..67324c5352ec3dc3fd2a95655b15cc67
 +
 +/* No input nodes here: every button is there. */
 +int pp_input_has(enum pp_btn btn) { (void)btn; return 1; }
+diff --git a/tests/unit/icons_test.c b/tests/unit/icons_test.c
+index 598a1944fa2b67c01d202781978bd50716b422ef..d8002ab2058b889b74128f867368f3a5205070ca 100644
+--- a/tests/unit/icons_test.c
++++ b/tests/unit/icons_test.c
+@@ -70,7 +70,7 @@ void test_icons(void)
+ 			for (int k = 0; k < B * B; k++) ink += b[k];
+ 			for (int k = 0; k < PP_ICON_PX * PP_ICON_PX; k++) ink64 += a64[k];
+ 			/* ink / B^2 against ink64 / 64^2, within 5 %. */
+-			long lhs = ink * PP_ICON_PX * PP_ICON_PX, rhs = ink64 * B * B;
++			long long lhs = (long long)ink * PP_ICON_PX * PP_ICON_PX, rhs = (long long)ink64 * B * B;
+ 			CHECK(lhs * 20 > rhs * 19 && lhs * 20 < rhs * 21);
+ 		}
+ 		CHECK_EQ(pp_icon_decoded(&us), before_set + (unsigned)pp_system_count);
 diff --git a/tests/unit/nav_test.c b/tests/unit/nav_test.c
 index 236340fd7e88b10e9dfa3ca2434418d6b15d7c8e..7c024df88add58b0ace1b7ef2f04874d538d3d09 100644
 --- a/tests/unit/nav_test.c
@@ -1264,6 +1599,57 @@ index 236340fd7e88b10e9dfa3ca2434418d6b15d7c8e..7c024df88add58b0ace1b7ef2f04874d
  		{ PP_STEP_2, 960, 720, 5, 3, 96, 10 }, { PP_STEP_2, 1024, 768, 6, 3, 96, 9 },
  		{ PP_STEP_3, 960, 720, 4, 2, 144, 9 }, { PP_STEP_3, 1024, 768, 4, 2, 144, 9 },
  	};
+diff --git a/tests/unit/ports_test.c b/tests/unit/ports_test.c
+index 951c46f77bcac018b8e6bb955a5f66c651b13316..1d00143b313dce3e6cddf5217d29ee723b3c39e5 100644
+--- a/tests/unit/ports_test.c
++++ b/tests/unit/ports_test.c
+@@ -1,5 +1,7 @@
+ /* SPDX-License-Identifier: GPL-3.0-or-later */
+ /* Unit tests: ports. */
++#include <sys/resource.h>
++
+ #include "ports.h"
+ #include "unit.h"
+ 
+@@ -9,6 +11,7 @@ static int child_status(int code, int sig)
+ 	pid_t pid = fork();
+ 	if (pid == 0) {
+ 		if (sig > 0) {
++			setrlimit(RLIMIT_CORE, &(struct rlimit){ 0, 0 }); /* no core file in the tree */
+ 			signal(sig, SIG_DFL);
+ 			raise(sig);
+ 		}
+diff --git a/tests/unit/systems_test.c b/tests/unit/systems_test.c
+index ab18efc15370833cece41be18947f7c090057c7e..0c97e6ba5902736428386d2e16a17fe4d560ec5e 100644
+--- a/tests/unit/systems_test.c
++++ b/tests/unit/systems_test.c
+@@ -1,5 +1,6 @@
+ /* SPDX-License-Identifier: GPL-3.0-or-later */
+-/* Unit tests: the systems the menu runs (systems.h), the rows added after the first ones. */
++/* Unit tests: the systems the menu runs (systems.h), the rows added after the first ones, and a chip's own list. */
++#include "chip.h"
+ #include "listing.h"
+ #include "systems.h"
+ #include "unit.h"
+@@ -45,4 +46,18 @@ void test_systems(void)
+ 	      pp_name_visible("Test.zip", 0, a2600->exts));
+ 	CHECK(pp_name_visible("Test.lnx", 0, lynx->exts) && pp_name_visible("Test.zip", 0, lynx->exts));
+ 	CHECK_EQ(a2600->flags | lynx->flags, 0u);
++
++	/* A chip with fewer systems: the same rows in the same order, without the others. */
++	const struct pp_system *all = pp_systems;
++	const int n = pp_system_count;
++	pp_systems_pick(pp_chip_rk3506.systems);
++	CHECK_EQ(pp_system_count, n - 4);
++	for (int i = 0, j = 0; i < n; i++) {
++		if (!strcmp(all[i].key, "N64") || !strcmp(all[i].key, "DC") || !strcmp(all[i].key, "PSP") || !strcmp(all[i].key, "PORTS"))
++			CHECK(!find(all[i].key));
++		else
++			CHECK(j < pp_system_count && !memcmp(&pp_systems[j++], &all[i], sizeof all[i]));
++	}
++	pp_systems = all;
++	pp_system_count = n;
+ }
 diff --git a/tests/unit/themepack_test.c b/tests/unit/themepack_test.c
 index b789267874df409602dbca73b88466c33a23e074..7379829457303fa78e8cdb415d50b615f1333c7d 100644
 --- a/tests/unit/themepack_test.c

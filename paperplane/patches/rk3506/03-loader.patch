@@ -1,0 +1,1301 @@
+rk3506: the boot loader
+
+Rockchip's memory setup, SPL and OP-TEE, then mainline U-Boot. The same build
+starts a card and the mainboard's SPI NAND: U-Boot starts the system partition
+that the card's boot control record names, or else the flash's UBIFS volume.
+
+diff --git a/chips/rk3506/loader/loader.json b/chips/rk3506/loader/loader.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..5bd9d3d22b7c320819b744afed4228c00ffc5b14
+--- /dev/null
++++ b/chips/rk3506/loader/loader.json
+@@ -0,0 +1,96 @@
++{
++ "comment": "The RK3506's boot loader: rkbin's DDR blob and SPL, which the boot ROM starts, then a FIT with rkbin's OP-TEE and mainline U-Boot v2026.10, the first release with the RK3506. Built by tools/build_loader_rk3506.sh, the same for both boot devices: loader.img goes at sector 64 of a microSD card; u-boot.itb and usbloader.bin go into the package for the board's SPI NAND (tools/make_flash_rk3506.py).",
++ "format": 1,
++ "sources": {
++  "u-boot": {
++   "name": "U-Boot v2026.10",
++   "version": "v2026.10",
++   "url": "https://github.com/u-boot/u-boot/archive/v2026.10.tar.gz",
++   "sha256": "f943a88389c8fd70a6b0d061a88267465e143c7ca6ea2b75837ab20f5b60c739",
++   "saved_as": "u-boot-v2026.10.tar.gz",
++   "unpacks_to": "u-boot-2026.10",
++   "licence": "GPL-2.0+ (Licenses/README)"
++  },
++  "rkbin": {
++   "repository": "https://github.com/rockchip-linux/rkbin",
++   "commit": "3e288fe814e059dd06833495f845cab04ac20a5c",
++   "licence": "Rockchip's binary licence (LICENSE): redistribution allowed",
++   "files": {
++    "ddr": {
++     "url": "https://raw.githubusercontent.com/rockchip-linux/rkbin/3e288fe814e059dd06833495f845cab04ac20a5c/bin/rk35/rk3506_ddr_750MHz_v1.08.bin",
++     "sha256": "4aff156670ec4558efcac280541bd541df6684812369594c605b4bfb4854e8e9",
++     "bytes": 19456,
++     "saved_as": "rkbin-3e288fe814e0-rk3506_ddr_750MHz_v1.08.bin"
++    },
++    "spl": {
++     "url": "https://raw.githubusercontent.com/rockchip-linux/rkbin/3e288fe814e059dd06833495f845cab04ac20a5c/bin/rk35/rk3506_spl_v1.12.bin",
++     "sha256": "d1d14e45cec200366d184be1be20cd58e820e5c6799f25b2e2b3994cff145514",
++     "bytes": 185514,
++     "saved_as": "rkbin-3e288fe814e0-rk3506_spl_v1.12.bin"
++    },
++    "tee": {
++     "url": "https://raw.githubusercontent.com/rockchip-linux/rkbin/3e288fe814e059dd06833495f845cab04ac20a5c/bin/rk35/rk3506_tee_v2.50.bin",
++     "sha256": "25ecab701828b2c0381b026b3e3ab7b00a76114b92415208a1e8d3c8fbdb7065",
++     "bytes": 124360,
++     "saved_as": "rkbin-3e288fe814e0-rk3506_tee_v2.50.bin"
++    },
++    "usbplug": {
++     "url": "https://raw.githubusercontent.com/rockchip-linux/rkbin/3e288fe814e059dd06833495f845cab04ac20a5c/bin/rk35/rk3506_usbplug_v1.04.bin",
++     "sha256": "977ef38105ff67adb1dc19a2808f83593547f52d71574de0b6d3220a5c207c6e",
++     "bytes": 50472,
++     "saved_as": "rkbin-3e288fe814e0-rk3506_usbplug_v1.04.bin"
++    },
++    "licence": {
++     "url": "https://raw.githubusercontent.com/rockchip-linux/rkbin/3e288fe814e059dd06833495f845cab04ac20a5c/LICENSE",
++     "sha256": "1b3cfbd212ef0e645b34aa6beee07343ce954a4f512338f12317ab297a9c9829",
++     "bytes": 1359,
++     "saved_as": "rkbin-3e288fe814e0-LICENSE"
++    }
++   }
++  }
++ },
++ "files": [
++  {
++   "file": "chips/rk3506/kernel/dts/rk3506.dtsi",
++   "to": "arch/arm/dts/rk3506.dtsi"
++  },
++  {
++   "file": "chips/rk3506/kernel/dts/rk3506-pinctrl.dtsi",
++   "to": "arch/arm/dts/rk3506-pinctrl.dtsi"
++  },
++  {
++   "file": "chips/rk3506/loader/rk3506-pp-gbc-rk3506-aio.dts",
++   "to": "arch/arm/dts/rk3506-pp-gbc-rk3506-aio.dts"
++  },
++  {
++   "file": "chips/rk3506/loader/paperplane.env",
++   "to": "board/paperplane.env"
++  },
++  {
++   "file": "chips/rk3506/loader/paperplane_defconfig",
++   "to": "configs/paperplane_defconfig"
++  }
++ ],
++ "patches": [
++  {
++   "file": "5101-ppslot-boot-control-command.patch",
++   "fuzz": 0,
++   "origin": {
++    "by": "ours",
++    "same_as": "chips/rk3326/loader-mainline/patches/1111-ppslot-boot-control-command.patch"
++   }
++  },
++  {
++   "file": "5102-rockchip-rk3506-leave-op-tee-s-memory-alone.patch",
++   "fuzz": 0,
++   "origin": {
++    "by": "ours"
++   }
++  }
++ ],
++ "fit": "chips/rk3506/loader/u-boot.its",
++ "first_sector": 64,
++ "loaders": {
++  "aio": {}
++ }
++}
+diff --git a/chips/rk3506/loader/paperplane.env b/chips/rk3506/loader/paperplane.env
+new file mode 100644
+index 0000000000000000000000000000000000000000..57fd5402dac01f2a7a73ffa9dd80619e0839e3e6
+--- /dev/null
++++ b/chips/rk3506/loader/paperplane.env
+@@ -0,0 +1,23 @@
++/*
++ * PaperPlane's RK3506 environment (CONFIG_ENV_SOURCE_FILE): the built-in boot command, beside rk3506_common.h's memory
++ * layout (kernel_addr_r 0x02080000, fdt_addr_r 0x01e00000, scriptaddr 0x00500000). Text only, run through the C
++ * preprocessor: comments in this form, never a line that starts with a hash.
++ *
++ * pp_boot (bootcmd runs it): the system on the card in the slot, or the one on the board's flash. rkbin's SPL looks for
++ * U-Boot in this order too, so a card with a loader but no system still starts the flash's.
++ * - ppslot select (patch 5101) reads the card's boot control record and sets pp_slot (2 or 4) and pp_bc, the words for
++ *   this start, which APPEND expands (root=/dev/mmcblk0p${pp_slot} ${pp_bc}); on a trial start it first writes the
++ *   counted-down record.
++ * - /boot/extlinux/extlinux.conf in that partition boots the zImage with bootz.
++ * - If that returns on a trial start, ppslot other gives the good slot, and its file is tried the same way.
++ * - Last, the same file in the UBI volume "system" of the flash's partition "system" (the device tree's).
++ */
++pp_boot=
++	ppslot select mmc 0;
++	sysboot mmc 0:${pp_slot} any ${scriptaddr} /boot/extlinux/extlinux.conf;
++	if ppslot other; then
++		sysboot mmc 0:${pp_slot} any ${scriptaddr} /boot/extlinux/extlinux.conf;
++	fi;
++	ubi part system;
++	ubifsmount ubi0:system;
++	sysboot ubi 0 any ${scriptaddr} /boot/extlinux/extlinux.conf
+diff --git a/chips/rk3506/loader/paperplane_defconfig b/chips/rk3506/loader/paperplane_defconfig
+new file mode 100644
+index 0000000000000000000000000000000000000000..153c873a63387589b1bcad6864e3250186d7aec1
+--- /dev/null
++++ b/chips/rk3506/loader/paperplane_defconfig
+@@ -0,0 +1,47 @@
++CONFIG_ARM=y
++CONFIG_SKIP_LOWLEVEL_INIT=y
++CONFIG_COUNTER_FREQUENCY=24000000
++CONFIG_ARCH_ROCKCHIP=y
++CONFIG_TEXT_BASE=0x00200000
++CONFIG_DEFAULT_DEVICE_TREE="rk3506-pp-gbc-rk3506-aio"
++CONFIG_ROCKCHIP_RK3506=y
++CONFIG_SYS_BOOTM_LEN=0x2000000
++CONFIG_SYS_LOAD_ADDR=0x02080000
++CONFIG_DEBUG_UART_BASE=0xFF0A0000
++CONFIG_DEBUG_UART_CLOCK=24000000
++CONFIG_DEBUG_UART=y
++# CONFIG_BOOTMETH_VBE is not set
++CONFIG_BOOTDELAY=0
++CONFIG_USE_BOOTCOMMAND=y
++CONFIG_BOOTCOMMAND="run pp_boot"
++CONFIG_DEFAULT_FDT_FILE="gbc-rk3506-aio.dtb"
++# CONFIG_DISPLAY_CPUINFO is not set
++CONFIG_CMD_BOOTZ=y
++CONFIG_CMD_MEMINFO=y
++CONFIG_CMD_MMC=y
++CONFIG_CMD_MTD=y
++CONFIG_CMD_SYSBOOT=y
++CONFIG_CMD_PPSLOT=y
++CONFIG_CMD_UBI=y
++CONFIG_CMD_UBIFS=y
++# CONFIG_OF_UPSTREAM is not set
++CONFIG_ENV_IS_NOWHERE=y
++CONFIG_ENV_SOURCE_FILE="paperplane"
++CONFIG_NO_NET=y
++# CONFIG_ADC is not set
++CONFIG_ROCKCHIP_GPIO=y
++CONFIG_MMC_DW=y
++CONFIG_MMC_DW_ROCKCHIP=y
++CONFIG_MTD=y
++CONFIG_DM_MTD=y
++CONFIG_MTD_SPI_NAND=y
++CONFIG_SPI=y
++CONFIG_ROCKCHIP_SFC=y
++CONFIG_BAUDRATE=1500000
++CONFIG_DEBUG_UART_SHIFT=2
++CONFIG_SYS_NS16550_MEM32=y
++CONFIG_FS_EXT4=y
++CONFIG_FS_FAT=y
++CONFIG_ZSTD=y
++CONFIG_ERRNO_STR=y
++# CONFIG_BINMAN_FDT is not set
+diff --git a/chips/rk3506/loader/patches/5101-ppslot-boot-control-command.patch b/chips/rk3506/loader/patches/5101-ppslot-boot-control-command.patch
+new file mode 100644
+index 0000000000000000000000000000000000000000..7741c3165760576ff43011ff405888568eb95577
+--- /dev/null
++++ b/chips/rk3506/loader/patches/5101-ppslot-boot-control-command.patch
+@@ -0,0 +1,435 @@
++Origin: ours (PaperPlane).
++From: PaperPlane
++Subject: [PATCH] cmd: ppslot, PaperPlane's system slot from the boot control record
++
++PaperPlane's card has two system partitions, 2 (SYSTEM-A) and 4 (SYSTEM-B).
++Two raw sectors of the boot device (8 and 9, below every loader and outside
++every partition) hold two copies of the boot control record: the good slot,
++a slot on trial and its tries left, the last trial's result, a sequence
++number and a CRC-32. The valid copy with the higher sequence number is the
++record; a change is written to the other copy, so a power cut during the
++write leaves the record as it was (include/ppbc.h, the same file as
++packages/ppbootctl/ppbc.h, which the Linux tool ppbootctl uses).
++
++"ppslot select <interface> <dev>" reads both copies in one read and sets
++pp_slot, pp_good and pp_bc (the kernel's words: empty,
++"pp_bc=trial panic=5" or "pp_bc=fallback"). It writes only on a trial
++start: the counted-down record, read back before the trial slot is chosen.
++"ppslot other" gives the good slot after a trial slot's boot returned, and
++fails otherwise. With neither copy valid: slot 2, no trial. One boot-stage
++mark, pp_slot, after the choice.
++
++---
++--- a/cmd/Kconfig
+++++ b/cmd/Kconfig
++@@ -2577,6 +2577,14 @@
++ 	help
++ 	  Boot image via local extlinux.conf file
++ 
+++config CMD_PPSLOT
+++	bool "ppslot"
+++	depends on BLK
+++	help
+++	  PaperPlane's boot control record: chooses the system partition to
+++	  boot (2 or 4) from two raw sectors of the boot device, counts down a
+++	  trial of a newly installed system, and falls back to the good one.
+++
++ config CMD_QFW
++ 	bool "qfw"
++ 	select QFW
++--- a/cmd/Makefile
+++++ b/cmd/Makefile
++@@ -181,6 +181,7 @@
++ obj-$(CONFIG_CMD_SMBIOS) += smbios.o
++ obj-$(CONFIG_CMD_SMC) += smccc.o
++ obj-$(CONFIG_CMD_SYSBOOT) += sysboot.o
+++obj-$(CONFIG_CMD_PPSLOT) += ppslot.o
++ obj-$(CONFIG_CMD_STACKPROTECTOR_TEST) += stackprot_test.o
++ obj-$(CONFIG_CMD_TCPM) += tcpm.o
++ obj-$(CONFIG_CMD_TEMPERATURE) += temperature.o
++--- /dev/null
+++++ b/cmd/ppslot.c
++@@ -0,0 +1,96 @@
+++// SPDX-License-Identifier: GPL-2.0-only
+++/*
+++ * ppslot: the system partition a start boots, from PaperPlane's boot control record (ppbc.h).
+++ *
+++ *   ppslot select <interface> <dev>
+++ *	Reads the record (both copies, from sector PPBC_SECTOR of the whole
+++ *	device) and sets
+++ *	  pp_slot  the partition to boot: 2 or 4
+++ *	  pp_good  the good slot
+++ *	  pp_bc    the kernel's words for this start: empty on a normal start,
+++ *		   "pp_bc=trial panic=5" on a trial start, "pp_bc=fallback" when
+++ *		   a trial used its tries and the good slot starts again.
+++ *	On a trial start the counted-down record is written to the copy that
+++ *	does not hold the current one, and read back, before the variables
+++ *	are set; if that fails, the good slot starts as a fallback. A device
+++ *	or record that cannot be read gives slot 2 with no trial. Never fails.
+++ *
+++ *   ppslot other
+++ *	After the chosen slot's boot returned. On a trial start: the good slot,
+++ *	as a fallback. Otherwise fails, and nothing changes: only a slot the
+++ *	record names as good is started.
+++ *
+++ * panic=5 on a trial start: a kernel that panics restarts, and the next start
+++ * finds the trial's tries used.
+++ */
+++
+++#include <blk.h>
+++#include <bootstage.h>
+++#include <command.h>
+++#include <env.h>
+++#include <memalign.h>
+++#include <part.h>
+++#include <linux/string.h>
+++#include <linux/types.h>
+++#include <ppbc.h>
+++
+++static const char *const ppslot_words[] = {
+++	[PPBC_NORMAL] = "",
+++	[PPBC_TRIAL] = "pp_bc=trial panic=5",
+++	[PPBC_FALLBACK] = "pp_bc=fallback",
+++};
+++
+++static void ppslot_set(unsigned int slot, unsigned int good, int kind)
+++{
+++	env_set_ulong("pp_slot", slot);
+++	env_set_ulong("pp_good", good);
+++	env_set("pp_bc", ppslot_words[kind]);
+++}
+++
+++static int do_ppslot_select(struct cmd_tbl *cmdtp, int flag, int argc, char *const argv[])
+++{
+++	ALLOC_CACHE_ALIGN_BUFFER(u8, two, PPBC_COPIES_BYTES);
+++	ALLOC_CACHE_ALIGN_BUFFER(u8, out, PPBC_SECTOR_BYTES);
+++	struct blk_desc *desc = NULL;
+++	const u8 *in = NULL;
+++	unsigned int slot, good, at = 0;
+++	int kind;
+++
+++	if (argc != 3)
+++		return CMD_RET_USAGE;
+++	if (blk_get_device_by_str(argv[1], argv[2], &desc) >= 0 &&
+++	    desc->blksz == PPBC_SECTOR_BYTES &&
+++	    blk_dread(desc, PPBC_SECTOR, PPBC_COPIES, two) == PPBC_COPIES)
+++		in = two;
+++	kind = ppbc_select(in, out, &at, &slot, &good);
+++	if (kind == PPBC_TRIAL &&
+++	    (blk_dwrite(desc, PPBC_SECTOR + at, 1, out) != 1 ||
+++	     blk_dread(desc, PPBC_SECTOR + at, 1, two) != 1 ||
+++	     memcmp(two, out, PPBC_SECTOR_BYTES))) {
+++		slot = good;
+++		kind = PPBC_FALLBACK;
+++	}
+++	ppslot_set(slot, good, kind);
+++	bootstage_mark_name(BOOTSTAGE_ID_ALLOC, "pp_slot");
+++	return CMD_RET_SUCCESS;
+++}
+++
+++static int do_ppslot_other(struct cmd_tbl *cmdtp, int flag, int argc, char *const argv[])
+++{
+++	const char *bc = env_get("pp_bc");
+++	unsigned long good = env_get_ulong("pp_good", 10, 0);
+++
+++	if (argc != 1 || !bc || strcmp(bc, ppslot_words[PPBC_TRIAL]) || !ppbc_is_slot(good))
+++		return CMD_RET_FAILURE;
+++	ppslot_set(good, good, PPBC_FALLBACK);
+++	bootstage_mark_name(BOOTSTAGE_ID_ALLOC, "pp_slot_other");
+++	return CMD_RET_SUCCESS;
+++}
+++
+++U_BOOT_LONGHELP(ppslot,
+++	"select <interface> <dev> - the slot to boot from the boot control record\n"
+++	"ppslot other - after a trial slot's boot returned: the good slot");
+++
+++U_BOOT_CMD_WITH_SUBCMDS(ppslot, "PaperPlane's system slot", ppslot_help_text,
+++	U_BOOT_SUBCMD_MKENT(select, 3, 1, do_ppslot_select),
+++	U_BOOT_SUBCMD_MKENT(other, 1, 1, do_ppslot_other));
++--- /dev/null
+++++ b/include/ppbc.h
++@@ -0,0 +1,284 @@
+++/* SPDX-License-Identifier: GPL-2.0-only */
+++/*
+++ * PaperPlane's boot control record: which system partition starts, and the trial of a new one.
+++ * GPL-2.0-only, as the U-Boot command that includes it. Written here; no code taken from elsewhere.
+++ *
+++ * One header for both readers and writers: U-Boot's ppslot command (copied into the U-Boot source
+++ * by the loader builds) and the Linux tool ppbootctl. No library calls; the includer provides
+++ * uint8_t and uint32_t (<stdint.h> on Linux, <linux/types.h> in U-Boot).
+++ *
+++ * Two copies of the record, in raw card sectors PPBC_SECTOR and PPBC_SECTOR + 1, outside every
+++ * partition and below both chips' loaders, read together (PPBC_COPIES_BYTES). Each copy is the
+++ * first 20 bytes of its sector; the rest is written as zero and not read.
+++ *
+++ *   0  u32 magic "PPBC"      4  u8 version (1)     5  u8 good slot (2 or 4)
+++ *   6  u8 trial slot (0: none; else 2 or 4, not the good one)    7  u8 tries left (0-3)
+++ *   8  u8 last trial result (0 none, 1 passed, 2 failed)          9  3 bytes zero
+++ *  12  u32 sequence number   16  u32 CRC-32 (IEEE 802.3, as zlib and U-Boot's crc32) of bytes 0-15
+++ *  (little-endian)
+++ *
+++ * The current record is the valid copy with the higher sequence number (compared modulo 2^32); with
+++ * neither valid it is "slot 2, no trial", so a freshly flashed card starts the system it was
+++ * flashed with. A change writes one sector: the new record, its sequence number one more, into
+++ * the copy that is not the current one. A power cut that tears that write leaves the current
+++ * copy as it was, so the card starts as before the change.
+++ *
+++ * A slot is the MBR partition number of a system: 2 (SYSTEM-A) or 4 (SYSTEM-B).
+++ *
+++ * Start (ppbc_select, U-Boot, before the kernel is loaded):
+++ *   no trial                        the good slot; nothing written
+++ *   trial with tries left           tries - 1 written, then the trial slot (PPBC_TRIAL)
+++ *   trial with no tries left        the good slot (PPBC_FALLBACK); nothing written
+++ * If the trial slot's boot returns to U-Boot, ppslot other gives the good slot (PPBC_FALLBACK).
+++ *
+++ * Linux, after the menu's first frame (ppbootctl):
+++ *   on a trial start: good = trial slot, trial = 0, last = 1 (ppbc_mark_good)
+++ *   on a fallback start: trial = 0, last = 2 (ppbc_mark_failed)
+++ * The installer (ppbc_set_trial): trial = the other slot, tries as given (1).
+++ */
+++#ifndef PPBC_H
+++#define PPBC_H
+++
+++#define PPBC_SECTOR		8u	/* the first copy; the second is the next sector */
+++#define PPBC_SECTOR_BYTES	512u
+++#define PPBC_COPIES		2u
+++#define PPBC_COPIES_BYTES	(PPBC_COPIES * PPBC_SECTOR_BYTES)
+++#define PPBC_RECORD_BYTES	20u
+++#define PPBC_MAGIC		0x43425050u	/* "PPBC" little-endian */
+++#define PPBC_VERSION		1u
+++#define PPBC_SLOT_A		2u
+++#define PPBC_SLOT_B		4u
+++#define PPBC_MAX_TRIES		3u
+++
+++#define PPBC_LAST_NONE		0u
+++#define PPBC_LAST_PASSED	1u
+++#define PPBC_LAST_FAILED	2u
+++
+++/* What a start does (ppbc_select, ppbc_other). */
+++#define PPBC_NORMAL		0	/* the good slot, no trial */
+++#define PPBC_TRIAL		1	/* the trial slot, its try counted down */
+++#define PPBC_FALLBACK		2	/* the good slot, after a trial that used its tries */
+++
+++struct ppbc_record {
+++	uint8_t good;
+++	uint8_t trial;
+++	uint8_t tries;
+++	uint8_t last;
+++	uint32_t seq;
+++};
+++
+++/* The record a missing or invalid sector reads as. */
+++static inline void ppbc_default(struct ppbc_record *r)
+++{
+++	r->good = PPBC_SLOT_A;
+++	r->trial = 0;
+++	r->tries = 0;
+++	r->last = PPBC_LAST_NONE;
+++	r->seq = 0;
+++}
+++
+++static inline int ppbc_is_slot(unsigned int s)
+++{
+++	return s == PPBC_SLOT_A || s == PPBC_SLOT_B;
+++}
+++
+++static inline unsigned int ppbc_other_slot(unsigned int s)
+++{
+++	return s == PPBC_SLOT_A ? PPBC_SLOT_B : PPBC_SLOT_A;
+++}
+++
+++/* CRC-32 (reflected, polynomial 0xEDB88320, initial and final XOR 0xFFFFFFFF), bit by bit: the
+++ * record is 16 bytes, so no table. */
+++static inline uint32_t ppbc_crc32(const uint8_t *p, unsigned int n)
+++{
+++	uint32_t c = 0xFFFFFFFFu;
+++	unsigned int k;
+++
+++	while (n--) {
+++		c ^= *p++;
+++		for (k = 0; k < 8; k++)
+++			c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1u)));
+++	}
+++	return c ^ 0xFFFFFFFFu;
+++}
+++
+++static inline uint32_t ppbc_get32(const uint8_t *p)
+++{
+++	return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24;
+++}
+++
+++static inline void ppbc_put32(uint8_t *p, uint32_t v)
+++{
+++	p[0] = v;
+++	p[1] = v >> 8;
+++	p[2] = v >> 16;
+++	p[3] = v >> 24;
+++}
+++
+++/* One copy: 0 and *r filled when sec holds a valid record; -1 and *r the default when not. */
+++static inline int ppbc_decode(const uint8_t *sec, struct ppbc_record *r)
+++{
+++	struct ppbc_record v;
+++
+++	ppbc_default(r);
+++	if (ppbc_get32(sec) != PPBC_MAGIC || sec[4] != PPBC_VERSION)
+++		return -1;
+++	if (ppbc_get32(sec + 16) != ppbc_crc32(sec, 16))
+++		return -1;
+++	v.good = sec[5];
+++	v.trial = sec[6];
+++	v.tries = sec[7];
+++	v.last = sec[8];
+++	v.seq = ppbc_get32(sec + 12);
+++	if (sec[9] || sec[10] || sec[11] || !ppbc_is_slot(v.good))
+++		return -1;
+++	if (v.trial && (!ppbc_is_slot(v.trial) || v.trial == v.good))
+++		return -1;
+++	if (v.tries > PPBC_MAX_TRIES || (!v.trial && v.tries) || v.last > PPBC_LAST_FAILED)
+++		return -1;
+++	*r = v;
+++	return 0;
+++}
+++
+++/* One copy's whole sector (PPBC_SECTOR_BYTES) for r. */
+++static inline void ppbc_encode(const struct ppbc_record *r, uint8_t *sec)
+++{
+++	unsigned int i;
+++
+++	for (i = 0; i < PPBC_SECTOR_BYTES; i++)
+++		sec[i] = 0;
+++	ppbc_put32(sec, PPBC_MAGIC);
+++	sec[4] = PPBC_VERSION;
+++	sec[5] = r->good;
+++	sec[6] = r->trial;
+++	sec[7] = r->tries;
+++	sec[8] = r->last;
+++	ppbc_put32(sec + 12, r->seq);
+++	ppbc_put32(sec + 16, ppbc_crc32(sec, 16));
+++}
+++
+++/*
+++ * The current record from both copies (two: PPBC_COPIES_BYTES, or NULL when the read failed):
+++ * the index of its copy (0 or 1), or -1 and the default when neither copy is valid. Both valid:
+++ * the higher sequence number modulo 2^32; equal numbers, the first copy.
+++ */
+++static inline int ppbc_read(const uint8_t *two, struct ppbc_record *r)
+++{
+++	struct ppbc_record c1;
+++	uint32_t ahead;
+++	int v0, v1;
+++
+++	ppbc_default(r);
+++	if (!two)
+++		return -1;
+++	v0 = !ppbc_decode(two, r);
+++	v1 = !ppbc_decode(two + PPBC_SECTOR_BYTES, &c1);
+++	ahead = c1.seq - r->seq;	/* modulo 2^32: 1 to 2^31 - 1 means newer */
+++	if (v1 && (!v0 || (ahead && ahead < 0x80000000u))) {
+++		*r = c1;
+++		return 1;
+++	}
+++	if (v0)
+++		return 0;
+++	ppbc_default(r);
+++	return -1;
+++}
+++
+++/*
+++ * A change: r (the new record) gets the next sequence number after the current one's and is
+++ * encoded into out; *at is the copy to write it to (0: PPBC_SECTOR, 1: the next), the one that
+++ * does not hold the current record (cur, from ppbc_read).
+++ */
+++static inline void ppbc_next(struct ppbc_record *r, int cur, uint8_t *out, unsigned int *at)
+++{
+++	r->seq++;
+++	*at = cur == 0 ? 1u : 0u;
+++	ppbc_encode(r, out);
+++}
+++
+++/*
+++ * The start's choice from both copies as read (two), or from none (two NULL: the read failed).
+++ * *slot: the partition to start; returns PPBC_NORMAL, PPBC_TRIAL or PPBC_FALLBACK. On PPBC_TRIAL,
+++ * out holds the sector to write to copy *at before the trial slot starts; if that write fails,
+++ * the caller starts *good instead, as PPBC_FALLBACK. *good is the good slot in every case.
+++ */
+++static inline int ppbc_select(const uint8_t *two, uint8_t *out, unsigned int *at,
+++			      unsigned int *slot, unsigned int *good)
+++{
+++	struct ppbc_record r;
+++	int cur = ppbc_read(two, &r);
+++
+++	*good = r.good;
+++	*slot = r.good;
+++	if (!r.trial)
+++		return PPBC_NORMAL;
+++	if (!r.tries)
+++		return PPBC_FALLBACK;
+++	r.tries--;
+++	ppbc_next(&r, cur, out, at);
+++	*slot = r.trial;
+++	return PPBC_TRIAL;
+++}
+++
+++/*
+++ * Linux, after a trial start reached the menu's first frame in slot running: the trial slot
+++ * becomes the good one. 0 and out, *at filled; -1 (nothing to write) when the record has no trial
+++ * of that slot.
+++ */
+++static inline int ppbc_mark_good(const uint8_t *two, unsigned int running, uint8_t *out,
+++				 unsigned int *at)
+++{
+++	struct ppbc_record r;
+++	int cur = ppbc_read(two, &r);
+++
+++	if (!r.trial || r.trial != running)
+++		return -1;
+++	r.good = r.trial;
+++	r.trial = 0;
+++	r.tries = 0;
+++	r.last = PPBC_LAST_PASSED;
+++	ppbc_next(&r, cur, out, at);
+++	return 0;
+++}
+++
+++/*
+++ * Linux, after a fallback start reached the menu's first frame in slot running: the trial is
+++ * over and failed. 0 and out, *at filled; -1 when the record has no trial whose tries are used,
+++ * or running is not its good slot.
+++ */
+++static inline int ppbc_mark_failed(const uint8_t *two, unsigned int running, uint8_t *out,
+++				   unsigned int *at)
+++{
+++	struct ppbc_record r;
+++	int cur = ppbc_read(two, &r);
+++
+++	if (!r.trial || r.tries || r.good != running)
+++		return -1;
+++	r.trial = 0;
+++	r.last = PPBC_LAST_FAILED;
+++	ppbc_next(&r, cur, out, at);
+++	return 0;
+++}
+++
+++/*
+++ * The installer, running from slot running: start slot next on trial, with tries tries
+++ * (1 to PPBC_MAX_TRIES). The good slot stays the running one. 0 and out, *at filled; -1 when next
+++ * is not the other slot, running is not the good slot, or tries is out of range. With neither
+++ * copy valid the record is the default (good slot 2).
+++ */
+++static inline int ppbc_set_trial(const uint8_t *two, unsigned int running, unsigned int next,
+++				 unsigned int tries, uint8_t *out, unsigned int *at)
+++{
+++	struct ppbc_record r;
+++	int cur = ppbc_read(two, &r);
+++
+++	if (!ppbc_is_slot(running) || r.good != running || next != ppbc_other_slot(running) ||
+++	    tries < 1 || tries > PPBC_MAX_TRIES)
+++		return -1;
+++	r.trial = next;
+++	r.tries = tries;
+++	ppbc_next(&r, cur, out, at);
+++	return 0;
+++}
+++
+++#endif /* PPBC_H */
+diff --git a/chips/rk3506/loader/patches/5102-rockchip-rk3506-leave-op-tee-s-memory-alone.patch b/chips/rk3506/loader/patches/5102-rockchip-rk3506-leave-op-tee-s-memory-alone.patch
+new file mode 100644
+index 0000000000000000000000000000000000000000..03aba854feeb62db1ea80ab1ef58cedd45702552
+--- /dev/null
++++ b/chips/rk3506/loader/patches/5102-rockchip-rk3506-leave-op-tee-s-memory-alone.patch
+@@ -0,0 +1,31 @@
++Origin: ours (GBC CM4 AIO).
++Subject: [PATCH] rockchip: rk3506: leave OP-TEE's memory alone
++
++rkbin's OP-TEE runs in the first 400 KB of the RK3506's memory, below
++U-Boot, and only the secure world may touch it. U-Boot's memory starts
++2 MB above it, so that nothing is loaded there and the memory node Linux
++gets leaves it out.
++
++--- a/arch/arm/mach-rockchip/sdram.c
+++++ b/arch/arm/mach-rockchip/sdram.c
++@@ -353,6 +353,10 @@ int dram_init_banksize(void)
++ 	}
++ #else
++ 	gd->dram[0].start = CFG_SYS_SDRAM_BASE;
+++#ifdef CFG_SYS_SDRAM_RESERVE
+++	/* What an earlier stage left there: OP-TEE */
+++	gd->dram[0].start += CFG_SYS_SDRAM_RESERVE;
+++#endif
++ 	gd->dram[0].size = top - gd->dram[0].start;
++ #endif
++ #endif
++--- a/include/configs/rk3506_common.h
+++++ b/include/configs/rk3506_common.h
++@@ -11,6 +11,7 @@
++ #define CFG_IRAM_BASE			0xfff80000
++ 
++ #define CFG_SYS_SDRAM_BASE		0
+++#define CFG_SYS_SDRAM_RESERVE		SZ_2M
++ #define SDRAM_MAX_SIZE			0xc0000000
++ 
++ #ifndef ROCKCHIP_DEVICE_SETTINGS
+diff --git a/chips/rk3506/loader/pins.json b/chips/rk3506/loader/pins.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..4a7bcdba874ad54821752aa26d3a37e2234d1287
+--- /dev/null
++++ b/chips/rk3506/loader/pins.json
+@@ -0,0 +1,15 @@
++{
++ "note": "The RK3506 loader builds of tools/build_loader_rk3506.sh (recipe chips/rk3506/loader/loader.json); their hashes are in the lock (locks/chips/rk3506/loader/pins.json, tools/lock_cm4.py).",
++ "outputs": {
++  "aio": {
++   "loader.img": {},
++   "idblock.img": {},
++   "u-boot.itb": {},
++   "usbloader.bin": {},
++   ".config": {},
++   "u-boot.dtb": {},
++   "u-boot": {},
++   "note": "U-Boot v2026.10 for the RK3506 with ppslot (patch 5101); rkbin's DDR 750 MHz v1.08, SPL v1.12 and OP-TEE v2.50. Built twice, identical."
++  }
++ }
++}
+diff --git a/chips/rk3506/loader/rk3506-pp-gbc-rk3506-aio.dts b/chips/rk3506/loader/rk3506-pp-gbc-rk3506-aio.dts
+new file mode 100644
+index 0000000000000000000000000000000000000000..1e1fcf8edea14076c003c1784b7d6af394faab1e
+--- /dev/null
++++ b/chips/rk3506/loader/rk3506-pp-gbc-rk3506-aio.dts
+@@ -0,0 +1,122 @@
++// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
++/*
++ * GBC AIO mainboard v2.0 (RK3506G2) for U-Boot: the serial test points, the
++ * microSD card and the W25N02KVZEIR flash
++ */
++
++/dts-v1/;
++
++#include "rk3506.dtsi"
++
++/ {
++	model = "GBC AIO (RK3506G2)";
++	compatible = "will-tm,gbc-rk3506-aio", "rockchip,rk3506";
++
++	aliases {
++		mmc0 = &sdmmc;
++		serial0 = &uart0;
++	};
++
++	chosen {
++		stdout-path = "serial0:1500000n8";
++	};
++
++	dmc {
++		compatible = "rockchip,rk3506-dmc";
++		bootph-all;
++	};
++
++	soc {
++		otp: efuse@ff4f0000 {
++			compatible = "rockchip,rk3506-otp";
++			reg = <0xff4f0000 0x4000>;
++		};
++
++		rng: rng@ff710000 {
++			compatible = "rockchip,rkrng";
++			reg = <0xff710000 0x200>;
++		};
++	};
++};
++
++&cru {
++	bootph-all;
++};
++
++/* The partitions are the ones of Linux's device tree */
++&fspi {
++	status = "okay";
++
++	flash@0 {
++		compatible = "spi-nand";
++		reg = <0>;
++		spi-max-frequency = <80000000>;
++		spi-rx-bus-width = <4>;
++		spi-tx-bus-width = <1>;
++
++		partitions {
++			compatible = "fixed-partitions";
++			#address-cells = <1>;
++			#size-cells = <1>;
++
++			partition@0 {
++				label = "loader";
++				reg = <0x0 0x400000>;
++			};
++
++			partition@400000 {
++				label = "uboot";
++				reg = <0x400000 0x400000>;
++			};
++
++			partition@800000 {
++				label = "system";
++				reg = <0x800000 0xf760000>;
++			};
++		};
++	};
++};
++
++&gpio0_ioc {
++	bootph-all;
++};
++
++&gpio1_ioc {
++	bootph-all;
++};
++
++&gpio234_ioc {
++	bootph-all;
++};
++
++&grf {
++	bootph-all;
++};
++
++&grf_pmu {
++	bootph-all;
++};
++
++&pinctrl {
++	bootph-all;
++	rockchip,ioc1 = <&gpio1_ioc>;
++	rockchip,pmu = <&gpio0_ioc>;
++};
++
++&sdmmc {
++	cap-sd-highspeed;
++	disable-wp;
++	no-mmc;
++	no-sdio;
++	status = "okay";
++};
++
++&uart0 {
++	bootph-all;
++	clock-frequency = <24000000>;
++	status = "okay";
++};
++
++&uart0_xfer {
++	bootph-all;
++};
+diff --git a/chips/rk3506/loader/u-boot.its b/chips/rk3506/loader/u-boot.its
+new file mode 100644
+index 0000000000000000000000000000000000000000..6e1598f92b3e706fdba370e7b6f0893a0227fbde
+--- /dev/null
++++ b/chips/rk3506/loader/u-boot.its
+@@ -0,0 +1,51 @@
++/dts-v1/;
++/* What Rockchip's first stage loads: OP-TEE, and U-Boot with its device tree */
++/ {
++	description = "OP-TEE and U-Boot";
++	#address-cells = <1>;
++
++	images {
++		uboot {
++			description = "U-Boot";
++			data = /incbin/("u-boot-nodtb.bin");
++			type = "standalone";
++			arch = "arm";
++			os = "u-boot";
++			compression = "none";
++			load = <0x00200000>;
++			hash { algo = "sha256"; };
++		};
++
++		optee {
++			description = "OP-TEE";
++			data = /incbin/("tee.bin");
++			type = "firmware";
++			arch = "arm";
++			os = "op-tee";
++			compression = "none";
++			load = <0x00001000>;
++			entry = <0x00001000>;
++			hash { algo = "sha256"; };
++		};
++
++		fdt {
++			description = "U-Boot's device tree";
++			data = /incbin/("u-boot.dtb");
++			type = "flat_dt";
++			arch = "arm";
++			compression = "none";
++			hash { algo = "sha256"; };
++		};
++	};
++
++	configurations {
++		default = "conf";
++
++		conf {
++			description = "GBC AIO (RK3506G2)";
++			firmware = "optee";
++			loadables = "uboot";
++			fdt = "fdt";
++		};
++	};
++};
+diff --git a/locks/chips/rk3506/loader/pins.json b/locks/chips/rk3506/loader/pins.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..65877a0da8a003c899f6abb51f2edc25592594d9
+--- /dev/null
++++ b/locks/chips/rk3506/loader/pins.json
+@@ -0,0 +1,39 @@
++{
++ "format": 1,
++ "of": "chips/rk3506/loader/pins.json",
++ "comment": "The expected outputs of chips/rk3506/loader/pins.json's builds (tools/build_loader_rk3506.sh; tools/lock_cm4.py)",
++ "locked": {
++  "outputs": {
++   "aio": {
++    "loader.img": {
++     "sha256": "c40af9e53833b91ccb02b1169e2381332b909319e23ed8e4bd6b299b065592e6",
++     "size": 9121280
++    },
++    "idblock.img": {
++     "sha256": "e1dee8564fa83e99c077384c625cab0b32d3bb747f65d87a9236270bb43fac1c",
++     "size": 208896
++    },
++    "u-boot.itb": {
++     "sha256": "4b96f58eafbf8cf4f23c1ff02bcb409bad2d67477dfe68c1fbc78f8e1dbd9130",
++     "size": 765440
++    },
++    "usbloader.bin": {
++     "sha256": "8aec9ff9cedb93931d3375741578acbe83a522286290e2e5b6b9985a81daa8e9",
++     "size": 283072
++    },
++    ".config": {
++     "sha256": "19ad29403d368fa4141773210a0670538a6bd7d2b1af467acf49656cca79cb80",
++     "size": 49287
++    },
++    "u-boot.dtb": {
++     "sha256": "1ae5736eb790e32d7dc25bb17cc3e4461e97920f2e900dff9d22564bba5c68cf",
++     "size": 34456
++    },
++    "u-boot": {
++     "sha256": "965431428415a1590ccf77369309133b20a13966232c327634d71f9e0a27c2a9",
++     "size": 7069692
++    }
++   }
++  }
++ }
++}
+diff --git a/tools/build_loader_rk3506.sh b/tools/build_loader_rk3506.sh
+new file mode 100755
+index 0000000000000000000000000000000000000000..1eaf60aaf5897e21264431fda205caf75d9770fb
+--- /dev/null
++++ b/tools/build_loader_rk3506.sh
+@@ -0,0 +1,232 @@
++#!/bin/bash
++# Build the RK3506's boot loader inside a throwaway arm64 Docker container.
++#
++#   tools/build_loader_rk3506.sh            # every loader of the recipe, each built twice and compared
++#   tools/build_loader_rk3506.sh aio        # built once
++#
++# The recipe is chips/rk3506/loader/loader.json: mainline U-Boot with the chip's patches, device tree,
++# paperplane_defconfig and paperplane.env, and rkbin's DDR blob, SPL, OP-TEE and USB flash program, each pinned by its
++# hash. All patches apply with no fuzz; every line of the defconfig must reach the final .config. The outputs:
++# u-boot.itb, the FIT rkbin's SPL loads (OP-TEE, U-Boot and its device tree); idblock.img, what the boot ROM reads;
++# loader.img, both as a microSD card has them from sector 64; and usbloader.bin, the loader file of Rockchip's USB flash
++# tools (tools/rk3506_loader.py).
++#
++# Sources come from the download cache (tools/fetch.py) and are built only inside the container (--rm, --network
++# none, name pp-rk3506-loader-*); nothing else is touched. Build path, time, user, host, TZ and locale are fixed.
++# Output: work/loader-build/rk3506/<loader>/ (OUT_ROOT); with REPRO=1 (the default for all) a second build into
++# <OUT_ROOT>/repro/ is compared. pins.json records every output's hash.
++#
++# Environment: JOBS (default 12), OUT_ROOT, REPRO, SRC_DIR (default work/src/loader-rk3506).
++set -euo pipefail
++
++ROOT="$(cd "$(dirname "$0")/.." && pwd)"
++OUT_ROOT="${OUT_ROOT:-$ROOT/work/loader-build/rk3506}"
++JOBS="${JOBS:-12}"
++RECIPE_REL="chips/rk3506/loader/loader.json"
++OUTPUTS="loader.img idblock.img u-boot.itb usbloader.bin .config u-boot.dtb u-boot"
++
++# recipe <query>: a value of the recipe (python3 -I, the JSON read as data).
++#   loaders | uboot <url|sha256|saved_as|unpacks_to> | rkbin <ddr|spl|tee|usbplug|licence> <url|sha256|saved_as>
++#   | files | series
++recipe() {
++  python3 -I - "$ROOT" "$RECIPE_REL" "$@" <<'PY'
++import json, os, sys
++root, rel, what, *args = sys.argv[1:]
++r = json.load(open(os.path.join(root, rel)))
++here = os.path.dirname(rel)
++chip = os.path.dirname(here)
++if what == "loaders":
++    print(" ".join(r["loaders"]))
++elif what == "uboot":
++    print(r["sources"]["u-boot"][args[0]])
++elif what == "rkbin":
++    print(r["sources"]["rkbin"]["files"][args[0]][args[1]])
++elif what == "files":
++    for f in r["files"]:
++        if not f["file"].startswith(chip + "/") or ".." in f["file"].split("/") + f["to"].split("/"):
++            sys.exit(f"{rel}: file {f['file']} -> {f['to']}: a file of {chip}, to a path in the source")
++        print(f["file"][len(chip) + 1:] + " " + f["to"])
++elif what == "series":
++    folder = os.path.join(root, here, "patches")
++    listed = [p["file"] for p in r["patches"]]
++    have = sorted(os.listdir(folder))
++    if listed != sorted(listed) or listed != have:
++        sys.exit(f"{folder}: the recipe's patches {listed} are not the folder's {have} in number order")
++    for name in have:
++        if not open(os.path.join(folder, name), "rb").readline().startswith(b"Origin: "):
++            sys.exit(f"{folder}/{name}: its first line is not Origin:")
++    if r["fit"] != os.path.join(here, "u-boot.its"):
++        sys.exit(f"{rel}: fit is {r['fit']}")
++    print("ok")
++else:
++    sys.exit(f"recipe: {what}?")
++PY
++}
++
++recipe series >/dev/null
++ALL_LOADERS="$(recipe loaders)"
++WHAT="${1:-all}"
++if [ "$WHAT" = all ]; then
++  read -r -a LOADERS <<< "$ALL_LOADERS"; REPRO="${REPRO:-1}"
++elif [[ " $ALL_LOADERS " == *" $WHAT "* ]]; then
++  LOADERS=("$WHAT"); REPRO="${REPRO:-0}"
++else
++  echo "usage: $0 [all|${ALL_LOADERS// /|}]" >&2; exit 2
++fi
++
++UBOOT_FILE="$(recipe uboot saved_as)"
++UBOOT_DIR="$(recipe uboot unpacks_to)"
++FILES_TEXT="$(recipe files)"
++
++# The build environment: the armhf SDK's loader set (sdk/armhf, Debian trixie, arm64 with an armhf cross compiler).
++BASE_IMAGE="$(python3 -I "$ROOT/tools/sdk.py" get armhf base_image)"
++SNAPSHOT="$(python3 -I "$ROOT/tools/sdk.py" get armhf snapshot)"
++IMAGE="$(python3 -I "$ROOT/tools/sdk.py" tag armhf loader)"
++SOURCE_DATE_EPOCH=1798243200
++
++SRC_DIR="${SRC_DIR:-$ROOT/work/src/loader-rk3506}"
++mkdir -p "$SRC_DIR/rkbin"
++python3 -I "$ROOT/tools/fetch.py" get --url "$(recipe uboot url)" --out "$SRC_DIR/$UBOOT_FILE" \
++  --sha256 "$(recipe uboot sha256)"
++RKBIN=()
++for f in ddr spl tee usbplug licence; do
++  url="$(recipe rkbin $f url)"
++  python3 -I "$ROOT/tools/fetch.py" get --url "$url" --out "$SRC_DIR/rkbin/${url##*/}" \
++    --sha256 "$(recipe rkbin $f sha256)"
++  RKBIN+=("/src/rkbin/${url##*/}")
++done
++python3 -I "$ROOT/tools/sdk.py" image armhf loader >/dev/null
++
++CURRENT=""
++cleanup() { [ -z "$CURRENT" ] || docker stop -t 0 "$CURRENT" >/dev/null 2>&1 || true; }
++trap cleanup EXIT
++
++# build_one <loader> <output dir> <run name>
++build_one() {
++  local loader="$1" out="$2" run="$3"
++  rm -rf "$out"
++  mkdir -p "$out"
++  CURRENT="pp-rk3506-loader-$loader-$run-$$"
++  echo "== $loader ($run): container $CURRENT, output $out"
++  docker run --rm -i --name "$CURRENT" --pull=never --platform linux/arm64 --network none \
++    -v "$SRC_DIR:/src:ro" -v "$ROOT/chips/rk3506:/chip:ro" -v "$ROOT/tools/rk3506_loader.py:/rk3506_loader.py:ro" \
++    -v "$out:/out" \
++    -e JOBS="$JOBS" -e OUTPUTS="$OUTPUTS" -e FILES_TEXT="$FILES_TEXT" \
++    -e UBOOT_FILE="$UBOOT_FILE" -e UBOOT_DIR="$UBOOT_DIR" \
++    -e DDR="${RKBIN[0]}" -e SPL="${RKBIN[1]}" -e TEE="${RKBIN[2]}" -e USBPLUG="${RKBIN[3]}" \
++    -e SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" -e LC_ALL=C.UTF-8 -e TZ=UTC \
++    -e USER=paperplane -e HOSTNAME=docker \
++    "$IMAGE" bash -s <<'INNER' 2>&1 | tee "$out/build.log"
++set -euo pipefail
++start=$(date +%s)
++mkdir -p /build
++cd /build
++tar -xzf "/src/$UBOOT_FILE"
++cd "/build/$UBOOT_DIR"
++for p in /chip/loader/patches/*.patch; do
++  echo "== applying $(basename "$p")"
++  patch -p1 --fuzz=0 --no-backup-if-mismatch < "$p" | tee /build/patch.out
++  if grep -q 'succeeded at' /build/patch.out; then echo "$p did not land exactly" >&2; exit 1; fi
++done
++if find . -name '*.rej' -o -name '*.orig' | grep -q .; then
++  echo "leftover .rej or .orig files" >&2; exit 1
++fi
++while read -r from to; do
++  [ ! -e "$to" ] || { echo "$to is already in the source" >&2; exit 1; }
++  cp "/chip/$from" "$to"
++  echo "== $from -> $to"
++done <<< "$FILES_TEXT"
++
++export CROSS_COMPILE=arm-linux-gnueabihf- ARCH=arm LDFLAGS=""
++make mrproper
++make paperplane_defconfig
++while IFS= read -r line; do
++  case "$line" in
++    CONFIG_*=*) grep -qxF "$line" .config || { echo "defconfig line not taken: $line" >&2; exit 1; } ;;
++    "# CONFIG_"*" is not set") sym="${line#\# }"; sym="${sym%% *}"
++      if grep -q "^$sym=" .config; then echo "defconfig line not taken: $line" >&2; exit 1; fi ;;
++  esac
++done < configs/paperplane_defconfig
++make -j"$JOBS" HOSTSTRIP=true u-boot-nodtb.bin u-boot.dtb tools
++
++cp /chip/loader/u-boot.its "$TEE" .
++mv "$(basename "$TEE")" tee.bin
++tools/mkimage -E -p 0xe00 -B 0x200 -f u-boot.its u-boot.itb
++python3 -I /rk3506_loader.py idblock "$DDR" "$SPL" idblock.img
++python3 -I /rk3506_loader.py card "$DDR" "$SPL" u-boot.itb loader.img
++python3 -I /rk3506_loader.py usbloader "$DDR" "$USBPLUG" "$SPL" usbloader.bin
++
++# shellcheck disable=SC2086
++cp $OUTPUTS u-boot.map /out/
++cp include/generated/env.txt /out/env.txt
++{
++  echo "gcc $(arm-linux-gnueabihf-gcc --version | head -1)"
++  echo "ld $(arm-linux-gnueabihf-ld --version | head -1)"
++  echo "make $(make --version | head -1)"
++  echo "dtc $(dtc --version)"
++  echo "output_bytes $(stat -c %s loader.img)"
++  echo "uboot_banner $(strings -n 8 u-boot-nodtb.bin | grep -m1 '^U-Boot 2026\.10')"
++  echo "series $(cd /chip/loader/patches && ls *.patch | tr '\n' ' ')"
++  echo "elapsed_seconds $(( $(date +%s) - start ))"
++} > /out/info.txt
++cat /out/info.txt
++INNER
++  CURRENT=""
++  strings -a "$out/u-boot" > "$out/u-boot.strings"
++  grep -q 'bootcmd=run pp_boot$' "$out/u-boot.strings" || { echo "$out/u-boot: bootcmd is not run pp_boot" >&2; exit 1; }
++  grep -q '^pp_boot=' "$out/u-boot.strings" || { echo "$out/u-boot: no pp_boot in the environment" >&2; exit 1; }
++  rm "$out/u-boot.strings"
++  # shellcheck disable=SC2086
++  (cd "$out" && shasum -a 256 $OUTPUTS > sha256)
++}
++
++mkdir -p "$OUT_ROOT"
++for l in "${LOADERS[@]}"; do
++  build_one "$l" "$OUT_ROOT/$l" a
++done
++if [ "$REPRO" = 1 ]; then
++  for l in "${LOADERS[@]}"; do
++    build_one "$l" "$OUT_ROOT/repro/$l" b
++  done
++fi
++
++python3 -I - "$ROOT" "$OUT_ROOT" "$REPRO" "$BASE_IMAGE" "$SNAPSHOT" \
++  "$(docker image inspect --format '{{.Id}}' "$IMAGE")" "$IMAGE" "$SOURCE_DATE_EPOCH" "$OUTPUTS" "${LOADERS[@]}" <<'PY'
++import hashlib, json, os, sys
++root, out, repro, base, snap, image_id, image_tag, epoch, outputs, *loaders = sys.argv[1:]
++
++def sha(path):
++    with open(path, "rb") as fh:
++        return hashlib.sha256(fh.read()).hexdigest()
++
++def entry(path):
++    return {"path": os.path.relpath(path, root), "sha256": sha(path), "size": os.path.getsize(path)}
++
++outputs = outputs.split()
++pins = {
++    "note": "Written by tools/build_loader_rk3506.sh (recipe chips/rk3506/loader/loader.json).",
++    "container": {"base_image": base, "debian_snapshot": snap, "image_tag": image_tag,
++                  "image_id": image_id, "platform": "linux/arm64"},
++    "SOURCE_DATE_EPOCH": int(epoch),
++    "loaders": {},
++}
++for name in loaders:
++    d = os.path.join(out, name)
++    info = dict(line.rstrip("\n").split(" ", 1) for line in open(os.path.join(d, "info.txt")) if " " in line)
++    item = {n: entry(os.path.join(d, n)) for n in outputs}
++    item["info"] = info
++    if repro == "1":
++        r = os.path.join(out, "repro", name)
++        item["second_build_identical"] = {n: sha(os.path.join(d, n)) == sha(os.path.join(r, n)) for n in outputs}
++    pins["loaders"][name] = item
++with open(os.path.join(out, "pins.json"), "w") as fh:
++    json.dump(pins, fh, indent=2)
++    fh.write("\n")
++bad = [(n, f) for n, item in pins["loaders"].items()
++       for f, ok in item.get("second_build_identical", {}).items() if not ok]
++for n, item in pins["loaders"].items():
++    print(n, item["loader.img"]["sha256"], item["loader.img"]["size"], item.get("second_build_identical"))
++if bad:
++    sys.exit("not reproduced: %s" % bad)
++PY
++echo "== done: $OUT_ROOT"
+diff --git a/tools/rk3506_loader.py b/tools/rk3506_loader.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..db56cac3df8ecf28926bbd97a181383def73e773
+--- /dev/null
++++ b/tools/rk3506_loader.py
+@@ -0,0 +1,138 @@
++#!/usr/bin/env python3
++"""The RK3506's loader files from rkbin's binaries. Run with python3 -I.
++
++  python3 -I tools/rk3506_loader.py idblock DDR SPL OUT              what the boot ROM reads: a card's sector 64, or
++                                                                     the blocks 1-7 of the SPI NAND
++  python3 -I tools/rk3506_loader.py card DDR SPL FIT OUT             a card's loader in one file, for its sector 64:
++                                                                     the ID block, and the FIT where the SPL looks
++  python3 -I tools/rk3506_loader.py usbloader DDR USBPLUG SPL OUT    the loader file of Rockchip's USB flash tools
++                                                                     (rkdeveloptool db/ul, upgrade_tool)
++
++The ID block is a 2048-byte header (RKNS, version 2: two images, each with its sector, length, load address and
++SHA-256, and the header's own SHA-256 at 0x600), the DDR blob, which runs in SRAM and returns to the boot ROM, and
++rkbin's SPL, which the boot ROM then loads to SPL_LOAD (RKBOOT/RK3506MINIALL.ini, LOADER2_PARAM). The loader file is
++the one rkbin's boot_merger writes for that .ini: a header of 102 bytes, one entry of 57 bytes per part, the parts, and
++Rockchip's CRC-32. Its first two parts are for the boot ROM's USB mode (the DDR blob behind a header of its own, then
++usbplug, the program that writes the flash), the last three are the ID block, every sector RC4-encrypted: the tools
++decrypt it before they write it. Standard library only.
++"""
++
++from __future__ import annotations
++
++import hashlib
++import os
++import struct
++import sys
++
++PAGE = 2048
++SECTOR = 512
++SPL_LOAD = 0x03F00000
++ID_SECTOR, FIT_SECTOR = 64, 16384      # of a card
++ANY_ADDRESS = 0xFFFFFFFF
++CRC_POLY = 0x04C10DB7
++RC4_KEY = bytes([124, 78, 3, 4, 85, 5, 9, 7, 45, 44, 123, 56, 23, 13, 23, 17])    # U-Boot's tools/rkcommon.c
++CHIP = b"350F"
++VERSION = 0x0101                       # [VERSION] of the .ini, as BCD
++MERGER_VERSION = 0x01000000
++RELEASE = (2026, 1, 1, 0, 0, 0)        # a fixed date: the file depends on the parts alone
++
++
++def padded(data: bytes) -> bytes:
++    return data + bytes(-len(data) % PAGE)
++
++
++def header(*images: tuple[bytes, int]) -> bytes:
++    """The boot ROM's header of the (padded image, load address) that follow it."""
++    head = bytearray(PAGE)
++    struct.pack_into("<4sIII", head, 0, b"RKNS", 0, len(images) << 16 | 0x600 // 4, 1)
++    sector = PAGE // SECTOR
++    for i, (data, address) in enumerate(images):
++        count = len(data) // SECTOR
++        struct.pack_into("<IIII8x32s", head, 0x78 + i * 0x58, count << 16 | sector, address, 0, i + 1,
++                         hashlib.sha256(data).digest())
++        sector += count
++    head[0x600:0x620] = hashlib.sha256(head[:0x600]).digest()
++    return bytes(head)
++
++
++def idblock(ddr: bytes, spl: bytes) -> list[bytes]:
++    ddr, spl = padded(ddr), padded(spl)
++    return [header((ddr, ANY_ADDRESS), (spl, SPL_LOAD)), ddr, spl]
++
++
++def card(ddr: bytes, spl: bytes, fit: bytes) -> bytes:
++    data = b"".join(idblock(ddr, spl))
++    return data + bytes((FIT_SECTOR - ID_SECTOR) * SECTOR - len(data)) + fit
++
++
++def crc32_rk(data: bytes) -> int:
++    table = []
++    for i in range(256):
++        c = i << 24
++        for _ in range(8):
++            c = (c << 1 ^ CRC_POLY if c & 0x80000000 else c << 1) & 0xFFFFFFFF
++        table.append(c)
++    crc = 0
++    for byte in data:
++        crc = table[crc >> 24 ^ byte] ^ crc << 8 & 0xFFFFFFFF
++    return crc
++
++
++def rc4_sectors(data: bytes) -> bytes:
++    """Every sector with the key stream from its start."""
++    s, j = list(range(256)), 0
++    for i in range(256):
++        j = (j + s[i] + RC4_KEY[i % 16]) & 255
++        s[i], s[j] = s[j], s[i]
++    stream, i, j = bytearray(), 0, 0
++    for _ in range(SECTOR):
++        i = (i + 1) & 255
++        j = (j + s[i]) & 255
++        s[i], s[j] = s[j], s[i]
++        stream.append(s[(s[i] + s[j]) & 255])
++    key = bytes(stream) * (len(data) // SECTOR)
++    return (int.from_bytes(data, "big") ^ int.from_bytes(key, "big")).to_bytes(len(data), "big")
++
++
++def usbloader(ddr: bytes, usbplug: bytes, spl: bytes, names: tuple[str, str]) -> bytes:
++    flash = [rc4_sectors(part) for part in idblock(ddr, spl)]
++    ddr, usbplug = padded(ddr), padded(usbplug)
++    parts = [(1, "UsbHead", header((ddr, ANY_ADDRESS), (usbplug, ANY_ADDRESS))), (1, names[0], ddr),
++             (2, names[1], usbplug),
++             (4, "FlashHead", flash[0]), (4, "FlashData", flash[1]), (4, "FlashBoot", flash[2])]
++    size, entry = 102, 57
++    counts = [sum(kind == k for kind, _, _ in parts) for k in (1, 2, 4)]
++    out = struct.pack("<4sHIIHBBBBB4s", b"LDR ", size, VERSION, MERGER_VERSION, *RELEASE, CHIP[::-1])
++    at = size
++    for count in counts:
++        out += struct.pack("<BIB", count, at, entry)
++        at += count * entry
++    out = (out + bytes([0, 1, 1])).ljust(size, b"\0")        # not signed, not encrypted, version 2 headers
++    for kind, name, data in parts:
++        out += struct.pack("<BI40sIII", entry, kind, name[:20].encode("utf-16le"), at, len(data), 0)
++        at += len(data)
++    out += b"".join(data for _, _, data in parts)
++    return out + struct.pack("<I", crc32_rk(out))
++
++
++def main(argv: list[str]) -> int:
++    def read(path: str) -> bytes:
++        with open(path, "rb") as fh:
++            return fh.read()
++
++    if len(argv) == 4 and argv[0] == "idblock":
++        data = b"".join(idblock(read(argv[1]), read(argv[2])))
++    elif len(argv) == 5 and argv[0] == "card":
++        data = card(*map(read, argv[1:4]))
++    elif len(argv) == 5 and argv[0] == "usbloader":
++        data = usbloader(*map(read, argv[1:4]), tuple(os.path.basename(p).split(".")[0] for p in argv[1:3]))
++    else:
++        print(__doc__, file=sys.stderr)
++        return 2
++    with open(argv[-1], "wb") as fh:
++        fh.write(data)
++    return 0
++
++
++if __name__ == "__main__":
++    sys.exit(main(sys.argv[1:]))

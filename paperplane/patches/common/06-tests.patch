@@ -1,20 +1,146 @@
-tests: the Compute Module devices
+tests: the mainboards' devices
 
-The tests name every device, chip, patch series and package build.
+The tests name every device, chip, patch series and package build. They have
+the flash's GAMES and the USB chip's Bluetooth too. boot.sh and common.sh, on
+the way to the first frame, are larger by what a system on flash needs.
 
+diff --git a/tests/behaviour/fat-repair/run_cases.sh b/tests/behaviour/fat-repair/run_cases.sh
+index 0f539a65950d03c5865399845cfe668807034d83..5dc48ae1227c7997c624bc3ae5356ac4c0d308f1 100755
+--- a/tests/behaviour/fat-repair/run_cases.sh
++++ b/tests/behaviour/fat-repair/run_cases.sh
+@@ -325,7 +325,8 @@ case_boot() {
+     judge "$d" "$cut"
+ }
+ 
+-# The card in the second slot, as the menu asks for it; a partition of the boot card is refused.
++# The card in the second slot, as the menu asks for it; a partition of the boot card is refused. With the system on the
++# board's flash the only slot is the one.
+ case_sd2() {
+     local d=/out/sd2 c=/x/cards/sd2.img maj
+     fat32 "$c" 256 4
+@@ -338,6 +339,10 @@ case_sd2() {
+     mknod /x/root/dev/mmcblk1p1 b "${maj%%:*}" "${maj#*:}"
+     run_env "$BB/sh" /x/lib/fatrepair.sh SD2 /dev/mmcblk1p1 >/x/boot.out 2>&1; echo "rc=$?" >>/x/boot.out
+     run_env "$BB/sh" /x/lib/fatrepair.sh SD2 /dev/mmcblk0p3 >"$d/refused" 2>&1; echo "rc=$?" >>"$d/refused"
++    echo "root=ubi0:system rootfstype=ubifs" >/x/root/proc/cmdline
++    for p in 0p1 1p1; do
++        run_env "$BB/sh" /x/lib/fatrepair.sh SD2 "/dev/mmcblk$p" >>"$d/flash" 2>&1; echo "rc=$?" >>"$d/flash"
++    done
+     record "$d"
+     detach_all
+     judge "$d" "$c"
+diff --git a/tests/behaviour/test_btaudio.py b/tests/behaviour/test_btaudio.py
+index 684316d80af5bfaf507d8fbd1f25ac219ea0f70d..83bc2dfc0e7477962fae228111689979b0b03146 100644
+--- a/tests/behaviour/test_btaudio.py
++++ b/tests/behaviour/test_btaudio.py
+@@ -306,9 +306,9 @@ class Image(unittest.TestCase):
+             btaudio.load(kit, good, "chip.json", ds.ROOT, None, {"libs": {"files": {}}}, None)
+ 
+     def bta(self, kit_test):
+-        bins = {n: {"data": n.encode(), "sha256": "x", "bytes": len(n), "path": p, "from": "test"}
+-                for n, p in btaudio.BINARIES.items() if kit_test or n not in btaudio.KIT_BINARIES}
+         lib = "usr/lib/aarch64-linux-gnu/"
++        bins = {n: {"data": n.encode(), "sha256": "x", "bytes": len(n), "path": p.format(lib=lib[:-1]), "from": "test"}
++                for n, p in btaudio.BINARIES.items() if kit_test or n not in btaudio.KIT_BINARIES}
+         return {"binaries": bins, "ports_shared": {lib + "libffi.so.8.1.4"}, "kit_test": kit_test,
+                 "libs": {"manifest": "m.json", "files": {lib + "libsbc.so.1.3.1": {"data": b"sbc", "mode": 0o644},
+                                                          lib + "libsbc.so.1": {"link": "libsbc.so.1.3.1"},
+diff --git a/tests/behaviour/test_diag_shell.py b/tests/behaviour/test_diag_shell.py
+index 1516a5d60eb6627c7e53fab94fb2d4656c73da30..1999f9eff8abc412dc3bbec88f11e99a39a8cafe 100644
+--- a/tests/behaviour/test_diag_shell.py
++++ b/tests/behaviour/test_diag_shell.py
+@@ -391,10 +391,11 @@ H: Handlers=kbd
+             fx = self.fixture(shell)
+             for fields in ((1794009600, 123456, 1, 305, 1), (5, 999999, 3, 16, -1),
+                            (0, 0, 0, 0, 0), (7, 1, 1, 116, 0)):
+-                raw = " ".join(str(b) for b in event_bytes(*fields))
+-                result = fx.source_and_run(
+-                    f'parse_event {raw} && echo "$EV_SEC $EV_USEC $EV_TYPE $EV_CODE $EV_VALUE"')
+-                self.assertEqual(result.stdout.strip(), " ".join(map(str, fields)), shell)
++                for layout in ("<QQHHi", "<IIHHi"):     # aarch64's and 32-bit ARM's
++                    raw = " ".join(str(b) for b in struct.pack(layout, *fields))
++                    result = fx.source_and_run(
++                        f'parse_event {raw} && echo "$EV_SEC $EV_USEC $EV_TYPE $EV_CODE $EV_VALUE"')
++                    self.assertEqual(result.stdout.strip(), " ".join(map(str, fields)), (shell, layout))
+ 
+     def test_parse_event_rejects_bad_input(self):
+         for shell in SHELLS:
+@@ -724,6 +725,14 @@ class FrontendSlot(unittest.TestCase):
+         fx, _ = self.boot(DASH, "frontend=diag frontend=demo", self.LOG_RUN + "\nsleep 60")
+         wait_until(lambda: "frontend ran" in fx.commands(), "frontend")
+ 
++    def test_on_the_flash_games_is_mounted_first_and_the_slot_is_the_games_cards(self):
++        body = 'echo "frontend ran with ${PP_GAMESCARD_DEV:-none}" >>"$PAPERPLANE_TEST_LOG"\nsleep 60'
++        for root, slot in (("", "none"), ("root=ubi0:system ", "/dev/mmcblk0")):
++            fx, _ = self.boot(DASH, root + "frontend=demo", body)
++            wait_until(lambda: f"frontend ran with {slot}" in fx.commands(), "frontend")
++            mounts = [c for c in fx.commands() if c.startswith("mount ") and c.endswith("/mnt/games")]
++            self.assertEqual(len(mounts), 1 if root else 0, mounts)
++
+     def test_not_executable_falls_back(self):
+         fx, _ = self.boot(DASH, "frontend=demo", self.LOG_RUN)
+         wait_until(lambda: True, "nothing")
+@@ -970,9 +979,21 @@ class GamePartition(unittest.TestCase):
+         with open(os.path.join(ROOT, "system", "lib", "paperplane", "gamessetup.sh")) as fh:
+             setup = re.search(r"^SETUP_MOUNT_OPTS=(\S+)$", fh.read(), re.M).group(1)
+         with open(os.path.join(ROOT, "system", "lib", "paperplane", "common.sh")) as fh:
+-            games = re.search(r'mount -t vfat -o (\S+) "\$PART_DEV" "\$GAMES_MNT"', fh.read()).group(1)
++            games = re.search(r'mount -t vfat -o (\S+) "\$PART_DEV" "\$1"', fh.read()).group(1)
+         self.assertEqual(setup, games)
+ 
++    def test_on_the_flash_games_is_a_ubi_volume_and_nothing_is_a_card_partition(self):
++        fx = Fixture(DASH)
++        self.addCleanup(fx.cleanup)
++        fx.prepare_run_dir()
++        fx.write("proc/cmdline", "root=ubi0:system rootfstype=ubifs ubi.mtd=system ro init=/init\n")
++        result = fx.source_and_run('mount_games; echo rc=$?; card_partition 1; echo "boot=<$PART_DEV>"; '
++                                   'fat_marked_dirty 3; echo dirty=$?')
++        self.assertIn("rc=0\nboot=<>\ndirty=1\n", result.stdout)
++        mounts = [c for c in fx.commands() if c.startswith("mount")]
++        self.assertEqual(len(mounts), 1)
++        self.assertRegex(mounts[0], r"-t ubifs -o rw,noatime ubi0:games \S+/mnt/games$")
++
+     def test_failed_mount_is_reported_not_fatal(self):
+         fx = Fixture(DASH)
+         self.addCleanup(fx.cleanup)
+@@ -3987,6 +4008,16 @@ esac""")
+                 self.assertLess(commands.index(f"mount -o remount,ro {games}", first + 1),
+                                 commands.index(f"busybox {action} -f"))
+ 
++    def test_a_writable_volume_of_the_flash_is_made_read_only(self):
++        fx = self.fixture()
++        fx.write("proc/cmdline", "root=ubi0:system rootfstype=ubifs ubi.mtd=system ro init=/init\n")
++        fx.write("proc/mounts", "ubi0:system / ubifs ro,relatime,ubi=0,vol=0 0 0\n"
++                                "ubi0:games /mnt/games ubifs rw,noatime,ubi=0,vol=1 0 0\n")
++        self.run_action(fx, "poweroff", FAKE_UMOUNT_FAIL="1")
++        kmsg = fx.read("dev/kmsg").splitlines()
++        self.assertIn("pp_shutdown: card check: still mounted: ubi0:games:/mnt/games:rw", kmsg)
++        self.assertIn(f"mount -o remount,ro {os.path.join(fx.root, 'mnt/games')}", fx.commands())
++
+     def test_the_card_check_is_bounded_and_never_touches_the_root(self):
+         fx = self.fixture()
+         fx.write("proc/mounts", "/dev/root / ext4 rw,relatime 0 0\n"
 diff --git a/tests/behaviour/test_fat_repair.py b/tests/behaviour/test_fat_repair.py
-index 8a99497598ef376ea1316c10729329e2ab3c4203..b5beb34b6d8964dc80dac3662dfbf70c7bf6321e 100644
+index 8a99497598ef376ea1316c10729329e2ab3c4203..851e4c09180fb75a9c5924b0eee26898abe6438e 100644
 --- a/tests/behaviour/test_fat_repair.py
 +++ b/tests/behaviour/test_fat_repair.py
-@@ -33,6 +33,7 @@ import fat_volume  # noqa: E402
+@@ -21,6 +21,7 @@ import subprocess
+ import sys
+ import tempfile
+ import unittest
++from unittest import mock
+ 
+ sys.dont_write_bytecode = True
+ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+@@ -33,6 +34,7 @@ import fat_volume  # noqa: E402
  
  LIB = os.path.join(ROOT, "system", "lib", "paperplane")
  TEST_IMAGE = "a10cfw-gamestest:trixie-1"
-+CHIPS = tuple(f"chips/{chip}/chip.json" for chip in ("rk3326", "h700", "rk3566", "bcm2711"))
++CHIPS = tuple(f"chips/{chip}/chip.json" for chip in ("rk3326", "h700", "rk3566", "bcm2711", "rk3506"))
  
  
  def pinned(name: str) -> str:
-@@ -223,7 +224,7 @@ class Static(unittest.TestCase):
+@@ -223,12 +225,13 @@ class Static(unittest.TestCase):
  
      def test_the_builder_puts_both_checkers_on_every_root(self):
          """common.stage_games_setup, which every device's builder calls: the pinned static programs, 0755."""
@@ -23,22 +149,39 @@ index 8a99497598ef376ea1316c10729329e2ab3c4203..b5beb34b6d8964dc80dac3662dfbf70c
              with self.subTest(manifest=manifest):
                  pins = locks.read(ROOT, manifest)
                  stage = tempfile.mkdtemp(prefix="pp-fat-stage-")
-@@ -238,11 +239,12 @@ class Static(unittest.TestCase):
+                 self.addCleanup(shutil.rmtree, stage, True)
+-                report = common.stage_games_setup(stage, pins, ROOT, b"x\n", [])
++                with mock.patch.object(common, "_ARCH", common.ARCHS[pins.get("arch", "arm64")]):
++                    report = common.stage_games_setup(stage, pins, ROOT, b"x\n", [])
+                 for tool, pin, key, at in ((common.FAT_REPAIR_TOOL, "fsck_fat", "fat_repair_tool", "/usr/sbin/fsck.fat"),
+                                            (common.EXFAT_REPAIR_TOOL, "fsck_exfat", "exfat_repair_tool", "/usr/sbin/fsck.exfat")):
+                     path = os.path.join(stage, tool)
+@@ -238,11 +241,14 @@ class Static(unittest.TestCase):
                      self.assertEqual(report[key], at)
  
      def test_the_pins_agree(self):
 -        """Both chips pin the same builds, and the build cache's files are they."""
-+        """Every chip pins the same builds, and the build cache's files are they."""
++        """Every chip pins the same builds (a 32-bit chip its own of the same packages), and the build cache's files are
++        they."""
          for name, package, output in (("fsck_fat", "dosfstools", "fsck.fat"), ("fsck_exfat", "exfatprogs", "fsck.exfat")):
              pins = [locks.read(ROOT, manifest)["fat_repair"]["binaries"][name]
 -                    for manifest in ("chips/rk3326/chip.json", "chips/h700/chip.json")]
 -            self.assertEqual(pins[0], pins[1])
 +                    for manifest in CHIPS]
 +            for other in pins[1:]:
-+                self.assertEqual(pins[0], other)
++                keys = pins[0] if "chip" not in other else ("package", "output")
++                self.assertEqual({k: pins[0][k] for k in keys}, {k: other[k] for k in keys})
              self.assertEqual((pins[0]["package"], pins[0]["output"]), (package, output))
              with open(pinned(name), "rb") as fh:
                  data = fh.read()
+@@ -445,6 +451,7 @@ class OnLoopDevices(unittest.TestCase):
+         self.assert_repaired("sd2", "SD2")
+         self.assertEqual(self.text("sd2", "tty1"), "")
+         self.assertEqual(self.text("sd2", "refused"), "fatrepair.sh: not in the second slot: /dev/mmcblk0p3\nrc=2\n")
++        self.assertEqual(self.text("sd2", "flash"), "rc=0\nfatrepair.sh: not in the second slot: /dev/mmcblk1p1\nrc=2\n")
+ 
+     def test_a_clean_exfat_card_runs_nothing_and_is_not_touched(self):
+         self.assertEqual(self.text("exfat", "clean", "rc").strip(), "0")
 diff --git a/tests/behaviour/test_netapps.py b/tests/behaviour/test_netapps.py
 index 33890c89adfce84ff7a6431f4e2c26a998222f30..b8c723e5eb7d0fcd1bd9b79a1ee18bb4d26defbd 100644
 --- a/tests/behaviour/test_netapps.py
@@ -68,11 +211,138 @@ index 33890c89adfce84ff7a6431f4e2c26a998222f30..b8c723e5eb7d0fcd1bd9b79a1ee18bb4
              pins = netapps_lib.load_pins(PINS[chip], chip)
              self.assertEqual(list(pins["modules"][build]), ["kernel/drivers/net/tun.ko"], chip)
              self.assertIn(build, PINS[chip]["games"]["modules"], chip)
+diff --git a/tests/behaviour/test_ppbt.py b/tests/behaviour/test_ppbt.py
+index 3fbbad622f90fc2ff1db0f45390826d215c47082..435a4cb21ccdce4a812b526cddb6615f104c439c 100644
+--- a/tests/behaviour/test_ppbt.py
++++ b/tests/behaviour/test_ppbt.py
+@@ -29,6 +29,7 @@ sys.path.insert(0, os.path.join(ROOT, "tests", "lib"))
+ import needs  # noqa: E402  (a missing build output: a skip, or a failure in CI)
+ import lifeline  # noqa: E402  (a container that ends with this process)
+ import container_exec  # noqa: E402  (files and scripts into a container, no stdin)
++import scratch_data  # noqa: E402  (a device's data as the image builder reads it)
+ BT_LIBS = os.path.join(ROOT, "work", "h700-bt-libs", "root")
+ SYSROOT = os.path.join(ROOT, "work", "ppbt-agent", "sysroot", "root")
+ AGENT = os.path.join(ROOT, "work", "ppbt-agent", "out", "ppbt-agent")
+@@ -98,6 +99,15 @@ def device_conf(enable_ms=200):
+     return text.replace("PPBT_ENABLE_LOW_MS=1000", f"PPBT_ENABLE_LOW_MS={enable_ms}"), bt
+ 
+ 
++def usb_device_conf():
++    """The RK3506 board's device.conf, a USB chip that Wi-Fi's modules power, for the same stand-in module tree."""
++    device = "gbc-rk3506-aio"
++    record = scratch_data.data(device)["wireless"]
++    bt = bt_lib.load_record({"record": record, "where": device, "bt_origin": device}, "its firmware manifest")
++    trees = {"7.2.0-pp1-test": {"sets": {"bt": {"order": [m["path"] for m in bt["modules"]]}}}}
++    return bt_lib.device_conf(record, bt, trees), bt
++
++
+ # The scenario's shell library, run in the container under bash (the stand-in kernel) with ppbt under BusyBox.
+ HARNESS = r'''
+ set -u
+@@ -624,6 +634,23 @@ wait $S; echo "rc=$?" >$OUT/suspend.rc
+ finish
+ """
+ 
++# A USB chip: ppwifi's stand-in logs what ppbt asks of it and fails the first radio on. btusb is the radio module.
++USB = r"""
++cat >$T/wifi <<'EOF'
++#!/bin/bash
++echo "ppwifi $* needs_host=$([ -e /t/root/run/ppbt/needs_host ] && echo yes || echo no)" >>/out/kernel.log
++[ "$2" = on ] && [ ! -e /t/radio_tried ] && { : >/t/radio_tried; exit 1; }
++exit 0
++EOF
++chmod +x $T/wifi; export PPWIFI_SELF=$T/wifi
++sed -i 's/= hci_uart/= btusb/g' $T/fake-insmod $T/fake-rmmod
++step "on without the chip"; P on; wait_log "on FAILED"; wait_log "off done"; snap s1; mv $OUT/kernel.log $OUT/s1/kernel.log
++step on; P on; wait_for bt=on; wait_log "on done"; snap s2; mv $OUT/kernel.log $OUT/s2/kernel.log
++step off; P off; wait_for bt=off; wait_log "off done" 2; snap s3; mv $OUT/kernel.log $OUT/s3/kernel.log
++step "power-off"; P on; wait_for bt=on; wait_log "on done" 2; rm $OUT/kernel.log; P shutdown; echo "rc=$?" >$OUT/sd.rc
++finish
++"""
++
+ 
+ @unittest.skipUnless(docker_ready(), "needs Docker and the games container")
+ @needs.skip_unless(inputs_ready(), "the Bluetooth inputs (work/h700-bt-libs, work/ppbt-agent)")
+@@ -631,7 +658,7 @@ class Scenario(unittest.TestCase):
+     runs = {}
+ 
+     @classmethod
+-    def run_scenario(cls, name, body):
++    def run_scenario(cls, name, body, conf=device_conf):
+         if name in cls.runs:
+             return cls.runs[name]
+         pinned_busybox()
+@@ -639,7 +666,7 @@ class Scenario(unittest.TestCase):
+         conf_dir = os.path.join(TMP, name + "-conf")
+         os.makedirs(out)
+         os.makedirs(conf_dir)
+-        text, _bt = device_conf()
++        text, _bt = conf()
+         with open(os.path.join(conf_dir, "device.conf"), "w") as fh:
+             fh.write(text)
+         script = HARNESS + body
+@@ -1169,6 +1196,21 @@ class Scenario(unittest.TestCase):
+         self.assertEqual(self.read(out, "wifi.host").strip(), "bound")
+         self.assertIn("host_unbind skipped why=wifi_on", log)
+ 
++    def test_a_usb_chip_runs_on_wi_fi_s_modules(self):
++        """ppwifi loads what powers the chip before Bluetooth's own modules and is told once they are gone again;
++        needs_host stands in between. No enable pin is touched."""
++        out = self.run_scenario("usb", USB, usb_device_conf)
++        log = self.read(out, "bt.log")
++        self.assertNotIn("TIMEOUT", self.read(out, "steps"), log)
++        names = [m["name"] for m in usb_device_conf()[1]["modules"]]
++        failed, on, off, power_off = ([line for line in self.read(out, rel).splitlines() if "chip_lock" not in line]
++                                      for rel in ("s1/kernel.log", "s2/kernel.log", "s3/kernel.log", "kernel.log"))
++        self.assertEqual(failed, ["ppwifi radio on needs_host=yes", "ppwifi radio off needs_host=no"])
++        self.assertEqual(on, ["ppwifi radio on needs_host=yes"] + [f"insmod {n} enable=" for n in names])
++        self.assertEqual(off, [f"rmmod {n}" for n in reversed(names)] + ["ppwifi radio off needs_host=no"])
++        self.assertEqual((self.read(out, "sd.rc").strip(), power_off), ("rc=0", []))
++        self.assertRegex(log, r"off done ms=\d+ src=shutdown .* modules=kept")
++
+     def test_shutdown_is_bounded_while_wifi_holds_its_lock(self):
+         out = self.run_scenario("busy", BUSY)
+         steps = self.read(out, "steps")
 diff --git a/tests/behaviour/test_wifi.py b/tests/behaviour/test_wifi.py
-index 6d611f6f632511b8568d32b77750746cc935dd4d..7ff1b40e586d3f4f92ff0b2e4fcc8d95a2457f75 100755
+index 6d611f6f632511b8568d32b77750746cc935dd4d..b089c76b7c6e959472940c04e8f4b4b08f91cd0d 100755
 --- a/tests/behaviour/test_wifi.py
 +++ b/tests/behaviour/test_wifi.py
-@@ -2850,7 +2850,7 @@ NO_WIFI = {"rg28xx"}
+@@ -886,6 +886,34 @@ kill() {
+         self.assertEqual(self.cmds().count("insmod rtl8xxxu"), 4)
+         self.assertEqual(self.cmds().count("rmmod rtl8xxxu"), 4)
+ 
++    def test_the_modules_stay_while_bluetooth_needs_them(self):
++        """A USB chip's modules carry its Bluetooth too. ppbt asks for them (radio on), without Wi-Fi's programs; an off
++        of Wi-Fi keeps them while run/ppbt/needs_host is there, and ppbt's radio off unloads them unless Wi-Fi is on."""
++        modules = ["usbcore", "dwc2", "cfg80211", "rtl8xxxu"]
++        needs = os.path.join(self.root, "run/ppbt/needs_host")
++        self.put(needs, "")
++        self.assertEqual(self.ppwifi("radio", "on").returncode, 0)
++        self.assertEqual((self.modules(), self.procs(), self.status()["state"]), (modules, [], "off"))
++        self.ppwifi("on")
++        self.wait_settled("on")
++        self.assert_on()
++        self.ppwifi("off")
++        self.wait_settled("off")
++        self.assertEqual((self.modules(), self.procs()), (modules, []))
++        self.assertRegex(self.log(), r"off done ms=\d+ .* rmmod_ms=kept")
++        self.ppwifi("on")
++        self.wait_settled("on")
++        self.remove(needs)
++        self.ppwifi("radio", "off")
++        self.assert_on()
++        self.put(needs, "")
++        self.ppwifi("off")
++        self.wait_settled("off")
++        self.remove(needs)
++        self.ppwifi("radio", "off")
++        self.assert_fully_off()
++        self.assertEqual((self.cmds().count("insmod rtl8xxxu"), self.cmds().count("rmmod rtl8xxxu")), (1, 1))
++
+     def test_rapid_requests_end_in_the_last_one(self):
+         for word in ("on", "off", "on", "off", "on", "on", "off", "on"):
+             self.ppwifi(word)
+@@ -2850,7 +2878,7 @@ NO_WIFI = {"rg28xx"}
  class WifiParametersByChip(unittest.TestCase):
      """Every device's Wi-Fi load parameters as its builder writes them into device.conf: on each H700 device (RTL8821CS,
      rtw88) rtw88_core gets disable_lps_deep=y and no other module gets anything; on each RK3326 device (RTL8188F,
@@ -81,28 +351,33 @@ index 6d611f6f632511b8568d32b77750746cc935dd4d..7ff1b40e586d3f4f92ff0b2e4fcc8d95
  
      def conf_params(self, record):
          text = wireless_lib.device_conf(record, {}, False)
-@@ -2877,10 +2877,9 @@ class WifiParametersByChip(unittest.TestCase):
+@@ -2877,10 +2905,10 @@ class WifiParametersByChip(unittest.TestCase):
                      self.assertEqual(params, dict({m["name"]: "" for m in record["modules"]},
                                                    rtw88_core="disable_lps_deep=y"))
                  else:
 -                    self.assertEqual(chip, "rk3326")
 -                    self.assertEqual(record["modules"][-1]["name"], "rtl8xxxu")
-+                    self.assertEqual(record["modules"][-1]["name"], "rtl8xxxu" if chip == "rk3326" else "brcmfmac")
++                    self.assertEqual(record["modules"][-1]["name"],
++                                     {"rk3326": "rtl8xxxu", "rk3506": "aic8800"}.get(chip, "brcmfmac"))
                      self.assertEqual(set(params.values()), {""})
 -        self.assertEqual(sorted(chips), ["h700", "rk3326"])
-+        self.assertEqual(sorted(chips), ["bcm2711", "h700", "rk3326", "rk3566"])
++        self.assertEqual(sorted(chips), ["bcm2711", "h700", "rk3326", "rk3506", "rk3566"])
  
  
  class WirelessStaging(unittest.TestCase):
 diff --git a/tests/fixtures/first-frame/budget.json b/tests/fixtures/first-frame/budget.json
-index a66a44b99df8e8b0e1d869dcebe97684bbed30de..53a961e74a9353543ea716046157a7712630997c 100644
+index a66a44b99df8e8b0e1d869dcebe97684bbed30de..fa2f0d485b038709fffba8bf18af3ce54ae47a35 100644
 --- a/tests/fixtures/first-frame/budget.json
 +++ b/tests/fixtures/first-frame/budget.json
-@@ -5,7 +5,7 @@
+@@ -3,9 +3,9 @@
+  "margin_bytes": 0,
+  "files": {
    "init": 2770,
-   "lib/paperplane/boot.sh": 24496,
-   "lib/paperplane/common.sh": 12328,
+-  "lib/paperplane/boot.sh": 24496,
+-  "lib/paperplane/common.sh": 12328,
 -  "lib/paperplane/menu.sh": 16076,
++  "lib/paperplane/boot.sh": 24791,
++  "lib/paperplane/common.sh": 12923,
 +  "lib/paperplane/menu.sh": 16676,
    "lib/paperplane/inputd.sh": 2824
   }
@@ -130,7 +405,7 @@ index dbbb431a4a535855734f216c6d75712032b10d5c..e6c270cd0adcc9383654cca3282aabf2
              self.assertEqual(os.stat(os.path.join(stage, rel)).st_mode & 0o777, 0o644)
          for name in ("paperplane-device", "device-hooks.sh"):
 diff --git a/tests/integration/test_h700_image.py b/tests/integration/test_h700_image.py
-index 25e0af0ebda92c359c874e8802dde29790f3daa1..25ebc399dd5888ee69a959a201520afeae292ee5 100644
+index 25e0af0ebda92c359c874e8802dde29790f3daa1..e1701a07cc9c67bde73795651b11f8ee541f9e69 100644
 --- a/tests/integration/test_h700_image.py
 +++ b/tests/integration/test_h700_image.py
 @@ -846,7 +846,7 @@ class BuiltImage(unittest.TestCase):
@@ -142,11 +417,20 @@ index 25e0af0ebda92c359c874e8802dde29790f3daa1..25ebc399dd5888ee69a959a201520afe
          self.assertIn("PP_RESTART_WORD='Restarting'\n", facts["text"])
  
      def test_overlay_names_and_modes(self):
+@@ -5203,7 +5203,7 @@ class PortsImage(unittest.TestCase):
+         only = "/" + ports_lib.PORTS_ONLY_LIB_DIR + "/libudev.so.1"
+         self.assertEqual(self.manifest["ports"]["staged"]["files"][only]["from"], "build")
+         self.assertIn(only, self.manifest["root"]["libraries"]["consumers"])
+-        self.assertNotIn(ports_lib.PORTS_ONLY_LIB_DIR, games_lib.GAMES_SEARCH_PATH)
++        self.assertNotIn(ports_lib.PORTS_ONLY_LIB_DIR, games_lib.search_path())
+         self.assertEqual(ports_lib.PORTS_ONLY_LIB_DIR, LIBDIR + "/ports")  # the menu's ports.c names this folder
+ 
+     def test_modules(self):
 diff --git a/tests/suites.json b/tests/suites.json
-index 7df2c5dac952af48b17987042456567a1b483a58..e30723cb702e733d7c488854f82c3792c21cc0cd 100644
+index 7df2c5dac952af48b17987042456567a1b483a58..f2354e1e53afb68ce9609ff8a00f097766fc1c66 100644
 --- a/tests/suites.json
 +++ b/tests/suites.json
-@@ -34,6 +34,34 @@
+@@ -34,6 +34,49 @@
     ],
     "build": "tools/build_loader_h700.sh"
    },
@@ -166,6 +450,15 @@ index 7df2c5dac952af48b17987042456567a1b483a58..e30723cb702e733d7c488854f82c3792
 +   ],
 +   "build": "tools/build_kernel.sh bcm2711 rpi"
 +  },
++  "kernel-rk3506": {
++   "paths": [
++    "work/kernel-build/rk3506/aio/Image",
++    "work/kernel-build/rk3506/aio/zImage",
++    "work/kernel-build/rk3506/aio/modules.tgz",
++    "work/kernel-build/rk3506/aio/gbc-rk3506-aio.dtb"
++   ],
++   "build": "tools/build_kernel.sh rk3506 aio"
++  },
 +  "loader-rk3566": {
 +   "paths": [
 +    "work/loader-build/rk3566"
@@ -178,9 +471,82 @@ index 7df2c5dac952af48b17987042456567a1b483a58..e30723cb702e733d7c488854f82c3792
 +   ],
 +   "build": "tools/build_loader_bcm2711.sh"
 +  },
++  "loader-rk3506": {
++   "paths": [
++    "work/loader-build/rk3506"
++   ],
++   "build": "tools/build_loader_rk3506.sh"
++  },
    "mesa": {
     "paths": [
      "work/mesa-build/h700/install",
+@@ -78,6 +121,30 @@
+    ],
+    "build": "LIBS_MANIFEST=$PWD/packages/ppbt-agent/build-debs.json OUT_ROOT=$PWD/work/ppbt-agent/sysroot tools/fetch_debian_set.sh && tools/build_ppbt_agent.sh"
+   },
++  "games-libs-armhf": {
++   "paths": [
++    "work/armhf-libs/root"
++   ],
++   "build": "LIBS_MANIFEST=$PWD/packages/debian-sets/games-libs-armhf.json OUT_ROOT=$PWD/work/armhf-libs tools/fetch_debian_set.sh"
++  },
++  "bt-libs-armhf": {
++   "paths": [
++    "work/armhf-bt-libs/root"
++   ],
++   "build": "LIBS_MANIFEST=$PWD/packages/debian-sets/bt-libs-armhf.json OUT_ROOT=$PWD/work/armhf-bt-libs tools/fetch_debian_set.sh"
++  },
++  "btaudio-libs-armhf": {
++   "paths": [
++    "work/armhf-btaudio-libs/root"
++   ],
++   "build": "LIBS_MANIFEST=$PWD/packages/debian-sets/btaudio-libs-armhf.json OUT_ROOT=$PWD/work/armhf-btaudio-libs tools/fetch_debian_set.sh"
++  },
++  "ppbt-agent-armhf": {
++   "paths": [
++    "work/ppbt-agent/armhf/ppbt-agent"
++   ],
++   "build": "tools/build_ppbt_agent.sh armhf"
++  },
+   "portlibs": {
+    "paths": [
+     "work/portlibs-build/h700/install"
+@@ -577,6 +644,17 @@
+    "unittest": true,
+    "limit": 120
+   },
++  {
++   "name": "test_retroarch_ppkms",
++   "argv": [
++    "python3",
++    "-I",
++    "tests/unit/test_retroarch_ppkms.py"
++   ],
++   "tier": "fast",
++   "unittest": true,
++   "limit": 120
++  },
+   {
+    "name": "test_retroarch_turn",
+    "argv": [
+@@ -955,6 +1033,17 @@
+    "unittest": true,
+    "limit": 120
+   },
++  {
++   "name": "test_flash_rk3506",
++   "argv": [
++    "python3",
++    "-I",
++    "tests/unit/test_flash_rk3506.py"
++   ],
++   "tier": "fast",
++   "unittest": true,
++   "limit": 120
++  },
+   {
+    "name": "test_first_frame_budget",
+    "argv": [
 diff --git a/tests/unit/test_build_code.py b/tests/unit/test_build_code.py
 index 661d8acbbd10e982cdccf0e407c7b54820b77928..15463d5362ab27c0301c76f0b04bb113533c0874 100644
 --- a/tests/unit/test_build_code.py
@@ -204,40 +570,41 @@ index 661d8acbbd10e982cdccf0e407c7b54820b77928..15463d5362ab27c0301c76f0b04bb113
  
  
 diff --git a/tests/unit/test_device_data.py b/tests/unit/test_device_data.py
-index 0ed564198c69f87d8dffa16c91860ca986a30e20..2a07ff4defae2ecc935c9b3f8d74a5630c736676 100644
+index 0ed564198c69f87d8dffa16c91860ca986a30e20..d9b2fcde06fc9d86198b7499db83edf576e5b30c 100644
 --- a/tests/unit/test_device_data.py
 +++ b/tests/unit/test_device_data.py
-@@ -26,7 +26,7 @@ import scratch_data  # noqa: E402
+@@ -26,7 +26,8 @@ import scratch_data  # noqa: E402
  DEVICES = {"a10mini-v4": "rk3326", "r36s": "rk3326", "r36s-universal": "rk3326", "r36h-promax": "rk3326",
             "rg-sp": "h700", "rg34xx": "h700", "rg40xxh": "h700", "rg35xx-plus": "h700", "rg35xx-sp": "h700",
             "rg40xxv": "h700", "rgcubexx": "h700", "rg35xx-h": "h700", "rg35xx-pro": "h700", "rg34xx-sp": "h700",
 -           "rg28xx": "h700"}
-+           "rg28xx": "h700", "gbc-opi-cm4-aio": "rk3566", "gbc-rpi-cm4-aio": "bcm2711"}
++           "rg28xx": "h700", "gbc-opi-cm4-aio": "rk3566", "gbc-rpi-cm4-aio": "bcm2711",
++           "gbc-rk3506-aio": "rk3506"}
  SCHEMAS = schema.Schemas(os.path.join(ROOT, "schema"))
  
  
-@@ -137,7 +137,8 @@ class Facts(unittest.TestCase):
+@@ -137,7 +138,8 @@ class Facts(unittest.TestCase):
          self.assertEqual({d: devicedata.load(ROOT, d)["facts"]["PP_CAP_STICKS"] for d in DEVICES},
                           {"a10mini-v4": "0", "r36s": "2", "r36s-universal": "2", "r36h-promax": "2", "rg-sp": "0",
                            "rg34xx": "0", "rg40xxh": "2", "rg35xx-plus": "0", "rg35xx-sp": "0", "rg40xxv": "1",
 -                          "rgcubexx": "2", "rg35xx-h": "2", "rg35xx-pro": "2", "rg34xx-sp": "2", "rg28xx": "0"})
 +                          "rgcubexx": "2", "rg35xx-h": "2", "rg35xx-pro": "2", "rg34xx-sp": "2", "rg28xx": "0",
-+                          "gbc-opi-cm4-aio": "0", "gbc-rpi-cm4-aio": "0"})
++                          "gbc-opi-cm4-aio": "0", "gbc-rpi-cm4-aio": "0", "gbc-rk3506-aio": "0"})
          one = copy.deepcopy(devicedata.load(ROOT, "rg40xxh")["data"])
          one["capabilities"]["sticks"] = 1
          self.assertEqual(devicedata.facts("rgone", one)["PP_CAP_STICKS"], "1")
-@@ -157,7 +158,8 @@ class Facts(unittest.TestCase):
+@@ -157,7 +159,8 @@ class Facts(unittest.TestCase):
                            "r36h-promax": "R36H PRO MAX", "rg-sp": "RG SP", "rg34xx": "RG34XX", "rg40xxh": "RG40XXH",
                            "rg35xx-plus": "RG35XX PLUS", "rg35xx-sp": "RG35XX SP", "rg40xxv": "RG40XXV",
                            "rgcubexx": "RG CUBEXX", "rg35xx-h": "RG35XX H", "rg35xx-pro": "RG35XX PRO",
 -                          "rg34xx-sp": "RG34XX SP", "rg28xx": "RG28XX"})
 +                          "rg34xx-sp": "RG34XX SP", "rg28xx": "RG28XX", "gbc-opi-cm4-aio": "GBC CM4 AIO",
-+                          "gbc-rpi-cm4-aio": "GBC CM4 AIO"})
++                          "gbc-rpi-cm4-aio": "GBC CM4 AIO", "gbc-rk3506-aio": "GBC AIO"})
  
      def test_a_wifi_host_goes_with_sdio_wifi(self):
          """A device without Wi-Fi keeps no Wi-Fi host (PP_CAP_WIFI_HOST): refused unless it removes both."""
 diff --git a/tests/unit/test_kernels.py b/tests/unit/test_kernels.py
-index 5117539974d0afd889700e05cf8b96bfb9827f5f..7d0286312737bf865e6812c64dffa5d59b152ef0 100644
+index 5117539974d0afd889700e05cf8b96bfb9827f5f..3cde51625d806b6df47e298e5a8f81d769270dbd 100644
 --- a/tests/unit/test_kernels.py
 +++ b/tests/unit/test_kernels.py
 @@ -28,7 +28,7 @@ sys.path.insert(0, os.path.join(ROOT, "tests", "lib"))
@@ -245,16 +612,25 @@ index 5117539974d0afd889700e05cf8b96bfb9827f5f..7d0286312737bf865e6812c64dffa5d5
  import kernel_recipe as kr  # noqa: E402
  
 -CHIPS = {"rk3326": "g7", "h700": "h1"}
-+CHIPS = {"rk3326": "g7", "h700": "h1", "rk3566": "opi", "bcm2711": "rpi"}
++CHIPS = {"rk3326": "g7", "h700": "h1", "rk3566": "opi", "bcm2711": "rpi", "rk3506": "aio"}
  
  
  def read(*parts):
+@@ -78,7 +78,7 @@ class Recipes(unittest.TestCase):
+         for chip, kernel in CHIPS.items():
+             data = load("chips", chip, "kernel", "kernels.json")
+             self.assertEqual(data["format"], 2, chip)
+-            self.assertEqual(set(data["chip"]), kr.CHIP_KEYS, chip)
++            self.assertEqual(set(data["chip"]) - {"arch"}, kr.CHIP_KEYS, chip)
+             self.assertEqual(list(data["kernels"]), [kernel], chip)
+             self.assertEqual(data["kernels"][kernel]["config"], f"chips/{chip}/kernel/linux.config", chip)
+             cfg = kr.config_values(os.path.join(ROOT, data["kernels"][kernel]["config"]))
 @@ -100,7 +100,7 @@ class Recipes(unittest.TestCase):
              own = [e["file"] for e in load("chips", chip, "kernel", "kernels.json")["patches"]]
              self.assertEqual(patches, [("shared", n) for n in shared] + [("chip", n) for n in own], chip)
              self.assertEqual(own, sorted(own), chip)
 -            first = {"rk3326": 1001, "h700": 2001}[chip]
-+            first = {"rk3326": 1001, "h700": 2001, "rk3566": 3001, "bcm2711": 4001}[chip]
++            first = {"rk3326": 1001, "h700": 2001, "rk3566": 3001, "bcm2711": 4001, "rk3506": 5001}[chip]
              self.assertTrue(all(first <= int(n[:4]) < first + 999 for n in own), chip)
  
      def test_fuzz_only_for_imported_patches(self):
@@ -292,24 +668,26 @@ index 82a73dbe60ad56f9e32473904289abd02a894d24..7a3590c85f66461c3372e7e081abf142
  
  if __name__ == "__main__":
 diff --git a/tests/unit/test_patch_series.py b/tests/unit/test_patch_series.py
-index c27aea717eb9a4b40826626b47e4fe758cd25400..683e1d37ecde5c64605b16664a2655946d5930a4 100644
+index c27aea717eb9a4b40826626b47e4fe758cd25400..2dddb5ee7749346c4f3717f758677f1c00214c48 100644
 --- a/tests/unit/test_patch_series.py
 +++ b/tests/unit/test_patch_series.py
-@@ -26,9 +26,13 @@ SERIES = (
+@@ -26,9 +26,15 @@ SERIES = (
      ("packages/linux/patches", "packages/linux/package.json", 1, 999),
      ("chips/rk3326/kernel/patches", "chips/rk3326/kernel/kernels.json", 1001, 1999),
      ("chips/h700/kernel/patches", "chips/h700/kernel/kernels.json", 2001, 2999),
 +    ("chips/rk3566/kernel/patches", "chips/rk3566/kernel/kernels.json", 3001, 3999),
 +    ("chips/bcm2711/kernel/patches", "chips/bcm2711/kernel/kernels.json", 4001, 4999),
++    ("chips/rk3506/kernel/patches", "chips/rk3506/kernel/kernels.json", 5001, 5999),
      ("packages/u-boot-sunxi/patches", "packages/u-boot-sunxi/package.json", 1, 999),
      ("packages/tf-a/patches", "packages/tf-a/package.json", 1, 999),
      ("chips/h700/loader/patches", "chips/h700/loader/loader.json", 2001, 2999),
 +    ("chips/rk3566/loader/patches", "chips/rk3566/loader/loader.json", 3001, 3999),
 +    ("chips/bcm2711/loader/patches", "chips/bcm2711/loader/loader.json", 4001, 4999),
++    ("chips/rk3506/loader/patches", "chips/rk3506/loader/loader.json", 5001, 5999),
      ("chips/rk3326/loader-mainline/patches", "chips/rk3326/loader-mainline/loader.json", 1001, 1999),
      ("packages/sdl2/patches", "packages/sdl2/package.json", 1, 999),
      ("packages/mesa/patches", "packages/mesa/package.json", 1, 999),
-@@ -36,6 +40,8 @@ SERIES = (
+@@ -36,6 +42,8 @@ SERIES = (
      ("packages/libretro-flycastvl/patches", "packages/libretro-flycastvl/package.json", 1, 999),
      ("packages/libretro-ppsspp/patches", "packages/libretro-ppsspp/package.json", 1, 999),
      ("packages/libretro-stella/patches", "packages/libretro-stella/package.json", 1, 999),
@@ -318,7 +696,7 @@ index c27aea717eb9a4b40826626b47e4fe758cd25400..683e1d37ecde5c64605b16664a265594
      ("packages/dosfstools/patches", "packages/dosfstools/package.json", 1, 999),
      ("packages/ppsspp-standalone/patches", "packages/ppsspp-standalone/package.json", 1, 999),
  )
-@@ -96,7 +102,7 @@ class Series(unittest.TestCase):
+@@ -96,7 +104,7 @@ class Series(unittest.TestCase):
                      o = e["origin"]
                      self.assertNotIn("url", o, "an origin record has no url (tools/fetch.py would take it as a download)")
                      if o["by"] == "ours":
@@ -327,38 +705,63 @@ index c27aea717eb9a4b40826626b47e4fe758cd25400..683e1d37ecde5c64605b16664a265594
                          self.assertEqual(e.get("fuzz", 0), 0)
                          continue
                      imported += 1
-@@ -104,7 +110,7 @@ class Series(unittest.TestCase):
+@@ -104,7 +112,7 @@ class Series(unittest.TestCase):
                      self.assertTrue(o["path"].split("/")[-1] in first or o["path"] in first, first)
                      if "sha256_as_published" in o:
                          self.assertEqual(sha(rest), o["sha256_as_published"])
 -        self.assertEqual(imported, 25)
-+        self.assertEqual(imported, 31)
++        self.assertEqual(imported, 32)
  
      def test_imported_patches_name_their_licence_and_project(self):
          """Every imported patch's Origin: line names its licence, and THIRD_PARTY.md names every project patches are
-@@ -139,7 +145,7 @@ class SourcePins(unittest.TestCase):
+@@ -139,7 +147,7 @@ class SourcePins(unittest.TestCase):
      def test_linux(self):
          src = load("packages/linux/package.json")["source"]
          self.assertEqual(src["sha256"], "f9fef3d14c0df53819026f4be74459835c2a0b0dcbf5b5bbd9ea19f0829402b3")
 -        for chip in ("rk3326", "h700"):
-+        for chip in ("rk3326", "h700", "rk3566", "bcm2711"):
++        for chip in ("rk3326", "h700", "rk3566", "bcm2711", "rk3506"):
              self.assertNotIn("linux_source", load(f"chips/{chip}/chip.json")["kernel"], "one pin: the package's")
  
      def test_u_boot_tf_a_and_the_stub(self):
 diff --git a/tests/unit/test_pkg.py b/tests/unit/test_pkg.py
-index d1076dce754f2e10140a245862bbe60b93f46c1d..1a2fa18b32dc05e49f9411c02f9a15106d6b35e2 100644
+index d1076dce754f2e10140a245862bbe60b93f46c1d..5c79687ef4673047ffdd3596949b17d247466d09 100644
 --- a/tests/unit/test_pkg.py
 +++ b/tests/unit/test_pkg.py
-@@ -47,7 +47,7 @@ PER_CHIP = {"retroarch": ["retroarch"], **{name: [out] for name, out in CORES.it
+@@ -47,7 +47,10 @@ PER_CHIP = {"retroarch": ["retroarch"], **{name: [out] for name, out in CORES.it
              "libretro-fbneo": ["fbneo_libretro.so", "fbneo-system.tar"],
              "libretro-ppsspp": ["ppsspp_libretro.so", "ppsspp-system.tar"],
              "ppsspp-standalone": ["ppsspp-standalone.tar"]}
 -CHIPS = ["h700", "rk3326"]
 +CHIPS = ["bcm2711", "h700", "rk3326", "rk3566"]
++# The chip that builds packages in another SDK (chips/<chip>/packages.json, a 32-bit CPU), and those it does not take.
++OWN_CHIP = "rk3506"
++OWN_WITHOUT = {"pphold", "ppsspp-standalone", "libretro-parallel-n64", "libretro-flycastvl", "libretro-ppsspp"}
  
  
  def load(rel):
-@@ -296,8 +296,12 @@ class FrontendPackages(unittest.TestCase):
+@@ -56,7 +59,10 @@ def load(rel):
+ 
+ class Recipes(unittest.TestCase):
+     def test_the_packages_with_a_build(self):
+-        self.assertEqual(sorted(pkg.packages()), sorted(list(BUILT) + [f"{n}:{c}" for n in PER_CHIP for c in CHIPS]))
++        own = sorted((set(BUILT) | set(PER_CHIP)) - OWN_WITHOUT)
++        self.assertEqual(sorted(pkg.chip_packages(OWN_CHIP)), own)
++        self.assertEqual(sorted(pkg.packages()), sorted(list(BUILT) + [f"{n}:{c}" for n in PER_CHIP for c in CHIPS]
++                                                        + [f"{n}:{OWN_CHIP}" for n in own]))
+         for name, outputs in list(BUILT.items()) + [(f"{n}:h700", o) for n, o in PER_CHIP.items()]:
+             recipe = pkg.load(name)
+             name = name.split(":")[0]
+@@ -76,6 +82,9 @@ class Recipes(unittest.TestCase):
+         pins = pkg.pins()
+         self.assertTrue(pins)
+         for p in pins:
++            if p["chip"] == OWN_CHIP:
++                self.assertIn(p["output"], {**BUILT, **PER_CHIP}[p["package"]], p["where"])
++                continue
+             if p["chip"]:
+                 self.assertIn(p["chip"], CHIPS, p["where"])
+                 self.assertIn(p["output"], PER_CHIP[p["package"]], p["where"])
+@@ -296,8 +305,12 @@ class FrontendPackages(unittest.TestCase):
          flag = {"retroarch": "CPU", "ppsspp-standalone": "PP_CPU", **{n: "PP_CPU" for n in CORES}}
          for name, outputs in PER_CHIP.items():
              recipe = pkg.load(f"{name}:h700")
@@ -373,7 +776,7 @@ index d1076dce754f2e10140a245862bbe60b93f46c1d..1a2fa18b32dc05e49f9411c02f9a1510
              self.assertEqual([d["as"] for d in recipe["build"].get("deps", [])],
                               ["mesa-install.tar.gz", "glvnd", "gl-build"] if gl else [], name)
 diff --git a/tests/unit/test_prepare_tests.py b/tests/unit/test_prepare_tests.py
-index 6078aac7f5ef8f28dd069cbad433a709ed1566cb..4564d6183f5dd32d77070c7344fc9fd01975198b 100644
+index 6078aac7f5ef8f28dd069cbad433a709ed1566cb..e29985907f78eee9364e81b037ffb6334e44dec6 100644
 --- a/tests/unit/test_prepare_tests.py
 +++ b/tests/unit/test_prepare_tests.py
 @@ -43,7 +43,7 @@ class Coverage(unittest.TestCase):
@@ -381,7 +784,7 @@ index 6078aac7f5ef8f28dd069cbad433a709ed1566cb..4564d6183f5dd32d77070c7344fc9fd0
      def test_every_current_kernel_and_loader_is_checked_by_its_pins(self):
          pinned = {inp.name: inp for inp in prepare_tests.pinned_builds(ROOT)}
 -        for chip in ("rk3326", "h700"):
-+        for chip in ("rk3326", "h700", "rk3566", "bcm2711"):
++        for chip in ("rk3326", "h700", "rk3566", "bcm2711", "rk3506"):
              with open(os.path.join(ROOT, "chips", chip, "kernel", "kernels.json")) as fh:
                  for kernel in json.load(fh)["kernels"]:
                      self.assertTrue(pinned[f"kernel-{chip}-{kernel}"].pins, kernel)
@@ -399,3 +802,233 @@ index cf056ffb0b30beab7919673d1c4dc2302a79dc92..4af9f30d5c3838c290f305ee9d43caaf
      "devices/rg-sp/dts/",
      "packages/u-boot-sunxi/patches/",
      "packages/tf-a/patches/",
+diff --git a/tests/unit/test_retroarch_ppkms.py b/tests/unit/test_retroarch_ppkms.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..a8f7997ba734706baeada6ceb086ecc302febce3
+--- /dev/null
++++ b/tests/unit/test_retroarch_ppkms.py
+@@ -0,0 +1,224 @@
++#!/usr/bin/env python3
++"""Host tests for the scaler of RetroArch's driver ppkms (packages/retroarch patch 0015, ppkms_scale.h), which draws the
++games on a chip without a GPU.
++
++Run with: python3 -I tests/unit/test_retroarch_ppkms.py
++
++Builds the scaler from the patch into a small C harness, as it is (with NEON on an arm64 computer) and as plain C, and
++checks the screens it makes of random pictures against sharp-bilinear-simple's formulas in double precision: the same
++pixels from both builds, the picture's own pixels where the enlargement is a whole number, and elsewhere at most one
++level of 255 more than the rounding to the screen's format. Skipped without a C compiler.
++"""
++
++import os
++import shutil
++import subprocess
++import sys
++import tempfile
++import unittest
++
++sys.dont_write_bytecode = True
++ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
++PATCH = os.path.join(ROOT, "packages", "retroarch", "patches", "0015-ppkms-scales-without-a-gpu.patch")
++HEADER = "gfx/drivers/ppkms_scale.h"
++
++# What the scaler takes from RetroArch's own headers.
++HEADERS = {"boolean.h": "#include <stdbool.h>\n",
++           "retro_miscellaneous.h": "#define MAX(a, b) ((a) > (b) ? (a) : (b))\n#define MIN(a, b) ((a) < (b) ? (a) : (b))\n"}
++
++# argv: WIDTH HEIGHT X Y PLACED_WIDTH PLACED_HEIGHT SMOOTH RGB565 SCREEN565 OVERLAY
++# Two pictures after each other in one frame buffer, the second with an overlay on part of the screen if OVERLAY is 1.
++# Prints a checksum of the screens and, of the first, the number of wrong pixels where one source pixel is shown as it
++# is and the largest error of the others beyond the format's rounding, in 1/255.
++HARNESS = r"""
++#include <math.h>
++#include <stdio.h>
++#include "ppkms_scale.h"
++
++#define W 640
++#define H 576
++
++static uint32_t seed = 1;
++static uint32_t rnd(void) { seed = seed * 1664525u + 1013904223u; return seed >> 8; }
++
++/* The source pixel before the centre of pixel pos of out, and the weight of the next one */
++static double sample(int pos, int in, int out, int smooth, int *before)
++{
++   double texel  = (pos + 0.5) * in / out;
++   double scale  = smooth ? 1 : fmax(floor((double)out / in), 1);
++   double range  = 0.5 - 0.5 / scale;
++   double centre = texel - floor(texel) - 0.5;
++   double at     = floor(texel) + (centre - fmin(fmax(centre, -range), range)) * scale;
++   if (fabs(at - round(at)) < 1e-9)
++      at = round(at);
++   *before = (int)floor(at);
++   return at - *before;
++}
++
++/* Channel k (blue, green, red) of a source pixel, 0 to 255; RGB565 repeats its upper bits on an XRGB8888 screen */
++static double source(const ppkms_layer_t *l, int x, int y, int k, int to565)
++{
++   unsigned c, bits = k == 1 ? 6 : 5;
++   x = MIN(MAX(x, 0), (int)l->width - 1);
++   y = MIN(MAX(y, 0), (int)l->height - 1);
++   if (l->format != PPKMS_RGB565)
++      return ((const uint32_t*)(l->data + y * l->pitch))[x] >> (8 * k) & 255;
++   c = ((const uint16_t*)(l->data + y * l->pitch))[x] >> (k == 0 ? 0 : k == 1 ? 5 : 11) & ((1 << bits) - 1);
++   return to565 ? c * 255.0 / ((1 << bits) - 1) : (double)(c << (8 - bits) | c >> (2 * bits - 8));
++}
++
++int main(int argc, char **argv)
++{
++   static uint32_t picture[1024 * 1024], text[256 * 64], out[W * H];
++   int a[11], i, k, x, y, to565, wrong = 0;
++   double worst = 0;
++   uint32_t sum = 5381;
++   ppkms_screen_t screen = {0};
++   ppkms_layer_t game = {0}, over = {0}, *layers[2] = { &game, &over };
++   ppkms_place_t place, over_place = { 40, 500, 512, 64, false };
++   ppkms_drawn_t drawn = {0};
++   size_t pitch;
++
++   if (argc != 11)
++      return 2;
++   for (i = 1; i < argc; i++)
++      a[i] = atoi(argv[i]);
++   place       = (ppkms_place_t){ a[3], a[4], a[5], a[6], a[7] };
++   to565       = a[9];
++   pitch       = W * (to565 ? 2 : 4);
++   game.width  = a[1];
++   game.height = a[2];
++   game.format = a[8] ? PPKMS_RGB565 : PPKMS_XRGB8888;
++   game.pitch  = PPKMS_ALIGN(game.width) * (a[8] ? 2 : 4);
++   game.data   = (const uint8_t*)picture;
++   game.light  = 256;
++   over.width  = 256;
++   over.height = 32;
++   over.format = PPKMS_ARGB8888;
++   over.pitch  = 256 * 4;
++   over.data   = (const uint8_t*)text;
++   over.light  = 256;
++   for (i = 0; i < 256 * 32; i++)
++   {
++      unsigned alpha = rnd() % 3 ? rnd() % 2 * 255 : rnd() % 256, c = rnd();
++      text[i] = alpha << 24 | (c & 255) * alpha / 255 << 16 | (c >> 8 & 255) * alpha / 255 << 8 | (c >> 16) * alpha / 255;
++   }
++   if (!ppkms_screen_init(&screen, W, H))
++      return 3;
++
++   for (i = 0; i < 2; i++)
++   {
++      for (k = 0; k < 1024 * 1024; k++)
++         picture[k] = rnd() ^ rnd() << 12;
++      if (!ppkms_place(&game, &place, &screen) || !ppkms_place(&over, &over_place, &screen))
++         return 4;
++      ppkms_compose(&screen, layers, i && a[10] ? 2 : 1, (uint8_t*)out, pitch, to565 ? PPKMS_RGB565 : PPKMS_XRGB8888, &drawn);
++      for (y = 0; y < H; y++)
++         for (x = 0; x < W; x++)
++         {
++            uint32_t c = to565 ? ((uint16_t*)out)[y * W + x] : out[y * W + x] & 0xffffff;
++            int inside = x >= place.x && x < place.x + (int)place.width && y >= place.y && y < place.y + (int)place.height;
++            sum        = sum * 33 ^ c;
++            for (k = 0; !i && k < 3; k++)
++            {
++               int ix, iy, levels = !to565 ? 255 : k == 1 ? 63 : 31;
++               double got = (to565 ? c >> (k == 0 ? 0 : k == 1 ? 5 : 11) & levels : c >> (8 * k) & 255) * 255.0 / levels;
++               double tx  = inside ? sample(x - place.x, game.width, place.width, place.smooth, &ix) : 0;
++               double ty  = inside ? sample(y - place.y, game.height, place.height, place.smooth, &iy) : 0;
++               double want = !inside ? 0
++                     : (1 - ty) * ((1 - tx) * source(&game, ix, iy, k, to565) + tx * source(&game, ix + 1, iy, k, to565))
++                     + ty * ((1 - tx) * source(&game, ix, iy + 1, k, to565) + tx * source(&game, ix + 1, iy + 1, k, to565));
++               double error = fabs(got - want);
++               if (!tx && !ty)
++                  wrong += error > 1e-6;
++               else
++                  worst = fmax(worst, error - 127.5 / levels);
++            }
++         }
++   }
++   printf("%08x %d %.3f\n", (unsigned)sum, wrong, worst);
++   return 0;
++}
++"""
++
++# The pictures of the cores and their places on the 640x576 screen: width, height, x, y, placed width and height
++PICTURES = {"Game Boy": (160, 144, 0, 0, 640, 576), "Game Boy Advance": (240, 160, 0, 75, 640, 427),
++            "NES": (256, 240, 13, 0, 614, 576), "Super Nintendo": (256, 224, 0, 43, 640, 490),
++            "Super Nintendo, high resolution": (512, 448, 0, 43, 640, 490), "Mega Drive": (320, 224, 0, 64, 640, 448),
++            "PlayStation, reduced": (640, 480, 20, 0, 600, 450), "larger than the screen": (256, 224, -64, -48, 768, 672)}
++
++
++# The picture's and the screen's: the driver gives a picture in XRGB8888 a screen in XRGB8888.
++FORMATS = ((1, 1), (1, 0), (0, 0))
++
++
++def compiler():
++    for name in ("cc", "gcc", "clang"):
++        found = shutil.which(name)
++        if found:
++            return found
++    return None
++
++
++def header_from_patch():
++    """ppkms_scale.h as the patch creates it: the added lines of its new-file part."""
++    with open(PATCH) as fh:
++        lines = fh.read().split("\n")
++    start = lines.index("+++ b/" + HEADER)
++    assert lines[start - 1] == "--- /dev/null", "ppkms_scale.h is a new file in the patch"
++    body = []
++    for line in lines[start + 2:]:
++        if not line.startswith("+"):
++            break
++        body.append(line[1:] + "\n")
++    return "".join(body)
++
++
++@unittest.skipUnless(compiler(), "no C compiler")
++class Scaler(unittest.TestCase):
++    @classmethod
++    def setUpClass(cls):
++        cls.tmp = tempfile.mkdtemp(prefix="pp-ppkms-test-")
++        for name, text in {**HEADERS, "ppkms_scale.h": header_from_patch(), "harness.c": HARNESS}.items():
++            with open(os.path.join(cls.tmp, name), "w") as fh:
++                fh.write(text)
++        for name, flags in (("native", []), ("plain", ["-U__ARM_NEON", "-U__ARM_NEON__"])):
++            subprocess.run([compiler(), "-std=gnu99", "-O2", *flags, "-I", cls.tmp, "-o", os.path.join(cls.tmp, name),
++                            os.path.join(cls.tmp, "harness.c"), "-lm"], check=True)
++
++    @classmethod
++    def tearDownClass(cls):
++        shutil.rmtree(cls.tmp, ignore_errors=True)
++
++    def draw(self, picture, smooth=0, rgb565=1, screen565=1, overlay=0):
++        """(wrong pixels, largest error) of the screens, after both builds made the same ones."""
++        args = [str(v) for v in (*picture, smooth, rgb565, screen565, overlay)]
++        native, plain = (subprocess.run([os.path.join(self.tmp, name), *args], capture_output=True, text=True,
++                                        check=True).stdout for name in ("native", "plain"))
++        self.assertEqual(native, plain, args)
++        _, wrong, worst = native.split()
++        return int(wrong), float(worst)
++
++    def test_the_cores_pictures(self):
++        for name, picture in PICTURES.items():
++            for rgb565, screen565 in FORMATS:
++                with self.subTest(name, rgb565=rgb565, screen565=screen565):
++                    wrong, worst = self.draw(picture, rgb565=rgb565, screen565=screen565)
++                    self.assertEqual(wrong, 0)
++                    self.assertLess(worst, 1.0)
++
++    def test_plain_bilinear(self):
++        for name, picture in PICTURES.items():
++            with self.subTest(name):
++                wrong, worst = self.draw(picture, smooth=1, screen565=0)
++                self.assertEqual(wrong, 0)
++                self.assertLess(worst, 1.0)
++
++    def test_an_overlay_is_the_same_from_both_builds(self):
++        for rgb565, screen565 in FORMATS:
++            for picture in PICTURES.values():
++                self.draw(picture, rgb565=rgb565, screen565=screen565, overlay=1)
++
++
++if __name__ == "__main__":
++    unittest.main()

@@ -1,9 +1,9 @@
-docs: the Compute Module chips
+docs: the mainboards' chips
 
-The lists of chips and platforms have the two modules'.
+The lists of chips and platforms have the three.
 
 diff --git a/docs/architecture.md b/docs/architecture.md
-index 50610df13fbb00e5387aeeaad9a287731f26884b..0e33613e4eb2e6f26b990110890f947b1051273b 100644
+index 50610df13fbb00e5387aeeaad9a287731f26884b..15c0b685df60af835f353413734506ad7077f6d6 100644
 --- a/docs/architecture.md
 +++ b/docs/architecture.md
 @@ -15,7 +15,7 @@ in PaperPlane's [architecture.md](https://github.com/PaperPlaneOS/paperplane/blo
@@ -11,21 +11,28 @@ index 50610df13fbb00e5387aeeaad9a287731f26884b..0e33613e4eb2e6f26b990110890f947b
  | `src/platform/linux/` | The device side: display through fb0 or KMS, evdev input, hardware control |
  | `src/platform/host/` | The host side: fake display, scripted input, stand-ins for the hardware |
 -| `src/chip/` | Each chip's table and driver code (`rk3326/`, `h700/`) and the code both share on PaperPlane's mainline kernel (`mainline/`) |
-+| `src/chip/` | Each chip's table (`rk3326/`, `h700/`, `rk3566/`, `bcm2711/`) and driver code (`cm4/` for the last two), and the code the chips share on PaperPlane's mainline kernel (`mainline/`) |
++| `src/chip/` | Each chip's table (`rk3326/`, `h700/`, `rk3566/`, `bcm2711/`, `rk3506/`) and driver code (`cm4/` for the last three), and the code the chips share on PaperPlane's mainline kernel (`mainline/`) |
  | `src/helper/` | `pp-media`, the media helper |
  | `src/scrape/` | `pp-scrape`, the scraper, and the `gamelist.xml` code the menu shares with it |
  | `src/raproxy/` | `pp-raproxy`, RetroAchievements' login, local server and offline unlocks |
-@@ -145,7 +145,8 @@ settings, the menu's file for the launch and the user's `GAMES/PaperPlane/retroa
+@@ -145,13 +145,14 @@ settings, the menu's file for the launch and the user's `GAMES/PaperPlane/retroa
  `src/platform/linux/input_evdev.c` opens every input device that has a button the menu knows and maps key codes to
  buttons (`enum pp_btn` in `src/core/pp.h`) through the chip's key table. Device numbers are never assumed. On devices
  with Bluetooth, `/dev/input` is watched so that controllers can come and go. A left stick moves the selection as the
 -D-pad does (`src/core/stick.h`). Settings > Apps > Input test shows every button and stick. During a game the menu
-+D-pad does (`src/core/stick.h`). Without shoulder buttons, Y goes to Settings' next tab in place of L1 and R1.
++D-pad does (`src/core/stick.h`). Without shoulder buttons, Select goes to Settings' next tab.
 +Settings > Apps > Input test shows every button and stick. During a game the menu
  leaves the joypad to the game; Settings > Hotkeys sets RetroArch's hotkeys and the menu's own, Switch game and D-pad as
  stick (`src/features/hotkeys.c`).
  
-@@ -164,6 +165,16 @@ generated from PaperPlane's device data by `scripts/gen_device_facts.py`). The p
+ ## Chips and devices
+ 
+-One `pp-menu` runs on every chip. Before the first frame, `pp_chip_find()` (`src/core/chip.c`) reads the device tree's
++One `pp-menu` runs on every 64-bit chip; the RK3506 has a 32-bit ARM build of the same source. Before the first frame, `pp_chip_find()` (`src/core/chip.c`) reads the device tree's
+ root `compatible` and selects the chip's table (`src/chip/<chip>/chip_<chip>.c`); an unknown chip keeps the RK3326's
+ values. Each chip's driver code is linked into every binary and runs only on its chip, reached through
+ `src/core/chip_hooks.c`.
+@@ -164,6 +165,22 @@ generated from PaperPlane's device data by `scripts/gen_device_facts.py`). The p
  line (`pp_screen=WxH`, with `pp_rotate`). Adding a device is described in PaperPlane's
  [porting.md](https://github.com/PaperPlaneOS/paperplane/blob/main/docs/porting.md).
  
@@ -39,10 +46,26 @@ index 50610df13fbb00e5387aeeaad9a287731f26884b..0e33613e4eb2e6f26b990110890f947b
 +(`ra_gba` in the chips' tables), and Nintendo 64's buttons are the core's own layout. Nintendo 64 draws with Glide64
 +there (`n64_options`).
 +
++The RK3506 is on the GBC AIO, the same board with the chip in place of the Compute Module, so it runs the same code. It
++has no GPU: RetroArch draws with the CPU, through PaperPlane's driver `ppkms` (`frontend/chips/rk3506.json`), and the
++frontend has neither shaders nor RetroArch's assets. Its list of systems (`systems` in its table) leaves out Nintendo 64,
++Dreamcast, PSP and Ports. It has 128 MB of memory, so the menu keeps fewer covers there, and none while a game runs
++(`pp_small_ram`, `src/core/platform.h`).
++
  ## Helper processes
  
  | Program | Role |
-@@ -262,7 +273,7 @@ PPSSPP and ports all see a stick; the menu writes `/sys/module/pp_dpad/parameter
+@@ -254,7 +271,8 @@ Switch game (Settings > Hotkeys, Fn/Menu+Select unless changed) in a game opens
+ `src/platform/linux/display_fb.c`), so the game's display is never changed. The plane goes on and off in the vertical blank: the H700's display engine applies a change at
+ once, and one in the middle of a frame shows as a flash. Back removes the plane and continues the
+ game. A on another game lets the paused one save and quit under the menu's picture, then starts the other. A device
+-with no free overlay plane does not open it. Ports and RetroArch's own menu are left out.
++with no free overlay plane does not open it. The RK3506's display controller has no overlay planes: there the menu's
++buffer takes the game's place, and Back puts the game's back. Ports and RetroArch's own menu are left out.
+ 
+ D-pad as stick (F/Menu+A unless changed) makes the D-pad the left stick in Nintendo 64, Dreamcast, PSP, PS1 and
+ Ports (`dpad_*` in `src/core/main.c`, `PP_SYS_F_STICK` in `src/core/systems.h`). The kernel does it, so RetroArch,
+@@ -262,7 +280,7 @@ PPSSPP and ports all see a stick; the menu writes `/sys/module/pp_dpad/parameter
  held the D-pad is a D-pad. It is off again when the game ends, and off while Recent games is over the game. Nintendo 64
  starts with it on where the device has no stick.
  
@@ -52,7 +75,7 @@ index 50610df13fbb00e5387aeeaad9a287731f26884b..0e33613e4eb2e6f26b990110890f947b
  
  A state holds the game's save memory too, so resuming it after a newer in-game save has come from another device or a
 diff --git a/docs/building.md b/docs/building.md
-index de474e12c558514bbfadb80cf6f431f60410daa4..5a7cf737bd8d0bf967014bc431e193f1f99665cf 100644
+index de474e12c558514bbfadb80cf6f431f60410daa4..929910a5d8cd2b7e4ba5bcbd808ee60be559c4f0 100644
 --- a/docs/building.md
 +++ b/docs/building.md
 @@ -41,8 +41,9 @@ sanitizers. It replaces the display with memory written to files on request and
@@ -61,18 +84,25 @@ index de474e12c558514bbfadb80cf6f431f60410daa4..5a7cf737bd8d0bf967014bc431e193f1
  
 -`PLATFORM` selects the chip the host build acts as: `rk3326` (the default) builds into `out/host/`, `h700` into
 -`out/host-h700/`, for example `make PLATFORM=h700 host media-host`. `make unit` runs with `rk3326` only.
-+`PLATFORM` selects the chip the host build acts as: `rk3326` (the default) builds into `out/host/`; `h700`, `rk3566`
-+and `bcm2711` build into `out/host-<chip>/`, for example `make PLATFORM=h700 host media-host`. `make unit` runs with
-+`rk3326` only.
++`PLATFORM` selects the chip the host build acts as: `rk3326` (the default) builds into `out/host/`; `h700`, `rk3566`,
++`bcm2711` and `rk3506` build into `out/host-<chip>/`, for example `make PLATFORM=h700 host media-host`. `make unit` runs
++with `rk3326` only.
  
  ## Device build
  
-@@ -72,7 +73,7 @@ helper `pp-media` is built once per chip.
+@@ -67,12 +68,12 @@ That script copies the archives listed in `third_party/pins.json` from PaperPlan
+ `~/.cache/paperplane`) and downloads those missing from it, unless `PP_OFFLINE=1` is set.
+ 
+ The programs are built in containers made from PaperPlane's SDK images (`scripts/sdk_env.sh`), for `linux/arm64`,
+-without network access. `pp-menu` is one static musl binary for every chip; the chip is detected at run time. The media
+-helper `pp-media` is built once per chip.
++without network access. `pp-menu` is one static musl binary for every 64-bit chip, detected at run time, and one for the
++RK3506, 32-bit ARM, from the SDK `armhf`. The media helper `pp-media` is built once per chip.
  
  | Setting | Values |
  | --- | --- |
 -| `PLATFORM` | `rk3326` (the default): the A10 Mini V4 and the R36S, into `out/frontend-rk3326/`. `h700`: the Anbernic H700 handhelds, into `out/frontend-h700/` |
-+| `PLATFORM` | `rk3326` (the default): the A10 Mini V4 and the R36S, into `out/frontend-rk3326/`. `h700`: the Anbernic H700 handhelds, into `out/frontend-h700/`. `rk3566` and `bcm2711`: the GBC CM4 AIO with an Orange Pi CM4 or a Raspberry Pi CM4, into `out/frontend-<chip>/` |
++| `PLATFORM` | `rk3326` (the default): the A10 Mini V4 and the R36S, into `out/frontend-rk3326/`. `h700`: the Anbernic H700 handhelds, into `out/frontend-h700/`. `rk3566` and `bcm2711`: the GBC CM4 AIO with an Orange Pi CM4 or a Raspberry Pi CM4, into `out/frontend-<chip>/`. `rk3506`: the GBC AIO with an RK3506G2, into `out/frontend-rk3506/` |
  | `DEVICE` | With `PLATFORM=h700` only: one model's folder, `out/frontend-h700-<device>/`, with that model's GAMES README and RetroArch button values. The models are listed in `frontend/chips/h700.json` |
  | `PP_NONCOMMERCIAL=0` | Leaves out the Art Book Next and Pixel themes and the Snes9x, PicoDrive, FinalBurn Neo and ParaLLEl N64 cores |
  | `PP_ART_BOOK_NEXT=0` | Leaves out the Art Book Next theme |
@@ -91,18 +121,28 @@ index de474e12c558514bbfadb80cf6f431f60410daa4..5a7cf737bd8d0bf967014bc431e193f1
  | `out/theme/<id>/` | Built-in themes |
  | `out/fonts/` | Glyph files |
  | `out/lang/` | Catalogues for the host tests |
-@@ -156,7 +157,8 @@ python3 tools/theme_preview.py kit/starter
+@@ -132,7 +133,8 @@ name them. They have no default; a script that needs one stops and names it. Giv
+ | `GAMES_LIBS` | The games library set's `root/` | `work/h700-libs/root` | `tools/fetch_debian_set.sh` |
+ 
+ `scripts/frontend.sh build` needs `MESA_TARBALL`, `GLVND_DIR` and `GL_BUILD_DIR`; the package checks need
+-`GAMES_LIBS`, `MESA_INSTALL` and `GLVND_DIR`; the full test tier needs all five. PaperPlane's
++`GAMES_LIBS`, `MESA_INSTALL` and `GLVND_DIR`; the full test tier needs all five. The RK3506's RetroArch uses no Mesa:
++its build needs PaperPlane's 32-bit library set instead, `work/armhf-libs/root` (`ARMHF_LIBS` names another). PaperPlane's
+ `tools/prepare_tests.py` builds all of them ([testing.md](testing.md#preparing-the-full-tier)). With PaperPlane's
+ checkout beside this one:
+ 
+@@ -156,7 +158,8 @@ python3 tools/theme_preview.py kit/starter
  
  `tests/layout_tour.py --tour PLATFORM` runs every scene, or those named with `--only`, and writes to
  `out/layout/tour/<platform>/` (`--out DIR` to change it); with `--png` the pictures and `index.html` are in its `png/`
 -folder. The platforms are `rk3326` (720x540, mounted as on the A10 Mini V4), `h700` (720x480) and `r36s` (640x480).
 +folder. The platforms are `rk3326` (720x540, mounted as on the A10 Mini V4), `h700` (720x480), `r36s` (640x480) and
-+`rk3566` (640x576, the GBC CM4 AIO with either module).
++`rk3566` (640x576, the GBC CM4 AIO with either module, and the GBC AIO).
  `--size WxH`, `--text large`, `--lang es|pt|zh` and `--font` change the screen size, text size, language and font;
  `--sheet` adds one picture of every frame. The tour builds the host programs itself. It reads the built-in themes and
  fonts (`python3 -I tests/run_build_theme.py`, which needs the sources from `sh scripts/fetch_sources.sh`), the
 diff --git a/docs/testing.md b/docs/testing.md
-index b87cd103095982b4bd9dc57d336c59003845822f..87cbe20ae2a38ead7cfe7b00b5cd2b75022133c0 100644
+index b87cd103095982b4bd9dc57d336c59003845822f..5d3369e7440088dab2ff8e2af3dc85f2e3489e2c 100644
 --- a/docs/testing.md
 +++ b/docs/testing.md
 @@ -39,8 +39,9 @@ The exit status is 0 only if every step and job passed.
@@ -117,7 +157,17 @@ index b87cd103095982b4bd9dc57d336c59003845822f..87cbe20ae2a38ead7cfe7b00b5cd2b75
  in [building.md](building.md#mesa-and-library-settings), given as absolute paths. Before anything runs, the preflight
  checks them. A missing input stops the run with exit status 3, listing each missing path and the command that builds
  it. With `PP_TEST_NEED_BUILDS=1` an input whose tests would otherwise skip also stops the run.
-@@ -83,13 +84,13 @@ tests (`tests/run_smoke_*.sh`, `tests/run_core_names.sh`) run the real RetroArch
+@@ -63,7 +64,8 @@ PaperPlane's [testing.md](https://github.com/PaperPlaneOS/paperplane/blob/main/d
+ The C unit tests are in `tests/unit/`, one file per module (`<module>_test.c`, with `unit.h` and `main.c`). `make unit`
+ builds and runs them against the pure parts of the menu. The layer also holds the theme converter's tests
+ (`tests/test_themec.py`), the cover cache's (`tests/test_media_cover.py`), checks of the test setup itself, and C
+-checks of the H700 device code and the drawing loops that run on arm64 Linux (`sh tests/run_tests_linux.sh checks`).
++checks of the H700 device code and the drawing loops that run on arm64 Linux (`sh tests/run_tests_linux.sh checks`),
++where the drawing loops and `make unit` run as 32-bit ARM programs too, under `qemu-arm`.
+ 
+ ### Behaviour tests
+ 
+@@ -83,13 +85,13 @@ tests (`tests/run_smoke_*.sh`, `tests/run_core_names.sh`) run the real RetroArch
  
  ### Layout references
  

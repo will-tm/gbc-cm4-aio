@@ -5,6 +5,7 @@
 #
 #   ./build.sh                        # gbc-rpi-cm4-aio
 #   ./build.sh gbc-opi-cm4-aio
+#   ./build.sh gbc-rk3506-aio         # with the files for its flash
 #   ./build.sh gbc-opi-cm4-aio base   # stop before the menu and the image
 #
 # A step is skipped when its output is in paperplane-src/work/: remove the
@@ -19,6 +20,7 @@ device=${1:-gbc-rpi-cm4-aio}
 case $device in
     gbc-rpi-cm4-aio) chip=bcm2711 kernel=rpi ;;
     gbc-opi-cm4-aio) chip=rk3566 kernel=opi ;;
+    gbc-rk3506-aio) chip=rk3506 kernel=aio ;;
     *) echo "unknown device $device" >&2; exit 1 ;;
 esac
 
@@ -49,17 +51,28 @@ debs() {
         env LIBS_MANIFEST="$src/$1" OUT_ROOT="$src/$2" tools/fetch_debian_set.sh
 }
 
-debs packages/debian-sets/games-libs.json work/h700-libs
-debs packages/debian-sets/games-glvnd.json work/h700-glvnd
-debs packages/debian-sets/ports-libs.json work/h700-ports-libs
-debs packages/mesa/build-debs.json work/mesa-build-debs
-debs packages/debian-sets/gl-build-debs.json work/gl-build-debs
 step "work/kernel-build/$chip/$kernel/pins.json" tools/build_kernel.sh "$chip" "$kernel"
 step "work/loader-build/$chip/pins.json" "tools/build_loader_$chip.sh"
-step work/mesa-build/h700/mesa-install.tar.gz tools/build_mesa.sh
-step work/portlibs-build/h700/install tools/build_portlibs.sh
-step work/ports-build/aarch64/install tools/build_ports.sh
+if [ "$chip" = rk3506 ]; then    # 32-bit and without a GPU
+    debs packages/debian-sets/games-libs-armhf.json work/armhf-libs
+    debs packages/debian-sets/bt-libs-armhf.json work/armhf-bt-libs
+    debs packages/debian-sets/btaudio-libs-armhf.json work/armhf-btaudio-libs
+    step work/ppbt-agent/armhf/ppbt-agent tools/build_ppbt_agent.sh armhf
+else
+    debs packages/debian-sets/games-libs.json work/h700-libs
+    debs packages/debian-sets/games-glvnd.json work/h700-glvnd
+    debs packages/debian-sets/ports-libs.json work/h700-ports-libs
+    debs packages/mesa/build-debs.json work/mesa-build-debs
+    debs packages/debian-sets/gl-build-debs.json work/gl-build-debs
+    step work/mesa-build/h700/mesa-install.tar.gz tools/build_mesa.sh
+    step work/portlibs-build/h700/install tools/build_portlibs.sh
+    step work/ports-build/aarch64/install tools/build_ports.sh
+fi
 
 [ "${2:-}" != base ] || exit 0
 echo ">>> the menu and the $device image"
 tools/make_image.sh --device "$device" paperplane --rebuild full --out "$here/images"
+if [ "$chip" = rk3506 ]; then
+    image=$(ls -t "$here"/images/gbcrk3506-*.img | head -n 1)
+    python3 -I tools/make_flash_rk3506.py "$image" "${image%.img}-flash"
+fi

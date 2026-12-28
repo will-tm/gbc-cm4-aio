@@ -1,0 +1,126 @@
+rk3506: the menu's data for the chip
+
+The names Linux has for its display (rockchip) and its sound card, and what a
+chip without a GPU and with 128 MB of memory runs.
+
+diff --git a/frontend/chips/rk3506.json b/frontend/chips/rk3506.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..03af100799895e522e83457db1936fb0d30b74f7
+--- /dev/null
++++ b/frontend/chips/rk3506.json
+@@ -0,0 +1,61 @@
++{
++  "comment": "The RK3506's values for the frontend's templates (frontend/templates/*.in, scripts/render_frontend.py): the GBC AIO mainboard with an RK3506G2, whose case, screen, buttons and sound are the GBC CM4 AIO's, so the RK3566's values (\"like\") but for what it lacks: a GPU, Nintendo 64, Dreamcast, PSP, Ports, Tailscale and Syncthing.",
++  "like": "rk3566",
++  "values": {
++    "header": [
++      "# PaperPlane: RetroArch settings for the GBC AIO with an RK3506G2 (platform rk3506). On the",
++      "# read-only root. RetroArch reads, in order: this file, then on GAMES PaperPlane/retroarch.cfg",
++      "# (written by RetroArch's own \"Save Current Configuration\", only once saved), then",
++      "# retroarch-protected.cfg beside this file (only with that saved file), then the menu's runtime",
++      "# file, then PaperPlane/retroarch-append.cfg on GAMES, which can still change anything."
++    ],
++    "protected_header": [
++      "# PaperPlane: settings that games need on this device (the GBC AIO with an RK3506G2, platform",
++      "# rk3506), applied again at every launch after the settings saved from RetroArch's menu",
++      "# (GAMES/PaperPlane/retroarch.cfg), so that no choice made there can stop games from starting,",
++      "# showing, sounding, taking the buttons or finding their files. Read only when that saved file",
++      "# exists. Each value is the same as in retroarch.cfg beside this file (a host test checks).",
++      "# PaperPlane/retroarch-append.cfg on GAMES is read after this and can still change any of them, on",
++      "# purpose."
++    ],
++    "drawn_by": "drawn by the CPU (PaperPlane's driver ppkms)",
++    "video_driver": "ppkms",
++    "video_context_driver": "",
++    "picture_why": [
++      "# The game's picture: ppkms, which runs no shaders, scales it as sharp-bilinear-simple does, for every system. At an",
++      "# exact integer scale the picture is the game's own pixels, enlarged."
++    ],
++    "video_shader_enable": "false",
++    "features_why": [
++      "# ---- RetroArch's features. What the online updater downloads goes to GAMES, beside the",
++      "# saved settings, and \"Reset RetroArch settings\" leaves it there."
++    ],
++    "asound_header": [
++      "# PaperPlane on the GBC AIO with an RK3506G2 (platform rk3506). PaperPlane supplies no ALSA",
++      "# configuration; alsa-lib's own files are PaperPlane's (/usr/share/alsa)."
++    ],
++    "asound_default_why": [
++      "# default: software mixing on card 0, the PCM5100A, at rate 44100 and 16 periods of 512 frames, within",
++      "# the sound controller's and its DMA's limits (Linux 7.2 rockchip_sai.c; pl330.c",
++      "# pl330_prep_dma_cyclic(); soc-generic-dmaengine-pcm.c:123-129). A program's period is the mixer's.",
++      "# The DAC has no volume: pp_vol scales a program's sound by the menu's volume before it is mixed.",
++      "# direct: no mixing, for a test of lower latency. To try it, add"
++    ],
++    "old_folders": [
++      "              to these places once, after the update."
++    ],
++    "network_files": [],
++    "network_help": [],
++    "game_buttons": [
++      "  Menu+Start back to the menu. Menu+Up save state. Menu+Down load state.",
++      "  Menu+Select pause and switch between recent games (B goes back to the game).",
++      "  Menu+B fast forward on or off. Menu+Left/Right state slot.",
++      "  Menu+A D-pad as left stick, on or off (PS1).",
++      "  Menu+Select+B FPS on or off. Settings, Hotkeys changes these buttons.",
++      "  Menu+Select+A RetroArch's menu (the same again, or Resume, to go back to the game). Settings changed",
++      "  there are kept only after Main Menu > Configuration File > Save Current Configuration.",
++      "  Game Boy Advance: Select+B is L, Select+A is R.",
++      "  Other systems: Select+Left is L, Select+Right is R, Select+Down is L2, Select+Up is R2."
++    ]
++  }
++}
+diff --git a/src/chip/rk3506/chip_rk3506.c b/src/chip/rk3506/chip_rk3506.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..e2f665c67ed98b68579d4a68d962ea32f087658e
+--- /dev/null
++++ b/src/chip/rk3506/chip_rk3506.c
+@@ -0,0 +1,48 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++/* PaperPlane menu: the RK3506's table (chip.h): the GBC AIO mainboard v2.0, which carries an RK3506G2, on PaperPlane's
++ * Linux 7.2. The board's values and their evidence are in kernel_cm4_mainline.h. Three Cortex-A7 cores, so the menu
++ * there is 32-bit ARM, 128 MB of memory and no GPU: RetroArch draws with the CPU. */
++#include "chip.h"
++#include "input.h"
++#include "kernel_cm4_mainline.h"
++#include "systems.h"
++
++static const struct pp_keymap g_keys[] = { PP_CM4_KEYS };
++
++const struct pp_chip pp_chip_rk3506 = {
++	.id = PP_CHIP_ID_RK3506,
++	.name = "rk3506",
++	.compatible = "rockchip,rk3506",
++	.systems = PP_SYSTEMS_RK3506(PP_SYSTEMS_KEY),
++	.panel_w = PP_CM4_PANEL_W, .panel_h = PP_CM4_PANEL_H,
++	.rot180 = 0,
++	.fb_alpha = 0,
++	.kms_driver = "rockchip", /* drivers/gpu/drm/rockchip/rockchip_drm_drv.c */
++	.kms_early = 1, /* fb0 is a shadow of the picture on this driver too (kernel_rk3326_mainline.h PP_KMS_EARLY) */
++	.fb0_black = 1,
++	.keys = g_keys, .nkeys = (int)(sizeof g_keys / sizeof g_keys[0]),
++	.key_a = 305, /* BTN_EAST, the A button */
++	.f_name = "Menu",
++	.x_name = "Sel+A", .y_name = "Sel+B",
++	.thumbs = 0,
++	.hwtest = 0,
++	.gpu_device = NULL,
++	.gpu_module = NULL,
++	.i2s_module = NULL, /* the sound's drivers are in its kernel */
++	.cpu_max_khz = 0,
++	.ra_log_keep = 12,
++	.ra_log_mesa = 0,
++	.ra_gba = PP_CM4_RA_GBA,
++	.n64_options = NULL,
++	.game_wake_light_first = 0,
++	.wake_alarm_rtc1 = 0,
++	.sleep_tests = 0,
++	.hdmi = 0,
++	.bluetooth = 1,
++	.card_waiting = NULL,
++	.sound_lead_ms = 0,
++	.sound_runs_on = 1,
++	.rot180_env = NULL,
++	.bat_capacity = PP_CM4_BAT_CAPACITY, .bat_status = PP_CM4_BAT_STATUS, .bat_voltage = PP_CM4_BAT_VOLTAGE,
++	.bat_usb_online = PP_CM4_BAT_USB_ONLINE, .bat_ac_online = NULL,
++};

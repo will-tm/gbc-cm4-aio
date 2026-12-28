@@ -13,7 +13,7 @@ git -C "$here" diff --exit-code -- patches
 
 cd "$here/paperplane-src"
 export PP_REPO_VIEW=worktree    # test_repo: the files as they are, not as committed
-for test in device_data kernels patch_series pkg repo licences; do
+for test in device_data flash_rk3506 kernels patch_series pkg repo licences; do
     echo ">>> test_$test"
     python3 -I "tests/unit/test_$test.py"
 done

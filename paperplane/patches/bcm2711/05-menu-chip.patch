@@ -5,7 +5,7 @@ controller.
 
 diff --git a/frontend/chips/bcm2711.json b/frontend/chips/bcm2711.json
 new file mode 100644
-index 0000000000000000000000000000000000000000..f090e3edf78ec507e87aa6ef4bab5de999ef1301
+index 0000000000000000000000000000000000000000..2567fbe645bf6ef1e5c3fae4ae00fb4d1e563aa2
 --- /dev/null
 +++ b/frontend/chips/bcm2711.json
 @@ -0,0 +1,7 @@
@@ -13,7 +13,7 @@ index 0000000000000000000000000000000000000000..f090e3edf78ec507e87aa6ef4bab5de9
 +  "comment": "The BCM2711's values for the frontend's templates (frontend/templates/*.in, scripts/render_frontend.py): the GBC CM4 AIO with a Raspberry Pi CM4, the RK3566's board, so its values (\"like\") but for the GPU's driver.",
 +  "like": "rk3566",
 +  "values": {
-+    "gpu_driver": "V3D"
++    "drawn_by": "GLES on Mesa's V3D"
 +  }
 +}
 diff --git a/src/chip/bcm2711/chip_bcm2711.c b/src/chip/bcm2711/chip_bcm2711.c

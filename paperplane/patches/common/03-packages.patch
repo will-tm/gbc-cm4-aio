@@ -1,8 +1,13 @@
-packages: RetroArch, the cores and PPSSPP for both modules
+packages: RetroArch, the cores and PPSSPP for the mainboards
 
 PaperPlane builds them once per chip, with its CPU's flags: the RK3566 has
 the Cortex-A55, the BCM2711 the Cortex-A72. For both, ParaLLEl N64 has a patch
 that puts the C buttons on the shoulder buttons, as there is no right stick.
+
+The RK3506's Cortex-A7 is 32-bit. A chip's packages.json can give its packages
+another SDK and environment, so the same recipes build them. It has no GPU:
+RetroArch gets the video driver ppkms, which scales the games on the CPU as
+PaperPlane's shader does on the other chips, and shows them through KMS.
 
 gpSP, on every chip, runs code in video memory as the CPU's pipeline fetched
 it. The Classic NES Series games check that before they start. PPSSPP, on
@@ -10,11 +15,26 @@ every chip, takes a button's release in its menus too, so the hotkey button
 that opened one is not held any more after it, and shows no mouse cursor as
 it quits, which vc4 would go on showing over the menu.
 
+diff --git a/locks/packages/busybox/pins.json b/locks/packages/busybox/pins.json
+index 78614903c0f5225453a13b820e39a47334fc44ac..470b73cfd1523c252ceb66ec22f26b0ba0d8a735 100644
+--- a/locks/packages/busybox/pins.json
++++ b/locks/packages/busybox/pins.json
+@@ -11,6 +11,10 @@
+    "glibc": {
+     "sha256": "9ecdecc9cdd5a4a506c516fbc725576653309b300b1258d8c01b8d39b83fd597",
+     "bytes": 1253424
++   },
++   "musl-armhf": {
++    "sha256": "e0750aa67f9676b881d7fc434dab5d9acb223cbcdab92ade37eecdec185a6b2e",
++    "bytes": 263460
+    }
+   }
+  }
 diff --git a/locks/packages/libretro/pins.json b/locks/packages/libretro/pins.json
-index c1744e57bf12a9fd8fd76a6b0951d273709231ce..aba6011ae5d19ceea622a61e9dfded09fc557798 100644
+index c1744e57bf12a9fd8fd76a6b0951d273709231ce..d72b169091ab51ef0ed53505e7d7e68038892685 100644
 --- a/locks/packages/libretro/pins.json
 +++ b/locks/packages/libretro/pins.json
-@@ -6,12 +6,20 @@
+@@ -6,12 +6,24 @@
    "cores": {
     "libretro-gpsp": {
      "rk3326": {
@@ -34,10 +54,14 @@ index c1744e57bf12a9fd8fd76a6b0951d273709231ce..aba6011ae5d19ceea622a61e9dfded09
 +    "bcm2711": {
 +     "sha256": "1a2d26c6bbd42daa2bbfe367db48e892e780ce0cd9ea3b5876e03d48c4b15c02",
 +     "bytes": 1037248
++    },
++    "rk3506": {
++     "sha256": "0336aca40fcce039e6abb192af69ce83c399d127990790b6833088408f7c8f55",
++     "bytes": 823440
      }
     },
     "libretro-gambatte": {
-@@ -22,6 +30,14 @@
+@@ -22,6 +34,18 @@
      "h700": {
       "sha256": "20ab7f8dfacb03fd6e6f34c3a1b919babd99c5b4de5ee1cb586920b6ff8d7aa2",
       "bytes": 4830384
@@ -49,10 +73,14 @@ index c1744e57bf12a9fd8fd76a6b0951d273709231ce..aba6011ae5d19ceea622a61e9dfded09
 +    "bcm2711": {
 +     "sha256": "2e4cc3d100d5da9f925918ece23fa06c2d46b217d085f69b5ab5b5862af68662",
 +     "bytes": 4830384
++    },
++    "rk3506": {
++     "sha256": "647eab40202d2a146d6cfaaad989d5d1bd61548c35d0730bff11a11625791451",
++     "bytes": 2579712
      }
     },
     "libretro-fceumm": {
-@@ -32,6 +48,14 @@
+@@ -32,6 +56,18 @@
      "h700": {
       "sha256": "f9169246f0179e547c1317e4d83fc8e963da7771683fedc8bbe3a911dfc4dcba",
       "bytes": 4480848
@@ -64,10 +92,14 @@ index c1744e57bf12a9fd8fd76a6b0951d273709231ce..aba6011ae5d19ceea622a61e9dfded09
 +    "bcm2711": {
 +     "sha256": "2dab004cf4afdbba837f3f4814d35c352a611b9aed408ff602e9504231b7dd5c",
 +     "bytes": 4480848
++    },
++    "rk3506": {
++     "sha256": "6d80177e670213677370caedd3246b9244b3da54248a2b4486b324fa560af30d",
++     "bytes": 2661952
      }
     },
     "libretro-snes9x": {
-@@ -42,6 +66,14 @@
+@@ -42,6 +78,18 @@
      "h700": {
       "sha256": "8f09a367d02ea9ee91b21ad0f3e604f1d480a333e5feac0094a11e5973431209",
       "bytes": 2840848
@@ -79,10 +111,14 @@ index c1744e57bf12a9fd8fd76a6b0951d273709231ce..aba6011ae5d19ceea622a61e9dfded09
 +    "bcm2711": {
 +     "sha256": "14c760e0ede0423ea2230924daf38323e7b1fff3105be0cb358ec1008a4d7899",
 +     "bytes": 2840848
++    },
++    "rk3506": {
++     "sha256": "dbf647c1b4ea6cb47ef1bf69a8d5ab9d84d808de8ec02b9ca2c7fc81a1aa238d",
++     "bytes": 2586572
      }
     },
     "libretro-pcsx-rearmed": {
-@@ -52,6 +84,14 @@
+@@ -52,6 +100,18 @@
      "h700": {
       "sha256": "14e0927b6a032623b097a6edc446f3dc5b1109f7a5be772511fa1b80ab9b60d3",
       "bytes": 1794376
@@ -94,10 +130,14 @@ index c1744e57bf12a9fd8fd76a6b0951d273709231ce..aba6011ae5d19ceea622a61e9dfded09
 +    "bcm2711": {
 +     "sha256": "917524c32414d3704ae075f60eb92bd8b8642c6fbcd37638bc0c5c311ba573db",
 +     "bytes": 1794376
++    },
++    "rk3506": {
++     "sha256": "cb2fd380f04baaa496c46a269077c00a877f640a25d3a2287c97831e44f9a899",
++     "bytes": 1325104
      }
     },
     "libretro-picodrive": {
-@@ -62,6 +102,14 @@
+@@ -62,6 +122,18 @@
      "h700": {
       "sha256": "9660688ac02f5cb343c04c6a4e4d55ecced489f69797fa031eb9e354d5ac638e",
       "bytes": 1719872
@@ -109,10 +149,14 @@ index c1744e57bf12a9fd8fd76a6b0951d273709231ce..aba6011ae5d19ceea622a61e9dfded09
 +    "bcm2711": {
 +     "sha256": "24857359de034792da285bb4df6cd988150083bdbbf711716b8448403f55b944",
 +     "bytes": 1719872
++    },
++    "rk3506": {
++     "sha256": "ec585c3b54b7219957db172df0f8c73e6b8e4dc1b20473468213b166a39b6757",
++     "bytes": 2082680
      }
     },
     "libretro-mgba": {
-@@ -72,6 +120,14 @@
+@@ -72,6 +144,18 @@
      "h700": {
       "sha256": "b39eb93c95c465ac07b9c85100aad63dbf5b4a7d70cc24e88c762ff07fe20011",
       "bytes": 3304952
@@ -124,10 +168,14 @@ index c1744e57bf12a9fd8fd76a6b0951d273709231ce..aba6011ae5d19ceea622a61e9dfded09
 +    "bcm2711": {
 +     "sha256": "eb441d2630af82eef98a6dd5cdeb143b55e711b622d7ef7c1e1a003a5b4dbe62",
 +     "bytes": 3304952
++    },
++    "rk3506": {
++     "sha256": "7961c9f0e800a65f257bf16c667e4889d656ff4e57ce9e1df072e991c233acc5",
++     "bytes": 1981068
      }
     },
     "libretro-beetle-pce-fast": {
-@@ -82,6 +138,14 @@
+@@ -82,6 +166,18 @@
      "h700": {
       "sha256": "c92329de3845700c9b01a0474c4e57bdd94bee73fdad165c7f75f67876ac651d",
       "bytes": 4510464
@@ -139,10 +187,14 @@ index c1744e57bf12a9fd8fd76a6b0951d273709231ce..aba6011ae5d19ceea622a61e9dfded09
 +    "bcm2711": {
 +     "sha256": "047f561fd53bab7c6c139ffed7f938c847be5e3b756d655a20ad7204558bf0ed",
 +     "bytes": 4510464
++    },
++    "rk3506": {
++     "sha256": "0a8e6c3baabb80e4d92ab2f47f32e638430c28bf4043a2081da46d0f7793f7a6",
++     "bytes": 2519124
      }
     },
     "libretro-race": {
-@@ -92,6 +156,14 @@
+@@ -92,6 +188,18 @@
      "h700": {
       "sha256": "9d2589a31a52704059789d82f0931bdb3abaee49550cbcbbd4876893d650477d",
       "bytes": 443552
@@ -154,10 +206,14 @@ index c1744e57bf12a9fd8fd76a6b0951d273709231ce..aba6011ae5d19ceea622a61e9dfded09
 +    "bcm2711": {
 +     "sha256": "9dacb56ca66f6c2350043a350ebd40dc3862d1b5f5181a5f7bea5d7f7a7d06bd",
 +     "bytes": 443552
++    },
++    "rk3506": {
++     "sha256": "5ab7df56783eac3ed3824cdda1b34c3fecc542265a9dadf0415ba58c898810f3",
++     "bytes": 289488
      }
     },
     "libretro-fake08": {
-@@ -102,6 +174,14 @@
+@@ -102,6 +210,18 @@
      "h700": {
       "sha256": "0b44ec2ea6bc19d0702d9ad947cdb111c71bce93ffb8ce82a214149a96708c2e",
       "bytes": 871384
@@ -169,10 +225,14 @@ index c1744e57bf12a9fd8fd76a6b0951d273709231ce..aba6011ae5d19ceea622a61e9dfded09
 +    "bcm2711": {
 +     "sha256": "048ed347bc08b2f26ab4bb84a98a98f8de1c87f92d0bf00070384dcfbc801a09",
 +     "bytes": 871384
++    },
++    "rk3506": {
++     "sha256": "6f0618ebc3c1c98d8656f7767c083522171784d0cca20d00fb3f81518383bd1c",
++     "bytes": 732900
      }
     },
     "libretro-pokemini": {
-@@ -112,6 +192,14 @@
+@@ -112,6 +232,18 @@
      "h700": {
       "sha256": "33c87d246ea2dbf5ab316c952fa1dc38d7ef342efeb00984d01ad42941114953",
       "bytes": 405344
@@ -184,10 +244,14 @@ index c1744e57bf12a9fd8fd76a6b0951d273709231ce..aba6011ae5d19ceea622a61e9dfded09
 +    "bcm2711": {
 +     "sha256": "4322ade456c66db80abda2abb4afc2e26f62113cb3b7da86ad0f111740e3683f",
 +     "bytes": 339808
++    },
++    "rk3506": {
++     "sha256": "fd638362e8459021dd48aec8cd94593745211aa996813c6b9054900b8d809bd2",
++     "bytes": 302592
      }
     },
     "libretro-beetle-wswan": {
-@@ -122,6 +210,14 @@
+@@ -122,6 +254,18 @@
      "h700": {
       "sha256": "168b279038a651125fcd0602ad322a232cef900d2062266a590b3fbb56ba46ee",
       "bytes": 1189408
@@ -199,10 +263,14 @@ index c1744e57bf12a9fd8fd76a6b0951d273709231ce..aba6011ae5d19ceea622a61e9dfded09
 +    "bcm2711": {
 +     "sha256": "2d9757cb7eb8480b69cc0cb2fb6e5badd9e78fbbd922a8484ef60b5479da3b19",
 +     "bytes": 1189408
++    },
++    "rk3506": {
++     "sha256": "0f8cf2bf16edf5fe7c28a3034d80a8afe7897a8fddc916c1adc941edb11956b9",
++     "bytes": 694012
      }
     },
     "libretro-potator": {
-@@ -132,6 +228,14 @@
+@@ -132,6 +276,18 @@
      "h700": {
       "sha256": "c4fddb1838bb5985fff81ff330dfe483839bc04c55ebbf4aa5a13d0e58771859",
       "bytes": 78936
@@ -214,10 +282,14 @@ index c1744e57bf12a9fd8fd76a6b0951d273709231ce..aba6011ae5d19ceea622a61e9dfded09
 +    "bcm2711": {
 +     "sha256": "ab74ba3d146a3dce7900c40e7b3aff8bb07d4fe838121f8563299a705925daa7",
 +     "bytes": 78936
++    },
++    "rk3506": {
++     "sha256": "90b9957d0cf945fad682c91a5ba64f2febd9a43c4cac932e96a679f557be4007",
++     "bytes": 72772
      }
     },
     "libretro-fbneo": {
-@@ -142,6 +246,14 @@
+@@ -142,6 +298,18 @@
      "h700": {
       "sha256": "029584d4f3ace776f04dd4701ff17d40c3305e499b4441cbb16d6124413f086a",
       "bytes": 65882512
@@ -229,10 +301,14 @@ index c1744e57bf12a9fd8fd76a6b0951d273709231ce..aba6011ae5d19ceea622a61e9dfded09
 +    "bcm2711": {
 +     "sha256": "519f68d6b8804720f48a85560fea675c556c221f38d3b4af10f57a2e59033b06",
 +     "bytes": 65816960
++    },
++    "rk3506": {
++     "sha256": "b664ceb3779f5c3efa1df5516406aedbc94d08690db0a6dbf81d976e68ad485b",
++     "bytes": 67812144
      }
     },
     "libretro-stella": {
-@@ -152,6 +264,14 @@
+@@ -152,6 +320,18 @@
      "h700": {
       "sha256": "4bbda6a61bb4f6e95aa33b32c5261724ccd559e0673897e95d879e090d558b26",
       "bytes": 5331168
@@ -244,10 +320,14 @@ index c1744e57bf12a9fd8fd76a6b0951d273709231ce..aba6011ae5d19ceea622a61e9dfded09
 +    "bcm2711": {
 +     "sha256": "595c36e1f10aafe2de7bf6599505908556ffe9f81382857c382c62901b5caeaf",
 +     "bytes": 5331168
++    },
++    "rk3506": {
++     "sha256": "d70b12667a52ad83291ab2fe189db3571b5994c32cf9e6e2ce3180a641a5653d",
++     "bytes": 3031272
      }
     },
     "libretro-handy": {
-@@ -162,6 +282,14 @@
+@@ -162,6 +342,18 @@
      "h700": {
       "sha256": "c2725fa9b5f0b24690d7df5daf80aed1525ab28985e601eec763b98f64cb5800",
       "bytes": 887024
@@ -259,10 +339,14 @@ index c1744e57bf12a9fd8fd76a6b0951d273709231ce..aba6011ae5d19ceea622a61e9dfded09
 +    "bcm2711": {
 +     "sha256": "be226f43281ce7314b0e8a6ad352d2814eee7ff4fed8c9de73a1d3c816ab57a1",
 +     "bytes": 887024
++    },
++    "rk3506": {
++     "sha256": "1e53b929aa88d5195dbd178da4656d486ea97987a366afe04a86e649b02feed9",
++     "bytes": 509956
      }
     },
     "libretro-parallel-n64": {
-@@ -172,6 +300,14 @@
+@@ -172,6 +364,14 @@
      "h700": {
       "sha256": "6e403eb7b68ddd49a559a996b2ebc8dbaa88c97cde9c8d32288998872bea6a0c",
       "bytes": 3998928
@@ -277,7 +361,7 @@ index c1744e57bf12a9fd8fd76a6b0951d273709231ce..aba6011ae5d19ceea622a61e9dfded09
      }
     },
     "libretro-flycastvl": {
-@@ -182,6 +318,14 @@
+@@ -182,6 +382,14 @@
      "h700": {
       "sha256": "3a850d5fca0b7eb9673bde3cb7fc52d3a3301025a2864db5e76c77f948cf583d",
       "bytes": 22617464
@@ -292,7 +376,7 @@ index c1744e57bf12a9fd8fd76a6b0951d273709231ce..aba6011ae5d19ceea622a61e9dfded09
      }
     },
     "libretro-ppsspp": {
-@@ -192,6 +336,14 @@
+@@ -192,6 +400,14 @@
      "h700": {
       "sha256": "719c7d495141acfb3f1a2587ef695ff7c35a5cd2a58564a279e31ce5690e8952",
       "bytes": 20116976
@@ -307,7 +391,7 @@ index c1744e57bf12a9fd8fd76a6b0951d273709231ce..aba6011ae5d19ceea622a61e9dfded09
      }
     }
    },
-@@ -204,6 +356,14 @@
+@@ -204,6 +420,18 @@
      "h700": {
       "sha256": "2542c8f0c77ff63659933aa99845d032405b48dce278cdcddef6994c77e4ad27",
       "bytes": 737280
@@ -319,10 +403,14 @@ index c1744e57bf12a9fd8fd76a6b0951d273709231ce..aba6011ae5d19ceea622a61e9dfded09
 +    "bcm2711": {
 +     "sha256": "2542c8f0c77ff63659933aa99845d032405b48dce278cdcddef6994c77e4ad27",
 +     "bytes": 737280
++    },
++    "rk3506": {
++     "sha256": "2542c8f0c77ff63659933aa99845d032405b48dce278cdcddef6994c77e4ad27",
++     "bytes": 737280
      }
     },
     "libretro-ppsspp": {
-@@ -214,6 +374,14 @@
+@@ -214,6 +442,14 @@
      "h700": {
       "sha256": "329e244a14ecbb0c68d3fa9a4976b832f8482f285ea0b7973a4ad9f0abcc85ca",
       "bytes": 12892160
@@ -357,10 +445,10 @@ index 03d3f32601149ec59ae2680266a003a1be9e1bf8..ee1690dd6d7607772a6eee3d4d9a8ab1
    }
   }
 diff --git a/locks/packages/retroarch/pins.json b/locks/packages/retroarch/pins.json
-index 468a4ea0a41a9517f71976874345fb788e0d5edc..95c2ac9bd661e08496c8321d77e61ba304de2cf5 100644
+index 468a4ea0a41a9517f71976874345fb788e0d5edc..1160794db7b35891e492ba70cbe58c34e13d25a2 100644
 --- a/locks/packages/retroarch/pins.json
 +++ b/locks/packages/retroarch/pins.json
-@@ -11,6 +11,14 @@
+@@ -11,6 +11,18 @@
     "h700": {
      "sha256": "76c8f206ad1d133c2df873badc16287eeebb247bd063ad5c63c09190a9db5541",
      "bytes": 12699024
@@ -372,9 +460,123 @@ index 468a4ea0a41a9517f71976874345fb788e0d5edc..95c2ac9bd661e08496c8321d77e61ba3
 +   "bcm2711": {
 +    "sha256": "366a2d2531afb064fa88488c137fb8c054b74b3309d5ec5d95819498f555c013",
 +    "bytes": 12633472
++   },
++   "rk3506": {
++    "sha256": "edc86e378c3b10e7744838682e450c5fd87815456903a6f11253ad7d206396e4",
++    "bytes": 8682516
     }
    }
   }
+diff --git a/packages/bluez-alsa/build.sh b/packages/bluez-alsa/build.sh
+index 9947085f0fb3f8af0b3d2042b7f90a3b1b7237ac..bdf04ba5f862d2385df39d7f4fcd954129904583 100644
+--- a/packages/bluez-alsa/build.sh
++++ b/packages/bluez-alsa/build.sh
+@@ -1,24 +1,26 @@
+-# BlueALSA 5.0.0 (packages/bluez-alsa/package.json) for the H700 images: bluealsad with the A2DP source profile and
+-# SBC (libsbc), bluealsactl and the ALSA plugins, linked against Debian trixie's libraries of the glibc SDK's set
+-# btaudio (the same versions the image stages, packages/debian-sets/btaudio-libs.json). Runs in that SDK (tools/pkg.py:
+-# /dl the release archive, /out the outputs). Fixed paths, no build id, stripped: a rebuild gives the same bytes.
+-# Paths compiled in: the D-Bus service org.bluealsa, the ALSA plugin folder /usr/lib/aarch64-linux-gnu/alsa-lib and
+-# the storage folder /run/ppbt-audio/lib/bluealsa (tmpfs; a device's volume is kept for one boot).
++# BlueALSA 5.0.0 (packages/bluez-alsa/package.json) for the images with Bluetooth: bluealsad with the A2DP source
++# profile and SBC (libsbc), bluealsactl and the ALSA plugins, linked against Debian trixie's libraries of the SDK's set
++# btaudio (the same versions the image stages, packages/debian-sets/btaudio-libs.json or btaudio-libs-armhf.json). Runs
++# in that SDK (tools/pkg.py: /dl the release archive, /out the outputs). Fixed paths, no build id, stripped: a rebuild
++# gives the same bytes. Paths compiled in: the D-Bus service org.bluealsa, the ALSA plugin folder
++# /usr/lib/<architecture>/alsa-lib and the storage folder /run/ppbt-audio/lib/bluealsa (tmpfs; a device's volume is kept
++# for one boot).
+ set -euo pipefail
++T=$(gcc -dumpmachine)
+ mkdir -p /tmp/b
+ cd /tmp/b
+ tar -xzf /dl/bluez-alsa-5.0.0.tar.gz
+ cd bluez-alsa-5.0.0
+ autoreconf --install --force >/tmp/b/autoreconf.log 2>&1 || { cat /tmp/b/autoreconf.log; exit 1; }
+ ./configure --prefix=/usr --sysconfdir=/etc --localstatedir=/run/ppbt-audio \
+-  --with-alsaplugindir=/usr/lib/aarch64-linux-gnu/alsa-lib --with-alsaconfdir=/etc/alsa/conf.d \
++  "--with-alsaplugindir=/usr/lib/$T/alsa-lib" --with-alsaconfdir=/etc/alsa/conf.d \
+   --with-dbusconfdir=/etc/dbus-1/system.d --disable-static --disable-aplay --disable-manpages --disable-test \
+   CFLAGS="-O2 -mcpu=cortex-a53 -ffile-prefix-map=/tmp/b=. -D_FORTIFY_SOURCE=2 -fstack-protector-strong" \
+   LDFLAGS="-Wl,--build-id=none -Wl,-z,relro,-z,now -Wl,--as-needed" >/tmp/b/configure.log 2>&1 \
+   || { tail -40 /tmp/b/configure.log; exit 1; }
+ make -j"${JOBS:-8}" >/tmp/b/make.log 2>&1 || { tail -60 /tmp/b/make.log; exit 1; }
+ make install DESTDIR=/tmp/b/inst >/tmp/b/install.log 2>&1 || { tail -40 /tmp/b/install.log; exit 1; }
+-P=/tmp/b/inst/usr/lib/aarch64-linux-gnu/alsa-lib
++P=/tmp/b/inst/usr/lib/$T/alsa-lib
+ install -m 0755 /tmp/b/inst/usr/bin/bluealsad /tmp/b/inst/usr/bin/bluealsactl /out/
+ install -m 0644 "$P/libasound_module_pcm_bluealsa.so" "$P/libasound_module_ctl_bluealsa.so" LICENSE /out/
+ strip --strip-unneeded /out/bluealsad /out/bluealsactl /out/libasound_module_pcm_bluealsa.so \
+diff --git a/packages/busybox/build.sh b/packages/busybox/build.sh
+index 81aea65ad9525e3c91697a3a9db8030387cc1daa..e6fae0b7c94bd9b74f1160a9a8c7b31f1da6e4bc 100644
+--- a/packages/busybox/build.sh
++++ b/packages/busybox/build.sh
+@@ -38,6 +38,8 @@ EXTRA_VERSION="PaperPlane busybox-boot, Debian 1:1.37.0-6 source"
+ ORIG_FILE=busybox_1.37.0.orig.tar.bz2
+ DEBIAN_FILE=busybox_1.37.0-6.debian.tar.xz
+ SRC_TREE=busybox-1.37.0
++# The target: arm64, or armhf in the armhf SDK (dpkg-buildflags reads the same variable).
++ARCH="${DEB_HOST_ARCH:-arm64}"
+ VARIANT="${VARIANT:?musl or glibc}"
+ MODE="${MODE:-build}"
+ JOBS="${JOBS:-4}"
+@@ -148,10 +150,15 @@ MAKEVARS=()
+ if [ "$VARIANT" = musl ]; then
+   # musl-gcc's specs leave /usr/include out; BusyBox needs the kernel's UAPI headers only.
+   mkdir -p /build/kh
+-  cp -a /usr/include/linux /usr/include/asm-generic /build/kh/
+-  cp -a /usr/include/aarch64-linux-gnu/asm /build/kh/asm
++  if [ "$ARCH" = arm64 ]; then
++    cp -a /usr/include/linux /usr/include/asm-generic /build/kh/
++    cp -a /usr/include/aarch64-linux-gnu/asm /build/kh/asm
++    MAKEVARS+=(CC=musl-gcc)
++  else
++    cp -a /opt/pp/musl/include/. /build/kh/
++    MAKEVARS+=(CROSS_COMPILE=arm-linux-gnueabihf- CC=/opt/pp/musl/bin/musl-gcc)
++  fi
+   CFLAGS="$CFLAGS -isystem /build/kh"
+-  MAKEVARS+=(CC=musl-gcc)
+ fi
+ echo "CFLAGS=$CFLAGS"
+ echo "CPPFLAGS=$CPPFLAGS"
+@@ -163,13 +170,19 @@ make -C "$B" -f "$SRC/Makefile" KBUILD_SRC="$SRC" -j"$JOBS" all V=1 ${MAKEVARS[@
+ 
+ cp "$B/busybox" /out/busybox-boot
+ cp "$B/busybox_unstripped" "$B/busybox_unstripped.map" /out/
+-/out/busybox-boot --list | LC_ALL=C sort > /out/applets.txt
++if [ "$ARCH" = arm64 ]; then
++  /out/busybox-boot --list
++else
++  # A program for another CPU is not run: BusyBox's list of the links it installs has its applets.
++  { (cd "$B" && HOSTCC=gcc sh "$SRC/applets/busybox.mkll" include/autoconf.h include/applets.h) | sed 's,.*/,,'; echo busybox; }
++fi | LC_ALL=C sort > /out/applets.txt
+ want="$(printf '%s\n' $EXPECT_APPLETS | LC_ALL=C sort)"
+ [ "$(cat /out/applets.txt)" = "$want" ] || { echo "applets are not: $EXPECT_APPLETS" >&2; cat /out/applets.txt; exit 1; }
+ if readelf -lW /out/busybox-boot | grep -q INTERP || readelf -dW /out/busybox-boot | grep -q NEEDED; then
+   echo "not a static executable" >&2; exit 1
+ fi
+-readelf -hW /out/busybox-boot | grep -q 'AArch64' || { echo "not aarch64" >&2; exit 1; }
++case "$ARCH" in arm64) machine=AArch64 ;; armhf) machine=ARM ;; esac
++readelf -hW /out/busybox-boot | grep -q "Machine: *$machine\$" || { echo "not $ARCH" >&2; exit 1; }
+ 
+ {
+   echo "variant $VARIANT"
+diff --git a/packages/busybox/pins.json b/packages/busybox/pins.json
+index 360f16da9c0b4ae123ff27e0955b9f03029a60c2..76cf6156e2dfaef39cd4e8e514a90360d7f1eb52 100644
+--- a/packages/busybox/pins.json
++++ b/packages/busybox/pins.json
+@@ -54,6 +54,12 @@
+       "elf": "ELF 64-bit LSB executable, ARM aarch64, statically linked, stripped; BTI and PAC property note, as Debian's",
+       "second_build_identical": true,
+       "recommended": false
++    },
++    "musl-armhf": {
++      "path": "the build cache: tools/pkg.py path busybox:rk3506 busybox-boot",
++      "elf": "ELF 32-bit LSB executable, ARM, EABI5 version 1 (SYSV), statically linked, stripped",
++      "second_build_identical": true,
++      "recommended": true
+     }
+   },
+   "use": {
 diff --git a/packages/libretro-beetle-pce-fast/build.sh b/packages/libretro-beetle-pce-fast/build.sh
 index 34124a128ccf476e1a8a2fd85b7c467a99120b96..c03e41d8e5ad19b35abe872ba7af305057bea617 100644
 --- a/packages/libretro-beetle-pce-fast/build.sh
@@ -481,16 +683,27 @@ index e2a63c2caea0dbf91bd2b28ac984ec12ab143514..e4245d9b3b92791a9a5e23a3f3585da1
      },
      "outputs": [
 diff --git a/packages/libretro-fbneo/build.sh b/packages/libretro-fbneo/build.sh
-index 3281491638cce98d8c1db4688fe2c87f70fcf257..ea1918d16df44f48711be4a4cd2bc186fa2e4ecb 100644
+index 3281491638cce98d8c1db4688fe2c87f70fcf257..adeb7b2353b5f44a8ba710e1fdc85d785e98ad33 100644
 --- a/packages/libretro-fbneo/build.sh
 +++ b/packages/libretro-fbneo/build.sh
-@@ -1,4 +1,5 @@
+@@ -1,11 +1,15 @@
 -# FinalBurn Neo, the libretro core fbneo_libretro.so and its system files fbneo-system.tar, for one chip (tools/pkg.py: libretro-fbneo:rk3326, libretro-fbneo:h700).
 +# FinalBurn Neo, the libretro core fbneo_libretro.so and its system files fbneo-system.tar, for one chip (tools/pkg.py: libretro-fbneo:rk3326, libretro-fbneo:h700,
 +# libretro-fbneo:rk3566, libretro-fbneo:bcm2711).
  . /in/packages/libretro/core.sh
  unpack fbneo 'fbneo-*.tar.gz'; cd /build/fbneo/src/burner/libretro
  # The driver tables need over a million relocations: packed, there are 26 MB less to read from the card at each start.
+ run fbneo env CFLAGS="$CPU" CXXFLAGS="$CPU" LDFLAGS="-Wl,-z,pack-relative-relocs" make -j"$J" platform=unix \
+     GIT_VERSION=c552b2d GIT_DATE=261223
+ check_flag fbneo; put fbneo_libretro.so fbneo_libretro.so
+-readelf -dW /out/fbneo_libretro.so | grep -q '(RELR)' || { echo "FAILED fbneo: relocations not packed"; exit 1; }
++# (GNU ld packs them for arm64, not for 32-bit ARM.)
++case "$(gcc -dumpmachine)" in aarch64*)
++  readelf -dW /out/fbneo_libretro.so | grep -q '(RELR)' || { echo "FAILED fbneo: relocations not packed"; exit 1; } ;;
++esac
+ # For the menu's lists and the core's high scores: its sets' names and its hiscore.dat, the same for every chip.
+ mkdir -p /build/system/fbneo
+ python3 -I /in/packages/libretro-fbneo/names.py "/build/fbneo/dats/FinalBurn Neo (ClrMame Pro XML, Arcade only).dat" \
 diff --git a/packages/libretro-fbneo/package.json b/packages/libretro-fbneo/package.json
 index eb173e56f1492eb69a90973f1fddccde6d1c62c0..9744771bfbb518330d9f1421e71679316e4a297f 100644
 --- a/packages/libretro-fbneo/package.json
@@ -614,10 +827,10 @@ index f961798f30dd728545b68569f4b102171e7ad092..e6eb1f42de87ba90f272f69c50379ade
      },
      "outputs": [
 diff --git a/packages/libretro-gpsp/build.sh b/packages/libretro-gpsp/build.sh
-index ff604ffc23589a7a8bbcfa410a2f563db40dc485..9a75c3fe4349e34fb26853bbd33090c4f6058163 100644
+index ff604ffc23589a7a8bbcfa410a2f563db40dc485..c566ac2c705fc71d10887a80170c5d0f9bff952a 100644
 --- a/packages/libretro-gpsp/build.sh
 +++ b/packages/libretro-gpsp/build.sh
-@@ -1,8 +1,13 @@
+@@ -1,9 +1,15 @@
 -# gpSP, the libretro core gpsp_libretro.so, for one chip (tools/pkg.py: libretro-gpsp:rk3326, libretro-gpsp:h700):
 +# gpSP, the libretro core gpsp_libretro.so, for one chip (tools/pkg.py: libretro-gpsp:rk3326, libretro-gpsp:h700,
 +# libretro-gpsp:rk3566, libretro-gpsp:bcm2711):
@@ -630,8 +843,12 @@ index ff604ffc23589a7a8bbcfa410a2f563db40dc485..9a75c3fe4349e34fb26853bbd33090c4
 +if grep -qiE 'fuzz|offset|reject|fail' /out/gpsp-patch.log; then
 +  cat /out/gpsp-patch.log; echo "FAILED gpsp: patch"; exit 1; fi
  # arm64 dynarec. MMAP_JIT_CACHE comes with it on unix.
- run gpsp env CFLAGS="$CPU" make -j"$J" platform=unix CPU_ARCH=arm64 HAVE_DYNAREC=1
- for d in -DHAVE_DYNAREC -DARM64_ARCH -DMMAP_JIT_CACHE; do grep -q -- "$d" /out/gpsp.log || { echo "gpsp: no $d"; exit 1; }; done
+-run gpsp env CFLAGS="$CPU" make -j"$J" platform=unix CPU_ARCH=arm64 HAVE_DYNAREC=1
+-for d in -DHAVE_DYNAREC -DARM64_ARCH -DMMAP_JIT_CACHE; do grep -q -- "$d" /out/gpsp.log || { echo "gpsp: no $d"; exit 1; }; done
++case "$(gcc -dumpmachine)" in aarch64*) arch=arm64 ;; arm*) arch=arm ;; esac
++run gpsp env CFLAGS="$CPU" make -j"$J" platform=unix CPU_ARCH=$arch HAVE_DYNAREC=1
++for d in -DHAVE_DYNAREC "-D$(echo $arch | tr a-z A-Z)_ARCH" -DMMAP_JIT_CACHE; do grep -q -- "$d" /out/gpsp.log || { echo "gpsp: no $d"; exit 1; }; done
+ check_flag gpsp; put gpsp_libretro.so gpsp_libretro.so
 diff --git a/packages/libretro-gpsp/package.json b/packages/libretro-gpsp/package.json
 index 362ae5c66c6517c4ca2d04184a1ad077d620cb6e..938a5120c5fcbd23564fdc6907c82dbd7b2a2a99 100644
 --- a/packages/libretro-gpsp/package.json
@@ -1005,7 +1222,7 @@ index 695a0f451ad69d08cfdd704e6ee0d8ad50316c29..4c79abe8f335b772e27a85076bbc7891
      },
      "outputs": [
 diff --git a/packages/libretro-picodrive/build.sh b/packages/libretro-picodrive/build.sh
-index 8f07ba994407a88c83be75c0a936ad1083aab438..aa73f6beebf2c2b4c08b2eb32f8e196800d968dd 100644
+index 8f07ba994407a88c83be75c0a936ad1083aab438..4cc84e5334ae6f2a5811577d9eeedc8aeee5407c 100644
 --- a/packages/libretro-picodrive/build.sh
 +++ b/packages/libretro-picodrive/build.sh
 @@ -1,4 +1,5 @@
@@ -1015,8 +1232,20 @@ index 8f07ba994407a88c83be75c0a936ad1083aab438..aa73f6beebf2c2b4c08b2eb32f8e1968
  # packages/libretro-picodrive/package.json. The helpers (unpack, run, check_flag, put) are
  # packages/libretro/core.sh's.
  . /in/packages/libretro/core.sh
+@@ -7,6 +8,11 @@ sub picodrive 'picodrive_libchdr-*.tar.gz' pico/cd/libchdr
+ sub picodrive 'picodrive_emu2413-*.tar.gz' pico/sound/emu2413
+ sub picodrive 'picodrive_dr_libs-*.tar.gz' platform/common/dr_libs
+ sub picodrive 'picodrive_libpicofe-*.tar.gz' platform/libpicofe
++sub picodrive 'picodrive_cyclone-*.tar.gz' cpu/cyclone
+ cd /build/picodrive
++# On 32-bit ARM the 68000 is Cyclone, whose assembly a program of the build's own machine writes first.
++case "$(gcc -dumpmachine)" in arm*)
++  PATH=/usr/bin:/bin make -C cpu/cyclone CONFIG_FILE=../cyclone_config.h HAVE_ARMv6=1 > /out/cyclone.log 2>&1 ;;
++esac
+ run picodrive env CFLAGS="$CPU" make -j"$J" -f Makefile.libretro platform=unix GIT_REVISION=-b0be121
+ check_flag picodrive; put picodrive_libretro.so picodrive_libretro.so
 diff --git a/packages/libretro-picodrive/package.json b/packages/libretro-picodrive/package.json
-index c32104df50d88dbcf24b1e54cf61ef00090feb02..a4f3924c63896de48b803d415f7ed1d7f5cbbdc1 100644
+index c32104df50d88dbcf24b1e54cf61ef00090feb02..5e6a21e6dba582549f54a3e7e59d50edb16d1fad 100644
 --- a/packages/libretro-picodrive/package.json
 +++ b/packages/libretro-picodrive/package.json
 @@ -1,5 +1,5 @@
@@ -1026,7 +1255,25 @@ index c32104df50d88dbcf24b1e54cf61ef00090feb02..a4f3924c63896de48b803d415f7ed1d7
    "format": 1,
    "name": "libretro-picodrive",
    "version": "b0be121b7d58",
-@@ -77,6 +77,12 @@
+@@ -25,6 +25,17 @@
+       "submodule_of": "picodrive",
+       "path": "pico/cd/libchdr"
+     },
++    {
++      "name": "picodrive_cyclone",
++      "repo": "https://github.com/irixxxx/cyclone68000",
++      "commit": "3ac7cf1bdeecb60e2414980e8dc72ff092f69769",
++      "file": "picodrive_cyclone-3ac7cf1bdeecb60e2414980e8dc72ff092f69769.tar.gz",
++      "url": "https://codeload.github.com/irixxxx/cyclone68000/tar.gz/3ac7cf1bdeecb60e2414980e8dc72ff092f69769",
++      "sha256": "e570e121721441c1bf8015a8bce8614b73954e2344b983b3650e591952f74a6c",
++      "licence": "GPL-2.0 or MAME (Cyclone.txt). The 68000 for 32-bit ARM; no object of it is in an arm64 core",
++      "submodule_of": "picodrive",
++      "path": "cpu/cyclone"
++    },
+     {
+       "name": "picodrive_emu2413",
+       "repo": "https://github.com/digital-sound-antiques/emu2413",
+@@ -77,6 +88,12 @@
        },
        "h700": {
          "PP_CPU": "-mcpu=cortex-a53"
@@ -1278,7 +1525,7 @@ index a9a6304512c7dc778dcad31b2d85200f35407fa1..fad9317852776212c26adee8c2b18f81
  # Each core's full build output is in /out/<name>.log (a record, beside the core).
  set -eu
 diff --git a/packages/libretro/pins.json b/packages/libretro/pins.json
-index 90530fafcf1e3f5c8ebf5228a438376eb969b3a8..aa189d4befa736b0bf5b5e0bb66ef93dc1de0e46 100644
+index 90530fafcf1e3f5c8ebf5228a438376eb969b3a8..5e067b87e4d042f9db5860dd42707d2ec4c448d8 100644
 --- a/packages/libretro/pins.json
 +++ b/packages/libretro/pins.json
 @@ -1,5 +1,5 @@
@@ -1288,7 +1535,7 @@ index 90530fafcf1e3f5c8ebf5228a438376eb969b3a8..aa189d4befa736b0bf5b5e0bb66ef93d
   "cores": {
    "libretro-gpsp": {
     "file": "gpsp_libretro.so",
-@@ -18,6 +18,16 @@
+@@ -18,6 +18,21 @@
      "newest_symbols": {
       "GLIBC": "GLIBC_2.33"
      }
@@ -1302,10 +1549,15 @@ index 90530fafcf1e3f5c8ebf5228a438376eb969b3a8..aa189d4befa736b0bf5b5e0bb66ef93d
 +    "package": "libretro-gpsp",
 +    "chip": "bcm2711",
 +    "output": "gpsp_libretro.so"
++   },
++   "rk3506": {
++    "package": "libretro-gpsp",
++    "chip": "rk3506",
++    "output": "gpsp_libretro.so"
     }
    },
    "libretro-gambatte": {
-@@ -41,6 +51,16 @@
+@@ -41,6 +56,21 @@
       "GLIBC": "GLIBC_2.38",
       "GLIBCXX": "GLIBCXX_3.4.29"
      }
@@ -1319,10 +1571,15 @@ index 90530fafcf1e3f5c8ebf5228a438376eb969b3a8..aa189d4befa736b0bf5b5e0bb66ef93d
 +    "package": "libretro-gambatte",
 +    "chip": "bcm2711",
 +    "output": "gambatte_libretro.so"
++   },
++   "rk3506": {
++    "package": "libretro-gambatte",
++    "chip": "rk3506",
++    "output": "gambatte_libretro.so"
     }
    },
    "libretro-fceumm": {
-@@ -61,6 +81,16 @@
+@@ -61,6 +91,21 @@
      "newest_symbols": {
       "GLIBC": "GLIBC_2.33"
      }
@@ -1335,11 +1592,16 @@ index 90530fafcf1e3f5c8ebf5228a438376eb969b3a8..aa189d4befa736b0bf5b5e0bb66ef93d
 +   "bcm2711": {
 +    "package": "libretro-fceumm",
 +    "chip": "bcm2711",
++    "output": "fceumm_libretro.so"
++   },
++   "rk3506": {
++    "package": "libretro-fceumm",
++    "chip": "rk3506",
 +    "output": "fceumm_libretro.so"
     }
    },
    "libretro-snes9x": {
-@@ -86,6 +116,16 @@
+@@ -86,6 +131,21 @@
       "GLIBC": "GLIBC_2.38",
       "GLIBCXX": "GLIBCXX_3.4.32"
      }
@@ -1352,11 +1614,16 @@ index 90530fafcf1e3f5c8ebf5228a438376eb969b3a8..aa189d4befa736b0bf5b5e0bb66ef93d
 +   "bcm2711": {
 +    "package": "libretro-snes9x",
 +    "chip": "bcm2711",
++    "output": "snes9x_libretro.so"
++   },
++   "rk3506": {
++    "package": "libretro-snes9x",
++    "chip": "rk3506",
 +    "output": "snes9x_libretro.so"
     }
    },
    "libretro-pcsx-rearmed": {
-@@ -105,6 +145,16 @@
+@@ -105,6 +165,21 @@
      "newest_symbols": {
       "GLIBC": "GLIBC_2.38"
      }
@@ -1369,11 +1636,16 @@ index 90530fafcf1e3f5c8ebf5228a438376eb969b3a8..aa189d4befa736b0bf5b5e0bb66ef93d
 +   "bcm2711": {
 +    "package": "libretro-pcsx-rearmed",
 +    "chip": "bcm2711",
++    "output": "pcsx_rearmed_libretro.so"
++   },
++   "rk3506": {
++    "package": "libretro-pcsx-rearmed",
++    "chip": "rk3506",
 +    "output": "pcsx_rearmed_libretro.so"
     }
    },
    "libretro-picodrive": {
-@@ -125,6 +175,16 @@
+@@ -125,6 +200,21 @@
      "newest_symbols": {
       "GLIBC": "GLIBC_2.38"
      }
@@ -1386,11 +1658,16 @@ index 90530fafcf1e3f5c8ebf5228a438376eb969b3a8..aa189d4befa736b0bf5b5e0bb66ef93d
 +   "bcm2711": {
 +    "package": "libretro-picodrive",
 +    "chip": "bcm2711",
++    "output": "picodrive_libretro.so"
++   },
++   "rk3506": {
++    "package": "libretro-picodrive",
++    "chip": "rk3506",
 +    "output": "picodrive_libretro.so"
     }
    },
    "libretro-mgba": {
-@@ -145,6 +205,16 @@
+@@ -145,6 +235,21 @@
      "newest_symbols": {
       "GLIBC": "GLIBC_2.38"
      }
@@ -1404,10 +1681,15 @@ index 90530fafcf1e3f5c8ebf5228a438376eb969b3a8..aa189d4befa736b0bf5b5e0bb66ef93d
 +    "package": "libretro-mgba",
 +    "chip": "bcm2711",
 +    "output": "mgba_libretro.so"
++   },
++   "rk3506": {
++    "package": "libretro-mgba",
++    "chip": "rk3506",
++    "output": "mgba_libretro.so"
     }
    },
    "libretro-beetle-pce-fast": {
-@@ -165,6 +235,16 @@
+@@ -165,6 +270,21 @@
      "newest_symbols": {
       "GLIBC": "GLIBC_2.33"
      }
@@ -1420,11 +1702,16 @@ index 90530fafcf1e3f5c8ebf5228a438376eb969b3a8..aa189d4befa736b0bf5b5e0bb66ef93d
 +   "bcm2711": {
 +    "package": "libretro-beetle-pce-fast",
 +    "chip": "bcm2711",
++    "output": "mednafen_pce_fast_libretro.so"
++   },
++   "rk3506": {
++    "package": "libretro-beetle-pce-fast",
++    "chip": "rk3506",
 +    "output": "mednafen_pce_fast_libretro.so"
     }
    },
    "libretro-race": {
-@@ -184,6 +264,16 @@
+@@ -184,6 +304,21 @@
      "newest_symbols": {
       "GLIBC": "GLIBC_2.33"
      }
@@ -1438,10 +1725,15 @@ index 90530fafcf1e3f5c8ebf5228a438376eb969b3a8..aa189d4befa736b0bf5b5e0bb66ef93d
 +    "package": "libretro-race",
 +    "chip": "bcm2711",
 +    "output": "race_libretro.so"
++   },
++   "rk3506": {
++    "package": "libretro-race",
++    "chip": "rk3506",
++    "output": "race_libretro.so"
     }
    },
    "libretro-fake08": {
-@@ -209,6 +299,16 @@
+@@ -209,6 +344,21 @@
       "GLIBC": "GLIBC_2.38",
       "GLIBCXX": "GLIBCXX_3.4.32"
      }
@@ -1455,10 +1747,15 @@ index 90530fafcf1e3f5c8ebf5228a438376eb969b3a8..aa189d4befa736b0bf5b5e0bb66ef93d
 +    "package": "libretro-fake08",
 +    "chip": "bcm2711",
 +    "output": "fake08_libretro.so"
++   },
++   "rk3506": {
++    "package": "libretro-fake08",
++    "chip": "rk3506",
++    "output": "fake08_libretro.so"
     }
    },
    "libretro-pokemini": {
-@@ -228,6 +328,16 @@
+@@ -228,6 +378,21 @@
      "newest_symbols": {
       "GLIBC": "GLIBC_2.33"
      }
@@ -1472,10 +1769,15 @@ index 90530fafcf1e3f5c8ebf5228a438376eb969b3a8..aa189d4befa736b0bf5b5e0bb66ef93d
 +    "package": "libretro-pokemini",
 +    "chip": "bcm2711",
 +    "output": "pokemini_libretro.so"
++   },
++   "rk3506": {
++    "package": "libretro-pokemini",
++    "chip": "rk3506",
++    "output": "pokemini_libretro.so"
     }
    },
    "libretro-beetle-wswan": {
-@@ -247,6 +357,16 @@
+@@ -247,6 +412,21 @@
      "newest_symbols": {
       "GLIBC": "GLIBC_2.17"
      }
@@ -1488,11 +1790,16 @@ index 90530fafcf1e3f5c8ebf5228a438376eb969b3a8..aa189d4befa736b0bf5b5e0bb66ef93d
 +   "bcm2711": {
 +    "package": "libretro-beetle-wswan",
 +    "chip": "bcm2711",
++    "output": "mednafen_wswan_libretro.so"
++   },
++   "rk3506": {
++    "package": "libretro-beetle-wswan",
++    "chip": "rk3506",
 +    "output": "mednafen_wswan_libretro.so"
     }
    },
    "libretro-potator": {
-@@ -266,6 +386,16 @@
+@@ -266,6 +446,21 @@
      "newest_symbols": {
       "GLIBC": "GLIBC_2.17"
      }
@@ -1506,10 +1813,15 @@ index 90530fafcf1e3f5c8ebf5228a438376eb969b3a8..aa189d4befa736b0bf5b5e0bb66ef93d
 +    "package": "libretro-potator",
 +    "chip": "bcm2711",
 +    "output": "potator_libretro.so"
++   },
++   "rk3506": {
++    "package": "libretro-potator",
++    "chip": "rk3506",
++    "output": "potator_libretro.so"
     }
    },
    "libretro-fbneo": {
-@@ -292,6 +422,16 @@
+@@ -292,6 +487,21 @@
       "GLIBC": "GLIBC_2.40",
       "GLIBCXX": "GLIBCXX_3.4.29"
      }
@@ -1523,10 +1835,15 @@ index 90530fafcf1e3f5c8ebf5228a438376eb969b3a8..aa189d4befa736b0bf5b5e0bb66ef93d
 +    "package": "libretro-fbneo",
 +    "chip": "bcm2711",
 +    "output": "fbneo_libretro.so"
++   },
++   "rk3506": {
++    "package": "libretro-fbneo",
++    "chip": "rk3506",
++    "output": "fbneo_libretro.so"
     }
    },
    "libretro-stella": {
-@@ -317,6 +457,16 @@
+@@ -317,6 +527,21 @@
       "GLIBC": "GLIBC_2.38",
       "GLIBCXX": "GLIBCXX_3.4.32"
      }
@@ -1540,10 +1857,15 @@ index 90530fafcf1e3f5c8ebf5228a438376eb969b3a8..aa189d4befa736b0bf5b5e0bb66ef93d
 +    "package": "libretro-stella",
 +    "chip": "bcm2711",
 +    "output": "stella_libretro.so"
++   },
++   "rk3506": {
++    "package": "libretro-stella",
++    "chip": "rk3506",
++    "output": "stella_libretro.so"
     }
    },
    "libretro-handy": {
-@@ -341,6 +491,16 @@
+@@ -341,6 +566,21 @@
       "GLIBC": "GLIBC_2.38",
       "GLIBCXX": "GLIBCXX_3.4"
      }
@@ -1557,10 +1879,15 @@ index 90530fafcf1e3f5c8ebf5228a438376eb969b3a8..aa189d4befa736b0bf5b5e0bb66ef93d
 +    "package": "libretro-handy",
 +    "chip": "bcm2711",
 +    "output": "handy_libretro.so"
++   },
++   "rk3506": {
++    "package": "libretro-handy",
++    "chip": "rk3506",
++    "output": "handy_libretro.so"
     }
    },
    "libretro-parallel-n64": {
-@@ -368,6 +528,29 @@
+@@ -368,6 +608,29 @@
       "GLIBC": "GLIBC_2.39",
       "GLIBCXX": "GLIBCXX_3.4"
      }
@@ -1590,7 +1917,7 @@ index 90530fafcf1e3f5c8ebf5228a438376eb969b3a8..aa189d4befa736b0bf5b5e0bb66ef93d
     }
    },
    "libretro-flycastvl": {
-@@ -395,6 +578,16 @@
+@@ -395,6 +658,16 @@
       "GLIBC": "GLIBC_2.40",
       "GLIBCXX": "GLIBCXX_3.4.32"
      }
@@ -1607,7 +1934,7 @@ index 90530fafcf1e3f5c8ebf5228a438376eb969b3a8..aa189d4befa736b0bf5b5e0bb66ef93d
     }
    },
    "libretro-ppsspp": {
-@@ -422,6 +615,16 @@
+@@ -422,6 +695,16 @@
       "GLIBC": "GLIBC_2.38",
       "GLIBCXX": "GLIBCXX_3.4.32"
      }
@@ -1624,7 +1951,7 @@ index 90530fafcf1e3f5c8ebf5228a438376eb969b3a8..aa189d4befa736b0bf5b5e0bb66ef93d
     }
    }
   },
-@@ -437,6 +640,16 @@
+@@ -437,6 +720,21 @@
      "package": "libretro-fbneo",
      "chip": "h700",
      "output": "fbneo-system.tar"
@@ -1638,10 +1965,15 @@ index 90530fafcf1e3f5c8ebf5228a438376eb969b3a8..aa189d4befa736b0bf5b5e0bb66ef93d
 +    "package": "libretro-fbneo",
 +    "chip": "bcm2711",
 +    "output": "fbneo-system.tar"
++   },
++   "rk3506": {
++    "package": "libretro-fbneo",
++    "chip": "rk3506",
++    "output": "fbneo-system.tar"
     }
    },
    "libretro-ppsspp": {
-@@ -450,6 +663,16 @@
+@@ -450,6 +748,16 @@
      "package": "libretro-ppsspp",
      "chip": "h700",
      "output": "ppsspp-system.tar"
@@ -1658,6 +1990,18 @@ index 90530fafcf1e3f5c8ebf5228a438376eb969b3a8..aa189d4befa736b0bf5b5e0bb66ef93d
     }
    }
   }
+diff --git a/packages/ppbt-audio/build.sh b/packages/ppbt-audio/build.sh
+index 0634a7fb98efb3c4117fde8089a3b7ca2caaef2f..bb0426addf61da1ba3f7b632b48994cdc8afb844 100644
+--- a/packages/ppbt-audio/build.sh
++++ b/packages/ppbt-audio/build.sh
+@@ -1,5 +1,5 @@
+-# ppbt-audio (packages/ppbt-audio/ppbt-audio.c), the H700 images' Bluetooth audio relay, linked against Debian
+-# trixie's libasound.so.2 and libdbus-1.so.3 (the glibc SDK's set btaudio: the versions the image ships). Runs in that
++# ppbt-audio (packages/ppbt-audio/ppbt-audio.c), the Bluetooth audio relay of the images with Bluetooth, linked against
++# Debian trixie's libasound.so.2 and libdbus-1.so.3 (the SDK's set btaudio: the versions the image ships). Runs in that
+ # SDK (tools/pkg.py: /in the inputs, /out the output). Fixed paths, stripped, no build id: a rebuild gives the same
+ # bytes.
+ set -euo pipefail
 diff --git a/packages/ppsspp-standalone/build.sh b/packages/ppsspp-standalone/build.sh
 index a03f1591ee2fd50be7ff95423f87485063b9930e..f4bd007cd8688abb36b6d585b031b9ee619cd653 100644
 --- a/packages/ppsspp-standalone/build.sh
@@ -1847,28 +2191,80 @@ index f8c96236614e9c8e32d00d4790a6aa456f506c5e..87475636827661473d197d9f75f53701
   }
  }
 diff --git a/packages/retroarch/build.sh b/packages/retroarch/build.sh
-index 20f8a4baab23370949dcf28c92b031d5e0d0ead6..a84ab900b8a93789039b8795afd8e40208222900 100644
+index 20f8a4baab23370949dcf28c92b031d5e0d0ead6..33795837faa532a717ffcbcae59d7565ffb7bdfc 100644
 --- a/packages/retroarch/build.sh
 +++ b/packages/retroarch/build.sh
-@@ -1,4 +1,5 @@
+@@ -1,11 +1,14 @@
 -# RetroArch for one chip (tools/pkg.py: retroarch:rk3326, retroarch:h700), in the glibc SDK (set retroarch: Debian
 +# RetroArch for one chip (tools/pkg.py: retroarch:rk3326, retroarch:h700,
 +# retroarch:rk3566, retroarch:bcm2711), in the glibc SDK (set retroarch: Debian
  # trixie, GCC 14, glibc 2.41, the roots' own): the pinned source (/dl), PaperPlane's patches in number order
  # (packages/retroarch/patches), the configure options of the shipping build (packages/retroarch/variants.sh), the
- # chip's CPU flag (CPU, from the recipe's build.chips) the only difference between chips.
+-# chip's CPU flag (CPU, from the recipe's build.chips) the only difference between chips.
++# chip's CPU flag (CPU, from the recipe's build.chips) the only difference between chips. retroarch:rk3506 is the
++# variant cpu, for a chip without a GPU, in the armhf SDK (chips/rk3506/packages.json).
+ # PaperPlane's Mesa install and glvnd's trees (/deps: packages/mesa/pins.json, packages/debian-sets/games-glvnd.json
+-# and gl-build-debs.json) give the EGL, GLESv2 and GBM headers, pkg-config files and libraries: the roots' own.
++# and gl-build-debs.json) give the EGL, GLESv2 and GBM headers, pkg-config files and libraries: the roots' own. The
++# variant cpu has none of them.
+ #
+-# Environment: CPU (the -mcpu flag), SOURCE_DATE_EPOCH (RetroArch writes __DATE__ into the binary: the pinned commit's
++# Environment: CPU (the -mcpu flag), VARIANT (of variants.sh, default ship), SOURCE_DATE_EPOCH (RetroArch writes __DATE__ into the binary: the pinned commit's
+ # time, 2025-11-20 00:17:08 UTC, so that the build repeats byte for byte), JOBS.
+ # Output in /out: retroarch (stripped), and the build's records config.mk, config.h, configure.log, make.log,
+ # patch.log, build.txt, elf.txt, features.txt (Mesa is here, so the binary can start: version and features only).
+@@ -14,17 +17,20 @@ set -eu
+ RA_OUT=/out
+ P=/in/packages/retroarch
+ . $P/variants.sh
+-FLAGS=$(ra_flags ship)
++VARIANT=${VARIANT:-ship}
++FLAGS=$(ra_flags "$VARIANT")
+ J=${JOBS:-$(nproc)}
+ 
+ # Mesa: EGL, GLESv2 and GBM, at the paths its pkg-config files name (prefix /usr). The Mesa is built with glvnd:
+ # glvnd's run-time libraries and build files give libEGL and libGLESv2, their headers and pkg-config files.
+-tar -xzf /deps/mesa-install.tar.gz -C /
+-for t in /deps/glvnd /deps/gl-build; do cp -a "$t/usr/." /usr/; done
+-ldconfig
+-for f in /usr/include/EGL/egl.h /usr/include/GLES2/gl2.h /usr/include/gbm.h; do
+-  [ -f "$f" ] || { echo "no $f: the build needs glvnd's trees (deps glvnd, gl-build)"; exit 1; }
+-done
++if [ "$VARIANT" != cpu ]; then
++  tar -xzf /deps/mesa-install.tar.gz -C /
++  for t in /deps/glvnd /deps/gl-build; do cp -a "$t/usr/." /usr/; done
++  ldconfig
++  for f in /usr/include/EGL/egl.h /usr/include/GLES2/gl2.h /usr/include/gbm.h; do
++    [ -f "$f" ] || { echo "no $f: the build needs glvnd's trees (deps glvnd, gl-build)"; exit 1; }
++  done
++fi
+ 
+ rm -rf /build/ra && mkdir -p /build/ra
+ tar xzf /dl/retroarch-69a4f0ea1e8aaf442ae4858f2e7f2b31a1776576.tar.gz -C /build/ra --strip-components=1
 diff --git a/packages/retroarch/package.json b/packages/retroarch/package.json
-index 9fc9f5f223d3c2d9fd0955ad0fac98a0100a80fb..a4de24adfb872cf44d0a11c3f1c1c4ebf258f9cd 100644
+index 9fc9f5f223d3c2d9fd0955ad0fac98a0100a80fb..15fee1998393dfcf2c8467c667a2fa65e2e3033c 100644
 --- a/packages/retroarch/package.json
 +++ b/packages/retroarch/package.json
 @@ -1,5 +1,5 @@
  {
 -  "comment": "RetroArch, the games' player of the custom menu (and of the Ports' libretro ports): the pinned upstream source, PaperPlane's patches (packages/retroarch/patches, applied in number order, exactly: any offset or fuzz stops the build) and the configure and make options of packages/retroarch/variants.sh (variant ship). tools/pkg.py builds it per chip into the build cache (retroarch:rk3326 for the A10 Mini V4 and the R36S, retroarch:h700 for every H700 handheld): build.sh in the glibc SDK, set retroarch, with PaperPlane's Mesa and glvnd's trees (deps), the chip's -mcpu the only difference. The menu packs it into its frontend folder from the cache (its scripts/stage_packages.py). The build's record and the expected outputs: packages/retroarch/pins.json and its lock.",
-+  "comment": "RetroArch, the games' player of the custom menu (and of the Ports' libretro ports): the pinned upstream source, PaperPlane's patches (packages/retroarch/patches, applied in number order, exactly: any offset or fuzz stops the build) and the configure and make options of packages/retroarch/variants.sh (variant ship). tools/pkg.py builds it per chip into the build cache (retroarch:rk3326 for the A10 Mini V4 and the R36S, retroarch:h700 for every H700 handheld, retroarch:rk3566 for the gbc-opi-cm4-aio, retroarch:bcm2711 for the gbc-rpi-cm4-aio): build.sh in the glibc SDK, set retroarch, with PaperPlane's Mesa and glvnd's trees (deps), the chip's -mcpu the only difference. The menu packs it into its frontend folder from the cache (its scripts/stage_packages.py). The build's record and the expected outputs: packages/retroarch/pins.json and its lock.",
++  "comment": "RetroArch, the games' player of the custom menu (and of the Ports' libretro ports): the pinned upstream source, PaperPlane's patches (packages/retroarch/patches, applied in number order, exactly: any offset or fuzz stops the build) and the configure and make options of packages/retroarch/variants.sh (variant ship). tools/pkg.py builds it per chip into the build cache (retroarch:rk3326 for the A10 Mini V4 and the R36S, retroarch:h700 for every H700 handheld, retroarch:rk3566 for the gbc-opi-cm4-aio, retroarch:bcm2711 for the gbc-rpi-cm4-aio): build.sh in the glibc SDK, set retroarch, with PaperPlane's Mesa and glvnd's trees (deps), the chip's -mcpu the only difference. retroarch:rk3506, for the gbc-rk3506-aio, whose chip is 32-bit and has no GPU, is the variant cpu in the armhf SDK (chips/rk3506/packages.json). The menu packs it into its frontend folder from the cache (its scripts/stage_packages.py). The build's record and the expected outputs: packages/retroarch/pins.json and its lock.",
    "format": 1,
    "name": "retroarch",
    "version": "1.22.2",
-@@ -69,7 +69,9 @@
+@@ -54,7 +54,10 @@
+      "test": "only on the device: FinalBurn Neo's Vertical Mode changed during a game"},
+     {"file": "0014-frame-log-on-test-boots.patch", "fuzz": 0, "origin": {"by": "ours"},
+      "what": "runloop.c and pp_frame_log.h: with $PP_FRAME_LOG (the menu's, a test boot only) PP_FRAMES lines with the core's own time a frame and the late frames, and PP_TIMING marks when the core is open and its game loaded; without it nothing changes",
+-     "test": "tests/unit/test_retroarch_frame_log.py (pp_frame_log.h's sums on the host)"}
++     "test": "tests/unit/test_retroarch_frame_log.py (pp_frame_log.h's sums on the host)"},
++    {"file": "0015-ppkms-scales-without-a-gpu.patch", "fuzz": 0, "origin": {"by": "ours"},
++     "what": "gfx/drivers/ppkms_gfx.c and ppkms_scale.h: the KMS video driver of the variant cpu, for a chip without a GPU: the CPU scales the game's picture as sharp-bilinear-simple does (plain bilinear with video_smooth) and draws RGUI, messages and statistics over it. Off in every other build (configure's --enable-ppkms)",
++     "test": "tests/unit/test_retroarch_ppkms.py (ppkms_scale.h's pixels against the shader's formulas, on the host)"}
+   ],
+   "build": {
+     "sdk": "glibc",
+@@ -69,7 +72,9 @@
      "env": {"SOURCE_DATE_EPOCH": "1763597828", "TZ": "UTC", "LC_ALL": "C"},
      "chips": {
        "rk3326": {"CPU": "-mcpu=cortex-a35"},
@@ -1879,11 +2275,2069 @@ index 9fc9f5f223d3c2d9fd0955ad0fac98a0100a80fb..a4de24adfb872cf44d0a11c3f1c1c4eb
      },
      "outputs": ["retroarch"],
      "toolchain": "Debian trixie GCC 14.2.0-19, binutils 2.44-3, glibc 2.41-12+deb13u4, make 4.4.1-2, pkgconf 1.8.1-4, patch 2.8-2; libasound2-dev 1.2.14-1+deb13u1, libdrm-dev 2.4.124-2 (sdk/glibc, set retroarch)"
+diff --git a/packages/retroarch/patches/0015-ppkms-scales-without-a-gpu.patch b/packages/retroarch/patches/0015-ppkms-scales-without-a-gpu.patch
+new file mode 100644
+index 0000000000000000000000000000000000000000..0bf6ddf3d1ac9b3d6c210cdd27749b40ed8afcae
+--- /dev/null
++++ b/packages/retroarch/patches/0015-ppkms-scales-without-a-gpu.patch
+@@ -0,0 +1,2052 @@
++Origin: ours (PaperPlane).
++Licence: GPL-3.0-or-later, as RetroArch.
++PaperPlane, chips without a GPU (rk3506): "ppkms", a KMS video driver that scales the game with the CPU. Every other
++chip's build leaves it out: configure's --enable-ppkms is off unless it is asked for.
++
++What: gfx/drivers/ppkms_gfx.c is the driver (the display, RetroArch's side, RGUI, texts, screenshots) and
++gfx/drivers/ppkms_scale.h its scaler, in C and with NEON. The picture is what sharp-bilinear-simple, PaperPlane's
++shader, makes of it on the other chips, or plain bilinear with video_smooth; RGUI, messages and the statistics lie on
++top of it. The file comments say how the work is shared out between the threads and how the buffers' format is chosen.
++The driver has no shaders, widgets or overlays, so a build for it leaves those out. In upstream's files:
++- qb/config.params.sh, qb/config.libs.sh, Makefile.common: the option, which needs libdrm and threads; it counts among
++  the drivers that RGUI can be drawn with;
++- gfx/video_driver.c and .h: the driver's place in the list;
++- tasks/task_translation.c: <formats/image.h>, which it only has through the widgets' header.
++
++What the patches before this one do in the GL driver or its KMS context, ppkms does too: nothing goes on the screen
++until a restored game does (0003), RGUI and texts turn with video_rotation (0001), the game fades in with
++PP_FADE_IN_MS (0010), the display is given back before its frames are removed (0012). The timing marks (0001), the last
++frame for the menu (0008) and the frame figures (0014) are made outside the video drivers and work with it as they are.
++
++Why: the RK3506 has no GPU, and its display controller shows one frame buffer as it is. Upstream's driver for plain
++DRM (gfx/drivers/drm_gfx.c) needs a plane that scales.
++
++Applied by every chip's build, under the same patch.log rule. Against RetroArch v1.22.2 (69a4f0ea) with 0001-0014
++applied.
++
++--- a/Makefile.common
+++++ b/Makefile.common
++@@ -1506,6 +1506,13 @@ ifeq ($(HAVE_PLAIN_DRM), 1)
++    HAVE_AND_WILL_USE_DRM = 1
++ endif
++ 
+++ifeq ($(HAVE_PPKMS), 1)
+++   OBJ += gfx/drivers/ppkms_gfx.o
+++   LIBS += $(DRM_LIBS)
+++   DEF_FLAGS += $(DRM_CFLAGS)
+++   HAVE_AND_WILL_USE_DRM = 1
+++endif
+++
++ ifeq ($(HAVE_VITAGL), 1)
++    DEFINES += -DHAVE_OPENGL1 -DHAVE_VITAGL
++    OBJ += gfx/drivers/gl1.o \
++--- /dev/null
+++++ b/gfx/drivers/ppkms_gfx.c
++@@ -0,0 +1,1071 @@
+++/* SPDX-License-Identifier: GPL-3.0-or-later */
+++
+++/* PaperPlane: "ppkms", a KMS driver for chips without a GPU whose display controller shows a frame buffer and
+++ * nothing else (no plane that scales). The CPU makes the whole screen (ppkms_scale.h) in one of two dumb
+++ * buffers while the other is shown.
+++ *
+++ * Who does what. frame() waits until the last frame is on the screen (vsync), copies the core's picture and hands it
+++ * to a thread of the driver's own, which scales it and asks for the page flip; the core goes on at once. This paces
+++ * the game as three buffers do on a GPU, and the scaling is off the core's thread without a frame of delay. With
+++ * video_threaded RetroArch calls frame() on a thread already, and that one does all of it. Whatever the two threads
+++ * share is only changed while the driver's thread has nothing to do (ppkms_idle).
+++ *
+++ * The buffers' format. RGB565 for cores that draw in RGB565: it has half the memory traffic of XRGB8888, the source's
+++ * colours are shown as they are, and the blending only makes single pixels between two of them, so that its
+++ * rounding to 5 bits cannot be seen. Plain bilinear (video_smooth) makes gradients, which would show bands: XRGB8888,
+++ * as for cores that draw in it.
+++ *
+++ * The mode is the one the display runs. The first frame goes up by SETCRTC with that mode, which is no mode set but
+++ * may change the format, as a page flip may not; page flips from then on. */
+++
+++#include <errno.h>
+++#include <fcntl.h>
+++#include <math.h>
+++#include <stdio.h>
+++#include <stdlib.h>
+++#include <string.h>
+++#include <sys/mman.h>
+++#include <time.h>
+++#include <unistd.h>
+++
+++#include <drm_fourcc.h>
+++
+++#include <compat/strl.h>
+++#include <encodings/utf.h>
+++#include <features/features_cpu.h>
+++#include <lists/dir_list.h>
+++#include <rthreads/rthreads.h>
+++#include <string/stdstring.h>
+++
+++#ifdef HAVE_CONFIG_H
+++#include "../../config.h"
+++#endif
+++
+++#ifdef HAVE_MENU
+++#include "../../menu/menu_driver.h"
+++#endif
+++
+++#include "../common/drm_common.h"
+++#include "../font_driver.h"
+++
+++#include "../../configuration.h"
+++#include "../../content.h"
+++#include "../../frontend/frontend_driver.h"
+++#include "../../retroarch.h"
+++#include "../../verbosity.h"
+++
+++#include "ppkms_scale.h"
+++
+++/* How long a page flip's event is waited for. Once one did not come, the wait is about a frame until one does. */
+++#define PPKMS_FLIP_US      200000
+++#define PPKMS_FLIP_LOST_US 20000
+++
+++typedef struct
+++{
+++   uint8_t *map;
+++   size_t size;
+++   uint32_t handle;
+++   uint32_t pitch;
+++   uint32_t fb;
+++   ppkms_drawn_t drawn;
+++} ppkms_buffer_t;
+++
+++/* A picture on top of the game */
+++typedef struct
+++{
+++   ppkms_layer_t layer;
+++   ppkms_place_t place;
+++   uint32_t *pixels;
+++   size_t size;
+++   bool on;
+++} ppkms_overlay_t;
+++
+++typedef struct
+++{
+++   ppkms_overlay_t overlay;
+++   const font_renderer_driver_t *driver;
+++   void *font;
+++   uint8_t *mask;
+++   char str[1024];
+++} ppkms_text_t;
+++
+++typedef struct
+++{
+++   sthread_t *thread;
+++   slock_t *lock;
+++   scond_t *cond;
+++
+++   /* The screen */
+++   ppkms_screen_t screen;
+++   ppkms_buffer_t buffers[2];
+++   drmModeModeInfo mode;
+++   retro_time_t flip_end;           /* when to give up on the flip under way */
+++   retro_time_t flip_us;
+++   unsigned width, height;
+++   unsigned front;                  /* the buffer that is shown */
+++   enum ppkms_format format;        /* of the buffers */
+++
+++   /* The core's picture */
+++   ppkms_layer_t game;
+++   uint8_t *frame;                  /* as the core drew it */
+++   uint8_t *turned;
+++   size_t frame_size, turned_size;
+++   unsigned frame_width, frame_height;
+++   unsigned rotation;               /* quarters, counter-clockwise */
+++   struct video_viewport vp;
+++   ppkms_place_t place;
+++
+++   ppkms_overlay_t menu;
+++   ppkms_text_t msg;
+++   ppkms_text_t stats;
+++   const char *font_path;
+++   float font_size;
+++
+++   unsigned interval;
+++   bool shown;                      /* the first frame has been */
+++   bool rgb32;
+++   bool smooth;
+++   bool keep_aspect;
+++   bool nonblock;
+++   bool menu_full;                  /* the menu's picture fills the screen, not the game's place */
+++   bool changed;                    /* the next frame differs, whatever the core draws */
+++   bool flipping;
+++   bool busy, quit;                 /* the thread's orders, under the lock */
+++} ppkms_t;
+++
+++/* PaperPlane: resume into game (retroarch-resume.patch), the hold, as the GL driver's KMS context has it
+++ * (drm_ctx.c, which describes it): on a resume launch (PP_RESUME_LOAD set) nothing goes on the screen until the
+++ * restored game does, so that the menu's own buffer stays there. The core runs every frame, without the vblank wait;
+++ * its frames are not even scaled. All cores draw in software here, so that the first frame after the load is the
+++ * restored game. */
+++#define PP_HOLD_CAP_MS   1500
+++#define PP_HOLD_LIMIT_MS 10000
+++static struct
+++{
+++   int on;                          /* -1 not decided yet, 1 holding, 0 not or over */
+++   long long t0;                    /* CLOCK_MONOTONIC ms of its start */
+++   unsigned held, after;            /* frames held; of them, frames after the load */
+++   const char *why;
+++} pp_hold = { -1 };
+++
+++static long long pp_ms(void)
+++{
+++   struct timespec ts;
+++   clock_gettime(CLOCK_MONOTONIC, &ts);
+++   return (long long)ts.tv_sec * 1000LL + ts.tv_nsec / 1000000L;
+++}
+++
+++static void pp_hold_start(void)
+++{
+++   const char *load = getenv("PP_RESUME_LOAD");
+++   if (pp_hold.on >= 0)
+++      return;
+++   pp_hold.on       = (load && *load && !pp_resume_show) ? 1 : 0;
+++   pp_hold.t0       = pp_ms();
+++}
+++
+++/* Whether this frame is held; the first that is not ends the hold. */
+++static bool pp_hold_frame(void)
+++{
+++   long long now = pp_ms();
+++   if (now - pp_hold.t0 >= PP_HOLD_LIMIT_MS)
+++      pp_hold.why = "limit";
+++   else if (pp_resume_show && !pp_resume_loaded_at)
+++      pp_hold.why = "noload";
+++   else
+++   {
+++      if (pp_resume_show)
+++      {
+++         pp_hold.after++;
+++         if (now - pp_resume_loaded_at >= PP_HOLD_CAP_MS)
+++            pp_hold.why = "cap";
+++         else if (pp_resume_soft_frame)
+++            pp_hold.why = "software";
+++      }
+++      if (!pp_hold.why)
+++      {
+++         pp_hold.held++;
+++         return true;
+++      }
+++   }
+++   pp_hold.on = 0;
+++   return false;
+++}
+++
+++/* After the frame that ended the hold is on the screen */
+++static void pp_hold_log(void)
+++{
+++   const char *testlog = getenv("PP_RESUME_TESTLOG");
+++   if (testlog && *testlog == '1')
+++   {
+++      fprintf(stderr, "PP_RESUME present after_load_ms=%lld held_frames=%u after_load_frames=%u why=%s "
+++            "sample_us_avg=0 sample_us_max=0\n",
+++            pp_resume_loaded_at ? pp_ms() - pp_resume_loaded_at : -1LL, pp_hold.held, pp_hold.after, pp_hold.why);
+++      fflush(stderr);
+++   }
+++   pp_hold.why = NULL;
+++}
+++
+++/* PaperPlane: the game fades in from black over its first PP_FADE_IN_MS ms, as in the GL driver (gl2.c, pp_fade_in,
+++ * which describes it): its light of 256, t * t with t the time since the first frame. The menu and the texts keep
+++ * theirs. */
+++static unsigned pp_fade_in(void)
+++{
+++   static int ms = -1;
+++   static long long t0;
+++   long long now;
+++   if (ms < 0)
+++   {
+++      const char *v = getenv("PP_FADE_IN_MS");
+++      ms = v ? atoi(v) : 0;
+++      if (ms < 0 || ms > 2000)
+++         ms = 0;
+++   }
+++   if (!ms)
+++      return 256;
+++   now = pp_ms();
+++   if (!t0)
+++      t0 = now;
+++   if (now - t0 >= ms)
+++   {
+++      ms = 0;
+++      fprintf(stderr, "PP_TIMING ra_fade_in_end %lld\n", now);
+++      fflush(stderr);
+++      return 256;
+++   }
+++   return (unsigned)(256 * (now - t0) * (now - t0) / ((long long)ms * ms));
+++}
+++
+++static void ppkms_flip_handler(int fd, unsigned frame, unsigned sec, unsigned usec, void *data)
+++{
+++   ppkms_t *v  = (ppkms_t*)data;
+++   v->flipping = false;
+++   v->flip_us  = PPKMS_FLIP_US;
+++}
+++
+++/* Whether the last page flip is done, waiting for it if asked to */
+++static bool ppkms_flipped(ppkms_t *v, bool wait)
+++{
+++   while (v->flipping)
+++   {
+++      retro_time_t left = v->flip_end - cpu_features_get_time_usec();
+++      drm_wait_flip(wait && left > 0 ? (int)(left / 1000) + 1 : 0);
+++      if (v->flipping && left <= 0)
+++      {
+++         if (v->flip_us != PPKMS_FLIP_LOST_US)
+++            RARCH_WARN("[ppkms] A page flip's event did not come.\n");
+++         v->flip_us     = PPKMS_FLIP_LOST_US;
+++         v->flipping    = false;
+++      }
+++      else if (!wait)
+++         break;
+++   }
+++   return !v->flipping;
+++}
+++
+++/* Puts a buffer on the screen at the next vblank. Returns false if the kernel does not take it. */
+++static bool ppkms_show(ppkms_t *v, unsigned index)
+++{
+++   uint32_t fb = v->buffers[index].fb;
+++   if (!v->shown)
+++   {
+++      if (drmModeSetCrtc(g_drm_fd, g_crtc_id, fb, 0, 0, &g_connector_id, 1, &v->mode) < 0)
+++      {
+++         RARCH_ERR("[ppkms] SETCRTC failed: %s.\n", strerror(errno));
+++         return false;
+++      }
+++      v->shown       = true;
+++   }
+++   else
+++   {
+++      v->flip_end    = cpu_features_get_time_usec() + v->flip_us;
+++      v->flipping    = drmModePageFlip(g_drm_fd, g_crtc_id, fb, DRM_MODE_PAGE_FLIP_EVENT, v) == 0;
+++      if (!v->flipping)
+++         return false;
+++   }
+++   v->front          = index;
+++   return true;
+++}
+++
+++/* Makes the frame and shows it. */
+++static void ppkms_draw(ppkms_t *v)
+++{
+++   unsigned i;
+++   ppkms_layer_t *layers[3];
+++   ppkms_overlay_t *overlays[2];
+++   unsigned count      = 1;
+++   ppkms_buffer_t *b   = &v->buffers[v->front ^ 1];
+++
+++   if (v->rotation && v->game.width)
+++      ppkms_turn(v->turned, PPKMS_ALIGN(v->game.width), v->frame, PPKMS_ALIGN(v->frame_width) * (v->rgb32 ? 4 : 2),
+++            v->frame_width, v->frame_height, v->rotation, !v->rgb32);
+++   ppkms_place(&v->game, &v->place, &v->screen);
+++   layers[0]           = &v->game;
+++
+++   overlays[0]         = v->menu.on ? &v->menu : &v->stats.overlay;
+++   overlays[1]         = &v->msg.overlay;
+++   for (i = 0; i < 2; i++)
+++      if (overlays[i]->on && ppkms_place(&overlays[i]->layer, &overlays[i]->place, &v->screen))
+++         layers[count++] = &overlays[i]->layer;
+++
+++   ppkms_compose(&v->screen, layers, count, b->map, b->pitch, v->format, &b->drawn);
+++   v->changed          = !ppkms_show(v, v->front ^ 1);
+++}
+++
+++static void ppkms_thread(void *data)
+++{
+++   ppkms_t *v = (ppkms_t*)data;
+++   slock_lock(v->lock);
+++   for (;;)
+++   {
+++      while (!v->busy && !v->quit)
+++         scond_wait(v->cond, v->lock);
+++      if (v->quit)
+++         break;
+++      slock_unlock(v->lock);
+++      ppkms_draw(v);
+++      slock_lock(v->lock);
+++      v->busy = false;
+++      scond_signal(v->cond);
+++   }
+++   slock_unlock(v->lock);
+++}
+++
+++/* Whether the driver's thread has nothing to do, waiting for that if asked to */
+++static bool ppkms_idle(ppkms_t *v, bool wait)
+++{
+++   bool idle;
+++   if (!v->thread)
+++      return true;
+++   slock_lock(v->lock);
+++   while (v->busy && wait)
+++      scond_wait(v->cond, v->lock);
+++   idle = !v->busy;
+++   slock_unlock(v->lock);
+++   return idle;
+++}
+++
+++/* Gets memory for an overlay's picture, which is kept as it goes on the screen: turned by video_rotation. Its pixel
+++ * (x, y) is at[0] + x * at[1] + y * at[2]. */
+++static bool ppkms_overlay_size(ppkms_overlay_t *o, unsigned width, unsigned height, unsigned quarters, int *at)
+++{
+++   unsigned w     = (quarters & 1) ? height : width;
+++   unsigned h     = (quarters & 1) ? width  : height;
+++   unsigned pitch = PPKMS_ALIGN(w);
+++   size_t size    = (size_t)pitch * h * sizeof(uint32_t);
+++
+++   if (o->size < size)
+++   {
+++      free(o->pixels);
+++      o->size     = size;
+++      if (!(o->pixels = (uint32_t*)malloc(size)))
+++      {
+++         o->size  = o->layer.width = 0;
+++         return false;
+++      }
+++   }
+++   ppkms_turned(quarters, width, height, pitch, &at[0], &at[1], &at[2]);
+++   o->layer.data   = (const uint8_t*)o->pixels;
+++   o->layer.pitch  = pitch * sizeof(uint32_t);
+++   o->layer.width  = w;
+++   o->layer.height = h;
+++   o->layer.format = PPKMS_ARGB8888;
+++   o->layer.light  = 256;
+++   return true;
+++}
+++
+++/* A text's box is given on the screen as it is read, before it is turned. */
+++static void ppkms_overlay_place(ppkms_t *v, ppkms_overlay_t *o, int x, int y, unsigned width, unsigned height,
+++      unsigned quarters)
+++{
+++   int right        = ((quarters & 1) ? v->height : v->width)  - x - (int)width;
+++   int below        = ((quarters & 1) ? v->width  : v->height) - y - (int)height;
+++   o->place.x       = quarters == 0 ? x : quarters == 1 ? y : quarters == 2 ? right : below;
+++   o->place.y       = quarters == 0 ? y : quarters == 1 ? right : quarters == 2 ? below : x;
+++   o->place.width   = (quarters & 1) ? height : width;
+++   o->place.height  = (quarters & 1) ? width : height;
+++   o->place.smooth  = false;
+++}
+++
+++/* Prepares a text (params NULL: a message, placed and coloured by the settings) and says whether it is another one
+++ * than before. The font's coverage goes into a mask, the shadow is the same mask moved. */
+++static bool ppkms_text(ppkms_t *v, ppkms_text_t *t, const char *str, const struct font_params *params)
+++{
+++   int i, x, y;
+++   int at[3];
+++   struct font_params p;
+++   struct font_line_metrics *metrics = NULL;
+++   settings_t *settings              = config_get_ptr();
+++   unsigned quarters                 = settings->uints.video_rotation & 3;
+++   int width                         = (quarters & 1) ? v->height : v->width;
+++   int height                        = (quarters & 1) ? v->width  : v->height;
+++   int x0 = width, y0 = height, x1 = 0, y1 = 0;
+++   int pass;
+++
+++   if (string_is_equal(t->str, str))
+++      return false;
+++   strlcpy(t->str, str, sizeof(t->str));
+++   t->overlay.on    = false;
+++   if (!*str)
+++      return true;
+++
+++   if (params)
+++      p             = *params;
+++   else
+++   {
+++      memset(&p, 0, sizeof(p));
+++      p.x           = settings->floats.video_msg_pos_x;
+++      p.y           = settings->floats.video_msg_pos_y;
+++      p.scale       = 1.0f;
+++      p.drop_x      = -2;
+++      p.drop_y      = -2;
+++      p.drop_mod    = 0.3f;
+++      p.drop_alpha  = 1.0f;
+++      p.color       = FONT_COLOR_RGBA((unsigned)(settings->floats.video_msg_color_r * 255.0f),
+++            (unsigned)(settings->floats.video_msg_color_g * 255.0f),
+++            (unsigned)(settings->floats.video_msg_color_b * 255.0f), 255);
+++   }
+++   if (     !t->font
+++         && !font_renderer_create_default(&t->driver, &t->font, v->font_path, (unsigned)(v->font_size * p.scale)))
+++      return true;
+++   t->driver->get_line_metrics(t->font, &metrics);
+++   p.drop_x         = (int)roundf(p.drop_x * p.scale);
+++   p.drop_y         = (int)roundf(-p.drop_y * p.scale);
+++
+++   /* First the text's box on the screen, then its glyphs */
+++   for (pass = 0; pass < 2; pass++)
+++   {
+++      const char *s = str;
+++      int line      = 0;
+++      x             = (int)roundf(p.x * width);
+++      y             = height - (int)roundf(p.y * height);
+++      while (*s)
+++      {
+++         const struct font_glyph *g;
+++         int gx, gy;
+++         uint32_t code = utf8_walk(&s);
+++         if (code == '\n')
+++         {
+++            x       = (int)roundf(p.x * width);
+++            y       = height - (int)roundf(p.y * height - ++line * metrics->height);
+++            continue;
+++         }
+++         if (     !(g = t->driver->get_glyph(t->font, code))
+++               && !(g = t->driver->get_glyph(t->font, '?')))
+++            continue;
+++         gx         = x + g->draw_offset_x;
+++         gy         = y + g->draw_offset_y;
+++         if (pass == 0)
+++         {
+++            x0      = MIN(x0, gx + MIN(p.drop_x, 0));
+++            y0      = MIN(y0, gy + MIN(p.drop_y, 0));
+++            x1      = MAX(x1, gx + (int)g->width  + MAX(p.drop_x, 0));
+++            y1      = MAX(y1, gy + (int)g->height + MAX(p.drop_y, 0));
+++         }
+++         else
+++         {
+++            const struct font_atlas *atlas = t->driver->get_atlas(t->font);
+++            const uint8_t *in              = atlas->buffer + g->atlas_offset_y * atlas->width + g->atlas_offset_x;
+++            int cx, cy;
+++            for (cy = MAX(gy, y0); cy < MIN(gy + (int)g->height, y1); cy++)
+++               for (cx = MAX(gx, x0); cx < MIN(gx + (int)g->width, x1); cx++)
+++               {
+++                  uint8_t c  = in[(cy - gy) * atlas->width + cx - gx];
+++                  uint8_t *m = &t->mask[(cy - y0) * (x1 - x0) + cx - x0];
+++                  if (*m < c)
+++                     *m      = c;
+++               }
+++         }
+++         x         += g->advance_x;
+++         y         += g->advance_y;
+++      }
+++      if (pass == 0)
+++      {
+++         x0         = MAX(x0, 0);
+++         y0         = MAX(y0, 0);
+++         x1         = MIN(x1, width);
+++         y1         = MIN(y1, height);
+++         if (x0 >= x1 || y0 >= y1)
+++            return true;
+++         free(t->mask);
+++         if (     !(t->mask = (uint8_t*)calloc(x1 - x0, y1 - y0))
+++               || !ppkms_overlay_size(&t->overlay, x1 - x0, y1 - y0, quarters, at))
+++            return true;
+++      }
+++   }
+++
+++   width            = x1 - x0;
+++   height           = y1 - y0;
+++   for (y = 0; y < height; y++)
+++   {
+++      uint32_t *out     = t->overlay.pixels + at[0] + y * at[2];
+++      const uint8_t *m  = t->mask + y * width;
+++      int shadow        = p.drop_alpha * 256;
+++      int dark          = p.drop_mod * 256;
+++      for (x = 0; x < width; x++, out += at[1])
+++      {
+++         int sx         = x - p.drop_x;
+++         int sy         = y - p.drop_y;
+++         uint32_t a     = m[x];
+++         uint32_t under = sx < 0 || sy < 0 || sx >= width || sy >= height ? 0
+++               : (255 - a) * t->mask[sy * width + sx] * shadow / (255 * 256);
+++         uint32_t c     = a + under;
+++         for (i = 24; i > 0; i -= 8)
+++            c           = c << 8 | ((p.color >> i) & 0xff) * (a * 256 + under * dark) / (255 * 256);
+++         *out           = c;
+++      }
+++   }
+++   ppkms_overlay_place(v, &t->overlay, x0, y0, width, height, quarters);
+++   t->overlay.on    = true;
+++   return true;
+++}
+++
+++static void ppkms_text_free(ppkms_text_t *t)
+++{
+++   if (t->font)
+++      t->driver->free(t->font);
+++   free(t->mask);
+++   free(t->overlay.pixels);
+++   ppkms_layer_free(&t->overlay.layer);
+++}
+++
+++/* Copies the core's picture, which is gone after frame(). Returns false if it is the one there already: a core that
+++ * draws at half the rate, a game that waits, the menu over a paused game. */
+++static bool ppkms_copy(ppkms_t *v, const uint8_t *in, unsigned width, unsigned height, size_t pitch)
+++{
+++   unsigned y;
+++   size_t length = width * (v->rgb32 ? 4 : 2);
+++   size_t row    = PPKMS_ALIGN(width) * (v->rgb32 ? 4 : 2);
+++   uint8_t *out;
+++   bool changed  = v->frame_width != width || v->frame_height != height;
+++
+++   if (v->frame_size < row * height)
+++   {
+++      free(v->frame);
+++      v->frame_size    = row * height;
+++      if (!(v->frame = (uint8_t*)malloc(v->frame_size)))
+++      {
+++         v->frame_size = v->frame_width = v->frame_height = 0;
+++         return true;
+++      }
+++      changed          = true;
+++   }
+++   v->frame_width      = width;
+++   v->frame_height     = height;
+++   for (y = 0, out = v->frame; y < height; y++, in += pitch, out += row)
+++      if (changed || memcmp(out, in, length))
+++      {
+++         memcpy(out, in, length);
+++         changed       = true;
+++      }
+++   return changed;
+++}
+++
+++/* Says what the game's layer is made of. */
+++static void ppkms_game(ppkms_t *v)
+++{
+++   unsigned width  = (v->rotation & 1) ? v->frame_height : v->frame_width;
+++   unsigned height = (v->rotation & 1) ? v->frame_width  : v->frame_height;
+++   size_t pitch    = PPKMS_ALIGN(width) * (v->rgb32 ? 4 : 2);
+++
+++   if (v->rotation && v->turned_size < pitch * height)
+++   {
+++      free(v->turned);
+++      v->turned_size    = pitch * height;
+++      if (!(v->turned = (uint8_t*)malloc(v->turned_size)))
+++         v->turned_size = width = height = 0;
+++   }
+++   v->game.data    = v->rotation ? v->turned : v->frame;
+++   v->game.pitch   = pitch;
+++   v->game.width   = width;
+++   v->game.height  = height;
+++   v->game.format  = v->rgb32 ? PPKMS_XRGB8888 : PPKMS_RGB565;
+++   v->place.x      = v->vp.x;
+++   v->place.y      = v->vp.y;
+++   v->place.width  = v->vp.width;
+++   v->place.height = v->vp.height;
+++   v->place.smooth = v->smooth;
+++}
+++
+++static bool ppkms_frame(void *data, const void *frame, unsigned width, unsigned height,
+++      uint64_t frame_count, unsigned pitch, const char *msg, video_frame_info_t *video_info)
+++{
+++   unsigned i, light;
+++   struct video_viewport vp;
+++   ppkms_t *v         = (ppkms_t*)data;
+++   bool first         = !v->shown;
+++   bool changed;
+++
+++   if (pp_hold.on == 1 && pp_hold_frame())
+++      return true;
+++
+++   /* Fast forward does not wait: frames that come while the last one is not on the screen yet are not shown. */
+++   if (!ppkms_idle(v, !v->nonblock) || !ppkms_flipped(v, !v->nonblock))
+++      return true;
+++   for (i = 1; i < v->interval && !v->nonblock && !first; i++)
+++   {
+++      ppkms_show(v, v->front);
+++      ppkms_flipped(v, true);
+++   }
+++
+++#ifdef HAVE_MENU
+++   if (v->menu.on)
+++      menu_driver_frame((video_info->menu_st_flags & MENU_ST_FLAG_ALIVE) ? true : false, video_info);
+++#endif
+++
+++   changed            = v->changed || first;
+++   v->changed         = false;
+++   if (frame && width && height)
+++      changed        |= ppkms_copy(v, (const uint8_t*)frame, width, height, pitch);
+++
+++   vp                 = v->vp;
+++   video_driver_update_viewport(&v->vp, false, v->keep_aspect);
+++   changed           |= memcmp(&vp, &v->vp, sizeof(vp)) != 0;
+++   if (v->menu_full)
+++   {
+++      v->menu.place.x      = v->menu.place.y = 0;
+++      v->menu.place.width  = v->width;
+++      v->menu.place.height = v->height;
+++   }
+++   else
+++   {
+++      v->menu.place.x      = v->vp.x;
+++      v->menu.place.y      = v->vp.y;
+++      v->menu.place.width  = v->vp.width;
+++      v->menu.place.height = v->vp.height;
+++   }
+++   ppkms_game(v);
+++   light              = pp_fade_in();
+++   changed           |= light != v->game.light;
+++   v->game.light      = light;
+++   changed           |= ppkms_text(v, &v->stats, video_info->statistics_show ? video_info->stat_text : "",
+++         (const struct font_params*)&video_info->osd_stat_params);
+++   changed           |= ppkms_text(v, &v->msg, msg ? msg : "", NULL);
+++
+++   if (!changed)
+++   {
+++      if (!v->nonblock)
+++         ppkms_show(v, v->front);
+++      return true;
+++   }
+++
+++   if (v->thread)
+++   {
+++      slock_lock(v->lock);
+++      v->busy         = true;
+++      scond_signal(v->cond);
+++      slock_unlock(v->lock);
+++   }
+++   else
+++      ppkms_draw(v);
+++
+++   /* The first frame is on the screen when this returns (PP_TIMING ra_first_frame, the end of the hold), and
+++    * so is every one when two buffers are asked for. */
+++   if (first || (video_info->max_swapchain_images < 3 && !v->nonblock))
+++   {
+++      ppkms_idle(v, true);
+++      ppkms_flipped(v, true);
+++   }
+++   if (pp_hold.why)
+++      pp_hold_log();
+++   return true;
+++}
+++
+++static void ppkms_free(void *data)
+++{
+++   unsigned i;
+++   ppkms_t *v = (ppkms_t*)data;
+++
+++   if (!v)
+++      return;
+++
+++   if (v->thread)
+++   {
+++      ppkms_idle(v, true);
+++      slock_lock(v->lock);
+++      v->quit = true;
+++      scond_signal(v->cond);
+++      slock_unlock(v->lock);
+++      sthread_join(v->thread);
+++   }
+++   if (v->cond)
+++      scond_free(v->cond);
+++   if (v->lock)
+++      slock_free(v->lock);
+++
+++   /* The display shows what it did before while its buffer still exists: removing a buffer that is shown turns the
+++    * display off. */
+++   ppkms_flipped(v, true);
+++   if (g_drm_fd >= 0)
+++      drm_restore_crtc();
+++   for (i = 0; i < 2; i++)
+++   {
+++      ppkms_buffer_t *b = &v->buffers[i];
+++      if (b->fb)
+++         drmModeRmFB(g_drm_fd, b->fb);
+++      if (b->map)
+++         munmap(b->map, b->size);
+++      if (b->handle)
+++      {
+++         struct drm_mode_destroy_dumb destroy = { b->handle };
+++         drmIoctl(g_drm_fd, DRM_IOCTL_MODE_DESTROY_DUMB, &destroy);
+++      }
+++   }
+++   drm_free();
+++   if (g_drm_fd >= 0)
+++   {
+++      drmDropMaster(g_drm_fd);
+++      close(g_drm_fd);
+++   }
+++   g_drm_fd       = -1;
+++   g_drm_mode     = NULL;
+++   g_crtc_id      = 0;
+++   g_connector_id = 0;
+++
+++   ppkms_text_free(&v->msg);
+++   ppkms_text_free(&v->stats);
+++   free(v->menu.pixels);
+++   ppkms_layer_free(&v->menu.layer);
+++   ppkms_layer_free(&v->game);
+++   free(v->screen.mem);
+++   free(v->frame);
+++   free(v->turned);
+++   free(v);
+++}
+++
+++/* Opens the first display that is connected and takes over its mode, as the GL driver's KMS context does. */
+++static bool ppkms_open(ppkms_t *v)
+++{
+++   size_t i;
+++   struct string_list *cards = dir_list_new("/dev/dri", NULL, false, true, false, false);
+++
+++   g_drm_fd                  = -1;
+++   for (i = 0; cards && i < cards->size && g_drm_fd < 0; i++)
+++   {
+++      int fd = open(cards->elems[i].data, O_RDWR | O_CLOEXEC);
+++      if (fd < 0)
+++         continue;
+++      if (     drm_get_resources(fd)
+++            && drm_get_connector(fd, config_get_ptr()->uints.video_monitor_index)
+++            && drm_get_encoder(fd))
+++         g_drm_fd = fd;
+++      else
+++      {
+++         drm_free();
+++         close(fd);
+++      }
+++   }
+++   dir_list_free(cards);
+++   if (g_drm_fd < 0)
+++   {
+++      RARCH_ERR("[ppkms] No display found.\n");
+++      return false;
+++   }
+++
+++   drm_setup(g_drm_fd);
+++   v->mode                       = g_orig_crtc && g_orig_crtc->mode_valid
+++         ? g_orig_crtc->mode : g_drm_connector->modes[0];
+++   g_drm_mode                    = &v->mode;
+++   v->width                      = v->mode.hdisplay;
+++   v->height                     = v->mode.vdisplay;
+++   drmSetMaster(g_drm_fd);
+++   g_drm_fds.fd                  = g_drm_fd;
+++   g_drm_fds.events              = POLLIN;
+++   g_drm_evctx.version           = DRM_EVENT_CONTEXT_VERSION;
+++   g_drm_evctx.page_flip_handler = ppkms_flip_handler;
+++   return true;
+++}
+++
+++static bool ppkms_buffer_init(ppkms_t *v, ppkms_buffer_t *b)
+++{
+++   struct drm_mode_create_dumb create = {0};
+++   struct drm_mode_map_dumb map       = {0};
+++   uint32_t handles[4]                = {0};
+++   uint32_t pitches[4]                = {0};
+++   uint32_t offsets[4]                = {0};
+++
+++   create.width                       = v->width;
+++   create.height                      = v->height;
+++   create.bpp                         = v->format == PPKMS_RGB565 ? 16 : 32;
+++   if (drmIoctl(g_drm_fd, DRM_IOCTL_MODE_CREATE_DUMB, &create) < 0)
+++      return false;
+++   b->handle                          = map.handle = handles[0] = create.handle;
+++   b->pitch                           = pitches[0] = create.pitch;
+++   b->size                            = create.size;
+++   if (     drmModeAddFB2(g_drm_fd, v->width, v->height,
+++               v->format == PPKMS_RGB565 ? DRM_FORMAT_RGB565 : DRM_FORMAT_XRGB8888,
+++               handles, pitches, offsets, &b->fb, 0) < 0
+++         || drmIoctl(g_drm_fd, DRM_IOCTL_MODE_MAP_DUMB, &map) < 0)
+++      return false;
+++   b->map                             = (uint8_t*)mmap(NULL, b->size, PROT_READ | PROT_WRITE, MAP_SHARED,
+++         g_drm_fd, map.offset);
+++   if (b->map == MAP_FAILED)
+++   {
+++      b->map                          = NULL;
+++      return false;
+++   }
+++   return true;
+++}
+++
+++static void *ppkms_init(const video_info_t *video, input_driver_t **input, void **input_data)
+++{
+++   ppkms_t *v = (ppkms_t*)calloc(1, sizeof(*v));
+++
+++   if (!v)
+++      return NULL;
+++
+++   v->flip_us        = PPKMS_FLIP_US;
+++   v->rgb32          = video->rgb32;
+++   v->smooth         = video->smooth;
+++   v->format         = v->rgb32 || v->smooth ? PPKMS_XRGB8888 : PPKMS_RGB565;
+++   v->keep_aspect    = video->force_aspect;
+++   v->nonblock       = !video->vsync;
+++   v->interval       = video->swap_interval;
+++   v->font_path      = *video->path_font ? video->path_font : NULL;
+++   v->font_size      = video->font_size;
+++
+++   if (!ppkms_open(v))
+++      goto error;
+++   if (     !ppkms_screen_init(&v->screen, v->width, v->height)
+++         || !ppkms_buffer_init(v, &v->buffers[0])
+++         || !ppkms_buffer_init(v, &v->buffers[1]))
+++   {
+++      RARCH_ERR("[ppkms] No buffers for %ux%u: %s.\n", v->width, v->height, strerror(errno));
+++      goto error;
+++   }
+++   v->vp.full_width  = v->width;
+++   v->vp.full_height = v->height;
+++   video_driver_set_size(v->width, v->height);
+++   video_driver_update_viewport(&v->vp, false, v->keep_aspect);
+++   video_driver_display_type_set(RARCH_DISPLAY_KMS);
+++   frontend_driver_install_signal_handler();
+++   pp_hold_start();
+++
+++   if (     !video->is_threaded
+++         && (v->lock = slock_new())
+++         && (v->cond = scond_new()))
+++      v->thread      = sthread_create(ppkms_thread, v);
+++   RARCH_LOG("[ppkms] %ux%u, %.3f Hz, scaling %s.\n", v->width, v->height, drm_calc_refresh_rate(&v->mode),
+++         v->thread ? "on a thread" : "in place");
+++
+++   *input            = NULL;
+++   *input_data       = NULL;
+++   return v;
+++
+++error:
+++   ppkms_free(v);
+++   return NULL;
+++}
+++
+++static void ppkms_set_nonblock_state(void *data, bool toggle, bool adaptive_vsync_enabled, unsigned swap_interval)
+++{
+++   ppkms_t *v  = (ppkms_t*)data;
+++   v->nonblock = toggle;
+++   v->interval = swap_interval;
+++}
+++
+++static bool ppkms_alive(void *data)
+++{
+++   return !frontend_driver_get_signal_handler_state();
+++}
+++
+++static bool ppkms_focus(void *data) { return true; }
+++static bool ppkms_suppress_screensaver(void *data, bool enable) { return false; }
+++static bool ppkms_set_shader(void *data, enum rarch_shader_type type, const char *path) { return false; }
+++
+++static void ppkms_set_rotation(void *data, unsigned rotation)
+++{
+++   ppkms_t *v  = (ppkms_t*)data;
+++   ppkms_idle(v, true);
+++   v->rotation = rotation & 3;
+++   v->changed  = true;
+++}
+++
+++/* The part of the game's place that is on the screen */
+++static void ppkms_viewport_info(void *data, struct video_viewport *vp)
+++{
+++   ppkms_t *v      = (ppkms_t*)data;
+++   int right       = MIN(v->vp.x + (int)v->vp.width,  (int)v->width);
+++   int bottom      = MIN(v->vp.y + (int)v->vp.height, (int)v->height);
+++   *vp             = v->vp;
+++   vp->x           = MAX(v->vp.x, 0);
+++   vp->y           = MAX(v->vp.y, 0);
+++   vp->width       = MAX(right  - vp->x, 0);
+++   vp->height      = MAX(bottom - vp->y, 0);
+++}
+++
+++/* The game as it is on the screen, without what is on top of it, 24 bits BGR from the bottom up. It is made again:
+++ * the screen's memory is slow to read. */
+++static bool ppkms_read_viewport(void *data, uint8_t *buffer, bool is_idle)
+++{
+++   unsigned x, y;
+++   struct video_viewport vp;
+++   ppkms_t *v                 = (ppkms_t*)data;
+++   ppkms_layer_t layer        = {0};
+++   ppkms_layer_t *layers[1];
+++   ppkms_place_t place;
+++   ppkms_screen_t screen      = {0};
+++   ppkms_drawn_t drawn        = {0};
+++   uint32_t *pixels           = NULL;
+++   bool ret                   = false;
+++
+++   ppkms_idle(v, true);
+++   ppkms_viewport_info(v, &vp);
+++   layer.data                 = v->game.data;
+++   layer.pitch                = v->game.pitch;
+++   layer.width                = v->game.width;
+++   layer.height               = v->game.height;
+++   layer.format               = v->game.format;
+++   layer.light                = 256;
+++   layers[0]                  = &layer;
+++   place                      = v->place;
+++   place.x                   -= vp.x;
+++   place.y                   -= vp.y;
+++
+++   if (     layer.data && vp.width && vp.height
+++         && (pixels = (uint32_t*)malloc(vp.width * vp.height * sizeof(uint32_t)))
+++         && ppkms_screen_init(&screen, vp.width, vp.height)
+++         && ppkms_place(&layer, &place, &screen))
+++   {
+++      ppkms_compose(&screen, layers, 1, (uint8_t*)pixels, vp.width * sizeof(uint32_t), PPKMS_XRGB8888, &drawn);
+++      for (y = vp.height; y-- > 0; )
+++         for (x = 0; x < vp.width; x++)
+++         {
+++            uint32_t c        = pixels[y * vp.width + x];
+++            *buffer++         = c;
+++            *buffer++         = c >> 8;
+++            *buffer++         = c >> 16;
+++         }
+++      ret                     = true;
+++   }
+++   ppkms_layer_free(&layer);
+++   free(screen.mem);
+++   free(pixels);
+++   return ret;
+++}
+++
+++static uint32_t ppkms_get_flags(void *data)
+++{
+++   uint32_t flags = 0;
+++   BIT32_SET(flags, GFX_CTX_FLAGS_CUSTOMIZABLE_SWAPCHAIN_IMAGES);
+++   BIT32_SET(flags, GFX_CTX_FLAGS_MENU_FRAME_FILTERING);
+++   return flags;
+++}
+++
+++static void ppkms_set_aspect_ratio(void *data, unsigned aspect_ratio_idx)
+++{
+++   ppkms_t *v     = (ppkms_t*)data;
+++   v->keep_aspect = true;
+++}
+++
+++static void ppkms_apply_state_changes(void *data) { }
+++
+++/* The menu's picture: RGBA4444 of RGUI, or ARGB8888 */
+++static void ppkms_set_texture_frame(void *data, const void *frame, bool rgb32, unsigned width, unsigned height,
+++      float alpha)
+++{
+++   int at[3];
+++   unsigned x, y;
+++   ppkms_t *v = (ppkms_t*)data;
+++
+++   ppkms_idle(v, true);
+++   if (     !frame || !width || !height
+++         || !ppkms_overlay_size(&v->menu, width, height, config_get_ptr()->uints.video_rotation & 3, at))
+++      return;
+++   for (y = 0; y < height; y++)
+++   {
+++      uint32_t *out  = v->menu.pixels + at[0] + (int)y * at[2];
+++      for (x = 0; x < width; x++, out += at[1])
+++      {
+++         uint32_t a, r, g, b;
+++         if (rgb32)
+++         {
+++            uint32_t c = ((const uint32_t*)frame)[y * width + x];
+++            a        = c >> 24;
+++            r        = (c >> 16) & 0xff;
+++            g        = (c >> 8)  & 0xff;
+++            b        = c & 0xff;
+++         }
+++         else
+++         {
+++            uint32_t c = ((const uint16_t*)frame)[y * width + x];
+++            r        = (c >> 12) * 0x11;
+++            g        = ((c >> 8) & 0xf) * 0x11;
+++            b        = ((c >> 4) & 0xf) * 0x11;
+++            a        = (c & 0xf) * 0x11;
+++         }
+++         *out        = a << 24 | (r * a + 127) / 255 << 16 | (g * a + 127) / 255 << 8 | (b * a + 127) / 255;
+++      }
+++   }
+++   v->menu.layer.light  = (unsigned)(alpha * 256.0f);
+++   v->menu.place.smooth = config_get_ptr()->bools.menu_linear_filter;
+++   v->changed           = true;
+++}
+++
+++static void ppkms_set_texture_enable(void *data, bool enable, bool full_screen)
+++{
+++   ppkms_t *v   = (ppkms_t*)data;
+++   ppkms_idle(v, true);
+++   v->changed  |= v->menu.on != enable || v->menu_full != full_screen;
+++   v->menu.on   = enable;
+++   v->menu_full = full_screen;
+++}
+++
+++static const video_poke_interface_t ppkms_poke_interface = {
+++   ppkms_get_flags,
+++   NULL, /* load_texture */
+++   NULL, /* unload_texture */
+++   NULL, /* set_video_mode */
+++   drm_get_refresh_rate,
+++   NULL, /* set_filtering */
+++   NULL, /* get_video_output_size */
+++   NULL, /* get_video_output_prev */
+++   NULL, /* get_video_output_next */
+++   NULL, /* get_current_framebuffer */
+++   NULL, /* get_proc_address */
+++   ppkms_set_aspect_ratio,
+++   ppkms_apply_state_changes,
+++   ppkms_set_texture_frame,
+++   ppkms_set_texture_enable,
+++   NULL, /* set_osd_msg */
+++   NULL, /* show_mouse */
+++   NULL, /* grab_mouse_toggle */
+++   NULL, /* get_current_shader */
+++   NULL, /* get_current_software_framebuffer */
+++   NULL, /* get_hw_render_interface */
+++   NULL, /* set_hdr_max_nits */
+++   NULL, /* set_hdr_paper_white_nits */
+++   NULL, /* set_hdr_contrast */
+++   NULL  /* set_hdr_expand_gamut */
+++};
+++
+++static void ppkms_get_poke_interface(void *data, const video_poke_interface_t **iface)
+++{
+++   *iface = &ppkms_poke_interface;
+++}
+++
+++video_driver_t video_ppkms = {
+++   ppkms_init,
+++   ppkms_frame,
+++   ppkms_set_nonblock_state,
+++   ppkms_alive,
+++   ppkms_focus,
+++   ppkms_suppress_screensaver,
+++   NULL, /* has_windowed */
+++   ppkms_set_shader,
+++   ppkms_free,
+++   "ppkms",
+++   NULL, /* set_viewport */
+++   ppkms_set_rotation,
+++   ppkms_viewport_info,
+++   ppkms_read_viewport,
+++   NULL, /* read_frame_raw */
+++#ifdef HAVE_OVERLAY
+++   NULL, /* overlay_interface */
+++#endif
+++   ppkms_get_poke_interface,
+++   NULL, /* wrap_type_to_enum */
+++#ifdef HAVE_GFX_WIDGETS
+++   NULL  /* gfx_widgets_enabled */
+++#endif
+++};
++--- /dev/null
+++++ b/gfx/drivers/ppkms_scale.h
++@@ -0,0 +1,865 @@
+++/* SPDX-License-Identifier: GPL-3.0-or-later */
+++
+++/* PaperPlane: the scaler of the ppkms driver (ppkms_gfx.c). It knows nothing of DRM or of RetroArch.
+++ *
+++ * The screen is made row by row from layers: the game's picture, then the menu's and the texts', which
+++ * have alpha. A layer is a picture, the rectangle of the screen it fills and two tables that say which
+++ * source pixels a screen pixel is made of. A row goes through four steps:
+++ *   load     a source row is split into planes of 8 bits: blue, green, red and, for overlays, alpha
+++ *   stretch  the planes get the screen's width and 16 bits. The screen is cut into groups of 8 pixels,
+++ *            a group holds its 8 blues, then its 8 greens, ...
+++ *   mix      two stretched rows are blended where a screen row lies on the edge of two source rows
+++ *   pack     the planes become RGB565 or XRGB8888
+++ * A stretched row is kept for as long as screen rows need it, and a screen row equal to the one above is
+++ * only copied. Rows are made in cached memory and copied to the screen's, which is write-combined: fast
+++ * to write in one go, very slow to read.
+++ *
+++ * The filter is sharp-bilinear-simple, PaperPlane's shader: the picture enlarged by the whole number that
+++ * fits, then bilinear, so a source pixel keeps its colour everywhere but on its edge. Weights have 8 bits
+++ * across and 15 down, and nothing is rounded between the two: the result is within 1/255 of the exact one,
+++ * plus the rounding to the screen's format. A light below 256 can add 1/255 more, and what is translucent over
+++ * the black bars of an RGB565 screen is cut, not rounded. */
+++
+++#ifndef __PPKMS_SCALE_H
+++#define __PPKMS_SCALE_H
+++
+++#include <stdint.h>
+++#include <stdlib.h>
+++#include <string.h>
+++
+++#include <boolean.h>
+++#include <retro_miscellaneous.h>
+++
+++#if defined(__ARM_NEON__) || defined(__ARM_NEON)
+++#include <arm_neon.h>
+++#define PPKMS_NEON
+++#endif
+++
+++#define PPKMS_GROUP    8            /* pixels in a group */
+++#define PPKMS_ALIGN(x) (((x) + PPKMS_GROUP - 1) & ~(PPKMS_GROUP - 1))
+++#define PPKMS_OUTSIDE  0xff         /* a screen pixel that is not the layer's: black, or no alpha */
+++#define PPKMS_MAX      16384        /* the largest side of a layer: the tables are made in 32 bits */
+++#define PPKMS_SHRINK   36           /* the largest reduction: a group's tables count its source pixels in 8 bits */
+++#define PPKMS_REPEAT   16           /* the largest whole factor that ppkms_repeat handles */
+++
+++/* The loops over a row are written once and made for each format they are called with. */
+++#define PPKMS_INLINE   static inline __attribute__((always_inline))
+++
+++enum ppkms_format
+++{
+++   PPKMS_RGB565 = 0,
+++   PPKMS_XRGB8888,
+++   PPKMS_ARGB8888                   /* overlays: the colours are multiplied by alpha */
+++};
+++
+++/* What a group is made of: for each pixel its two source pixels, counted from the first the group needs,
+++ * and the right one's weight of 256 (1 to 255: where one source pixel is enough, both are that one). */
+++typedef struct
+++{
+++   uint8_t left[PPKMS_GROUP];
+++   uint8_t right[PPKMS_GROUP];
+++   uint8_t weight[PPKMS_GROUP];
+++   uint32_t first;
+++   uint32_t pad;
+++} ppkms_group_t;
+++
+++/* What a screen row is made of: the nearer source row, the other one and its weight of 65536 (0: not needed) */
+++typedef struct
+++{
+++   uint16_t row;
+++   uint16_t other;
+++   uint16_t weight;
+++} ppkms_row_t;
+++
+++/* A layer's place on the screen, which may be larger than the screen */
+++typedef struct
+++{
+++   int x, y;
+++   unsigned width, height;
+++   bool smooth;                     /* plain bilinear */
+++} ppkms_place_t;
+++
+++typedef struct
+++{
+++   /* The picture: its rows are readable up to the next multiple of 8 pixels. */
+++   const uint8_t *data;
+++   size_t pitch;
+++   unsigned width, height;
+++   enum ppkms_format format;
+++   unsigned light;                  /* of 256: all planes are multiplied by it */
+++
+++   /* Made by ppkms_place() */
+++   ppkms_place_t place;
+++   unsigned placed_width, placed_height;
+++   int x0, x1, y0, y1;              /* the part that is on the screen */
+++   unsigned repeat_x, repeat_y;     /* the factors of a whole enlargement, or 0 */
+++   ppkms_group_t *groups;
+++   unsigned group, group_count;     /* the first group on the screen and their number */
+++   unsigned reach;                  /* source pixels the widest group spans */
+++   ppkms_row_t *rows;               /* from y0 */
+++   uint8_t *planes;
+++   size_t plane_size;
+++   uint16_t *stretched[2];          /* even and odd source rows */
+++   int stretched_row[2];
+++   void *mem;
+++   size_t mem_size;
+++} ppkms_layer_t;
+++
+++/* What a frame buffer of the screen shows: outside of it only black */
+++typedef struct
+++{
+++   int x0, x1, y0, y1;              /* the game's picture */
+++   int over_y0, over_y1;            /* rows with overlays, all of their width */
+++   bool valid;
+++} ppkms_drawn_t;
+++
+++/* Rows of the screen's width in the making */
+++typedef struct
+++{
+++   unsigned width, height;
+++   uint8_t *row;                    /* the game's alone, with its black bars */
+++   uint8_t *own;                    /* the next one, if it was made with this one: source row own_row, not mixed */
+++   uint8_t *over;                   /* with overlays */
+++   uint8_t *black;
+++   uint16_t *planes;                /* the row under overlays */
+++   uint16_t *mixed;                 /* an overlay's */
+++   int own_row;
+++   void *mem;
+++} ppkms_screen_t;
+++
+++/* Pixel `pos` of `out` in a picture of `in`: returns the source pixel before it (-1 to in - 1) and the weight of
+++ * 65536 of the one after. `whole` is the enlargement before the bilinear step, 1 for plain bilinear. */
+++static int ppkms_sample(uint32_t pos, uint32_t in, uint32_t out, uint32_t whole, uint32_t *weight)
+++{
+++   uint32_t unit = 2 * out;                             /* a source pixel is 2 * out long, a step 2 * in */
+++   uint32_t at   = (2 * pos + 1) * in;
+++   int source    = at / unit;
+++   uint32_t head = 2 * whole * (at % unit);             /* its distances to the pixel's edges; the blend */
+++   uint32_t tail = 2 * whole * (unit - at % unit);      /* starts half an enlarged pixel before each */
+++
+++   *weight = 0;
+++   if (head < unit)
+++   {
+++      *weight = ((unit + head) << 15) / unit;
+++      return source - 1;
+++   }
+++   if (tail < unit)
+++      *weight = ((unit - tail) << 15) / unit;
+++   return source;
+++}
+++
+++static void ppkms_layer_free(ppkms_layer_t *l)
+++{
+++   free(l->mem);
+++   memset(l, 0, sizeof(*l));
+++}
+++
+++/* Makes the tables for a place on a screen, if they are not those already. */
+++static bool ppkms_place(ppkms_layer_t *l, const ppkms_place_t *place, const ppkms_screen_t *s)
+++{
+++   unsigned g, k;
+++   int y;
+++   size_t groups_size, rows_size, planes_size, stretched_size;
+++   unsigned whole_x = 1, whole_y = 1;
+++   unsigned width   = l->width;
+++   unsigned height  = l->height;
+++
+++   if (     l->mem && l->placed_width == width && l->placed_height == height
+++         && l->place.x == place->x && l->place.y == place->y
+++         && l->place.width == place->width && l->place.height == place->height
+++         && l->place.smooth == place->smooth)
+++      return true;
+++
+++   l->placed_width = 0;
+++   l->x0 = l->x1 = l->y0 = l->y1 = 0;
+++   if (     !width || !height || !place->width || !place->height
+++         || width > PPKMS_MAX || height > PPKMS_MAX || place->width > PPKMS_MAX || place->height > PPKMS_MAX
+++         || width > place->width * PPKMS_SHRINK
+++         || place->x >= (int)s->width  || place->x + (int)place->width  <= 0
+++         || place->y >= (int)s->height || place->y + (int)place->height <= 0)
+++      return false;
+++
+++   l->place         = *place;
+++   l->placed_width  = width;
+++   l->placed_height = height;
+++   l->x0            = place->x > 0 ? place->x : 0;
+++   l->y0            = place->y > 0 ? place->y : 0;
+++   l->x1            = place->x + (int)place->width;
+++   l->y1            = place->y + (int)place->height;
+++   if (l->x1 > (int)s->width)
+++      l->x1         = s->width;
+++   if (l->y1 > (int)s->height)
+++      l->y1         = s->height;
+++   l->group         = l->x0 / PPKMS_GROUP;
+++   l->group_count   = PPKMS_ALIGN(l->x1) / PPKMS_GROUP - l->group;
+++   l->plane_size    = PPKMS_ALIGN(width) + 2 * PPKMS_GROUP;
+++
+++   groups_size      = l->group_count * sizeof(ppkms_group_t);
+++   rows_size        = PPKMS_ALIGN((l->y1 - l->y0) * sizeof(ppkms_row_t));
+++   planes_size      = 4 * l->plane_size;
+++   stretched_size   = l->group_count * 4 * PPKMS_GROUP * sizeof(uint16_t);
+++   if (l->mem_size < groups_size + rows_size + planes_size + 2 * stretched_size)
+++   {
+++      free(l->mem);
+++      l->mem_size   = groups_size + rows_size + planes_size + 2 * stretched_size;
+++      if (!(l->mem = calloc(1, l->mem_size)))
+++      {
+++         l->mem_size = 0;
+++         l->x1       = l->x0;
+++         l->y1       = l->y0;
+++         return false;
+++      }
+++   }
+++   l->groups        = (ppkms_group_t*)l->mem;
+++   l->stretched[0]  = (uint16_t*)((uint8_t*)l->groups + groups_size);
+++   l->stretched[1]  = (uint16_t*)((uint8_t*)l->stretched[0] + stretched_size);
+++   l->rows          = (ppkms_row_t*)((uint8_t*)l->stretched[1] + stretched_size);
+++   l->planes        = (uint8_t*)l->rows + rows_size;
+++
+++   if (!place->smooth)
+++   {
+++      whole_x       = place->width  > width  ? place->width  / width  : 1;
+++      whole_y       = place->height > height ? place->height / height : 1;
+++   }
+++   l->repeat_x      = whole_x * width  == place->width  && whole_x <= PPKMS_REPEAT ? whole_x : 0;
+++   l->repeat_y      = whole_y * height == place->height ? whole_y : 0;
+++
+++   l->reach         = 0;
+++   for (g = 0; g < l->group_count; g++)
+++   {
+++      ppkms_group_t *group = &l->groups[g];
+++      int first            = -1;
+++      for (k = 0; k < PPKMS_GROUP; k++)
+++      {
+++         uint32_t weight;
+++         int left, right;
+++         int x             = (l->group + g) * PPKMS_GROUP + k;
+++         group->left[k]    = group->right[k] = PPKMS_OUTSIDE;
+++         group->weight[k]  = 128;
+++         if (x < l->x0 || x >= l->x1)
+++            continue;
+++         left              = ppkms_sample(x - place->x, width, place->width, whole_x, &weight);
+++         weight            = (weight + 128) >> 8;
+++         right             = left + (weight > 0);
+++         left             += (weight > 255);
+++         if (left < 0)
+++            left           = 0;
+++         if (right > (int)width - 1)
+++            right          = width - 1;
+++         if (first < 0)
+++            first          = left;
+++         group->left[k]    = left  - first;
+++         group->right[k]   = right - first;
+++         if (left != right)
+++            group->weight[k] = weight;
+++         if (l->reach < (unsigned)(right - first + 1))
+++            l->reach       = right - first + 1;
+++      }
+++      group->first         = first < 0 ? 0 : first;
+++   }
+++
+++   for (y = l->y0; y < l->y1; y++)
+++   {
+++      uint32_t weight;
+++      ppkms_row_t *r = &l->rows[y - l->y0];
+++      int row        = ppkms_sample(y - place->y, height, place->height, whole_y, &weight);
+++      int other      = row + 1;
+++      if (row < 0 || other > (int)height - 1)
+++      {
+++         row         = row < 0 ? 0 : height - 1;
+++         weight      = 0;
+++      }
+++      if (weight >= 32768)
+++      {
+++         other       = row++;
+++         weight      = 65536 - weight;
+++      }
+++      r->row         = row;
+++      r->other       = weight ? other : row;
+++      r->weight      = weight > 32767 ? 32767 : weight;
+++   }
+++   return true;
+++}
+++
+++/* A source row's planes. For a screen of XRGB8888 the colours go up to 255: RGB565 repeats its upper bits below. For
+++ * one of RGB565 (to565) they are the screen's own levels, 8 or 4 apart, plus half of that, so that ppkms_pack, which
+++ * cuts the lower bits off, rounds. Darkening takes from this half and an overlay has its alpha's share of it. */
+++PPKMS_INLINE void ppkms_load_row(uint8_t *planes, size_t plane_size, const uint8_t *in, unsigned width,
+++      unsigned light, enum ppkms_format format, bool to565)
+++{
+++   unsigned i, k;
+++   unsigned count   = format == PPKMS_ARGB8888 ? 4 : 3;
+++   unsigned half5   = to565 && format == PPKMS_RGB565 ? (256 - light) >> 6 : 0;  /* what darkening takes */
+++   unsigned half6   = half5 >> 1;
+++#ifdef PPKMS_NEON
+++   for (i = 0; i < width; i += PPKMS_GROUP)
+++   {
+++      uint8x8x4_t p;
+++      if (format == PPKMS_RGB565)
+++      {
+++         uint16x8_t c  = vld1q_u16((const uint16_t*)in + i);
+++         p.val[0]      = vshl_n_u8(vmovn_u16(c), 3);
+++         p.val[1]      = vshrn_n_u16(c, 3);
+++         p.val[2]      = vshrn_n_u16(c, 8);
+++         p.val[3]      = vdup_n_u8(0x80);
+++         p.val[0]      = vsri_n_u8(p.val[0], to565 ? p.val[3] : p.val[0], 5);
+++         p.val[1]      = vsri_n_u8(p.val[1], to565 ? p.val[3] : p.val[1], 6);
+++         p.val[2]      = vsri_n_u8(p.val[2], to565 ? p.val[3] : p.val[2], 5);
+++      }
+++      else
+++         p             = vld4_u8(in + i * 4);
+++      for (k = 0; light < 256 && k < count; k++)
+++         p.val[k]      = vadd_u8(vrshrn_n_u16(vmull_u8(p.val[k], vdup_n_u8(light)), 8),
+++               vdup_n_u8(k == 1 ? half6 : half5));
+++      for (k = 0; to565 && format == PPKMS_ARGB8888 && k < 3; k++)
+++         p.val[k]      = vadd_u8(vsub_u8(p.val[k], vrshrn_n_u16(vmull_u8(p.val[k], vdup_n_u8(k == 1 ? 3 : 7)), 8)),
+++               k == 1 ? vrshr_n_u8(p.val[3], 7) : vrshr_n_u8(p.val[3], 6));
+++      vst1_u8(planes + i, p.val[0]);
+++      vst1_u8(planes + plane_size + i, p.val[1]);
+++      vst1_u8(planes + 2 * plane_size + i, p.val[2]);
+++      if (count == 4)
+++         vst1_u8(planes + 3 * plane_size + i, p.val[3]);
+++   }
+++#else
+++   for (i = 0; i < width; i++)
+++   {
+++      unsigned p[4];
+++      uint32_t c       = format == PPKMS_RGB565 ? ((const uint16_t*)in)[i] : ((const uint32_t*)in)[i];
+++      if (format == PPKMS_RGB565)
+++      {
+++         p[0]          = (c << 3)  & 0xf8;
+++         p[1]          = (c >> 3)  & 0xfc;
+++         p[2]          = (c >> 8)  & 0xf8;
+++         p[0]         |= to565 ? 4 : p[0] >> 5;
+++         p[1]         |= to565 ? 2 : p[1] >> 6;
+++         p[2]         |= to565 ? 4 : p[2] >> 5;
+++      }
+++      else
+++         for (k = 0; k < 4; k++)
+++            p[k]       = (c >> (8 * k)) & 0xff;
+++      for (k = 0; light < 256 && k < count; k++)
+++         p[k]          = ((p[k] * light + 128) >> 8) + (k == 1 ? half6 : half5);
+++      for (k = 0; to565 && format == PPKMS_ARGB8888 && k < 3; k++)
+++         p[k]         += (k == 1 ? (p[3] + 64) >> 7 : (p[3] + 32) >> 6) - ((p[k] * (k == 1 ? 3 : 7) + 128) >> 8);
+++      for (k = 0; k < count; k++)
+++         planes[k * plane_size + i] = p[k];
+++   }
+++#endif
+++}
+++
+++#ifdef PPKMS_NEON
+++/* Eight pixels of a stretched plane. reach: 8 or 16, the source pixels that the table look-ups cover */
+++PPKMS_INLINE uint16x8_t ppkms_stretch8(const uint8_t *in, uint8x8_t left, uint8x8_t right,
+++      uint8x8_t rest, uint8x8_t weight, unsigned reach)
+++{
+++   uint8x8x2_t p;
+++   p.val[0] = vld1_u8(in);
+++   if (reach == 8)
+++      return vmlal_u8(vmull_u8(vtbl1_u8(p.val[0], left), rest), vtbl1_u8(p.val[0], right), weight);
+++   p.val[1] = vld1_u8(in + 8);
+++   return vmlal_u8(vmull_u8(vtbl2_u8(p, left), rest), vtbl2_u8(p, right), weight);
+++}
+++
+++/* a + (b - a) * weight / 65536 */
+++PPKMS_INLINE uint16x8_t ppkms_mix8(uint16x8_t a, uint16x8_t b, int16x4_t weight)
+++{
+++   int16x8_t half = vreinterpretq_s16_u16(vhsubq_u16(b, a));
+++   return vaddq_u16(a, vreinterpretq_u16_s16(vqdmulhq_lane_s16(half, weight, 0)));
+++}
+++
+++/* Eight pixels in the screen's format. Returns where the next go. */
+++PPKMS_INLINE uint8_t *ppkms_pack8(uint8_t *out, uint16x8_t blue, uint16x8_t green, uint16x8_t red,
+++      enum ppkms_format format)
+++{
+++   uint8x8x4_t p;
+++   if (format == PPKMS_RGB565)
+++   {
+++      vst1q_u16((uint16_t*)out, vsriq_n_u16(vsriq_n_u16(red, green, 5), blue, 11));
+++      return out + PPKMS_GROUP * 2;
+++   }
+++   p.val[0] = vrshrn_n_u16(blue, 8);
+++   p.val[1] = vrshrn_n_u16(green, 8);
+++   p.val[2] = vrshrn_n_u16(red, 8);
+++   p.val[3] = vdup_n_u8(0xff);
+++   vst4_u8(out, p);
+++   return out + PPKMS_GROUP * 4;
+++}
+++#endif
+++
+++/* reach: as above, or 0 for any number of source pixels */
+++PPKMS_INLINE void ppkms_stretch_row(uint16_t *out, const uint8_t *planes, size_t plane_size,
+++      const ppkms_group_t *g, unsigned groups, unsigned count, unsigned reach)
+++{
+++   unsigned i, k;
+++#ifdef PPKMS_NEON
+++   for (; reach && groups; groups--, g++)
+++   {
+++      const uint8_t *in = planes + g->first;
+++      uint8x8_t left    = vld1_u8(g->left);
+++      uint8x8_t right   = vld1_u8(g->right);
+++      uint8x8_t weight  = vld1_u8(g->weight);
+++      uint8x8_t rest    = vsub_u8(vdup_n_u8(0), weight);
+++      uint16x8_t blue   = ppkms_stretch8(in, left, right, rest, weight, reach);
+++      uint16x8_t green  = ppkms_stretch8(in += plane_size, left, right, rest, weight, reach);
+++      uint16x8_t red    = ppkms_stretch8(in += plane_size, left, right, rest, weight, reach);
+++      vst1q_u16(out, blue);
+++      out              += PPKMS_GROUP;
+++      vst1q_u16(out, green);
+++      out              += PPKMS_GROUP;
+++      vst1q_u16(out, red);
+++      out              += PPKMS_GROUP;
+++      if (count == 4)
+++      {
+++         vst1q_u16(out, ppkms_stretch8(in += plane_size, left, right, rest, weight, reach));
+++         out           += PPKMS_GROUP;
+++      }
+++   }
+++#endif
+++   for (; groups; groups--, g++)
+++      for (k = 0; k < count; k++)
+++      {
+++         const uint8_t *in = planes + k * plane_size + g->first;
+++         for (i = 0; i < PPKMS_GROUP; i++)
+++            *out++ = g->left[i] == PPKMS_OUTSIDE ? 0
+++                  : in[g->left[i]] * (256 - g->weight[i]) + in[g->right[i]] * g->weight[i];
+++      }
+++}
+++
+++static void ppkms_load(ppkms_layer_t *l, unsigned row, enum ppkms_format format)
+++{
+++   const uint8_t *in = l->data + row * l->pitch;
+++   if (l->format == PPKMS_RGB565 && format == PPKMS_RGB565 && l->light == 256)
+++      ppkms_load_row(l->planes, l->plane_size, in, l->width, 256, PPKMS_RGB565, true);
+++   else if (l->format == PPKMS_XRGB8888 && l->light == 256)
+++      ppkms_load_row(l->planes, l->plane_size, in, l->width, 256, PPKMS_XRGB8888, false);
+++   else
+++      ppkms_load_row(l->planes, l->plane_size, in, l->width, l->light, l->format, format == PPKMS_RGB565);
+++}
+++
+++/* A source row, loaded and stretched. Two rows that are mixed are neighbours, one even and one odd. */
+++static const uint16_t *ppkms_stretched(ppkms_layer_t *l, unsigned row, enum ppkms_format format)
+++{
+++   uint16_t *out     = l->stretched[row & 1];
+++   unsigned planes   = l->format == PPKMS_ARGB8888 ? 4 : 3;
+++
+++   if (l->stretched_row[row & 1] == (int)row)
+++      return out;
+++   l->stretched_row[row & 1] = row;
+++   ppkms_load(l, row, format);
+++
+++   if (l->reach > 16)
+++      ppkms_stretch_row(out, l->planes, l->plane_size, l->groups, l->group_count, planes, 0);
+++   else if (l->reach > 8)
+++      ppkms_stretch_row(out, l->planes, l->plane_size, l->groups, l->group_count, planes, 16);
+++   else if (planes == 3)
+++      ppkms_stretch_row(out, l->planes, l->plane_size, l->groups, l->group_count, 3, 8);
+++   else
+++      ppkms_stretch_row(out, l->planes, l->plane_size, l->groups, l->group_count, 4, 8);
+++   return out;
+++}
+++
+++#ifndef PPKMS_NEON
+++/* a + (b - a) * weight / 65536 */
+++PPKMS_INLINE uint16_t ppkms_mix1(uint16_t a, uint16_t b, unsigned weight)
+++{
+++   return a + ((((b - a) >> 1) * (int)weight) >> 15);
+++}
+++#endif
+++
+++/* A screen row's planes: the layer's own memory, or `mixed` */
+++static const uint16_t *ppkms_planes(ppkms_layer_t *l, int y, uint16_t *mixed, enum ppkms_format format)
+++{
+++   unsigned i;
+++   const ppkms_row_t *r = &l->rows[y - l->y0];
+++   const uint16_t *a    = ppkms_stretched(l, r->row, format);
+++   const uint16_t *b    = r->weight ? ppkms_stretched(l, r->other, format) : NULL;
+++   unsigned count       = l->group_count * PPKMS_GROUP * (l->format == PPKMS_ARGB8888 ? 4 : 3);
+++
+++   if (!b)
+++      return a;
+++#ifdef PPKMS_NEON
+++   for (i = 0; i < count; i += PPKMS_GROUP)
+++      vst1q_u16(mixed + i, ppkms_mix8(vld1q_u16(a + i), vld1q_u16(b + i), vdup_n_s16(r->weight)));
+++#else
+++   for (i = 0; i < count; i++)
+++      mixed[i] = ppkms_mix1(a[i], b[i], r->weight);
+++#endif
+++   return mixed;
+++}
+++
+++/* Puts an overlay's groups on a row: three planes under four */
+++static void ppkms_blend(uint16_t *under, const uint16_t *over, unsigned groups)
+++{
+++   unsigned i, k;
+++   for (; groups; groups--, over += PPKMS_GROUP)
+++   {
+++      const uint16_t *alpha = over + 3 * PPKMS_GROUP;
+++#ifdef PPKMS_NEON
+++      uint16x8_t a          = vld1q_u16(alpha);
+++      int16x8_t rest        = vreinterpretq_s16_u16(vshrq_n_u16(vmvnq_u16(vsraq_n_u16(a, a, 8)), 1));
+++      for (k = 0; k < 3; k++, under += PPKMS_GROUP, over += PPKMS_GROUP)
+++      {
+++         int16x8_t u        = vreinterpretq_s16_u16(vshrq_n_u16(vld1q_u16(under), 1));
+++         vst1q_u16(under, vqaddq_u16(vld1q_u16(over),
+++               vshlq_n_u16(vreinterpretq_u16_s16(vqdmulhq_s16(u, rest)), 1)));
+++      }
+++      (void)i;
+++#else
+++      for (k = 0; k < 3; k++, under += PPKMS_GROUP, over += PPKMS_GROUP)
+++         for (i = 0; i < PPKMS_GROUP; i++)
+++         {
+++            unsigned rest   = (65535 - (alpha[i] + (alpha[i] >> 8))) >> 1;
+++            unsigned sum    = over[i] + 2 * (((under[i] >> 1) * rest) >> 15);
+++            under[i]        = sum > 65535 ? 65535 : sum;
+++         }
+++#endif
+++   }
+++}
+++
+++/* Planes of three colours, or two rows of them mixed, to pixels */
+++PPKMS_INLINE void ppkms_pack_row(uint8_t *out, const uint16_t *a, const uint16_t *b, unsigned weight, bool mix,
+++      unsigned groups, enum ppkms_format format)
+++{
+++#ifdef PPKMS_NEON
+++   int16x4_t w = vdup_n_s16(weight);
+++#else
+++   unsigned i;
+++#endif
+++   for (; groups; groups--, a += 3 * PPKMS_GROUP, b += 3 * PPKMS_GROUP)
+++   {
+++#ifdef PPKMS_NEON
+++      uint16x8_t blue  = vld1q_u16(a);
+++      uint16x8_t green = vld1q_u16(a + PPKMS_GROUP);
+++      uint16x8_t red   = vld1q_u16(a + 2 * PPKMS_GROUP);
+++      if (mix)
+++      {
+++         blue          = ppkms_mix8(blue,  vld1q_u16(b), w);
+++         green         = ppkms_mix8(green, vld1q_u16(b + PPKMS_GROUP), w);
+++         red           = ppkms_mix8(red,   vld1q_u16(b + 2 * PPKMS_GROUP), w);
+++      }
+++      out              = ppkms_pack8(out, blue, green, red, format);
+++#else
+++      for (i = 0; i < PPKMS_GROUP; i++)
+++      {
+++         unsigned blue  = a[i], green = a[PPKMS_GROUP + i], red = a[2 * PPKMS_GROUP + i];
+++         if (mix)
+++         {
+++            blue       = ppkms_mix1(blue,  b[i], weight);
+++            green      = ppkms_mix1(green, b[PPKMS_GROUP + i], weight);
+++            red        = ppkms_mix1(red,   b[2 * PPKMS_GROUP + i], weight);
+++         }
+++         if (format == PPKMS_RGB565)
+++         {
+++            *(uint16_t*)out = (red & 0xf800) | ((green >> 5) & 0x07e0) | (blue >> 11);
+++            out       += 2;
+++         }
+++         else
+++         {
+++            *(uint32_t*)out = 0xff000000u | (red + 128) >> 8 << 16 | (green + 128) >> 8 << 8 | (blue + 128) >> 8;
+++            out       += 4;
+++         }
+++      }
+++#endif
+++   }
+++}
+++
+++static void ppkms_pack(uint8_t *out, const uint16_t *a, const uint16_t *b, unsigned weight,
+++      unsigned groups, enum ppkms_format format)
+++{
+++   if (format == PPKMS_RGB565 && b)
+++      ppkms_pack_row(out, a, b, weight, true, groups, PPKMS_RGB565);
+++   else if (format == PPKMS_RGB565)
+++      ppkms_pack_row(out, a, a, 0, false, groups, PPKMS_RGB565);
+++   else if (b)
+++      ppkms_pack_row(out, a, b, weight, true, groups, PPKMS_XRGB8888);
+++   else
+++      ppkms_pack_row(out, a, a, 0, false, groups, PPKMS_XRGB8888);
+++}
+++
+++#ifdef PPKMS_NEON
+++/* From a source row to the next, which is what most of an enlarged picture is made of, while all of it is in registers:
+++ * stretches the new row, packs it (into s->own) and packs its mix with the row before (into s->row) for the screen row
+++ * on their edge. The same as ppkms_stretch_row() and ppkms_pack() twice, but for loads and stores in between.
+++ * nearer: `weight` is the row before's, not the new one's. */
+++PPKMS_INLINE void ppkms_step_row(ppkms_screen_t *s, const ppkms_layer_t *l, unsigned row, unsigned weight, bool nearer,
+++      enum ppkms_format format)
+++{
+++   unsigned groups;
+++   size_t offset          = l->group * PPKMS_GROUP * (format == PPKMS_RGB565 ? 2 : 4);
+++   uint8_t *own           = s->own + offset;
+++   uint8_t *mixed         = s->row + offset;
+++   uint16_t *out          = l->stretched[row & 1];
+++   const uint16_t *before = l->stretched[~row & 1];
+++   const uint8_t *planes  = l->planes;
+++   size_t plane_size      = l->plane_size;
+++   const ppkms_group_t *g = l->groups;
+++   int16x4_t w            = vdup_n_s16(weight);
+++   for (groups = l->group_count; groups; groups--, g++)
+++   {
+++      const uint8_t *in   = planes + g->first;
+++      uint8x8_t left      = vld1_u8(g->left);
+++      uint8x8_t right     = vld1_u8(g->right);
+++      uint8x8_t weights   = vld1_u8(g->weight);
+++      uint8x8_t rest      = vsub_u8(vdup_n_u8(0), weights);
+++      uint16x8_t blue     = ppkms_stretch8(in, left, right, rest, weights, 8);
+++      uint16x8_t green    = ppkms_stretch8(in += plane_size, left, right, rest, weights, 8);
+++      uint16x8_t red      = ppkms_stretch8(in += plane_size, left, right, rest, weights, 8);
+++      uint16x8_t blue2    = vld1q_u16(before);
+++      uint16x8_t green2   = vld1q_u16(before += PPKMS_GROUP);
+++      uint16x8_t red2     = vld1q_u16(before += PPKMS_GROUP);
+++      before             += PPKMS_GROUP;
+++      vst1q_u16(out, blue);
+++      vst1q_u16(out += PPKMS_GROUP, green);
+++      vst1q_u16(out += PPKMS_GROUP, red);
+++      out                += PPKMS_GROUP;
+++      blue2               = nearer ? ppkms_mix8(blue,  blue2,  w) : ppkms_mix8(blue2,  blue,  w);
+++      green2              = nearer ? ppkms_mix8(green, green2, w) : ppkms_mix8(green2, green, w);
+++      red2                = nearer ? ppkms_mix8(red,   red2,   w) : ppkms_mix8(red2,   red,   w);
+++      own                 = ppkms_pack8(own, blue, green, red, format);
+++      mixed               = ppkms_pack8(mixed, blue2, green2, red2, format);
+++   }
+++}
+++
+++static void ppkms_step(ppkms_screen_t *s, ppkms_layer_t *l, const ppkms_row_t *r, enum ppkms_format format)
+++{
+++   unsigned row = MAX(r->row, r->other);
+++   ppkms_load(l, row, format);
+++   if (format == PPKMS_RGB565 && row == r->row)
+++      ppkms_step_row(s, l, row, r->weight, true, PPKMS_RGB565);
+++   else if (format == PPKMS_RGB565)
+++      ppkms_step_row(s, l, row, r->weight, false, PPKMS_RGB565);
+++   else if (row == r->row)
+++      ppkms_step_row(s, l, row, r->weight, true, PPKMS_XRGB8888);
+++   else
+++      ppkms_step_row(s, l, row, r->weight, false, PPKMS_XRGB8888);
+++   l->stretched_row[row & 1] = s->own_row = row;
+++}
+++#endif
+++
+++/* Each pixel `times` times: a whole enlargement needs no planes */
+++static void ppkms_repeat(uint8_t *out, const uint8_t *in, unsigned count, unsigned times, bool rgb565)
+++{
+++   unsigned k;
+++#ifdef PPKMS_NEON
+++   for (; rgb565 && times >= 2 && times <= 4 && count >= 8; count -= 8, in += 16, out += 16 * times)
+++   {
+++      uint16x8x4_t p;
+++      p.val[0] = p.val[1] = p.val[2] = p.val[3] = vld1q_u16((const uint16_t*)in);
+++      if (times == 4)
+++         vst4q_u16((uint16_t*)out, p);
+++      else if (times == 3)
+++      {
+++         uint16x8x3_t q;
+++         q.val[0] = q.val[1] = q.val[2] = p.val[0];
+++         vst3q_u16((uint16_t*)out, q);
+++      }
+++      else
+++      {
+++         uint16x8x2_t q;
+++         q.val[0] = q.val[1] = p.val[0];
+++         vst2q_u16((uint16_t*)out, q);
+++      }
+++   }
+++#endif
+++   if (rgb565)
+++      for (; count; count--, in += 2)
+++         for (k = 0; k < times; k++, out += 2)
+++            *(uint16_t*)out = *(const uint16_t*)in;
+++   else
+++      for (; count; count--, in += 4)
+++         for (k = 0; k < times; k++, out += 4)
+++            *(uint32_t*)out = *(const uint32_t*)in;
+++}
+++
+++static bool ppkms_screen_init(ppkms_screen_t *s, unsigned width, unsigned height)
+++{
+++   /* A repeated pixel at the screen's edge may reach over it on both sides. */
+++   size_t row    = (PPKMS_ALIGN(width) + 2 * PPKMS_REPEAT) * 4;
+++   size_t planes = PPKMS_ALIGN(width) * sizeof(uint16_t);
+++   if (!(s->mem = calloc(1, 4 * row + 7 * planes)))
+++      return false;
+++   s->width      = width;
+++   s->height     = height;
+++   s->row        = (uint8_t*)s->mem + PPKMS_REPEAT * 4;
+++   s->own        = s->row + row;
+++   s->over       = s->own + row;
+++   s->black      = s->over + row;
+++   s->planes     = (uint16_t*)((uint8_t*)s->mem + 4 * row);
+++   s->mixed      = s->planes + 3 * PPKMS_ALIGN(width);
+++   return true;
+++}
+++
+++/* A row of the game alone, into s->row */
+++static void ppkms_game_row(ppkms_screen_t *s, ppkms_layer_t *game, const ppkms_row_t *r, enum ppkms_format format)
+++{
+++   size_t size          = format == PPKMS_RGB565 ? 2 : 4;
+++#ifdef PPKMS_NEON
+++   int above            = MIN(r->row, r->other);
+++#endif
+++   if (!r->weight && s->own_row == r->row)
+++   {
+++      uint8_t *row      = s->own;
+++      s->own            = s->row;
+++      s->row            = row;
+++      s->own_row        = -1;
+++   }
+++   else if (game->repeat_x && game->repeat_y && game->format == format && game->light == 256)
+++   {
+++      unsigned hidden   = game->x0 - game->place.x;
+++      unsigned first    = hidden / game->repeat_x;
+++      int x             = game->x0 - (int)(hidden - first * game->repeat_x);
+++      ppkms_repeat(s->row + x * (int)size, game->data + r->row * game->pitch + first * size,
+++            (game->x1 - x + game->repeat_x - 1) / game->repeat_x, game->repeat_x, format == PPKMS_RGB565);
+++   }
+++#ifdef PPKMS_NEON
+++   else if (r->weight && game->reach <= 8
+++         && game->stretched_row[above & 1] == above && game->stretched_row[~above & 1] != above + 1)
+++      ppkms_step(s, game, r, format);
+++#endif
+++   else
+++   {
+++      const uint16_t *a = ppkms_stretched(game, r->row, format);
+++      const uint16_t *b = r->weight ? ppkms_stretched(game, r->other, format) : NULL;
+++      ppkms_pack(s->row + game->group * PPKMS_GROUP * size, a, b, r->weight, game->group_count, format);
+++   }
+++}
+++
+++/* A row with overlays, into s->over */
+++static void ppkms_over_row(ppkms_screen_t *s, ppkms_layer_t *const *layers, unsigned count, int y,
+++      enum ppkms_format format)
+++{
+++   unsigned i;
+++   unsigned groups = PPKMS_ALIGN(s->width) / PPKMS_GROUP;
+++   memset(s->planes, 0, groups * 3 * PPKMS_GROUP * sizeof(uint16_t));
+++   for (i = 0; i < count; i++)
+++   {
+++      ppkms_layer_t *l   = layers[i];
+++      uint16_t *under    = s->planes + l->group * 3 * PPKMS_GROUP;
+++      if (y < l->y0 || y >= l->y1)
+++         continue;
+++      if (l->format == PPKMS_ARGB8888)
+++         ppkms_blend(under, ppkms_planes(l, y, s->mixed, format), l->group_count);
+++      else
+++         memcpy(under, ppkms_planes(l, y, s->mixed, format), l->group_count * 3 * PPKMS_GROUP * sizeof(uint16_t));
+++   }
+++   ppkms_pack(s->over, s->planes, NULL, 0, groups, format);
+++}
+++
+++/* Draws the game (the first layer) and its overlays into a frame buffer. Black bars and rows that lost an overlay
+++ * are only written where the buffer does not have them yet. */
+++static void ppkms_compose(ppkms_screen_t *s, ppkms_layer_t *const *layers, unsigned count,
+++      uint8_t *out, size_t pitch, enum ppkms_format format, ppkms_drawn_t *drawn)
+++{
+++   unsigned i;
+++   int y;
+++   ppkms_drawn_t now;
+++   ppkms_layer_t *game     = layers[0];
+++   const ppkms_row_t *last = NULL;
+++   size_t size             = format == PPKMS_RGB565 ? 2 : 4;
+++   size_t offset           = game->group * PPKMS_GROUP * size;
+++   size_t length           = game->group_count * PPKMS_GROUP * size;
+++
+++   memset(&now, 0, sizeof(now));
+++   now.x0                  = game->x0;
+++   now.x1                  = game->x1;
+++   now.y0                  = game->y0;
+++   now.y1                  = game->y1;
+++   now.valid               = true;
+++   if (     !drawn->valid
+++         || drawn->x0 != now.x0 || drawn->x1 != now.x1 || drawn->y0 != now.y0 || drawn->y1 != now.y1)
+++   {
+++      drawn->over_y0       = 0;
+++      drawn->over_y1       = s->height;
+++   }
+++   if (offset + length > s->width * size)
+++      length               = s->width * size - offset;
+++
+++   for (i = 0; i < count; i++)
+++      layers[i]->stretched_row[0] = layers[i]->stretched_row[1] = -1;
+++   s->own_row              = -1;
+++   memset(s->row, 0, s->width * size);
+++   memset(s->own, 0, s->width * size);
+++
+++   for (y = 0; y < (int)s->height; y++, out += pitch)
+++   {
+++      const uint8_t *row   = s->black;
+++      bool over            = false;
+++      for (i = 1; i < count; i++)
+++         over             |= y >= layers[i]->y0 && y < layers[i]->y1;
+++
+++      if (over)
+++      {
+++         if (now.over_y1 == 0)
+++            now.over_y0    = y;
+++         now.over_y1       = y + 1;
+++         ppkms_over_row(s, layers, count, y, format);
+++         row               = s->over;
+++      }
+++      else if (y >= game->y0 && y < game->y1)
+++      {
+++         const ppkms_row_t *r = &game->rows[y - game->y0];
+++         if (!last || memcmp(last, r, sizeof(*r)))
+++            ppkms_game_row(s, game, r, format);
+++         last              = r;
+++         row               = s->row;
+++      }
+++
+++      if (over || (y >= drawn->over_y0 && y < drawn->over_y1))
+++         memcpy(out, row, s->width * size);
+++      else if (row != s->black)
+++         memcpy(out + offset, row + offset, length);
+++   }
+++   *drawn = now;
+++}
+++
+++/* Where the pixels of a picture go when it is turned counter-clockwise by quarters: pixel (x, y) is at
+++ * first + x * step_x + y * step_y of rows that are `pitch` pixels long. */
+++static void ppkms_turned(unsigned quarters, int width, int height, int pitch, int *first, int *step_x, int *step_y)
+++{
+++   switch (quarters & 3)
+++   {
+++      case 0:
+++         *first  = 0;
+++         *step_x = 1;
+++         *step_y = pitch;
+++         break;
+++      case 1:
+++         *first  = (width - 1) * pitch;
+++         *step_x = -pitch;
+++         *step_y = 1;
+++         break;
+++      case 2:
+++         *first  = (height - 1) * pitch + width - 1;
+++         *step_x = -1;
+++         *step_y = -pitch;
+++         break;
+++      case 3:
+++         *first  = height - 1;
+++         *step_x = pitch;
+++         *step_y = -1;
+++         break;
+++   }
+++}
+++
+++/* Turns a picture, in tiles so that a quarter turn stays within the cache. */
+++static void ppkms_turn(uint8_t *out, int out_pitch, const uint8_t *in, size_t in_pitch,
+++      unsigned width, unsigned height, unsigned quarters, bool rgb565)
+++{
+++   int first, step_x, step_y;
+++   unsigned x, y, tx, ty;
+++   ppkms_turned(quarters, width, height, out_pitch, &first, &step_x, &step_y);
+++   for (ty = 0; ty < height; ty += 32)
+++      for (tx = 0; tx < width; tx += 32)
+++         for (y = ty; y < ty + 32 && y < height; y++)
+++         {
+++            int to            = first + (int)tx * step_x + (int)y * step_y;
+++            const uint8_t *p  = in + y * in_pitch;
+++            for (x = tx; x < tx + 32 && x < width; x++, to += step_x)
+++               if (rgb565)
+++                  ((uint16_t*)out)[to] = ((const uint16_t*)p)[x];
+++               else
+++                  ((uint32_t*)out)[to] = ((const uint32_t*)p)[x];
+++         }
+++}
+++
+++#endif
++--- a/gfx/video_driver.c
+++++ b/gfx/video_driver.c
++@@ -444,6 +444,9 @@ const video_driver_t *video_drivers[] = {
++ #ifdef HAVE_PLAIN_DRM
++    &video_drm,
++ #endif
+++#ifdef HAVE_PPKMS
+++   &video_ppkms,
+++#endif
++ #ifdef HAVE_XSHM
++    &video_xshm,
++ #endif
++--- a/gfx/video_driver.h
+++++ b/gfx/video_driver.h
++@@ -1358,6 +1358,7 @@ extern video_driver_t video_exynos;
++ extern video_driver_t video_dispmanx;
++ extern video_driver_t video_sunxi;
++ extern video_driver_t video_drm;
+++extern video_driver_t video_ppkms;
++ extern video_driver_t video_xshm;
++ extern video_driver_t video_caca;
++ extern video_driver_t video_gdi;
++--- a/qb/config.libs.sh
+++++ b/qb/config.libs.sh
++@@ -516,7 +516,13 @@ if [ "$HAVE_KMS" != "no" ]; then
++    check_val '' DRM -ldrm libdrm libdrm '' '' false
++ fi
++ 
+++if [ "$HAVE_PPKMS" != "no" ]; then
+++   check_val '' DRM -ldrm libdrm libdrm '' '' false
+++fi
+++
++ check_enabled DRM KMS KMS 'DRM is' true
+++check_enabled DRM PPKMS PPKMS 'DRM is' true
+++check_enabled THREADS PPKMS PPKMS 'Threads are' true
++ check_enabled GBM KMS KMS 'GBM is' true
++ check_enabled EGL KMS KMS 'EGL is' true
++ 
++@@ -618,7 +624,8 @@ if [ "$HAVE_MENU" != 'no' ]; then
++          HAVE_VULKAN=no
++       else
++          if [ "$HAVE_CACA" != 'yes' ] && [ "$HAVE_SIXEL" != 'yes' ] &&
++-            [ "$HAVE_SDL" != 'yes' ] && [ "$HAVE_SDL2" != 'yes' ]; then
+++            [ "$HAVE_SDL" != 'yes' ] && [ "$HAVE_SDL2" != 'yes' ] &&
+++            [ "$HAVE_PPKMS" != 'yes' ]; then
++             add_opt RGUI no
++          fi
++          add_opt MATERIALUI no
++--- a/qb/config.params.sh
+++++ b/qb/config.params.sh
++@@ -99,6 +99,7 @@ HAVE_XINERAMA=auto         # Xinerama support
++ HAVE_KMS=auto              # KMS context support
++ C89_KMS=no
++ HAVE_PLAIN_DRM=no          # Plain DRM video support
+++HAVE_PPKMS=no              # KMS video support for chips without a GPU (scales on the CPU)
++ HAVE_EXYNOS=no             # Exynos video support
++ HAVE_DISPMANX=no           # Dispmanx video support
++ HAVE_SUNXI=no              # Sunxi video support
++--- a/tasks/task_translation.c
+++++ b/tasks/task_translation.c
++@@ -26,6 +26,7 @@
++ #endif
++ 
++ #include <encodings/base64.h>
+++#include <formats/image.h>
++ #include <formats/rbmp.h>
++ #include <formats/rpng.h>
++ #include <formats/rjson.h>
 diff --git a/packages/retroarch/pins.json b/packages/retroarch/pins.json
-index 210bdd6b296a5892bfee4d29da8994d21a43e49f..f4fa4a5b80d758bce2047faa32ea3c71c1f5bf3b 100644
+index 210bdd6b296a5892bfee4d29da8994d21a43e49f..0ea8b1eed6cff54d236779cf2df56b0a3d9b0c24 100644
 --- a/packages/retroarch/pins.json
 +++ b/packages/retroarch/pins.json
-@@ -38,6 +38,43 @@
+@@ -38,6 +38,56 @@
      "libc.so.6"
     ],
     "type": "ELF 64-bit LSB pie executable, ARM aarch64, stripped, interpreter /lib/ld-linux-aarch64.so.1"
@@ -1924,6 +4378,132 @@ index 210bdd6b296a5892bfee4d29da8994d21a43e49f..f4fa4a5b80d758bce2047faa32ea3c71
 +    "libc.so.6"
 +   ],
 +   "type": "ELF 64-bit LSB pie executable, ARM aarch64, stripped, interpreter /lib/ld-linux-aarch64.so.1"
++  },
++  "rk3506": {
++   "package": "retroarch",
++   "chip": "rk3506",
++   "output": "retroarch",
++   "build_id": "7d082d374f8d3f2cfade0bc8d861f6ac74511e04",
++   "needed": [
++    "libm.so.6",
++    "libasound.so.2",
++    "libdrm.so.2",
++    "libc.so.6"
++   ],
++   "type": "ELF 32-bit LSB pie executable, ARM, EABI5, stripped, interpreter /lib/ld-linux-armhf.so.3"
    }
   }
  }
+diff --git a/packages/retroarch/variants.sh b/packages/retroarch/variants.sh
+index d4149ec767c0367af128b912779f964cd8d14b04..a51442a6458a91c797e86ddcf504ce333d7bee40 100644
+--- a/packages/retroarch/variants.sh
++++ b/packages/retroarch/variants.sh
+@@ -1,5 +1,6 @@
+ # RetroArch's configure options. Sourced (POSIX sh) by packages/retroarch/build.sh: ra_flags ship prints
+-# the options of the shipping build, the pinned source and patches; RA_MAKE is what make gets.
++# the options of the shipping build, the pinned source and patches, ra_flags cpu the same for a chip without a GPU;
++# RA_MAKE is what make gets.
+ 
+ # Off: no such hardware, library or service on this device.
+ RA_NEVER="--disable-x11 --disable-wayland --disable-xrandr --disable-xinerama --disable-xshm --disable-xvideo \
+@@ -38,6 +39,12 @@ RA_GROUP_REST="--enable-7zip --enable-builtinflac --enable-chd --enable-zstd \
+ RA_GROUP_UI_SHIP="--enable-rgui --disable-xmb --disable-ozone --enable-gfx_widgets --enable-stb_font --enable-langextra \
+  --enable-audiomixer --enable-dr_mp3 --enable-stb_vorbis --enable-ibxm --enable-rwav"
+ 
++# cpu: no GPU, so PaperPlane's driver ppkms (patches/0015-*) in place of what needs OpenGL ES; it has no shaders,
++# overlays or widgets. Of two options for one thing configure takes the last.
++RA_CPU="--disable-opengles --disable-opengles3 --disable-egl --disable-kms --enable-ppkms \
++ --disable-opengl_core --disable-shaderpipeline --disable-slang --disable-builtinglslang --disable-spirv_cross \
++ --disable-overlay --disable-gfx_widgets"
++
+ # Cloud Sync off: Makefile.common turns it on for every Linux build, and configure has no option for it. It keeps one
+ # record for the save folder, and each system has a folder of its own here: after a game of one system, the saves of
+ # every other would count as deleted.
+@@ -46,6 +53,7 @@ RA_MAKE="HAVE_CLOUDSYNC=0"
+ ra_flags() {
+   case "$1" in
+     ship) echo "$RA_NEVER $RA_GROUP_NET $RA_GROUP_SLANG $RA_GROUP_UI_SHIP $RA_GROUP_REST" ;;
++    cpu) echo "$(ra_flags ship) $RA_CPU" ;;
+     *) echo "unknown RetroArch variant: $1" >&2; return 1 ;;
+   esac
+ }
+diff --git a/tools/pkg.py b/tools/pkg.py
+index f1f6925ab4dedbd32dfb0781ea9155093d6591b2..12a8199f3a339a7ffac96507e9b57461f5ebf119 100644
+--- a/tools/pkg.py
++++ b/tools/pkg.py
+@@ -15,7 +15,8 @@
+   python3 -I tools/pkg.py listing DIR           a Debian set tree's listing SHA-256 (tree_listing; the menu checks
+                                                 PaperPlane's glvnd trees with it)
+ 
+-PKG is a package's name, or NAME:CHIP for a package built per chip (its recipe's build.chips: retroarch:h700).
++PKG is a package's name, or NAME:CHIP for a package built per chip (its recipe's build.chips: retroarch:h700) or one
++that chips/<chip>/packages.json builds for its chip in another SDK (ppgrow:rk3506, a 32-bit build).
+ 
+ The cache is $PP_CACHE/build/<key>/ (default ~/.cache/paperplane), one folder per build: the outputs, build.json (what
+ the key was made from) and build.log. An entry is never changed or removed: new inputs make a new key. The key is the
+@@ -90,6 +91,24 @@ def split_target(target: str) -> tuple:
+     return name, chip or None
+ 
+ 
++def chip_packages(chip: str, root: str = ROOT) -> dict:
++    """{package: its build} of chips/<chip>/packages.json, for a chip that builds the packages its own way: each one's
++    kind (builds.<kind>: sdk, set and env, in place of the recipe's) and, optionally, more env and deps in place of the
++    recipe's. Empty for a chip without the file."""
++    path = os.path.join(root, "chips", chip, "packages.json")
++    if not os.path.isfile(path):
++        return {}
++    with open(path) as fh:
++        doc = json.load(fh)
++    out = {}
++    for name, item in doc["packages"].items():
++        kind = doc["builds"][item["build"]]
++        out[name] = dict(kind, env={**kind.get("env", {}), **item.get("env", {})})
++        if "deps" in item:
++            out[name]["deps"] = item["deps"]
++    return out
++
++
+ def chips_of(recipe: dict) -> list:
+     """The chips a recipe builds for (its build.chips), or [] for a recipe built once."""
+     return sorted((recipe.get("build") or {}).get("chips") or {})
+@@ -97,7 +116,7 @@ def chips_of(recipe: dict) -> list:
+ 
+ def load(target: str, root: str = ROOT) -> dict:
+     """The recipe of a target (NAME or NAME:CHIP). A recipe with build.chips needs a chip it names; one without takes
+-    none."""
++    none; either takes a chip whose packages.json has the package (chip_packages), whose build then goes in."""
+     name, chip = split_target(target)
+     path = recipe_path(name, root)
+     if not os.path.isfile(path):
+@@ -117,6 +136,11 @@ def load(target: str, root: str = ROOT) -> dict:
+     chips = build.get("chips")
+     if chips is not None and not (isinstance(chips, dict) and chips and all(isinstance(v, dict) for v in chips.values())):
+         raise PkgError(f"packages/{name}/package.json: build.chips is {{CHIP: {{NAME: VALUE}}}}")
++    own = chip_packages(chip, root).get(name) if chip and chip not in (chips or {}) else None
++    if own:
++        recipe["build"] = dict(build, chips={chip: {}}, sdk=own["sdk"], set=own["set"],
++                               deps=own.get("deps", build.get("deps")), env={**(build.get("env") or {}), **own["env"]})
++        return recipe
+     if chips and chip not in chips:
+         raise PkgError(f"{name} is built per chip: {name}:CHIP, CHIP one of {', '.join(sorted(chips))}")
+     if not chips and chip:
+@@ -536,7 +560,8 @@ def source_file(name: str, file: str, root: str = ROOT) -> str:
+ 
+ 
+ def packages(root: str = ROOT) -> list:
+-    """Every target with a build: a package's name, or NAME:CHIP for each chip of one built per chip."""
++    """Every target with a build: a package's name, or NAME:CHIP for each chip of one built per chip and for each chip
++    whose packages.json has it."""
+     folder = os.path.join(root, "packages")
+     out = []
+     for n in sorted(os.listdir(folder)):
+@@ -546,6 +571,9 @@ def packages(root: str = ROOT) -> list:
+                 recipe = json.load(fh)
+             if isinstance(recipe.get("build"), dict):
+                 out += [f"{n}:{c}" for c in chips_of(recipe)] or [n]
++    chips = os.path.join(root, "chips")
++    for chip in sorted(os.listdir(chips)) if os.path.isdir(chips) else []:
++        out += [f"{n}:{chip}" for n in sorted(chip_packages(chip, root))]
+     return out
+ 
+ 

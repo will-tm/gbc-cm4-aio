@@ -1,8 +1,182 @@
-system: a power switch in the text menu
+system: a power switch, a system on flash, Bluetooth on USB
 
-Switched off, the mainboard's power switch shuts down, so no screen uses the
-power key as a button.
+Switched off, the mainboard's power switch shuts down, so no screen of the text
+menu uses the power key as a button.
 
+The system can be on the mainboard's SPI NAND, a UBIFS volume that is only
+read. GAMES is the volume beside it, mounted before the frontend starts, and
+the card in the slot is the games card.
+
+The Bluetooth of a USB chip runs on the modules that Wi-Fi loads: ppbt has
+ppwifi load them, and a Wi-Fi that is switched off leaves them until Bluetooth
+is off too. The shell reads input events of a 32-bit kernel.
+
+diff --git a/system/lib/paperplane/boot.sh b/system/lib/paperplane/boot.sh
+index cc583dd39233435a0a3b9d5057a8479e4510127a..7339446bb6054c74820b635cbcc18639be729388 100755
+--- a/system/lib/paperplane/boot.sh
++++ b/system/lib/paperplane/boot.sh
+@@ -606,6 +606,13 @@ setup_backlight || note "backlight setup found no device"
+ games_setup_check
+ # A dirty GAMES is repaired before the frontend mounts it.
+ fat_marked_dirty 3 && "$LIB/fatrepair.sh" GAMES
++# A system on the board's flash: its GAMES is mounted here (a frontend mounts a card's itself), and the card in the
++# slot is the games card (the menu's src/features/gamescard.h).
++card_partition 3
++if [ "$PART_DEV" = ubi0:games ]; then
++    mount_games
++    export PP_GAMESCARD_DEV=/dev/mmcblk0
++fi
+ start_services
+ stamp services
+ 
+diff --git a/system/lib/paperplane/common.sh b/system/lib/paperplane/common.sh
+index c28a9c67ef300b26a8e479d705be447784a18016..bc9c6b0cb66418a742c332e57fc104670e0be3ad 100644
+--- a/system/lib/paperplane/common.sh
++++ b/system/lib/paperplane/common.sh
+@@ -133,12 +133,17 @@ note() {
+ 
+ # card_partition N: sets PART_DEV to partition N of the card that holds root=,
+ # which is /dev/mmcblk0p2 on the kernel command line. No fork.
++# A system on the board's flash (root=ubi0:system) has no such card: its GAMES, partition 3, is the UBI volume beside
++# it, and it has no other partition (PART_DEV empty). A card in the slot is the games card then.
+ card_partition() {
+     local word root
+     PART_DEV=
+     read_first_line "$PROC/cmdline"
+     for word in $LINE; do
+         case $word in
++            root=ubi0:system)
++                if [ "$1" = 3 ]; then PART_DEV=ubi0:games; fi
++                return 0 ;;
+             root=/dev/*p[0-9]) root=${word#root=}; PART_DEV=${root%p[0-9]}p$1 ;;
+         esac
+     done
+@@ -215,11 +220,19 @@ frontend_from_cmdline() {
+ # "Game.gba" and "GAME.GBA" exist side by side (fs/fat/inode.c warns "filesystem will be case
+ # sensitive!"; namei_vfat.c vfat_cmpi and dir.c fat_name_match fold through nls_io). Both
+ # tables are built in (CONFIG_NLS_ASCII=y, CONFIG_NLS_UTF8=y).
++# On the board's flash GAMES is a UBIFS.
++mount_games_at() {
++    card_partition 3
++    case $PART_DEV in
++        ubi0:*) mount -t ubifs -o rw,noatime "$PART_DEV" "$1" ;;
++        *) mount -t vfat -o rw,noatime,utf8,iocharset=ascii "$PART_DEV" "$1" ;;
++    esac
++}
++
+ mount_games() {
+     is_mounted /mnt/games && return 0
+     mark t_games_start
+-    card_partition 3
+-    mount -t vfat -o rw,noatime,utf8,iocharset=ascii "$PART_DEV" "$GAMES_MNT"
++    mount_games_at "$GAMES_MNT"
+     games_rc=$?
+     mark t_games_end
+     if [ "$games_rc" -ne 0 ]; then
+@@ -263,21 +276,23 @@ parse_input_devices() {
+     done
+ }
+ 
+-# parse_event B1 .. B24: decodes one 24-byte aarch64 struct input_event from
+-# decimal bytes. Layout: tv_sec u64, tv_usec u64, type u16, code u16, value s32,
+-# all little-endian. Sets EV_SEC EV_USEC EV_TYPE EV_CODE EV_VALUE. Returns 1
+-# unless it gets exactly 24 numbers.
++# parse_event B1 .. B24 (B16): decodes one struct input_event from decimal
++# bytes. Layout: tv_sec and tv_usec (u64 on aarch64, u32 on 32-bit ARM), type
++# u16, code u16, value s32, all little-endian. Sets EV_SEC EV_USEC EV_TYPE
++# EV_CODE EV_VALUE. Returns 1 unless it gets exactly 24 or 16 numbers.
+ parse_event() {
+-    [ "$#" -eq 24 ] || return 1
++    [ "$#" -eq 24 ] || [ "$#" -eq 16 ] || return 1
+     local pe_byte
+     for pe_byte in "$@"; do
+         is_uint "$pe_byte" || return 1
+     done
+     EV_SEC=$(( $1 | ($2 << 8) | ($3 << 16) | ($4 << 24) ))
+-    EV_USEC=$(( $9 | (${10} << 8) | (${11} << 16) | (${12} << 24) ))
+-    EV_TYPE=$(( ${17} | (${18} << 8) ))
+-    EV_CODE=$(( ${19} | (${20} << 8) ))
+-    EV_VALUE=$(( ${21} | (${22} << 8) | (${23} << 16) | (${24} << 24) ))
++    shift $(( ($# - 8) / 2 ))
++    EV_USEC=$(( $1 | ($2 << 8) | ($3 << 16) | ($4 << 24) ))
++    shift $(( $# - 8 ))
++    EV_TYPE=$(( $1 | ($2 << 8) ))
++    EV_CODE=$(( $3 | ($4 << 8) ))
++    EV_VALUE=$(( $5 | ($6 << 8) | ($7 << 16) | ($8 << 24) ))
+     if [ "$EV_VALUE" -ge 2147483648 ]; then
+         EV_VALUE=$(( EV_VALUE - 4294967296 ))
+     fi
+diff --git a/system/lib/paperplane/fatrepair.sh b/system/lib/paperplane/fatrepair.sh
+index ac19552979fdf9f04f1f9610a45af9f71a6fe2d4..16e52c0bcd738cbcd2857be7596395b843910f7f 100755
+--- a/system/lib/paperplane/fatrepair.sh
++++ b/system/lib/paperplane/fatrepair.sh
+@@ -11,7 +11,8 @@
+ # goes, but the volume keeps its flag until it has finished, so a stop part way is repaired the next time.
+ #
+ # Usage: fatrepair.sh GAMES|BOOT       repair p3 or p1 of the card if its flag is set
+-#        fatrepair.sh SD2 DEVICE [force]   the same for a partition of the card in the second slot (/dev/mmcblk1*);
++#        fatrepair.sh SD2 DEVICE [force]   the same for a partition of the card in the second slot (/dev/mmcblk1*), or
++#                                      in the only one with the system on the board's flash (/dev/mmcblk0*);
+ #                                      force: whatever its flag says (the kernel found damage while it was in use)
+ #        fatrepair.sh check FILE       exit 0 if FILE's flag is set (the exact rule; for tests)
+ 
+@@ -89,8 +90,10 @@ case $NAME in
+     GAMES) card_partition 3 ;;
+     BOOT) card_partition 1 ;;
+     SD2)
++        card_partition 1
++        case ${PART_DEV:+card} in card) slot=/dev/mmcblk1 ;; *) slot=/dev/mmcblk0 ;; esac
+         case ${2:-} in
+-            /dev/mmcblk1|/dev/mmcblk1p[0-9]) PART_DEV=$PAPERPLANE_ROOT$2 ;;
++            "$slot"|"$slot"p[0-9]) PART_DEV=$PAPERPLANE_ROOT$2 ;;
+             *) echo "fatrepair.sh: not in the second slot: ${2:-}" >&2; exit 2 ;;
+         esac ;;
+     *) echo "usage: fatrepair.sh GAMES|BOOT|SD2 DEVICE [force]" >&2; exit 2 ;;
+diff --git a/system/lib/paperplane/inputd.sh b/system/lib/paperplane/inputd.sh
+index e79475402a49054def01341a3f909836038b1bf3..f6541a6f5f69c0607e981d4ce19e89b8bee376de 100755
+--- a/system/lib/paperplane/inputd.sh
++++ b/system/lib/paperplane/inputd.sh
+@@ -5,8 +5,9 @@
+ #
+ # Each event costs one dd and one od. BusyBox od buffers stdout on a pipe and
+ # never flushes per block, so one long-lived od would hold events back. dd does
+-# a single read(fd, buf, 24), which evdev answers with exactly one event, and fd
+-# 3 stays open across events, so none are lost between reads.
++# a single read(fd, buf, 24), which evdev answers with exactly one event (24
++# bytes on aarch64, 16 on 32-bit ARM), and fd 3 stays open across events, so none
++# are lost between reads.
+ 
+ LIB=${PAPERPLANE_LIB:-/lib/paperplane}
+ . "$LIB/common.sh"
+diff --git a/system/lib/paperplane/logger.sh b/system/lib/paperplane/logger.sh
+index 67e7e754d097bebd542bb807aacc8070f0bb1595..f9c1e8ce06227b5e21ffafb2be26e9345f18495f 100755
+--- a/system/lib/paperplane/logger.sh
++++ b/system/lib/paperplane/logger.sh
+@@ -142,9 +142,8 @@ record_parts() {
+ 
+ # When /mnt/games is not mounted, a record mounts GAMES at GAMES_PRIVATE. A second mount of the same partition shares
+ # the kernel's superblock, so the menu can still mount /mnt/games meanwhile. Whichever mounts first sets the
+-# superblock's options, so these must match common.sh mount_games.
++# superblock's options, so both use common.sh mount_games_at.
+ GAMES_PRIVATE=$PAPERPLANE_ROOT/run/paperplane-games
+-GAMES_MOUNT_OPTS=rw,noatime,utf8,iocharset=ascii
+ # Where the last record went, for the failure screens: "games system-<n>", "boot boot-<m>" or "none".
+ RECORD_WHERE=$RUN_DIR/record_where
+ # The boot's log number, shared with the menu, which takes it the same way under the same lock.
+@@ -222,11 +221,11 @@ games_target() {
+         return 0
+     fi
+     card_partition 3
+-    [ -e "$PART_DEV" ] || { RECORD_FALLBACK='no GAMES partition'; return 1; }
++    [ -e "$PART_DEV" ] || [ "$PART_DEV" = ubi0:games ] || { RECORD_FALLBACK='no GAMES partition'; return 1; }
+     read_first_line "$SYS/class/block/${PART_DEV##*/}/size"
+     case $LINE in *[13579]) RECORD_FALLBACK='GAMES setup not finished'; return 1 ;; esac
+     mkdir -p "$GAMES_PRIVATE" 2>/dev/null
+-    if ! mount -t vfat -o "$GAMES_MOUNT_OPTS" "$PART_DEV" "$GAMES_PRIVATE"; then
++    if ! mount_games_at "$GAMES_PRIVATE"; then
+         RECORD_FALLBACK='cannot mount GAMES'
+         return 1
+     fi
 diff --git a/system/lib/paperplane/menu.sh b/system/lib/paperplane/menu.sh
 index 18123624af16b31fd58d397c4c00625141f7990b..161cf50e65dc983faca95fd27048ab8ea6aab6bc 100755
 --- a/system/lib/paperplane/menu.sh
@@ -89,3 +263,242 @@ index 18123624af16b31fd58d397c4c00625141f7990b..161cf50e65dc983faca95fd27048ab8e
      if [ "$4" -eq "$KEY_POWER" ]; then
          ev_ms=$(( $1 * 1000 + $2 / 1000 ))
          if [ "$5" -eq 1 ]; then
+diff --git a/system/lib/paperplane/ppbt b/system/lib/paperplane/ppbt
+index a6b2d4f6a031148dc507e3a3cac387faaff668ce..aa8496e3acd97dc263224a68bffd0633cc62a5c4 100755
+--- a/system/lib/paperplane/ppbt
++++ b/system/lib/paperplane/ppbt
+@@ -1,5 +1,5 @@
+ #!/bin/sh
+-# ppbt: PaperPlane's Bluetooth for game controllers and headphones, one command for every frontend, on the H700 images
++# ppbt: PaperPlane's Bluetooth for game controllers and headphones, one command for every frontend, on the images
+ # that have Bluetooth (/etc/ppbt/device.conf). Built like ppwifi.
+ #
+ #   ppbt status               key=value lines, from files only; returns at once
+@@ -45,6 +45,7 @@ LOG=$RUN_DIR/bt.log
+ ERR=$RUN_DIR/ppbt.err
+ LOCK=$R/lock
+ # ppwifi's lock and files: the Wi-Fi SDIO host powers the whole chip, Bluetooth too.
++WIFI=${PPWIFI_SELF:-$LIB/ppwifi}
+ WIFI_R=${PPWIFI_RUN:-$PAPERPLANE_ROOT/run/ppwifi}
+ WIFI_LOCK=$WIFI_R/lock
+ # The chip lock (ppwifi's chip_take): Wi-Fi's power-up and probe, and the moves of the Bluetooth enable line here.
+@@ -70,7 +71,8 @@ OD=${PPBT_OD:-od}
+ SH=${PPBT_SH:-/bin/sh}
+ BLUEALSAD=${PPBT_BLUEALSAD:-$PAPERPLANE_ROOT/usr/bin/bluealsad}
+ RELAY=${PPBT_AUDIO:-$PAPERPLANE_ROOT/usr/sbin/ppbt-audio}
+-PLUGIN=$PAPERPLANE_ROOT/usr/lib/aarch64-linux-gnu/alsa-lib/libasound_module_pcm_bluealsa.so
++# In the image's one library folder, usr/lib/<architecture>.
++for PLUGIN in "$PAPERPLANE_ROOT"/usr/lib/*/alsa-lib/libasound_module_pcm_bluealsa.so; do :; done
+ # The relay's folder (its volume file: the frontend's Bluetooth level) and BlueALSA's storage (tmpfs).
+ AR=${PPBT_AUDIO_RUN:-$PAPERPLANE_ROOT/run/ppbt-audio}
+ AUDIO_LOG=$RUN_DIR/bt-audio.log
+@@ -225,6 +227,7 @@ load_device() {
+     PPBT_MODULES=
+     PPBT_MODULE_FILES=
+     PPBT_RADIO_MODULE=
++    PPBT_USB=0
+     PPBT_HOST=
+     PPBT_HOST_MATCH=
+     PPBT_ENABLE_CHIP=
+@@ -495,6 +498,10 @@ chip_drop() {
+ # run/ppbt/host_by_ppbt; run/ppbt/needs_host says Bluetooth needs the host while it is on. ppwifi's host_unbind skips
+ # while needs_host exists, so a person's Wi-Fi off under Bluetooth leaves the host bound; ppbt off unbinds it when
+ # Wi-Fi is off, whoever bound it, with the driver folder ppwifi recorded.
++#
++# A USB chip (PPBT_USB=1) has no host to bind: Wi-Fi's modules, the USB host controller's among them, power it and give
++# it its firmware, for both sides. ppwifi loads them for Bluetooth (ppwifi radio on), leaves them loaded at a Wi-Fi off
++# while needs_host exists, and unloads them at Bluetooth's off when Wi-Fi is off (ppwifi radio off).
+ 
+ host_dev() {
+     HOST_DEV=
+@@ -544,6 +551,11 @@ sdio_function() {
+ host_need() {
+     local t drv n fn
+     : >"$R/needs_host"
++    if [ "$PPBT_USB" = 1 ]; then
++        HOST_STEP=usb
++        "$WIFI" radio on </dev/null >>"$ERR" 2>&1
++        return $?
++    fi
+     host_dev || { HOST_STEP=none; return 0; }
+     if [ -e "$HOST_DEV/driver" ]; then HOST_STEP=bound; return 0; fi
+     n=0
+@@ -603,6 +615,10 @@ host_need() {
+ host_release() {
+     local drv st w n
+     rm -f "$R/needs_host" "$R/host_by_ppbt"
++    if [ "$PPBT_USB" = 1 ]; then
++        "$WIFI" radio off </dev/null >>"$ERR" 2>&1
++        return 0
++    fi
+     host_bound || return 0
+     # A spent budget leaves the host bound: nothing waits then.
+     if spent; then blog "host_unbind skipped why=time"; return 0; fi
+diff --git a/system/lib/paperplane/ppwifi b/system/lib/paperplane/ppwifi
+index 352385ad525857485a5542b5b60b640c9ff395a9..e7257bcccb23948c278295246b4c93c01543499c 100755
+--- a/system/lib/paperplane/ppwifi
++++ b/system/lib/paperplane/ppwifi
+@@ -787,7 +787,8 @@ unload_pass() {
+ # running), helpers_ms (wpa_cli and udhcpc), wpa_ms (wpa_supplicant), ran= (the daemons found),
+ # killed= (those that needed KILL), slow_exit= (name:ms from its TERM, for a
+ # process that outlived KILL by more than 0.5 s and then ended), ip_ms, rmmod_ms= (module:ms,
+-# in unload order; "kept" at a power-off, MY_SRC shutdown, which unloads nothing). reloaded= (only when it ran): modules
++# in unload order; "kept" at a power-off, MY_SRC shutdown, and while a USB chip's Bluetooth is on, which unload
++# nothing). reloaded= (only when it ran): modules
+ # of the set loaded again after their unload (by someone else), which got one more pass.
+ do_off() {
+     local t0 t n m rev rc why wait_ms helpers_ms ran killed ip_ms rmmod_ms steps again kept
+@@ -873,6 +874,10 @@ do_off() {
+         # The power goes next: unloading the modules would only make the power-off longer.
+         kept=1
+         RMMOD_MS=kept
++    elif [ -n "${PPWIFI_USB_ID:-}" ] && [ -e "$PAPERPLANE_ROOT/run/ppbt/needs_host" ]; then
++        # The chip's Bluetooth side runs on these modules too: ppbt's off has them unloaded (cmd_radio).
++        kept=1
++        RMMOD_MS=kept
+     else
+         unload_pass
+         if [ -z "$UNLOAD_WHY" ] && [ -n "$LOADED" ]; then
+@@ -928,9 +933,39 @@ do_off() {
+     host_off_after_off
+ }
+ 
++# load_pass: the Wi-Fi modules that are not loaded, in load order, each up to T_INSMOD. Sets the caller's step: why it
++# stopped, empty when every one is in.
++load_pass() {
++    local m f rc t params
++    step=
++    set -- $PPWIFI_MODULE_FILES
++    for m in $PPWIFI_MODULES; do
++        f=$1
++        shift
++        superseded && { step=cancelled; break; }
++        is_loaded "$m" && continue
++        step="insmod $m"
++        # The device's load parameters (the wireless section's module_parameters): device.conf sets
++        # PPWIFI_PARAMS_<module> to name=value words the builder checked (letters, digits and
++        # _ . , : - only), so the name is safe in eval and the words need no quoting.
++        eval "params=\${PPWIFI_PARAMS_$m:-}"
++        now_ms; t=$NOW_MS
++        run_bounded "$T_INSMOD" "$INSMOD" "$PAPERPLANE_ROOT$f" $params
++        rc=$?
++        now_ms
++        wlog "insmod $m rc=$rc ms=$(( NOW_MS - t ))${params:+ params=$params}${LEFT:+ left=$LEFT}"
++        [ "$rc" -eq 0 ] && [ -n "$params" ] && testlog_on && param_readback "$m" $params
++        if [ "$rc" -ne 0 ] && ! is_loaded "$m"; then
++            [ "$TIMED_OUT" = 1 ] && step="insmod $m timed out" || step="insmod $m failed rc=$rc"
++            break
++        fi
++        step=
++    done
++}
++
+ # Loads, starts and returns 0 when wpa_supplicant runs, or ends fully off and returns 1.
+ do_on() {
+-    local t0 t m f rc step usb_ms iface_ms n params
++    local t0 t rc step usb_ms iface_ms n
+     now_ms; t0=$NOW_MS
+     rm -f "$R/error"
+     if flag asleep || flag shutdown; then
+@@ -966,29 +1001,7 @@ do_on() {
+         do_off
+         return 1
+     fi
+-    set -- $PPWIFI_MODULE_FILES
+-    for m in $PPWIFI_MODULES; do
+-        f=$1
+-        shift
+-        superseded && { step=cancelled; break; }
+-        is_loaded "$m" && continue
+-        step="insmod $m"
+-        # The device's load parameters (the wireless section's module_parameters): device.conf sets
+-        # PPWIFI_PARAMS_<module> to name=value words the builder checked (letters, digits and
+-        # _ . , : - only), so the name is safe in eval and the words need no quoting.
+-        eval "params=\${PPWIFI_PARAMS_$m:-}"
+-        now_ms; t=$NOW_MS
+-        run_bounded "$T_INSMOD" "$INSMOD" "$PAPERPLANE_ROOT$f" $params
+-        rc=$?
+-        now_ms
+-        wlog "insmod $m rc=$rc ms=$(( NOW_MS - t ))${params:+ params=$params}${LEFT:+ left=$LEFT}"
+-        [ "$rc" -eq 0 ] && [ -n "$params" ] && testlog_on && param_readback "$m" $params
+-        if [ "$rc" -ne 0 ] && ! is_loaded "$m"; then
+-            [ "$TIMED_OUT" = 1 ] && step="insmod $m timed out" || step="insmod $m failed rc=$rc"
+-            break
+-        fi
+-        step=
+-    done
++    load_pass
+     [ -z "$step" ] && probe_rebind
+     if [ -z "$step" ]; then
+         # The USB device and then the interface appear by themselves once the host
+@@ -1979,6 +1992,36 @@ cmd_boot() {
+     spawn reconcile
+ }
+ 
++# radio on|off: for ppbt, a USB chip's modules without Wi-Fi: they power the chip and give it its firmware, its
++# Bluetooth side's too. on: loaded, and the interface there (the firmware runs), up to T_IFACE; false when it can't.
++# off, at the end of Bluetooth's off: unloaded when Wi-Fi is off and not wanted on.
++cmd_radio() {
++    local step n
++    # A Wi-Fi request that comes meanwhile waits for the lock; only a power-off cancels this.
++    superseded() { flag shutdown; }
++    mkdir -p "$R"
++    take_lock "$T_LOCK_USER" || return 1
++    MY_SRC=bluetooth
++    step=
++    if [ "$1" = on ]; then
++        load_pass
++        n=0
++        while [ -z "$step" ] && [ ! -e "$SYS/class/net/$IFACE" ]; do
++            [ "$n" -ge "$T_IFACE" ] && step="no $IFACE"
++            sleep 0.1
++            n=$(( n + 1 ))
++        done
++        wlog "radio on${step:+ failed step=\"$step\"}"
++    else
++        read_state
++        read_want
++        loaded_modules
++        if [ "$STATE" = off ] && [ "$WANT" != on ] && [ -n "$LOADED" ]; then do_off; fi
++    fi
++    drop_lock
++    [ -z "$step" ]
++}
++
+ # ------------------------------------------------------------------ status
+ 
+ cmd_status() {
+@@ -2740,6 +2783,8 @@ case $cmd in
+     resume) cmd_resume ;;
+     shutdown) cmd_shutdown; exit $? ;;
+     boot) cmd_boot "${1:-}" ;;
++    # From ppbt: a USB chip's modules for its Bluetooth side.
++    radio) cmd_radio "${1:-}"; exit $? ;;
+     # From ppwifi-event.sh on CONNECTED: DHCP (dhcp_check) and the summary.
+     __connected) cmd_connected ;;
+     selftest) [ -r "$TEST_FILE" ] || { printf 'no %s\n' "$TEST_FILE" >&2; exit 2; }; : >"$R/active"; spawn selftest ;;
+diff --git a/system/lib/paperplane/shutdown.sh b/system/lib/paperplane/shutdown.sh
+index 5fdbf88662a367f93a57721248856227a7428ccf..c4bc0f3acf0ee5fe7ed2c45f22c3f46438d443fe 100755
+--- a/system/lib/paperplane/shutdown.sh
++++ b/system/lib/paperplane/shutdown.sh
+@@ -575,8 +575,9 @@ unmount_games() {
+     kmsg "pp_shutdown: game partition unmount: $UNMOUNT_RESULT"
+ }
+ 
+-# CARD_LEFT: the boot card's partitions and the games card still mounted, as dev:mountpoint:rw|ro words, but not the
+-# read-only root (/dev/root at /, which is never touched; a writable root is listed as :root).
++# CARD_LEFT: the boot card's partitions (or the flash's volumes) and the games card still mounted, as
++# dev:mountpoint:rw|ro words, but not the read-only root (/dev/root at /, which is never touched; a writable root is
++# listed as :root).
+ card_left() {
+     local prefix dev path fs opts rest st
+     CARD_LEFT=
+@@ -585,7 +586,7 @@ card_left() {
+     prefix=${prefix%1}
+     [ -r "$PROC/mounts" ] || return 0
+     while read -r dev path fs opts rest; do
+-        case $dev in "$prefix"[0-9]*|"${GAMES_CARD_DEV:-/dev/root}"|/dev/root) ;; *) continue ;; esac
++        case $dev in "$prefix"[0-9]*|ubi0:*|"${GAMES_CARD_DEV:-/dev/root}"|/dev/root) ;; *) continue ;; esac
+         if opt_has "$opts" rw; then st=rw; elif opt_has "$opts" ro; then st=ro; else st=rw; fi
+         if [ "$path" = / ]; then
+             [ "$st" = rw ] && CARD_LEFT="$CARD_LEFT $dev:$path:rw:root"

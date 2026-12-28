@@ -1,27 +1,38 @@
-menu: the mainboard with either Compute Module
+menu: the GBC AIO mainboards
 
-src/chip/cm4/ has what is the same with both: the buttons, the battery and the
-sound. A chip can name what to press for X and Y, which the shell does not
+src/chip/cm4/ has what is the same on all of them: the buttons, the battery and
+the sound. A chip can name what to press for X and Y, which the shell does not
 have: Select held with A or B. The DAC has no volume control, so the menu makes
 a mixer control that alsa-lib's softvol scales every program's sound by. The
 DAC also powers down when its clocks stop, so the stream of the button sounds
 runs on with silence. The power switch shuts down at once, in a game too, and
 there is no sleep.
 
+A chip can leave systems out. With less than 256 MB of memory the menu keeps
+fewer covers, and none while a game runs. A display without overlay planes
+shows the game switcher in the game's place. The carousel's NEON loops are for
+32-bit ARM too.
+
 diff --git a/Makefile b/Makefile
-index 58d865e4125b789ddec8b34c7f914b1ae71ebbd6..01e59a985a0e3c34e6913ab3c4742ac0cd927821 100644
+index 58d865e4125b789ddec8b34c7f914b1ae71ebbd6..4ddc127cadb23d32c3b2d29a0cbc2fb66f28cc29 100644
 --- a/Makefile
 +++ b/Makefile
-@@ -11,18 +11,22 @@
+@@ -7,22 +7,27 @@
+ # is in every binary and runs on its chip only; what differs between devices is their facts file
+ # (src/core/device_facts.h). Every folder of src/ is on the include path (INC): a file includes another by its name.
+ # PLATFORM picks only the host build's chip ($PP_CHIP overrides it) and the output folders; the device binary is the
+-# same for both:
++# same for all, but for the RK3506's, which is 32-bit:
  #   rk3326   the A10 Mini V4 and the R36S: out/device/ and out/host/. The default.
  #   h700     the Anbernic H700 handhelds: out/device-h700/ and out/host-h700/ (the names the scripts
  #            and tests read; the binaries take any size).
 +#   rk3566   the GBC CM4 AIO with an Orange Pi CM4, and
 +#   bcm2711  with a Raspberry Pi CM4: out/device-<chip>/ and out/host-<chip>/.
++#   rk3506   the GBC AIO with an RK3506G2 (ARMv7): out/device-rk3506/ and out/host-rk3506/.
  PLATFORM ?= rk3326
  CHIP_SRC = src/core/chip.c src/chip/mainline/kernel_mainline.c src/chip/rk3326/chip_rk3326.c src/chip/rk3326/kernel_rk3326_mainline.c \
    src/chip/h700/chip_h700.c src/chip/h700/kernel_h700_mainline.c src/chip/h700/readahead.c src/chip/h700/sleep_h700.c \
-+  src/chip/rk3566/chip_rk3566.c src/chip/bcm2711/chip_bcm2711.c src/chip/cm4/kernel_cm4_mainline.c \
++  src/chip/rk3566/chip_rk3566.c src/chip/bcm2711/chip_bcm2711.c src/chip/rk3506/chip_rk3506.c src/chip/cm4/kernel_cm4_mainline.c \
    src/features/bt.c src/features/bt_screen.c src/chip/h700/hdmi_h700.c src/features/ports.c src/features/port_mounts.c
  CHIP_HOOKS = src/core/chip_hooks.c
  PLAT_SRC_DEVICE = $(CHIP_SRC) $(CHIP_HOOKS)
@@ -32,14 +43,14 @@ index 58d865e4125b789ddec8b34c7f914b1ae71ebbd6..01e59a985a0e3c34e6913ab3c4742ac0
 -# the RK3326's Cortex-A35 runs the same ARMv8.0-A code (with CRC, as both flags set). The media helper (below) stays
 -# one build per chip, with the chip's own flag (MEDIA_MCPU).
 +CHIP_TABLES = src/core/chip.c src/chip/rk3326/chip_rk3326.c src/chip/h700/chip_h700.c src/chip/rk3566/chip_rk3566.c \
-+  src/chip/bcm2711/chip_bcm2711.c
-+# One CPU flag for the menu on every chip: the H700's Cortex-A53 (CPU part 0xd03 in /proc/cpuinfo);
++  src/chip/bcm2711/chip_bcm2711.c src/chip/rk3506/chip_rk3506.c
++# One CPU flag for the menu on every 64-bit chip: the H700's Cortex-A53 (CPU part 0xd03 in /proc/cpuinfo);
 +# the RK3326's Cortex-A35, the RK3566's Cortex-A55 and the BCM2711's Cortex-A72 run the same ARMv8.0-A code (with CRC,
 +# as their flags set). The media helper (below) stays one build per chip, with the chip's own flag (MEDIA_MCPU).
  MCPU = -mcpu=cortex-a53
  ifeq ($(PLATFORM),rk3326)
  HOST_CHIP = -DPP_HOST_CHIP=pp_chip_rk3326
-@@ -34,8 +38,21 @@ HOST_CHIP = -DPP_HOST_CHIP=pp_chip_h700
+@@ -34,8 +39,28 @@ HOST_CHIP = -DPP_HOST_CHIP=pp_chip_h700
  DEVOUT = out/device-$(PLATFORM)
  HOSTOUT ?= out/host-$(PLATFORM)
  MEDIA_MCPU = -mcpu=cortex-a53
@@ -56,13 +67,20 @@ index 58d865e4125b789ddec8b34c7f914b1ae71ebbd6..01e59a985a0e3c34e6913ab3c4742ac0
 +HOSTOUT ?= out/host-$(PLATFORM)
 +MEDIA_MCPU = -mcpu=cortex-a72
 +MEDIA_CORE = -a72
++else ifeq ($(PLATFORM),rk3506)
++HOST_CHIP = -DPP_HOST_CHIP=pp_chip_rk3506
++MCPU = -mcpu=cortex-a7 -mfpu=neon-vfpv4
++DEVOUT = out/device-$(PLATFORM)
++HOSTOUT ?= out/host-$(PLATFORM)
++MEDIA_MCPU = $(MCPU)
++MEDIA_CORE = -a7
  else
 -$(error PLATFORM must be rk3326 (the A10 Mini V4 and the R36S) or h700)
-+$(error PLATFORM must be rk3326 (the A10 Mini V4 and the R36S), h700, rk3566 or bcm2711)
++$(error PLATFORM must be rk3326 (the A10 Mini V4 and the R36S), h700, rk3566, bcm2711 or rk3506)
  endif
  # testlog.c: the test boot's word, pp_testlog=1 (src/core/testlog.h), every platform; read after the first frame.
  # device_facts.c: the device's facts file (src/core/device_facts.h), every platform; read after the first frame.
-@@ -131,7 +148,7 @@ SRC_UNIT = $(UNIT_TESTS) src/core/settings.c src/core/lang.c src/core/tz.c src/c
+@@ -131,7 +156,7 @@ SRC_UNIT = $(UNIT_TESTS) src/core/settings.c src/core/lang.c src/core/tz.c src/c
  HDR = $(wildcard src/*/*.h src/*/*/*.h src/*/*.inc src/*/*.pin)
  # src/'s folders on the include path (above).
  INC = -Isrc/core -Isrc/features -Isrc/platform/linux -Isrc/platform/host -Isrc/chip/mainline -Isrc/chip/rk3326 \
@@ -71,14 +89,48 @@ index 58d865e4125b789ddec8b34c7f914b1ae71ebbd6..01e59a985a0e3c34e6913ab3c4742ac0
  
  WARN = -Wall -Wextra -Wno-unused-parameter
  # The commit the menu is built from, shown in Settings and logged: its hash (12 digits) and -dirty, never a tag
-@@ -243,27 +260,20 @@ h700-mainline-check:
+@@ -171,14 +196,15 @@ out/lang/%.mo: lang/%.po lang/menu.pot scripts/lang_mo.py
+ lang: $(patsubst lang/%.po,out/lang/%.mo,$(LANG_PO))
+ 
+ # With the RK3326 as the chip (chip.c's default): its battery files, device tree and built-in facts are what the tests
+-# check.
++# check. RUN: what runs the built program (a colon: nothing, as when it is another machine's).
++RUN ?=
+ $(HOSTOUT)/pp-unit: $(SRC_UNIT) $(HDR) tests/unit/unit.h $(THEMEC_SRC) $(THEMEC_HDR)
+ 	mkdir -p $(HOSTOUT)
+ 	$(CC) -std=gnu11 -O1 -g $(WARN) $(SAN) $(THEMEC_ID_DEF) $(INC) -DPP_FO_TEST_HOOKS -pthread -o $@ $(SRC_UNIT) $(CHIP_TABLES) -lm
+ 
+ unit: $(HOSTOUT)/pp-unit
+ 	@[ "$(PLATFORM)" = rk3326 ] || { echo "make unit: rk3326 only (its battery and device tree tests are the RK3326's)"; exit 1; }
+-	$(HOSTOUT)/pp-unit
++	$(RUN) $(HOSTOUT)/pp-unit
+ 
+ # Static with musl: no loader, no libraries to read from the card. -Wl,-z,norelro and
+ # no PIE keep the kernel's work at exec down to mapping one file.
+@@ -189,13 +215,13 @@ device:
+ 
+ .PHONY: lang host device shim unit
+ 
+-# arm64 Linux only (tests/run_tests_linux.sh): the carousel's NEON row loops against the C ones, and its
++# Linux only, for arm64 and ARMv7 (tests/run_tests_linux.sh): the carousel's NEON row loops against the C ones, and its
+ # whole-frame copy against blit.c's.
+ gfx-check:
+ 	mkdir -p out/gfx-check
+ 	$(CC) -std=gnu11 -O1 $(WARN) $(INC) -o out/gfx-check/gfx-check bench/gfx_check.c src/features/gfx_rows.c src/core/blit.c src/core/blit_turn.c src/core/screen.c src/core/layout.c src/core/draw.c src/core/cjk.c src/core/cellfont.c src/core/hints.c src/core/lang.c src/core/log.c \
+ 	  $(CHIP_TABLES)
+-	out/gfx-check/gfx-check
++	$(RUN) out/gfx-check/gfx-check
+ 
+ # The games card on real file systems (tests/gamescard_check.c): Linux only, in a privileged container.
+ gamescard-check:
+@@ -243,27 +269,20 @@ h700-mainline-check:
  # fact PP_CAP_SPEAKER_WARMUP: not the V4). Its test-boot lines are logged only with pp_testlog=1
  # (src/helper/pp_media.c says which). PLATFORM=h700: for the Cortex-A53, against ffmpeg and
  # tinyalsa built for it from the same pinned archives (scripts/build_media.sh: out/ffmpeg-a53,
 -# out/tinyalsa-a53), into out/device-h700/pp-media. The cover cache's files are LZ4 HC compressed with the vendored
 -# LZ4 (third_party/lz4, as the theme converter).
-+# out/tinyalsa-a53), into out/device-h700/pp-media; rk3566 (-a55) and bcm2711 (-a72) the same way. The cover cache's
-+# files are LZ4 HC compressed with the vendored LZ4 (third_party/lz4, as the theme converter).
++# out/tinyalsa-a53), into out/device-h700/pp-media; rk3566 (-a55), bcm2711 (-a72) and rk3506 (-a7) the same way. The
++# cover cache's files are LZ4 HC compressed with the vendored LZ4 (third_party/lz4, as the theme converter).
  MEDIA_SRC = src/helper/pp_media.c third_party/lz4/lz4.c third_party/lz4/lz4hc.c
 -MEDIA_HDR = src/features/media_proto.h src/features/ppc.h src/core/version.h third_party/lz4/lz4.h third_party/lz4/lz4hc.h
 -ifeq ($(PLATFORM),h700)
@@ -106,9 +158,40 @@ index 58d865e4125b789ddec8b34c7f914b1ae71ebbd6..01e59a985a0e3c34e6913ab3c4742ac0
  
  $(HOSTOUT)/pp-media-host: $(MEDIA_SRC) $(MEDIA_HDR)
  	mkdir -p $(HOSTOUT)
+@@ -275,7 +294,7 @@ media-host: $(HOSTOUT)/pp-media-host
+ .PHONY: media media-host
+ 
+ # The theme converter, ppthemec (tools/themec/themec.h): host (our build's scripts/build_theme.py and the converter's
+-# tests: tests/run_themec.sh), with the sanitizers as the host build; device (static musl aarch64, beside pp-menu as
++# tests: tests/run_themec.sh), with the sanitizers as the host build; device (static musl, beside pp-menu as
+ # bin/ppthemec on the image: community themes), built with the menu by scripts/build_menu.sh. Pure C: the shared theme
+ # code (src/features/theme.c, themev2.c, src/core/systems.c) and the vendored stb_image, stb_truetype and LZ4
+ # (third_party/, pinned in third_party/pins.json), nothing else. -ffp-contract=off: the glyphs' floating-point sums
+@@ -303,8 +322,8 @@ themec-device:
+ # The scraper, pp-scrape (src/scrape/pp_scrape.c): ScreenScraper's games, media and texts for Settings > Apps >
+ # Scraper. Pure C with the menu's listing and systems table; the image's curl does the HTTPS (src/scrape/ss_http.h).
+ # Its developer key comes from a header scripts/ss_key.py writes (out/gen/ss_key.h, from the key file outside every
+-# repository; without one the header says there is none and the menu shows no Scraper row). Device: static musl
+-# aarch64, beside pp-menu as bin/pp-scrape, built with the menu by scripts/build_menu.sh. scrape-host: the tests'
++# repository; without one the header says there is none and the menu shows no Scraper row). Device: static
++# musl, beside pp-menu as bin/pp-scrape, built with the menu by scripts/build_menu.sh. scrape-host: the tests'
+ # build, with the sanitizers, a fixed stand-in key (tests/scrape/fake-key.env) and PP_SCRAPE_TEST (its server, CA,
+ # curl and waits from the environment: never in a device build).
+ SCRAPE_SRC = src/scrape/pp_scrape.c src/scrape/ss_json.c src/scrape/ss_ident.c src/scrape/ss_gamelist.c src/scrape/ss_game.c \
+@@ -342,8 +361,8 @@ scrape-device:
+ .PHONY: scrape-host scrape-device
+ 
+ # RetroAchievements' helper, pp-raproxy (src/raproxy/pp_raproxy.c): the login, the server the emulators talk to and the
+-# offline unlocks, for Settings > Apps > RetroAchievements. The scraper's curl, JSON and file helpers. Device: static musl
+-# aarch64, beside pp-menu as bin/pp-raproxy (scripts/build_menu.sh). raproxy-host: the tests' build, with the sanitizers
++# offline unlocks, for Settings > Apps > RetroAchievements. The scraper's curl, JSON and file helpers. Device: static
++# musl, beside pp-menu as bin/pp-raproxy (scripts/build_menu.sh). raproxy-host: the tests' build, with the sanitizers
+ # and PP_RAPROXY_TEST (its server, CA, curl, clock and waits from the environment: never in a device build).
+ RAPROXY_SRC = src/raproxy/pp_raproxy.c src/raproxy/rap_text.c src/raproxy/rap_store.c src/scrape/ss_http.c src/scrape/ss_json.c \
+   src/scrape/ss_util.c
 diff --git a/src/chip/cm4/kernel_cm4_mainline.c b/src/chip/cm4/kernel_cm4_mainline.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..6342e28312ca97049da9349f6e21f6a4efc086d1
+index 0000000000000000000000000000000000000000..2c77054a57ea0aced11fa793b8b76a2c12b7ac35
 --- /dev/null
 +++ b/src/chip/cm4/kernel_cm4_mainline.c
 @@ -0,0 +1,108 @@
@@ -151,7 +234,7 @@ index 0000000000000000000000000000000000000000..6342e28312ca97049da9349f6e21f6a4
 +static void sound_modules(void)
 +{
 +	const char *const set[] = { pp_chip->i2s_module, PP_CM4_SOUND_MODULES };
-+	pp_module_set("sound", set, (int)(sizeof set / sizeof set[0]));
++	if (pp_chip->i2s_module) pp_module_set("sound", set, (int)(sizeof set / sizeof set[0]));
 +}
 +
 +#ifndef PP_HOST
@@ -222,18 +305,19 @@ index 0000000000000000000000000000000000000000..6342e28312ca97049da9349f6e21f6a4
 +}
 diff --git a/src/chip/cm4/kernel_cm4_mainline.h b/src/chip/cm4/kernel_cm4_mainline.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..4de2325f6324bcdbc9d49f043b72d5f8d55ff4dd
+index 0000000000000000000000000000000000000000..9eeb6d1c68544d37847e6dd2641daab2b47f8f8d
 --- /dev/null
 +++ b/src/chip/cm4/kernel_cm4_mainline.h
-@@ -0,0 +1,79 @@
+@@ -0,0 +1,81 @@
 +/* SPDX-License-Identifier: GPL-3.0-or-later */
 +/* PaperPlane menu: what Linux 7.2 gives the GBC CM4 AIO, a mainboard for a Compute Module 4 in a Game Boy Color shell,
-+ * with an Orange Pi CM4 (RK3566, Makefile PLATFORM=rk3566) or a Raspberry Pi CM4 (BCM2711, PLATFORM=bcm2711). The board
-+ * and so its buttons, sound, light and battery are the same with both: they are here and in kernel_cm4_mainline.c. What
-+ * differs, the display's DRM driver, the GPU and the I2S controller's module, is in the chips' tables (chip_rk3566.c,
-+ * chip_bcm2711.c). The light, the CPU and rtc0's alarm are platform_linux.c's code, as the RK3326's.
++ * with an Orange Pi CM4 (RK3566, Makefile PLATFORM=rk3566) or a Raspberry Pi CM4 (BCM2711, PLATFORM=bcm2711), and the
++ * GBC AIO, the same mainboard with an RK3506G2 in the module's place (PLATFORM=rk3506). The board and so its buttons,
++ * sound, light and battery are the same with all three: they are here and in kernel_cm4_mainline.c. What differs, the
++ * display's DRM driver, the GPU and the I2S controller's module, is in the chips' tables (chip_rk3566.c, chip_bcm2711.c,
++ * chip_rk3506.c). The light, the CPU and rtc0's alarm are platform_linux.c's code, as the RK3326's.
 + *
-+ * Kernel facts are from the pinned linux-7.2 tree and PaperPlane's device trees and kernels for the two chips
++ * Kernel facts are from the pinned linux-7.2 tree and PaperPlane's device trees and kernels for the three chips
 + * (chips/<chip>/kernel/). */
 +#ifndef PP_KERNEL_CM4_MAINLINE_H
 +#define PP_KERNEL_CM4_MAINLINE_H
@@ -282,13 +366,14 @@ index 0000000000000000000000000000000000000000..4de2325f6324bcdbc9d49f043b72d5f8
 +
 +/* The GPU's thread (kernel_mainline.h): modprobe of the chip's GPU module, then its devfreq governor to "performance".
 + * The RK3566's Mali-G52 (Panfrost) has one; the BCM2711's V3D has none, its clock is the firmware's. Then the random
-+ * pool, for the shader cache. */
++ * pool, for the shader cache. The RK3506 has no GPU: its fact PP_GPU_MODULES is empty, so the thread never starts. */
 +
 +/* ---- sound ---- */
 +
-+/* A PCM5102A on I2S, a DAC with neither a control bus nor a volume, as an ALSA simple card. All its drivers are modules:
-+ * the first sound set-up (worker.c hardware_setup, after the first frame) loads them, once, before it opens the card:
-+ * modprobe -a <the chip's i2s_module> snd_soc_pcm5102a snd_soc_simple_card.
++/* A PCM5102A (the GBC AIO: a PCM5100A) on I2S, a DAC with neither a control bus nor a volume, as an ALSA simple card. On
++ * the Compute Modules all its drivers are modules: the first sound set-up (worker.c hardware_setup, after the first
++ * frame) loads them, once, before it opens the card: modprobe -a <the chip's i2s_module> snd_soc_pcm5102a
++ * snd_soc_simple_card. The RK3506's kernel has them built in.
 + * The volume is softvol.h's: pp_audio_setup makes the control, at level 0, and pp_volume_set writes the level.
 + * The DAC and its line driver power down as soon as its bit and word clocks stop, and power up again only once they have
 + * run for a while (TI SLAS859C, 11.5.2): a tick of the menu's would be over by then, so the button sounds' stream runs
@@ -306,15 +391,15 @@ index 0000000000000000000000000000000000000000..4de2325f6324bcdbc9d49f043b72d5f8
 +
 +#endif
 diff --git a/src/chip/h700/readahead.c b/src/chip/h700/readahead.c
-index 88f1d8d7737af85572fb8cf39ad1261984647b9b..00442beb93ab23b3b256da460118d53a39d61e7b 100644
+index 88f1d8d7737af85572fb8cf39ad1261984647b9b..69d64e9cde69389d47edf1850d85253896ba18d1 100644
 --- a/src/chip/h700/readahead.c
 +++ b/src/chip/h700/readahead.c
 @@ -1,6 +1,6 @@
  /* SPDX-License-Identifier: GPL-3.0-or-later */
 -/* PaperPlane menu: read-ahead for the first game after a boot (readahead.h), run on the H700 only (the device's fact
 - * PP_CAP_READAHEAD).
-+/* PaperPlane menu: read-ahead for the first game after a boot (readahead.h), run on the H700 and the CM4 chips, whose
-+ * images have the same libraries (the device's fact PP_CAP_READAHEAD).
++/* PaperPlane menu: read-ahead for the first game after a boot (readahead.h), run on the H700 and the CM4 chips (the
++ * device's fact PP_CAP_READAHEAD). Their images have the same libraries, the RK3506's the 32-bit ones and no Mesa.
   *
   * Why: the first launch after a boot reads its programs from the card, about 2 s more than a later launch.
   * Those files are read here first,
@@ -336,7 +421,51 @@ index 88f1d8d7737af85572fb8cf39ad1261984647b9b..00442beb93ab23b3b256da460118d53a
  	return NULL;
  }
  
-@@ -438,9 +438,9 @@ static void *ra_main(void *arg)
+@@ -278,18 +278,25 @@ static void make_list(int *missing)
+ 		"libstdc++.so.6", "libm.so.6", "libmvec.so.1", "libgcc_s.so.1", "libc.so.6",
+ 	};
+ 	static const char *const after[] = { "libz.so.1", "gbm/dri_gbm.so" };
++	/* the RK3506's: the loader, RetroArch's DT_NEEDED and the C++ cores' library */
++	static const char *const arm[] = {
++		"ld-linux-armhf.so.3", "libm.so.6", "libasound.so.2", "libdrm.so.2", "libgcc_s.so.1", "libc.so.6", "libstdc++.so.6",
++	};
++	const int is_arm = pp_chip->id == PP_CHIP_ID_RK3506;
++	const char *const *names = is_arm ? arm : before;
++	const size_t nnames = is_arm ? sizeof arm / sizeof arm[0] : sizeof before / sizeof before[0];
+ 	const char *root = pp_env("PP_READAHEAD_ROOT", "");
+ 	char lib[300], path[600];
+ 	errno = 0;
+-	snprintf(lib, sizeof lib, "%s/usr/lib/aarch64-linux-gnu", root);
++	snprintf(lib, sizeof lib, "%s/usr/lib/%s", root, is_arm ? "arm-linux-gnueabihf" : "aarch64-linux-gnu");
+ 	add(pp_env("PP_RETROARCH", "/frontend/paperplane/retroarch"), missing);
+-	for (size_t i = 0; i < sizeof before / sizeof before[0]; i++) {
+-		snprintf(path, sizeof path, "%s/%s", lib, before[i]);
++	for (size_t i = 0; i < nnames; i++) {
++		snprintf(path, sizeof path, "%s/%s", lib, names[i]);
+ 		errno = 0;
+ 		add(path, missing);
+ 	}
+ 	/* Mesa's libgallium-<version>.so, the one name with a version in it: as the folder has it. */
+-	DIR *d = opendir(lib);
++	DIR *d = is_arm ? NULL : opendir(lib);
+ 	int gallium = 0;
+ 	for (struct dirent *e; d && (e = readdir(d));) {
+ 		size_t n = strlen(e->d_name);
+@@ -300,11 +307,11 @@ static void make_list(int *missing)
+ 		gallium++;
+ 	}
+ 	if (d) closedir(d);
+-	if (!gallium) {
++	if (!is_arm && !gallium) {
+ 		(*missing)++;
+ 		pp_log_event("readahead", "skip path='%s/libgallium-*.so' error=not found", lib);
+ 	}
+-	for (size_t i = 0; i < sizeof after / sizeof after[0]; i++) {
++	for (size_t i = 0; !is_arm && i < sizeof after / sizeof after[0]; i++) {
+ 		snprintf(path, sizeof path, "%s/%s", lib, after[i]);
+ 		errno = 0;
+ 		add(path, missing);
+@@ -438,9 +445,9 @@ static void *ra_main(void *arg)
  		long ra_kb;
  		queue_info(sched, sizeof sched, &ra_kb);
  		t0 = pp_now_ms();
@@ -348,7 +477,7 @@ index 88f1d8d7737af85572fb8cf39ad1261984647b9b..00442beb93ab23b3b256da460118d53a
  		             (unsigned long long)(t0 - t_thread), PP_RA_CHUNK, nice_rc, ioprio_rc, sched, ra_kb);
  	}
  
-@@ -502,7 +502,7 @@ static void *ra_main(void *arg)
+@@ -502,7 +509,7 @@ static void *ra_main(void *arg)
  
  void pp_readahead_start(void)
  {
@@ -432,7 +561,7 @@ index d66621ce7ece8ba89e2c2159835dba7347c51005..4702aa5dca826b8b8373dfd92a0cd70d
 +	if (pp_diag_or_test()) pp_log_event("random_pool", "ready=%d ms=%llu", ready, (unsigned long long)(pp_now_ms() - t0));
 +}
 diff --git a/src/chip/mainline/kernel_mainline.h b/src/chip/mainline/kernel_mainline.h
-index 6b8802dff7de3328d22b1d89b0d407d8e2f730f1..3150015dd70de0f970daaf4023bb19bc2cc424e7 100644
+index 6b8802dff7de3328d22b1d89b0d407d8e2f730f1..07f2a49498cc84434c37c79089dab4c0641618dd 100644
 --- a/src/chip/mainline/kernel_mainline.h
 +++ b/src/chip/mainline/kernel_mainline.h
 @@ -50,6 +50,15 @@ int pp_modules_load(const char *const *modules, int n, char *out, size_t len);
@@ -457,7 +586,7 @@ index 6b8802dff7de3328d22b1d89b0d407d8e2f730f1..3150015dd70de0f970daaf4023bb19bc
   *   RK3326  nothing: the GPU's and the memory's governors are "performance" for every game and the menu already
 - *           (kernel_rk3326_mainline.h, platform.h pp_performance_on). */
 + *           (kernel_rk3326_mainline.h, platform.h pp_performance_on).
-+ *   RK3566, BCM2711  nothing either (kernel_cm4_mainline.h). */
++ *   RK3566, BCM2711, RK3506  nothing either (kernel_cm4_mainline.h). */
  void pp_gpu_game_top(int on);
  
  /* ---- the GPU before a sleep ---- */
@@ -602,15 +731,28 @@ index 60b56f274aa5a66bd4265b8ea28a2651ae7ed186..7fcf26265c03764b9471b62cca8e70f8
  }
  
  /* ---- test boots: the GPU's state at a launch (kernel_rk3326_mainline.h) ---- */
+diff --git a/src/core/blit_turn.c b/src/core/blit_turn.c
+index 320d50d18de39a27370d5919931e3776e8f6b668..021cd9bba2922c677d1eb362f05e16da52a4e3ed 100644
+--- a/src/core/blit_turn.c
++++ b/src/core/blit_turn.c
+@@ -7,7 +7,7 @@
+ 
+ #include <string.h>
+ 
+-#if defined(__aarch64__)
++#if defined(__ARM_NEON)
+ #include <arm_neon.h>
+ #define PP_TURN_HAVE_NEON 1
+ #endif
 diff --git a/src/core/chip.c b/src/core/chip.c
-index eef7dde61f134b5eb74badcf3ba582a3629bbdbd..16f3c0d05de985ff6b03bf15232c729f7e51993a 100644
+index eef7dde61f134b5eb74badcf3ba582a3629bbdbd..d2de19613340fc37193e5e2a1b8f78b323d6d02c 100644
 --- a/src/core/chip.c
 +++ b/src/core/chip.c
 @@ -13,6 +13,8 @@
  
  const struct pp_chip *pp_chip = &pp_chip_rk3326;
  static char g_seen[96];
-+static const struct pp_chip *const g_chips[] = { &pp_chip_rk3326, &pp_chip_h700, &pp_chip_rk3566, &pp_chip_bcm2711 };
++static const struct pp_chip *const g_chips[] = { &pp_chip_rk3326, &pp_chip_h700, &pp_chip_rk3566, &pp_chip_bcm2711, &pp_chip_rk3506 };
 +#define CHIPS_N (sizeof g_chips / sizeof g_chips[0])
  
  const char *pp_chip_seen(void) { return g_seen; }
@@ -643,10 +785,10 @@ index eef7dde61f134b5eb74badcf3ba582a3629bbdbd..16f3c0d05de985ff6b03bf15232c729f
  		if (!buf[i]) buf[i] = ',';
  	if (n && buf[n - 1] == ',') buf[n - 1] = 0;
 diff --git a/src/core/chip.h b/src/core/chip.h
-index 82f5b9e987e3ace83131cfcd046a577de8f2f870..b9e86656a4b983d373edc1a8af4b1763684f4e41 100644
+index 82f5b9e987e3ace83131cfcd046a577de8f2f870..135f2e51b5aa8a2473d8712fe4bc42eb5d5afaa0 100644
 --- a/src/core/chip.h
 +++ b/src/core/chip.h
-@@ -1,24 +1,25 @@
+@@ -1,25 +1,27 @@
  /* SPDX-License-Identifier: GPL-3.0-or-later */
  /* PaperPlane menu: the chip it runs on, found at the start (one pp-menu for every chip). Each chip's
   * values come from its own header (src/chip/rk3326/kernel_rk3326_mainline.h, src/chip/h700/kernel_h700_mainline.h,
@@ -654,11 +796,11 @@ index 82f5b9e987e3ace83131cfcd046a577de8f2f870..b9e86656a4b983d373edc1a8af4b1763
 - * time, and each chip's driver code (src/chip/<chip>/) is linked into every binary and runs only on its chip
 - * (pp_chip_* hooks in platform.h dispatch). What differs between the devices of one chip stays the device's facts
 - * (device_facts.h). */
-+ * src/chip/cm4/kernel_cm4_mainline.h for the RK3566 and the BCM2711, where their evidence is), into the chip's table
-+ * (chip_rk3326.c, chip_h700.c, chip_rk3566.c, chip_bcm2711.c); the shared code reads them here at run
-+ * time, and each chip's driver code (src/chip/<chip>/, cm4/ for the last two) is linked into every binary and runs only
-+ * on its chip (pp_chip_* hooks in platform.h dispatch). What differs between the devices of one chip stays the device's
-+ * facts (device_facts.h). */
++ * src/chip/cm4/kernel_cm4_mainline.h for the RK3566, the BCM2711 and the RK3506, where their evidence is), into the
++ * chip's table (chip_rk3326.c, chip_h700.c, chip_rk3566.c, chip_bcm2711.c, chip_rk3506.c); the shared code reads them
++ * here at run time, and each chip's driver code (src/chip/<chip>/, cm4/ for the last three) is linked into every binary
++ * and runs only on its chip (pp_chip_* hooks in platform.h dispatch). What differs between the devices of one chip stays
++ * the device's facts (device_facts.h). */
  #ifndef PP_CHIP_H
  #define PP_CHIP_H
  
@@ -666,7 +808,7 @@ index 82f5b9e987e3ace83131cfcd046a577de8f2f870..b9e86656a4b983d373edc1a8af4b1763
  #include <stdint.h>
  
 -enum pp_chip_id { PP_CHIP_ID_RK3326, PP_CHIP_ID_H700 };
-+enum pp_chip_id { PP_CHIP_ID_RK3326, PP_CHIP_ID_H700, PP_CHIP_ID_RK3566, PP_CHIP_ID_BCM2711 };
++enum pp_chip_id { PP_CHIP_ID_RK3326, PP_CHIP_ID_H700, PP_CHIP_ID_RK3566, PP_CHIP_ID_BCM2711, PP_CHIP_ID_RK3506 };
  
  /* A key code and the button it is (enum pp_btn, pp.h; input.h's L3 and R3). */
  struct pp_keymap { int code; int btn; };
@@ -674,11 +816,13 @@ index 82f5b9e987e3ace83131cfcd046a577de8f2f870..b9e86656a4b983d373edc1a8af4b1763
  struct pp_chip {
  	enum pp_chip_id id;
 -	const char *name;          /* "rk3326", "h700": the chip line after the first frame */
-+	const char *name;          /* "rk3326", "h700", "rk3566", "bcm2711": the chip line after the first frame */
++	const char *name;          /* "rk3326", "h700", "rk3566", "bcm2711", "rk3506": the chip line after the first frame */
  	const char *compatible;    /* the device tree's root compatible this chip's devices end with */
++	const char *systems;       /* the keys of the systems it ships (systems.h pp_systems_pick); NULL: every one */
  	/* Before the first frame. */
  	int panel_w, panel_h;      /* the host build's stand-in panel without pp_screen= (pp.h pp_panel); never a device's */
-@@ -32,12 +33,18 @@ struct pp_chip {
+ 	int rot180;                /* the built-in panel's mounting as the menu draws it: 1 a half turn (the V4's) */
+@@ -32,12 +34,18 @@ struct pp_chip {
  	int nkeys;
  	int key_a;                 /* the A button's code: a node with it is the joypad */
  	const char *f_name;        /* the button mapped to B_F, by its printed name (Settings > Input test) */
@@ -686,9 +830,10 @@ index 82f5b9e987e3ace83131cfcd046a577de8f2f870..b9e86656a4b983d373edc1a8af4b1763
  	int thumbs;                /* the table has L3 and R3 (Input test's widest row) */
  	int hwtest;                /* the test mode pp_hwtest=1 (kernel_h700_mainline.h) */
  	/* Games and sleep. */
- 	const char *gpu_device;    /* the GPU's platform device (kernel_mainline.h) */
+-	const char *gpu_device;    /* the GPU's platform device (kernel_mainline.h) */
++	const char *gpu_device;    /* the GPU's platform device (kernel_mainline.h); NULL: no GPU */
 +	const char *gpu_module;    /* the CM4 chips: the GPU's module, and that of the I2S controller, the first of the sound */
-+	const char *i2s_module;    /* set (kernel_cm4_mainline.h); NULL: the chip's own code names its modules */
++	const char *i2s_module;    /* set (kernel_cm4_mainline.h); NULL: the chip's own code names its modules, or it has none */
 +	long cpu_max_khz;          /* the CPU's clock at most (platform.h pp_performance_on); 0: the kernel's own maximum */
  	int ra_log_keep;           /* test boots: every game's RetroArch log kept, at most this many a boot; 0 none */
  	int ra_log_mesa;           /* test boots: the ra_log lines carry Mesa's too */
@@ -697,7 +842,7 @@ index 82f5b9e987e3ace83131cfcd046a577de8f2f870..b9e86656a4b983d373edc1a8af4b1763
  	int game_wake_light_first; /* after a wake in a game the light first, then the sound */
  	int wake_alarm_rtc1;       /* Power off delay's alarm on rtc1 (sleep_h700.h); 0: rtc0, platform.h */
  	int sleep_tests;           /* the RG SP's test-only sleep record and loop (sleep_h700.h):
-@@ -46,6 +53,7 @@ struct pp_chip {
+@@ -46,6 +54,7 @@ struct pp_chip {
  	int bluetooth;             /* Bluetooth controllers' code (bt.h); the device's fact PP_CAP_BLUETOOTH says whether */
  	const char *card_waiting;  /* the second SD slot's "a card waits for a restart" file, below /sys (gamescard.h); NULL: none */
  	int sound_lead_ms;         /* button sounds: silence before the first sound after the speaker powered up (uisound.h) */
@@ -705,12 +850,12 @@ index 82f5b9e987e3ace83131cfcd046a577de8f2f870..b9e86656a4b983d373edc1a8af4b1763
  	/* Ports (ports.c): the device's gamepad as SDL maps it is PaperPlane's file (SDL_GAMECONTROLLERCONFIG_FILE). */
  	const char *rot180_env;    /* a port's SDL hint for a panel turned half a turn; NULL: none */
  	/* The supplies' fixed files (battery.c), read when the device's fact PP_RECORD_SUPPLIES lists files; else they are
-@@ -56,21 +64,25 @@ struct pp_chip {
+@@ -56,21 +65,28 @@ struct pp_chip {
  /* The chip this runs on: pp_chip_find's answer, the RK3326's until then. Written once, before the first frame and any
   * thread; read-only after that. */
  extern const struct pp_chip *pp_chip;
 -extern const struct pp_chip pp_chip_rk3326, pp_chip_h700;
-+extern const struct pp_chip pp_chip_rk3326, pp_chip_h700, pp_chip_rk3566, pp_chip_bcm2711;
++extern const struct pp_chip pp_chip_rk3326, pp_chip_h700, pp_chip_rk3566, pp_chip_bcm2711, pp_chip_rk3506;
  
  /* Before the first frame (main.c): the device tree's root compatible (/proc/device-tree/compatible, in memory) names
 - * the chip; one read. On the host: $PP_CHIP ("rk3326" or "h700"), else the build's (Makefile PLATFORM). An unknown
@@ -721,8 +866,11 @@ index 82f5b9e987e3ace83131cfcd046a577de8f2f870..b9e86656a4b983d373edc1a8af4b1763
  const char *pp_chip_seen(void);
  
  static inline int pp_on_h700(void) { return pp_chip->id == PP_CHIP_ID_H700; }
-+/* The two chips of the Compute Module 4 board (src/chip/cm4/). */
-+static inline int pp_on_cm4(void) { return pp_chip->id == PP_CHIP_ID_RK3566 || pp_chip->id == PP_CHIP_ID_BCM2711; }
++/* The chips of the GBC AIO board (src/chip/cm4/): the two Compute Module 4s, and the RK3506 on its own mainboard. */
++static inline int pp_on_cm4(void)
++{
++	return pp_chip->id == PP_CHIP_ID_RK3566 || pp_chip->id == PP_CHIP_ID_BCM2711 || pp_chip->id == PP_CHIP_ID_RK3506;
++}
  
  /* Each chip's side of platform.h's hooks (the light, the sound, rtc0's alarm, the CPU) and of kernel_mainline.h's GPU
   * hooks: chip.c's pp_audio_setup and the rest call the chip's. The RK3326's are platform_linux.c's (on the host
@@ -734,7 +882,7 @@ index 82f5b9e987e3ace83131cfcd046a577de8f2f870..b9e86656a4b983d373edc1a8af4b1763
  int pp_rk3326_audio_setup(void);
  int pp_rk3326_volume_set(int level);
  void pp_rk3326_audio_ensure(const char *why);
-@@ -83,6 +95,10 @@ int pp_rk3326_gpu_load(void);
+@@ -83,6 +99,10 @@ int pp_rk3326_gpu_load(void);
  void pp_rk3326_gpu_after(void);
  void pp_rk3326_gpu_game_log(const char *at);
  int pp_sound_modules(void); /* the RK3326's sound modules (kernel_rk3326_mainline.h) */
@@ -799,16 +947,17 @@ index 48db9e7b34995e0bb71e71e6e610db5226f6689a..066855a4b8105126597f62e69208085d
 +}
 +void pp_gpu_game_top(int on) { if (H700) pp_h700_gpu_game_top(on); } /* the others': kernel_mainline.h */
 diff --git a/src/core/device_facts.c b/src/core/device_facts.c
-index 708cc15dceee8e07fa49f8880d21b4ecbcb57fae..91960d74364f751e1cc6a822da25daaa2a922edd 100644
+index 708cc15dceee8e07fa49f8880d21b4ecbcb57fae..8c97e84df2ec112aba529371bb0139ef6d2468ae 100644
 --- a/src/core/device_facts.c
 +++ b/src/core/device_facts.c
-@@ -12,11 +12,20 @@
+@@ -12,11 +12,22 @@
   * (scripts/gen_device_facts.py). pp_cap starts with the RK3326's; main.c sets the chip's once the chip is found, before
   * the first frame. */
  #include "device_facts_default.h"
 -static const struct pp_facts g_builtin_rk3326 = PP_FACTS_DEFAULT_RK3326, g_builtin_h700 = PP_FACTS_DEFAULT_H700;
 +static const struct pp_facts g_builtin_rk3326 = PP_FACTS_DEFAULT_RK3326, g_builtin_h700 = PP_FACTS_DEFAULT_H700,
-+                             g_builtin_rk3566 = PP_FACTS_DEFAULT_RK3566, g_builtin_bcm2711 = PP_FACTS_DEFAULT_BCM2711;
++                             g_builtin_rk3566 = PP_FACTS_DEFAULT_RK3566, g_builtin_bcm2711 = PP_FACTS_DEFAULT_BCM2711,
++                             g_builtin_rk3506 = PP_FACTS_DEFAULT_RK3506;
  
  struct pp_facts pp_cap = PP_FACTS_DEFAULT_RK3326;
  
@@ -819,13 +968,14 @@ index 708cc15dceee8e07fa49f8880d21b4ecbcb57fae..91960d74364f751e1cc6a822da25daaa
 +	case PP_CHIP_ID_H700: *f = g_builtin_h700; break;
 +	case PP_CHIP_ID_RK3566: *f = g_builtin_rk3566; break;
 +	case PP_CHIP_ID_BCM2711: *f = g_builtin_bcm2711; break;
++	case PP_CHIP_ID_RK3506: *f = g_builtin_rk3506; break;
 +	default: *f = g_builtin_rk3326; break;
 +	}
 +}
  
  /* The file is a few kilobytes (a fixed list of keys); one this size or larger is not used at all. */
  #define FACTS_MAX 16384
-@@ -144,6 +153,7 @@ static int apply(struct pp_facts *f, const char *line, size_t len)
+@@ -144,6 +155,7 @@ static int apply(struct pp_facts *f, const char *line, size_t len)
  	if (KEY("PP_CAP_WIFI")) return set_flag(&f->wifi, v, n);
  	if (KEY("PP_CAP_HDMI")) return set_flag(&f->hdmi, v, n);
  	if (KEY("PP_CAP_BLUETOOTH")) return set_flag(&f->bluetooth, v, n);
@@ -847,10 +997,10 @@ index 94d6b0925423079299a70e98f6d24bfee196abb5..11b01f8f24652568fec88c35cbc98c66
  	                         joypad's (input.h pp_input_sticks: Settings > Input test, PPSSPP's sticks), so a joypad
  	                         that reports a right stick's axes on a one-stick device shows one. -1, built in and with
 diff --git a/src/core/device_facts_default.h b/src/core/device_facts_default.h
-index 3e3ee8fd796ab0772e75092a4503d552637148be..c5de8bd0c2f2a41117aacd52ecaa5d5616b942c9 100644
+index 3e3ee8fd796ab0772e75092a4503d552637148be..4a2005234849927d17856564707d2e1abd36d014 100644
 --- a/src/core/device_facts_default.h
 +++ b/src/core/device_facts_default.h
-@@ -9,14 +9,24 @@
+@@ -9,14 +9,29 @@
  #define PP_DEVICE_FACTS_DEFAULT_H
  
  /* The h700 chip: PaperPlane's devices/rg-sp (Anbernic RG SP). */
@@ -875,8 +1025,28 @@ index 3e3ee8fd796ab0772e75092a4503d552637148be..c5de8bd0c2f2a41117aacd52ecaa5d56
 +	                       .gpu_modules = 1 /* "v3d gpu_sched drm_shmem_helper" */, .record_supplies = 1 /* "battery/capacity battery/status battery/voltage_now" */, \
 +	                       .text_step = 0 /* "1" */, .power_on_hold_ms = 0 /* "" */, .device_name = "GBC CM4 AIO Raspberry Pi CM4", \
 +	                       .joypad = "GBC AIO Gamepad" }
++/* The rk3506 chip: PaperPlane's devices/gbc-rk3506-aio (GBC AIO RK3506G2). */
++#define PP_FACTS_DEFAULT_RK3506 { .lid = 0, .jack_speaker = 0, .sleep_on_charger = 0, .readahead = 1, .speaker_warmup = 0, .text_menu = 0, .wifi = 1, .hdmi = 0, .bluetooth = 1, .power_switch = 1, .sticks = -1, \
++	                       .gpu_modules = 0 /* "" */, .record_supplies = 1 /* "battery/capacity battery/status battery/voltage_now" */, \
++	                       .text_step = 0 /* "1" */, .power_on_hold_ms = 0 /* "" */, .device_name = "GBC AIO RK3506G2", \
++	                       .joypad = "GBC AIO Gamepad" }
  
  #endif
+diff --git a/src/core/display.h b/src/core/display.h
+index bcc71cde3759a8617080417c586c0a7611afd841..802ce29c46f0724cfdf0cb102ef385dc6c9550f4 100644
+--- a/src/core/display.h
++++ b/src/core/display.h
+@@ -44,6 +44,10 @@ int pp_display_shown(const struct pp_display *d);
+  * Only while every process of the game is stopped (SIGSTOP): a RetroArch whose page flip fails, as it does without
+  * DRM master, leaks a buffer each time and crashes.
+  *
++ * A CRTC that has no overlay planes at all (the RK3506's) shows the menu's buffer itself, then the game's again. The
++ * menu is DRM master in between, while the game saves and quits too: RetroArch's driver there, ppkms, takes a page flip
++ * that fails.
++ *
+  * pp_display_game_take: finds the game's DRM master among its processes' files (group 1: every process of the
+  * process group pid) and copies the frame it shows into *pic, black bars left out, as a frame of the switcher's
+  * (resume.h; px malloc'd, the caller's). 0, or -1 with why in report: no overlay plane, no master, a frame it cannot
 diff --git a/src/core/drm_abi.h b/src/core/drm_abi.h
 index 8f3988f4e28afb6ed824105f956953a07143e1aa..94d91f4c570fedd425e5d9d061e15158a6f3faa3 100644
 --- a/src/core/drm_abi.h
@@ -1050,7 +1220,7 @@ index 09a0fcd04ad50c7cae7bf799e18153b9a636ed15..4d4f6db2a5f8ef0d46feb53e30c83bef
  extern int pp_layout_noting;
  /* Whether what (UTF-8) fits room columns (pp_text_cols). The layout rules' check for a text in a fixed number of
 diff --git a/src/core/main.c b/src/core/main.c
-index 427b705bdc70c1888ab4bd218d9c076ba6390880..5c26cc7f30915aa8bfe159bf44254dcbc74b595e 100644
+index 427b705bdc70c1888ab4bd218d9c076ba6390880..456a1563a6266444f7be7ba72e85aa1dced3f8df 100644
 --- a/src/core/main.c
 +++ b/src/core/main.c
 @@ -114,6 +114,8 @@
@@ -1089,7 +1259,7 @@ index 427b705bdc70c1888ab4bd218d9c076ba6390880..5c26cc7f30915aa8bfe159bf44254dcb
  	/* The panel's mounting, as the menu draws it (g_rot180: pp_rotate=0 on the kernel command line). The
  	 * frontend's retroarch.cfg and retroarch-protected.cfg turn the picture for this platform's built-in
  	 * mounting (chip.h rot180: the V4's video_rotation 2); a device whose word says otherwise (the
-@@ -3597,7 +3601,9 @@ static void run_game(const struct pp_launch_req *req)
+@@ -3597,10 +3601,13 @@ static void run_game(const struct pp_launch_req *req)
  	if (hotkeys) game_watch(1);
  
  	int status = 0, reaped = pid < 0;
@@ -1100,7 +1270,11 @@ index 427b705bdc70c1888ab4bd218d9c076ba6390880..5c26cc7f30915aa8bfe159bf44254dcb
  	/* Test boots on the H700 only (ports.h). */
  	uint64_t pm_size_at = pp_on_h700() && port && pp_testlog && pid > 0 ? t_launch + PP_PORTS_PM_SIZE_AT_MS : 0;
  	int nfds = pp_input_fds(fds, PP_MAX_INPUT_FDS, !hotkeys);
-@@ -3617,7 +3623,7 @@ static void run_game(const struct pp_launch_req *req)
++	int covers_go = pp_small_ram(); /* what the list keeps of its covers, once the way into the game is over */
+ 	game_repeat_stop();
+ 	g_game_loop = 1;
+ 	while (!reaped) {
+@@ -3617,7 +3624,7 @@ static void run_game(const struct pp_launch_req *req)
  #define GAME_N_IN n_in
  		uint64_t now = pp_now_ms();
  		int timeout = -1;
@@ -1109,7 +1283,19 @@ index 427b705bdc70c1888ab4bd218d9c076ba6390880..5c26cc7f30915aa8bfe159bf44254dcb
  		if (kill_at) timeout = 200;
  		if (g_switch_deferred && (timeout < 0 || timeout > 100)) timeout = 100;
  		if (g_hdmi_recheck_game && (timeout < 0 || timeout > 50)) timeout = 50; /* its end (game_recheck_tick) */
-@@ -3712,10 +3718,13 @@ static void run_game(const struct pp_launch_req *req)
+@@ -3655,6 +3662,11 @@ static void run_game(const struct pp_launch_req *req)
+ 			int t = switcher_exit_tick();
+ 			if (t >= 0 && (timeout < 0 || t < timeout)) timeout = t;
+ 		}
++		if (covers_go && !(g_sw_exit && pp_sw_exit_running())) {
++			covers_go = 0;
++			pp_covers_free();
++			shelf_trim();
++		}
+ 		{
+ 			int t = quick_tick(pid, &kill_at); /* Recent games over the game */
+ 			if (t >= 0 && (timeout < 0 || t < timeout)) timeout = t;
+@@ -3712,10 +3724,13 @@ static void run_game(const struct pp_launch_req *req)
  			pp_ports_pm_size_log(pid, "run");
  			pm_size_at = 0;
  		}
@@ -1125,7 +1311,7 @@ index 427b705bdc70c1888ab4bd218d9c076ba6390880..5c26cc7f30915aa8bfe159bf44254dcb
  			} else if (!kill_at) { /* RetroArch's own menu, or a port: back to the menu. Already stopping: a second SIGTERM would lose the save */
  				pp_log("asking the game to stop: Power held");
  				quick_close_now(pid, &kill_at, "hold");
-@@ -4679,12 +4688,14 @@ static void game_sleep(pid_t pid, uint64_t *kill_at)
+@@ -4679,12 +4694,14 @@ static void game_sleep(pid_t pid, uint64_t *kill_at)
  	if (!*kill_at) hdmi_recheck("wake", 1); /* and one the kernel did not report */
  }
  
@@ -1141,7 +1327,7 @@ index 427b705bdc70c1888ab4bd218d9c076ba6390880..5c26cc7f30915aa8bfe159bf44254dcb
  	int tap = *power_down_at && !*kill_at;
  	*power_down_at = 0;
  	if (tap) game_sleep(pid, kill_at);
-@@ -5075,7 +5086,7 @@ static void install_portmaster(void)
+@@ -5075,7 +5092,7 @@ static void install_portmaster(void)
  		}
  		if (ended) nfds = pp_input_fds(fds, PP_MAX_INPUT_FDS, 1); /* a removed node (input.h pp_input_ended) */
  		uint64_t now = pp_now_ms();
@@ -1150,7 +1336,7 @@ index 427b705bdc70c1888ab4bd218d9c076ba6390880..5c26cc7f30915aa8bfe159bf44254dcb
  			pp_log("portmaster install: stopping it");
  			kill(-pid, SIGTERM);
  			kill_at = now + KILL_AFTER_MS;
-@@ -5382,6 +5393,10 @@ static int g_f_alone;
+@@ -5382,6 +5399,10 @@ static int g_f_alone;
  
  static void handle_key(const struct pp_key_event *e)
  {
@@ -1161,7 +1347,7 @@ index 427b705bdc70c1888ab4bd218d9c076ba6390880..5c26cc7f30915aa8bfe159bf44254dcb
  	pp_marquee_restart(); /* any key: a scrolling name back to its start (draw.h) */
  	if (e->pressed && e->btn != B_F) g_f_alone = 0;
  	if (e->btn == B_POWER && pp_now_ms() < g_ignore_power_until) {
-@@ -5565,8 +5580,12 @@ static int saver_ok(void) { return g_set.screensaver_s && pp_ui_calm() && pp_sav
+@@ -5565,8 +5586,12 @@ static int saver_ok(void) { return g_set.screensaver_s && pp_ui_calm() && pp_sav
  
  static int g_scr_awake;
  
@@ -1176,7 +1362,18 @@ index 427b705bdc70c1888ab4bd218d9c076ba6390880..5c26cc7f30915aa8bfe159bf44254dcb
  
  static void idle_tick(void)
  {
-@@ -5859,6 +5878,8 @@ int main(void)
+@@ -5668,8 +5693,9 @@ int main(void)
+ 	char why[300] = "", word[16];
+ 
+ 	/* The chip (chip.h): one read of the device tree's compatible, in memory, before anything that differs by chip.
+-	 * Then its built-in mounting and device facts (the file is read after the first frame). */
++	 * Then its systems, its built-in mounting and device facts (the file is read after the first frame). */
+ 	int chip_known = pp_chip_find();
++	if (pp_chip->systems) pp_systems_pick(pp_chip->systems);
+ 	pp_facts_default(&pp_cap);
+ 	g_rot180 = pp_chip->rot180;
+ #ifdef PP_HOST
+@@ -5859,6 +5885,8 @@ int main(void)
  		if (g_vs.copies && mono_us() - g_vs.first >= 1000000) vsync_log(); /* the copies' line, once a second at most */
  		if (pfd[1].revents & POLLIN) drain(g_sig[0]);
  		if (g_got_term) finish(NULL);
@@ -1186,20 +1383,24 @@ index 427b705bdc70c1888ab4bd218d9c076ba6390880..5c26cc7f30915aa8bfe159bf44254dcb
  		int dirty = pp_ui_is_loading();
  		if (!g_settings_loaded && atomic_load(&pp_startup.settings_ready)) {
 diff --git a/src/core/platform.h b/src/core/platform.h
-index 728fb15e911d64055464073a9601f9f36194e1ea..41ef37816cb00b9f557cac1d8c52a30dbc6a154c 100644
+index 728fb15e911d64055464073a9601f9f36194e1ea..9140621ba8259fe457582c96506eaa7029618992 100644
 --- a/src/core/platform.h
 +++ b/src/core/platform.h
-@@ -53,7 +53,9 @@ int pp_rtc_wakealarm(long long at);
+@@ -53,8 +53,13 @@ int pp_rtc_wakealarm(long long at);
  int pp_console_graphics(int on);
  /* KD_TEXT again from a crash signal handler: only ioctl on the open fd. */
  void pp_console_text_from_signal(void);
 -/* Performance governor, ceiling from cpuinfo_max_freq and never above 1296 MHz. */
 +/* The CPU's governor "performance", its ceiling cpuinfo_max_freq and never above the chip's cpu_max_khz (chip.h: 1296 MHz
-+ * on the RK3326, no cap on the RK3566 and the BCM2711), and the GPU's and the memory's governor the same where they
-+ * have one. The H700: nothing, its governors stay the kernel's. */
++ * on the RK3326, no cap on the CM4 chips), and the GPU's and the memory's governor the same where they have one. The
++ * H700: nothing, its governors stay the kernel's. */
  void pp_performance_on(void);
++/* 1 on a device with less than 256 MB of memory (the RK3506 has 128 MB): fewer covers are kept, and while a game runs
++ * none, nor what the Shelf makes of them. The host: with $PP_SMALL_RAM. */
++int pp_small_ram(void);
  
  /* The kernel's ring buffer, the newest part if it doesn't fit. Bytes, or -1. */
+ int pp_kernel_log(char *buf, int len);
 diff --git a/src/core/readahead.h b/src/core/readahead.h
 index 8ade64022b273409612361558141ce117734300e..a64c3b04550c480f9c1f23524c159143bddc8970 100644
 --- a/src/core/readahead.h
@@ -1246,8 +1447,54 @@ index 0000000000000000000000000000000000000000..d656f2955004520ece58f50508100a47
 +}
 +
 +#endif
+diff --git a/src/core/systems.c b/src/core/systems.c
+index 3de2dce88e9ad47a47efa6539d5d7d19c4f35d14..ff28bd0aca5e4c23541d3fccc1f2ee805c470590 100644
+--- a/src/core/systems.c
++++ b/src/core/systems.c
+@@ -6,6 +6,8 @@
+  * CD systems leave out .bin: a .cue names its .bin tracks, and listing both would show
+  * every game twice. */
+ #include <stddef.h>
++#include <stdio.h>
++#include <string.h>
+ #include "listing.h"
+ #include "pp.h"
+ #include "systems.h"
+@@ -137,14 +139,28 @@ static const char sgb_options[] =
+ 	"ppsspp_texture_filtering = \"Auto\"\n" \
+ 	"ppsspp_frame_duplication = \"disabled\"\n", PP_SYS_F_GPU_TOP | PP_SYS_F_SLOW_START | PP_SYS_F_STICK }
+ 
+-/* This chip's systems, in its order on screen. A folder with nothing to show is left off the list. */
++/* The systems, in their order on screen (systems.h). A folder with nothing to show is left off the list. */
+ #define PP_SYS_ROW(name) PP_SYS_##name,
+-const struct pp_system pp_systems[] = {
++static const struct pp_system g_all[] = {
+ 	PP_CHIP_SYSTEMS(PP_SYS_ROW)
+ };
+-const int pp_system_count = (int)(sizeof pp_systems / sizeof pp_systems[0]);
++#define ALL_N ((int)(sizeof g_all / sizeof g_all[0]))
++const struct pp_system *pp_systems = g_all;
++int pp_system_count = ALL_N;
++
++void pp_systems_pick(const char *keys)
++{
++	static struct pp_system picked[ALL_N];
++	char key[16];
++	int n = 0;
++	for (int i = 0; i < ALL_N; i++) {
++		snprintf(key, sizeof key, " %s ", g_all[i].key);
++		if (strstr(keys, key)) picked[n++] = g_all[i];
++	}
++	pp_systems = picked;
++	pp_system_count = n;
++}
+ 
+-#include <string.h>
+ /* RetroArch settings of one system's games (systems.h). Dreamcast, on every chip: the threaded ALSA driver, as
+  * knulli has it (Flycast VL's emulation thread hands its sound to RetroArch, and with "alsa" it waits in the
+  * blocking ALSA write; alsathread's own thread writes instead), with 0004-alsathread-recover.patch in every chip's
 diff --git a/src/core/systems.h b/src/core/systems.h
-index 2f77aac4b9df32cee1a03cbf782f1fe27b7adcbc..ba210de2f6662408c4d6b30b5b32a2c363b832fe 100644
+index 2f77aac4b9df32cee1a03cbf782f1fe27b7adcbc..a61054a9ed2876a608f68ec2a8cab0bd9028f854 100644
 --- a/src/core/systems.h
 +++ b/src/core/systems.h
 @@ -12,7 +12,8 @@ struct pp_system {
@@ -1260,16 +1507,18 @@ index 2f77aac4b9df32cee1a03cbf782f1fe27b7adcbc..ba210de2f6662408c4d6b30b5b32a2c3
  	const char *core_options;
  	/* PP_SYS_F_PORTS: not a RetroArch system but Ports (ports.h): core NULL, each entry a script bash runs.
  	 * PP_SYS_F_GPU_TOP: the GPU at its top clock while one of its games runs (kernel_mainline.h pp_gpu_game_top).
-@@ -39,7 +40,7 @@ struct pp_system {
+@@ -39,23 +40,38 @@ struct pp_system {
   * list (pp_systems), the icons compiled in (src/features/icons_data.h), the cores and GAMES folders packed
   * (scripts/make_frontend.py), the games README, the tests (scripts/systems_list.py reads these lines) and the folders
   * Files and the file transfer keep (folders.h pp_system_folders). Adding a system to a chip is one edit here, with its core build
 - * and tests. Both lists name the same systems, Ports (PortMaster's games, ports.h) last; Nintendo 64, Dreamcast and PSP
-+ * and tests. Every list names the same systems, Ports (PortMaster's games, ports.h) last; Nintendo 64, Dreamcast and PSP
-  * use cores built for each chip (PaperPlane's libretro-* packages). A setting can still differ per chip (systems.c). */
+- * use cores built for each chip (PaperPlane's libretro-* packages). A setting can still differ per chip (systems.c). */
++ * and tests. Every list names the same systems, Ports (PortMaster's games, ports.h) last, but for the RK3506's: it has no
++ * GPU for Nintendo 64, Dreamcast and PSP, and no Ports. Nintendo 64, Dreamcast and PSP use cores built for each chip
++ * (PaperPlane's libretro-* packages). A setting can still differ per chip (systems.c). */
  #define PP_SYSTEMS_RK3326(X) X(GBA) X(GBC) X(GB) X(SGB) X(NES) X(SNES) X(N64) X(MD) X(SMS) X(GG) X(SG1000) \
  	X(SEGACD) X(32X) X(DC) X(PS) X(PSP) X(PCE) X(ARCADE) X(NEOGEO) X(NGP) X(NGPC) X(WSC) X(WS) \
-@@ -47,6 +48,12 @@ struct pp_system {
+ 	X(SUPA) X(A2600) X(LYNX) X(PKM) X(PICO8) X(PORTS)
  #define PP_SYSTEMS_H700(X) X(GBA) X(GBC) X(GB) X(SGB) X(NES) X(SNES) X(N64) X(MD) X(SMS) X(GG) X(SG1000) \
  	X(SEGACD) X(32X) X(DC) X(PS) X(PSP) X(PCE) X(ARCADE) X(NEOGEO) X(NGP) X(NGPC) X(WSC) X(WS) \
  	X(SUPA) X(A2600) X(LYNX) X(PKM) X(PICO8) X(PORTS)
@@ -1279,11 +1528,33 @@ index 2f77aac4b9df32cee1a03cbf782f1fe27b7adcbc..ba210de2f6662408c4d6b30b5b32a2c3
 +#define PP_SYSTEMS_BCM2711(X) X(GBA) X(GBC) X(GB) X(SGB) X(NES) X(SNES) X(N64) X(MD) X(SMS) X(GG) X(SG1000) \
 +	X(SEGACD) X(32X) X(DC) X(PS) X(PSP) X(PCE) X(ARCADE) X(NEOGEO) X(NGP) X(NGPC) X(WSC) X(WS) \
 +	X(SUPA) X(A2600) X(LYNX) X(PKM) X(PICO8) X(PORTS)
++#define PP_SYSTEMS_RK3506(X) X(GBA) X(GBC) X(GB) X(SGB) X(NES) X(SNES) X(MD) X(SMS) X(GG) X(SG1000) \
++	X(SEGACD) X(32X) X(PS) X(PCE) X(ARCADE) X(NEOGEO) X(NGP) X(NGPC) X(WSC) X(WS) \
++	X(SUPA) X(A2600) X(LYNX) X(PKM) X(PICO8)
  
- /* One pp-menu for every chip: the binary has one list, so the chips' lists must be the same
-  * (tests/test_h700_package.py TestOneMenu checks); a device's own selection would narrow it at run time. PP_CHIP_RK3326:
+-/* One pp-menu for every chip: the binary has one list, so the chips' lists must be the same
+- * (tests/test_h700_package.py TestOneMenu checks); a device's own selection would narrow it at run time. PP_CHIP_RK3326:
+- * the list icons_data.h (art/icons/icons.py) picks the icons of, the same for every chip. */
++/* One pp-menu for every chip: the binary has one list, the longest, which a chip with fewer systems narrows at run time
++ * (pp_systems_pick); every chip's list is in its order (tests/test_h700_package.py TestOneMenu checks). PP_CHIP_RK3326:
++ * the list icons_data.h (art/icons/icons.py) picks the icons of. */
+ #define PP_CHIP_SYSTEMS PP_SYSTEMS_RK3326
+ #define PP_CHIP_RK3326 1
+ 
+-extern const struct pp_system pp_systems[];
+-extern const int pp_system_count;
++/* The systems of the chip it runs on; every one in a program that does not look for its chip (pp-scrape, ppthemec). */
++extern const struct pp_system *pp_systems;
++extern int pp_system_count;
++/* Before the first frame and any thread, once the chip is known (main.c): only the systems whose keys are in keys, each
++ * with a space before and after it (chip.h systems, from the chip's list: PP_SYSTEMS_<CHIP>(PP_SYSTEMS_KEY)). */
++#define PP_SYSTEMS_KEY(key) " " #key " "
++void pp_systems_pick(const char *keys);
+ /* RetroArch settings this system's games get (lines of a .cfg file), or NULL: written into the launch's runtime
+  * file (main.c write_runtime_cfg), read after retroarch.cfg and the protected settings and before
+  * retroarch-append.cfg; a save from RetroArch's menu never keeps them (the trim drops what a later file sets).
 diff --git a/src/core/ui.c b/src/core/ui.c
-index 32d301a5d659b3013371fd70f5a68f5d63a50d4d..cfb641544998f1c8e5f5c8abdff4f723f1f811f6 100644
+index 32d301a5d659b3013371fd70f5a68f5d63a50d4d..71a2f7e855ed6318821665020accfaaeb7da431b 100644
 --- a/src/core/ui.c
 +++ b/src/core/ui.c
 @@ -598,7 +598,7 @@ static int choices_check(char *why, size_t whylen)
@@ -1305,7 +1576,7 @@ index 32d301a5d659b3013371fd70f5a68f5d63a50d4d..cfb641544998f1c8e5f5c8abdff4f723
 - * preview video and the menu's hints. Network: Wi-Fi, Bluetooth, SSH, Tailscale, Syncthing. Hotkeys: RetroArch's
 - * hotkeys (hotkeys.h). Apps: the rows that open something. row_kind(i) is what row i of the tab on show is: a
 - * pp_setting_id or a ROW_* above. */
-+ * tab with none is not shown. L1 and R1 go from tab to tab, Y to the next one on a device without shoulder buttons.
++ * tab with none is not shown. L1 and R1 go from tab to tab, Select to the next one without shoulder buttons.
 + * General: the settings of the device and of games, the timers in the order they come and the screensaver's sound
 + * after its delay, "Update channel" right above Update and About last. Appearance: the systems page's look ("Game list"
 + * right after "Theme", only for a theme with Flip), the preview video and the menu's hints. Network: Wi-Fi, Bluetooth,
@@ -1395,6 +1666,118 @@ index 32d301a5d659b3013371fd70f5a68f5d63a50d4d..cfb641544998f1c8e5f5c8abdff4f723
  	const int pad = cw * 3 / 4; /* each side of a name */
  	int total = 0, at[TAB_COUNT], w[TAB_COUNT];
  	for (int i = 0; i < TAB_COUNT; i++) {
+diff --git a/src/features/covers.c b/src/features/covers.c
+index 03a532d9ae64ecd203ffbd6f2f4133708f368675..06058b4e0c4e1df7c3a5779c0f7074c03de31a2f 100644
+--- a/src/features/covers.c
++++ b/src/features/covers.c
+@@ -16,6 +16,7 @@
+ #include "covers.h"
+ #include "folders.h"
+ #include "media.h"
++#include "platform.h"
+ #include "ppc.h"
+ #include "shelfv.h"
+ #include "testlog.h"
+@@ -437,7 +438,7 @@ static size_t img_bytes(const struct pp_img *p) { return p->px ? (size_t)p->w *
+ 
+ static size_t keep_bytes(void)
+ {
+-	size_t mb = PP_COVERS_KEEP_MB;
++	size_t mb = pp_small_ram() ? PP_COVERS_KEEP_SMALL_MB : PP_COVERS_KEEP_MB;
+ #ifdef PP_HOST
+ 	const char *e = getenv("PP_COVERS_KEEP_MB");
+ 	if (e && atoi(e) > 0) mb = (size_t)atoi(e);
+@@ -844,9 +845,14 @@ void pp_covers_forget(const char *rel)
+ 	pthread_cond_signal(&g_cond);
+ 	pthread_mutex_unlock(&g_lock);
+ 	start_thread();
+-	/* What is in memory of that game goes too. */
++	pp_covers_free(); /* what is in memory of that game goes too */
++}
++
++void pp_covers_free(void)
++{
+ 	for (int k = 0; k < PP_COVERS_RING; k++)
+ 		if (atomic_load(&g_ring[k].state) != R_LOADING && g_ring[k].key[0]) ring_free(&g_ring[k]);
++	atomic_store(&g_news, 1); /* drawn again: asked for again */
+ }
+ 
+ /* ---- the thread ---- */
+diff --git a/src/features/covers.h b/src/features/covers.h
+index ab1855a0ef514c19b2d71e6c75b956f63b4eaa7b..d9d1ade199ba7b0dbdb93ae6e76ce6f2bf7ce5da 100644
+--- a/src/features/covers.h
++++ b/src/features/covers.h
+@@ -33,9 +33,11 @@
+ #define PP_COVERS_LIMIT_MB 256
+ /* Covers in memory: at most this many slots and this many MB of decoded pictures (the selected and the side size),
+  * more only for what the screen asks for at once. Over it the oldest asked go first; the covers that were on screen
+- * when a folder was left are kept for the last PP_COVERS_FOLDERS folders, so going back to one shows them at once. */
++ * when a folder was left are kept for the last PP_COVERS_FOLDERS folders, so going back to one shows them at once.
++ * PP_COVERS_KEEP_SMALL_MB: on a device with little memory (platform.h pp_small_ram). */
+ #define PP_COVERS_RING 160
+ #define PP_COVERS_KEEP_MB 20
++#define PP_COVERS_KEEP_SMALL_MB 7
+ #define PP_COVERS_FOLDERS 8
+ 
+ /* The covers of one folder: their window at the selected size (natural: the widest) and at the side size, the fit,
+@@ -93,6 +95,8 @@ void pp_covers_home_state(char *buf, size_t len);
+ int pp_covers_in_since(uint64_t t);
+ /* A game runs (1): nothing of the cache reads or writes until 0. */
+ void pp_covers_pause(int on);
++/* The covers in memory go; they are read again when next asked for. UI thread. */
++void pp_covers_free(void);
+ /* At the menu's exit: usage.txt written now when it is behind. */
+ void pp_covers_flush(void);
+ /* Files changed rel (below GAMES): the covers of that game, picture or folder go. */
+diff --git a/src/features/gfx_rows.c b/src/features/gfx_rows.c
+index b66585a6c02a9bcf2efe27f797367dac271906c6..cd85f14681df0e35c53185d8b7c9e4efe7de10f7 100644
+--- a/src/features/gfx_rows.c
++++ b/src/features/gfx_rows.c
+@@ -88,6 +88,19 @@ void pp_row_mix_c(uint32_t *d, const uint32_t *a, const uint32_t *b, int n, unsi
+ #ifdef PP_GFX_HAVE_NEON
+ #include <arm_neon.h>
+ 
++#ifndef __aarch64__ /* ARMv7 has these on 64-bit halves only */
++static inline uint8x16_t vqtbl1q_u8(uint8x16_t t, uint8x16_t idx)
++{
++	const uint8x8x2_t v = { { vget_low_u8(t), vget_high_u8(t) } };
++	return vcombine_u8(vtbl2_u8(v, vget_low_u8(idx)), vtbl2_u8(v, vget_high_u8(idx)));
++}
++static inline uint16x8_t vmull_high_u8(uint8x16_t a, uint8x16_t b) { return vmull_u8(vget_high_u8(a), vget_high_u8(b)); }
++static inline uint16x8_t vmlal_high_u8(uint16x8_t s, uint8x16_t a, uint8x16_t b)
++{
++	return vmlal_u8(s, vget_high_u8(a), vget_high_u8(b));
++}
++#endif
++
+ /* (t + 128 + ((t + 128) >> 8)) >> 8 on eight 16-bit lanes, narrowed to bytes. */
+ static inline uint8x8_t div255n(uint16x8_t t) { return vraddhn_u16(t, vrshrq_n_u16(t, 8)); }
+ 
+diff --git a/src/features/gfx_rows.h b/src/features/gfx_rows.h
+index e18e7e7b736fc1db59e57df16e3dc55827672e75..597fba3e927640dcdfc5e2f74167d4ccf73af95f 100644
+--- a/src/features/gfx_rows.h
++++ b/src/features/gfx_rows.h
+@@ -1,9 +1,9 @@
+ /* SPDX-License-Identifier: GPL-3.0-or-later */
+ /* PaperPlane menu: the Art Book Next screen's pixel loops (gfx.c), one row at a time, in plain C and
+- * in NEON (aarch64), and the full-frame copy to the panel its moving frames use.
++ * in NEON (aarch64 and ARMv7), and the full-frame copy to the panel its moving frames use.
+  * The C and NEON versions give the same bytes: weights are 0..255 and every product is
+  * divided by 255 with the same rounding, (t + 128 + ((t + 128) >> 8)) >> 8. Results keep the frame's
+- * top byte at 0. pp_row_* is NEON on an aarch64 device build and C elsewhere (the host build, or
++ * top byte at 0. pp_row_* is NEON on a device build and C elsewhere (the host build, or
+  * PP_GFX_C). */
+ #ifndef PP_GFX_ROWS_H
+ #define PP_GFX_ROWS_H
+@@ -27,7 +27,7 @@ void pp_row_opaque_c(uint32_t *d, const uint32_t *s, int n);
+  * of a cross-fade between two opaque pictures. d may be a or b. */
+ void pp_row_mix_c(uint32_t *d, const uint32_t *a, const uint32_t *b, int n, unsigned k);
+ 
+-#if defined(__aarch64__)
++#if defined(__ARM_NEON)
+ #define PP_GFX_HAVE_NEON 1
+ void pp_row_over_neon(uint32_t *d, const uint32_t *s, int n, unsigned op);
+ void pp_row_over_dim_neon(uint32_t *d, const uint32_t *s, int n, unsigned op, unsigned dim);
 diff --git a/src/features/hotkeys.c b/src/features/hotkeys.c
 index 82690382f7709633fab77d128946df3ea48559f7..7d2bc1e52eab61f9ca66e1a0b7b955d54f33923d 100644
 --- a/src/features/hotkeys.c
@@ -1422,10 +1805,10 @@ index 9e0c3d9a9d9c6aa9681370e3753d05faf47eee5b..7350d3976e547e547766843a4e95350b
  
  /* The device's buttons: RetroArch's joypad number of each, -1 for a button it has none for. */
 diff --git a/src/features/icons_data.h b/src/features/icons_data.h
-index c8bbb091c3ede17226ba7bedb155388f64bbbca8..94b3a4f386c40f547c70f49cf675d6133fc6aede 100644
+index c8bbb091c3ede17226ba7bedb155388f64bbbca8..55a531f452800c5dbc4506e1c23c4a0d69a94099 100644
 --- a/src/features/icons_data.h
 +++ b/src/features/icons_data.h
-@@ -18,6 +18,10 @@
+@@ -18,6 +18,12 @@
  #define PP_ICON_COUNT 31
  #elif defined(PP_CHIP_H700)
  #define PP_ICON_COUNT 31
@@ -1433,9 +1816,302 @@ index c8bbb091c3ede17226ba7bedb155388f64bbbca8..94b3a4f386c40f547c70f49cf675d613
 +#define PP_ICON_COUNT 31
 +#elif defined(PP_CHIP_BCM2711)
 +#define PP_ICON_COUNT 31
++#elif defined(PP_CHIP_RK3506)
++#define PP_ICON_COUNT 27
  #endif
  
  struct pp_icon_rle { const char *key; const uint8_t *rle; unsigned len; };
+@@ -158,6 +164,7 @@ static const uint8_t icon_64_snes[545] = {
+ 	0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0,
+ 	0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xc0,
+ };
++#if defined(PP_CHIP_RK3326) || defined(PP_CHIP_H700) || defined(PP_CHIP_RK3566) || defined(PP_CHIP_BCM2711)
+ static const uint8_t icon_64_n64[625] = {
+ 	0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0,
+ 	0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0,
+@@ -187,6 +194,7 @@ static const uint8_t icon_64_n64[625] = {
+ 	0xf0, 0x40, 0x07, 0x0c, 0x1f, 0x0c, 0x07, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0,
+ 	0xc0,
+ };
++#endif
+ static const uint8_t icon_64_md[563] = {
+ 	0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0,
+ 	0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0,
+@@ -317,6 +325,7 @@ static const uint8_t icon_64_32x[361] = {
+ 	0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0,
+ 	0x50,
+ };
++#if defined(PP_CHIP_RK3326) || defined(PP_CHIP_H700) || defined(PP_CHIP_RK3566) || defined(PP_CHIP_BCM2711)
+ static const uint8_t icon_64_dc[784] = {
+ 	0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0,
+ 	0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0x90, 0x02, 0x98, 0x02, 0xf0, 0xf0, 0xf0, 0x30, 0x0d, 0x9f, 0x0d, 0xf0, 0xf0, 0x50, 0x04,
+@@ -352,6 +361,7 @@ static const uint8_t icon_64_dc[784] = {
+ 	0x0d, 0x05, 0xf0, 0xf0, 0x05, 0x0d, 0x4f, 0x0d, 0x05, 0xf0, 0x03, 0x07, 0x08, 0x07, 0x03, 0xf0, 0xf0, 0x30, 0x03, 0x07, 0x08, 0x07, 0x03, 0xf0,
+ 	0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0x80,
+ };
++#endif
+ static const uint8_t icon_64_ps[568] = {
+ 	0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0,
+ 	0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0,
+@@ -378,6 +388,7 @@ static const uint8_t icon_64_ps[568] = {
+ 	0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0,
+ 	0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0x40,
+ };
++#if defined(PP_CHIP_RK3326) || defined(PP_CHIP_H700) || defined(PP_CHIP_RK3566) || defined(PP_CHIP_BCM2711)
+ static const uint8_t icon_64_psp[539] = {
+ 	0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0,
+ 	0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0,
+@@ -403,6 +414,7 @@ static const uint8_t icon_64_psp[539] = {
+ 	0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0,
+ 	0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xb0,
+ };
++#endif
+ static const uint8_t icon_64_pce[528] = {
+ 	0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0,
+ 	0xd0, 0x03, 0x0a, 0xff, 0x9f, 0x06, 0xf0, 0xf0, 0x10, 0x03, 0x0e, 0xff, 0xbf, 0x06, 0xf0, 0xf0, 0x00, 0x0a, 0xff, 0xdf, 0x06, 0xf0, 0xf0, 0xff,
+@@ -700,6 +712,7 @@ static const uint8_t icon_64_pico8[561] = {
+ 	0x06, 0x50, 0x0c, 0xff, 0xff, 0xff, 0x7f, 0x0c, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0,
+ 	0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0x20,
+ };
++#if defined(PP_CHIP_RK3326) || defined(PP_CHIP_H700) || defined(PP_CHIP_RK3566) || defined(PP_CHIP_BCM2711)
+ static const uint8_t icon_64_ports[450] = {
+ 	0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xc0, 0x08, 0x0e, 0x2f,
+ 	0x20, 0xff, 0xbf, 0x0e, 0x08, 0xf0, 0x80, 0x08, 0x4f, 0x20, 0xff, 0xdf, 0x08, 0xf0, 0x70, 0x0e, 0x4f, 0x20, 0xff, 0xdf, 0x0e, 0xf0, 0x70, 0x5f,
+@@ -721,6 +734,7 @@ static const uint8_t icon_64_ports[450] = {
+ 	0xff, 0xdf, 0x0e, 0xf0, 0x70, 0x08, 0x4f, 0x20, 0xff, 0xdf, 0x08, 0xf0, 0x80, 0x08, 0x0e, 0x2f, 0x20, 0xff, 0xbf, 0x0e, 0x08, 0xf0, 0xf0, 0xf0,
+ 	0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xc0,
+ };
++#endif
+ static const uint8_t icon_64_settings[555] = {
+ 	0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0,
+ 	0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xb0, 0x04, 0x5f, 0x04, 0xf0, 0xf0, 0xf0, 0x70, 0x04, 0x5f, 0x04, 0xf0, 0xf0, 0xf0, 0x70, 0x08, 0x5f, 0x08, 0xf0,
+@@ -773,16 +787,22 @@ static const struct pp_icon_rle pp_icon_src_64[PP_ICON_COUNT] = {
+ 	{ "SGB", icon_64_sgb, sizeof icon_64_sgb },
+ 	{ "NES", icon_64_nes, sizeof icon_64_nes },
+ 	{ "SNES", icon_64_snes, sizeof icon_64_snes },
++#if defined(PP_CHIP_RK3326) || defined(PP_CHIP_H700) || defined(PP_CHIP_RK3566) || defined(PP_CHIP_BCM2711)
+ 	{ "N64", icon_64_n64, sizeof icon_64_n64 },
++#endif
+ 	{ "MD", icon_64_md, sizeof icon_64_md },
+ 	{ "SMS", icon_64_sms, sizeof icon_64_sms },
+ 	{ "GG", icon_64_gg, sizeof icon_64_gg },
+ 	{ "SG1000", icon_64_sg1000, sizeof icon_64_sg1000 },
+ 	{ "SEGACD", icon_64_segacd, sizeof icon_64_segacd },
+ 	{ "32X", icon_64_32x, sizeof icon_64_32x },
++#if defined(PP_CHIP_RK3326) || defined(PP_CHIP_H700) || defined(PP_CHIP_RK3566) || defined(PP_CHIP_BCM2711)
+ 	{ "DC", icon_64_dc, sizeof icon_64_dc },
++#endif
+ 	{ "PS", icon_64_ps, sizeof icon_64_ps },
++#if defined(PP_CHIP_RK3326) || defined(PP_CHIP_H700) || defined(PP_CHIP_RK3566) || defined(PP_CHIP_BCM2711)
+ 	{ "PSP", icon_64_psp, sizeof icon_64_psp },
++#endif
+ 	{ "PCE", icon_64_pce, sizeof icon_64_pce },
+ 	{ "ARCADE", icon_64_arcade, sizeof icon_64_arcade },
+ 	{ "NEOGEO", icon_64_neogeo, sizeof icon_64_neogeo },
+@@ -795,7 +815,9 @@ static const struct pp_icon_rle pp_icon_src_64[PP_ICON_COUNT] = {
+ 	{ "LYNX", icon_64_lynx, sizeof icon_64_lynx },
+ 	{ "PKM", icon_64_pkm, sizeof icon_64_pkm },
+ 	{ "PICO8", icon_64_pico8, sizeof icon_64_pico8 },
++#if defined(PP_CHIP_RK3326) || defined(PP_CHIP_H700) || defined(PP_CHIP_RK3566) || defined(PP_CHIP_BCM2711)
+ 	{ "PORTS", icon_64_ports, sizeof icon_64_ports },
++#endif
+ 	{ "_settings", icon_64_settings, sizeof icon_64_settings },
+ 	{ "_fallback", icon_64_fallback, sizeof icon_64_fallback },
+ };
+@@ -1060,6 +1082,7 @@ static const uint8_t icon_96_snes[975] = {
+ 	0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0,
+ 	0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0x40,
+ };
++#if defined(PP_CHIP_RK3326) || defined(PP_CHIP_H700) || defined(PP_CHIP_RK3566) || defined(PP_CHIP_BCM2711)
+ static const uint8_t icon_96_n64[1155] = {
+ 	0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0,
+ 	0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0,
+@@ -1111,6 +1134,7 @@ static const uint8_t icon_96_n64[1155] = {
+ 	0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0,
+ 	0xf0, 0xf0, 0xb0,
+ };
++#endif
+ static const uint8_t icon_96_md[974] = {
+ 	0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0,
+ 	0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0,
+@@ -1357,6 +1381,7 @@ static const uint8_t icon_96_32x[853] = {
+ 	0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0,
+ 	0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0x90,
+ };
++#if defined(PP_CHIP_RK3326) || defined(PP_CHIP_H700) || defined(PP_CHIP_RK3566) || defined(PP_CHIP_BCM2711)
+ static const uint8_t icon_96_dc[1355] = {
+ 	0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0,
+ 	0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0,
+@@ -1416,6 +1441,7 @@ static const uint8_t icon_96_dc[1355] = {
+ 	0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0,
+ 	0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xe0,
+ };
++#endif
+ static const uint8_t icon_96_ps[1105] = {
+ 	0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0,
+ 	0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0,
+@@ -1465,6 +1491,7 @@ static const uint8_t icon_96_ps[1105] = {
+ 	0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0,
+ 	0x70,
+ };
++#if defined(PP_CHIP_RK3326) || defined(PP_CHIP_H700) || defined(PP_CHIP_RK3566) || defined(PP_CHIP_BCM2711)
+ static const uint8_t icon_96_psp[1016] = {
+ 	0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0,
+ 	0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0,
+@@ -1510,6 +1537,7 @@ static const uint8_t icon_96_psp[1016] = {
+ 	0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0,
+ 	0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0x40,
+ };
++#endif
+ static const uint8_t icon_96_pce[1105] = {
+ 	0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0,
+ 	0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0,
+@@ -2056,6 +2084,7 @@ static const uint8_t icon_96_pico8[1043] = {
+ 	0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0,
+ 	0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0x30,
+ };
++#if defined(PP_CHIP_RK3326) || defined(PP_CHIP_H700) || defined(PP_CHIP_RK3566) || defined(PP_CHIP_BCM2711)
+ static const uint8_t icon_96_ports[975] = {
+ 	0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0,
+ 	0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0x30, 0x01, 0x06, 0x48, 0x30,
+@@ -2099,6 +2128,7 @@ static const uint8_t icon_96_ports[975] = {
+ 	0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0,
+ 	0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0x30,
+ };
++#endif
+ static const uint8_t icon_96_settings[1014] = {
+ 	0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0,
+ 	0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0,
+@@ -2192,16 +2222,22 @@ static const struct pp_icon_rle pp_icon_src_96[PP_ICON_COUNT] = {
+ 	{ "SGB", icon_96_sgb, sizeof icon_96_sgb },
+ 	{ "NES", icon_96_nes, sizeof icon_96_nes },
+ 	{ "SNES", icon_96_snes, sizeof icon_96_snes },
++#if defined(PP_CHIP_RK3326) || defined(PP_CHIP_H700) || defined(PP_CHIP_RK3566) || defined(PP_CHIP_BCM2711)
+ 	{ "N64", icon_96_n64, sizeof icon_96_n64 },
++#endif
+ 	{ "MD", icon_96_md, sizeof icon_96_md },
+ 	{ "SMS", icon_96_sms, sizeof icon_96_sms },
+ 	{ "GG", icon_96_gg, sizeof icon_96_gg },
+ 	{ "SG1000", icon_96_sg1000, sizeof icon_96_sg1000 },
+ 	{ "SEGACD", icon_96_segacd, sizeof icon_96_segacd },
+ 	{ "32X", icon_96_32x, sizeof icon_96_32x },
++#if defined(PP_CHIP_RK3326) || defined(PP_CHIP_H700) || defined(PP_CHIP_RK3566) || defined(PP_CHIP_BCM2711)
+ 	{ "DC", icon_96_dc, sizeof icon_96_dc },
++#endif
+ 	{ "PS", icon_96_ps, sizeof icon_96_ps },
++#if defined(PP_CHIP_RK3326) || defined(PP_CHIP_H700) || defined(PP_CHIP_RK3566) || defined(PP_CHIP_BCM2711)
+ 	{ "PSP", icon_96_psp, sizeof icon_96_psp },
++#endif
+ 	{ "PCE", icon_96_pce, sizeof icon_96_pce },
+ 	{ "ARCADE", icon_96_arcade, sizeof icon_96_arcade },
+ 	{ "NEOGEO", icon_96_neogeo, sizeof icon_96_neogeo },
+@@ -2214,7 +2250,9 @@ static const struct pp_icon_rle pp_icon_src_96[PP_ICON_COUNT] = {
+ 	{ "LYNX", icon_96_lynx, sizeof icon_96_lynx },
+ 	{ "PKM", icon_96_pkm, sizeof icon_96_pkm },
+ 	{ "PICO8", icon_96_pico8, sizeof icon_96_pico8 },
++#if defined(PP_CHIP_RK3326) || defined(PP_CHIP_H700) || defined(PP_CHIP_RK3566) || defined(PP_CHIP_BCM2711)
+ 	{ "PORTS", icon_96_ports, sizeof icon_96_ports },
++#endif
+ 	{ "_settings", icon_96_settings, sizeof icon_96_settings },
+ 	{ "_fallback", icon_96_fallback, sizeof icon_96_fallback },
+ };
+@@ -2716,6 +2754,7 @@ static const uint8_t icon_144_snes[1915] = {
+ 	0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0,
+ 	0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0x20,
+ };
++#if defined(PP_CHIP_RK3326) || defined(PP_CHIP_H700) || defined(PP_CHIP_RK3566) || defined(PP_CHIP_BCM2711)
+ static const uint8_t icon_144_n64[2270] = {
+ 	0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0,
+ 	0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0,
+@@ -2813,6 +2852,7 @@ static const uint8_t icon_144_n64[2270] = {
+ 	0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0,
+ 	0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0x20,
+ };
++#endif
+ static const uint8_t icon_144_md[1857] = {
+ 	0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0,
+ 	0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0,
+@@ -3273,6 +3313,7 @@ static const uint8_t icon_144_32x[1694] = {
+ 	0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0,
+ 	0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0,
+ };
++#if defined(PP_CHIP_RK3326) || defined(PP_CHIP_H700) || defined(PP_CHIP_RK3566) || defined(PP_CHIP_BCM2711)
+ static const uint8_t icon_144_dc[2494] = {
+ 	0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0,
+ 	0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0,
+@@ -3379,6 +3420,7 @@ static const uint8_t icon_144_dc[2494] = {
+ 	0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0,
+ 	0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0x40,
+ };
++#endif
+ static const uint8_t icon_144_ps[2078] = {
+ 	0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0,
+ 	0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0,
+@@ -3468,6 +3510,7 @@ static const uint8_t icon_144_ps[2078] = {
+ 	0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0,
+ 	0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xc0,
+ };
++#if defined(PP_CHIP_RK3326) || defined(PP_CHIP_H700) || defined(PP_CHIP_RK3566) || defined(PP_CHIP_BCM2711)
+ static const uint8_t icon_144_psp[1908] = {
+ 	0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0,
+ 	0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0,
+@@ -3550,6 +3593,7 @@ static const uint8_t icon_144_psp[1908] = {
+ 	0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0,
+ 	0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xe0,
+ };
++#endif
+ static const uint8_t icon_144_pce[2019] = {
+ 	0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0,
+ 	0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0,
+@@ -4579,6 +4623,7 @@ static const uint8_t icon_144_pico8[2062] = {
+ 	0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0,
+ 	0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0x50,
+ };
++#if defined(PP_CHIP_RK3326) || defined(PP_CHIP_H700) || defined(PP_CHIP_RK3566) || defined(PP_CHIP_BCM2711)
+ static const uint8_t icon_144_ports[2012] = {
+ 	0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0,
+ 	0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0,
+@@ -4665,6 +4710,7 @@ static const uint8_t icon_144_ports[2012] = {
+ 	0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0,
+ 	0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xe0,
+ };
++#endif
+ static const uint8_t icon_144_settings[2006] = {
+ 	0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0,
+ 	0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0,
+@@ -4837,16 +4883,22 @@ static const struct pp_icon_rle pp_icon_src_144[PP_ICON_COUNT] = {
+ 	{ "SGB", icon_144_sgb, sizeof icon_144_sgb },
+ 	{ "NES", icon_144_nes, sizeof icon_144_nes },
+ 	{ "SNES", icon_144_snes, sizeof icon_144_snes },
++#if defined(PP_CHIP_RK3326) || defined(PP_CHIP_H700) || defined(PP_CHIP_RK3566) || defined(PP_CHIP_BCM2711)
+ 	{ "N64", icon_144_n64, sizeof icon_144_n64 },
++#endif
+ 	{ "MD", icon_144_md, sizeof icon_144_md },
+ 	{ "SMS", icon_144_sms, sizeof icon_144_sms },
+ 	{ "GG", icon_144_gg, sizeof icon_144_gg },
+ 	{ "SG1000", icon_144_sg1000, sizeof icon_144_sg1000 },
+ 	{ "SEGACD", icon_144_segacd, sizeof icon_144_segacd },
+ 	{ "32X", icon_144_32x, sizeof icon_144_32x },
++#if defined(PP_CHIP_RK3326) || defined(PP_CHIP_H700) || defined(PP_CHIP_RK3566) || defined(PP_CHIP_BCM2711)
+ 	{ "DC", icon_144_dc, sizeof icon_144_dc },
++#endif
+ 	{ "PS", icon_144_ps, sizeof icon_144_ps },
++#if defined(PP_CHIP_RK3326) || defined(PP_CHIP_H700) || defined(PP_CHIP_RK3566) || defined(PP_CHIP_BCM2711)
+ 	{ "PSP", icon_144_psp, sizeof icon_144_psp },
++#endif
+ 	{ "PCE", icon_144_pce, sizeof icon_144_pce },
+ 	{ "ARCADE", icon_144_arcade, sizeof icon_144_arcade },
+ 	{ "NEOGEO", icon_144_neogeo, sizeof icon_144_neogeo },
+@@ -4859,7 +4911,9 @@ static const struct pp_icon_rle pp_icon_src_144[PP_ICON_COUNT] = {
+ 	{ "LYNX", icon_144_lynx, sizeof icon_144_lynx },
+ 	{ "PKM", icon_144_pkm, sizeof icon_144_pkm },
+ 	{ "PICO8", icon_144_pico8, sizeof icon_144_pico8 },
++#if defined(PP_CHIP_RK3326) || defined(PP_CHIP_H700) || defined(PP_CHIP_RK3566) || defined(PP_CHIP_BCM2711)
+ 	{ "PORTS", icon_144_ports, sizeof icon_144_ports },
++#endif
+ 	{ "_settings", icon_144_settings, sizeof icon_144_settings },
+ 	{ "_fallback", icon_144_fallback, sizeof icon_144_fallback },
+ };
 diff --git a/src/features/input_test.c b/src/features/input_test.c
 index 3cde833c04fa588feff32538fa5ba45a0b6115bd..9500ec87f5c34de21fdc1270ee62880281c22982 100644
 --- a/src/features/input_test.c
@@ -1539,8 +2215,97 @@ index 57a1cec1c7236e71c6658ec67757cee1027009af..0fbef426c531ff118318badd201c1076
  		pp_hints_draw(&pp_font_body, KB_X + KB_W - hint_cols * CW, MSG_Y, hint_cols, cursor_hint, ROLE.hint_key, ROLE.text_dim);
  	for (int r = 0; r < PP_KB_ROWS; r++) {
  		int y = ROWS_Y + r * ROW_PITCH;
+diff --git a/src/features/shelf.c b/src/features/shelf.c
+index d86b0130b2510249919189d5d3ee206fd503f8a0..d76d0961a5720ccea8caa0b59282ccb75a74258f 100644
+--- a/src/features/shelf.c
++++ b/src/features/shelf.c
+@@ -13,6 +13,7 @@
+ #include "flip.h"
+ #include "gfx.h"
+ #include "gfx_rows.h"
++#include "platform.h"
+ #include "ppc.h"
+ #include "shelf.h"
+ #include "shelfv.h"
+@@ -845,10 +846,15 @@ int shelf_moves(void)
+ 
+ static void flip_drop(void);
+ 
+-void shelf_reset(void)
++void shelf_trim(void)
+ {
+ 	flats_drop();
+ 	flip_drop();
++}
++
++void shelf_reset(void)
++{
++	shelf_trim();
+ 	g_fl_more = 0;
+ 	memset(&g_open, 0, sizeof g_open);
+ 	g_stale = 1;
+@@ -1110,8 +1116,10 @@ void shelf_draw(const struct shelf_view *v)
+  * shows (a cart is never left out), and a stack picture at the screen's pixels for a cart at rest in a stack (drawn
+  * turned instead it would cost as much); a face for a moving frame waits for room (meanwhile the cart shows its
+  * system's stand-in, in the middle place with its label put on, or its face from before its cover came). Then what
+- * the next moves need, made ahead as room allows. */
++ * the next moves need, made ahead as room allows. FLIP_KEPT_SMALL: those kept from frame to frame on a device with
++ * little memory (flip_trim). */
+ #define FLIP_KEPT 24
++#define FLIP_KEPT_SMALL (2 * FLIP_REACH + 2)
+ static struct fitem {
+ 	const struct shf_values *sv;
+ 	uint32_t key;
+@@ -1981,8 +1989,26 @@ static int flip_ahead(const struct shelf_view *v, const struct flip_row *r, int
+ 	return any;
+ }
+ 
++/* After a frame: the faces past FLIP_KEPT_SMALL go, the least lately used first, but for those the frame used (since:
++ * g_fl_tick at its start). */
++static void flip_trim(uint64_t since)
++{
++	for (;;) {
++		struct fitem *old = NULL;
++		int n = 0;
++		for (int k = 0; k < FLIP_KEPT; k++) {
++			if (!g_fl[k].cart.face.px) continue;
++			n++;
++			if (!old || g_fl[k].used < old->used) old = &g_fl[k];
++		}
++		if (n <= FLIP_KEPT_SMALL || old->used > since) return;
++		fitem_free(old);
++	}
++}
++
+ static void flip_row(const struct shelf_view *v, const struct shf_geo *g)
+ {
++	const uint64_t since = g_fl_tick;
+ 	const int W = pp_screen.w;
+ 	const struct pp_img *back, *front, *plugged;
+ 	slot_pics(v, &back, &front, &plugged);
+@@ -2079,6 +2105,7 @@ static void flip_row(const struct shelf_view *v, const struct shf_geo *g)
+ 	draw_lines(v, g);
+ 	if (!g_hide && !g_open.hide && !g_open.opening && !g_mo.ret) /* the next moves' faces and pictures, as room allows */
+ 		flip_ahead(v, &ra, 0, at_rest ? 0 : g_mv.start > 0 ? 1 : -1);
++	if (pp_small_ram()) flip_trim(since);
+ 	g_drawn.pictures_in = !g_pending;
+ }
+ 
+diff --git a/src/features/shelf.h b/src/features/shelf.h
+index 872d4cb2cb7668fe7e818f70f7d4d54e2d20d072..b03f2f3fc92bdc776af9600edaba4107d4c3d118 100644
+--- a/src/features/shelf.h
++++ b/src/features/shelf.h
+@@ -66,6 +66,8 @@ int shelf_moves(void);
+ void shelf_flip_counts(char *buf, size_t n);
+ /* The view has changed (another folder or theme): moves and motions stop. */
+ void shelf_reset(void);
++/* The pictures made of the carts go: the next frame makes again those it shows. */
++void shelf_trim(void);
+ 
+ /* The launch's motion for the selected item (shelfv.h SHF_LAUNCH_*: fade, insert or zoom) and its length. */
+ int shelf_launch_kind(const struct shelf_view *v, int *ms);
 diff --git a/src/features/uisound.c b/src/features/uisound.c
-index 62c7f89947319a194a61a819b205fcfcd98bfbdd..a0155841023b1514f57247aadbe1d3ab3964d08e 100644
+index 62c7f89947319a194a61a819b205fcfcd98bfbdd..901c365a15f3a4ac821263e230b47f2d5768c9a0 100644
 --- a/src/features/uisound.c
 +++ b/src/features/uisound.c
 @@ -6,14 +6,16 @@
@@ -1604,7 +2369,16 @@ index 62c7f89947319a194a61a819b205fcfcd98bfbdd..a0155841023b1514f57247aadbe1d3ab
  			buf[2 * i] = buf[2 * i + 1] = (int16_t)v;
  		}
  		long r = pcm_write(&E.pcm, buf, n);
-@@ -662,6 +670,7 @@ static void *uisound_main(void *arg)
+@@ -656,12 +664,13 @@ static void *uisound_main(void *arg)
+ 			}
+ 			struct timespec ts;
+ 			clock_gettime(CLOCK_REALTIME, &ts);
+-			ts.tv_nsec += (long)ms * 1000000L;
+-			ts.tv_sec += ts.tv_nsec / 1000000000L;
+-			ts.tv_nsec %= 1000000000L;
++			ts.tv_sec += ms / 1000;
++			ts.tv_nsec += (long)(ms % 1000) * 1000000L;
++			if (ts.tv_nsec >= 1000000000L) { ts.tv_sec++; ts.tv_nsec -= 1000000000L; }
  			if (pthread_cond_timedwait(&g_cv, &g_m, &ts) != 0) break;
  		}
  		int n = g_qn, rel = g_rel, allowed = g_on && g_volume > 0;
@@ -1623,6 +2397,19 @@ index 62c7f89947319a194a61a819b205fcfcd98bfbdd..a0155841023b1514f57247aadbe1d3ab
  
  		for (int i = 0; i < n; i++) {
  			if (!allowed || E.closing || (q[i].warm && !E.open)) {
+@@ -870,9 +879,9 @@ static int wait_release(unsigned want, int ms)
+ {
+ 	struct timespec ts;
+ 	clock_gettime(CLOCK_REALTIME, &ts);
+-	ts.tv_nsec += (long)ms * 1000000L;
+-	ts.tv_sec += ts.tv_nsec / 1000000000L;
+-	ts.tv_nsec %= 1000000000L;
++	ts.tv_sec += ms / 1000;
++	ts.tv_nsec += (long)(ms % 1000) * 1000000L;
++	if (ts.tv_nsec >= 1000000000L) { ts.tv_sec++; ts.tv_nsec -= 1000000000L; }
+ 	while ((int)(g_rel_done - want) < 0)
+ 		if (pthread_cond_timedwait(&g_done, &g_m, &ts) != 0) return (int)(g_rel_done - want) >= 0;
+ 	return 1;
 diff --git a/src/features/uisound.h b/src/features/uisound.h
 index 68f4fb3d7c715903d3db9f182c4c3117679970f9..7b57069c3248610b908a84642bfee5ff111cf26b 100644
 --- a/src/features/uisound.h
@@ -1766,11 +2553,53 @@ index fb2efd7a562027d1c0b43126ec6ceea857e79f96..b3d027b17f30dcbf87057d44ae0bb218
  #endif
  	if (d->fake) {
  		pthread_mutex_lock(&d->fm);
+diff --git a/src/platform/host/platform_host.c b/src/platform/host/platform_host.c
+index 049b03f61b8f9b4f078c5b6edd09123c7443baeb..b8395416e361d1e674327fb45f08a48f325bb7a6 100644
+--- a/src/platform/host/platform_host.c
++++ b/src/platform/host/platform_host.c
+@@ -251,6 +251,8 @@ void pp_wifi_resume(void) { pp_log("host wifi resume"); }
+ int pp_console_graphics(int on) { pp_log("host console %s", on ? "graphics" : "text"); return 0; }
+ void pp_console_text_from_signal(void) { }
+ void pp_rk3326_performance_on(void) { pp_log("host performance_on"); }
++
++int pp_small_ram(void) { return getenv("PP_SMALL_RAM") != NULL; }
+ void pp_request(const char *what)
+ {
+ 	const char *p = getenv("PAPERPLANE_REQUEST");
 diff --git a/src/platform/linux/display_fb.c b/src/platform/linux/display_fb.c
-index 3028f693dd22eecf0c046ea316446a8cb498eb1a..f8a81b717fd3f7464e0e072207ef23a1b08f8242 100644
+index 3028f693dd22eecf0c046ea316446a8cb498eb1a..08aa90659b16bb36fa2563383e0854f790bacb5a 100644
 --- a/src/platform/linux/display_fb.c
 +++ b/src/platform/linux/display_fb.c
-@@ -563,8 +563,30 @@ static int plane_prop(int fd, uint32_t plane, const char *name, uint64_t *value)
+@@ -57,6 +57,10 @@ struct pp_display {
+ 	uint32_t plane, plane_crtc, plane_pipe;
+ 	long plane_blank_us;
+ 	int game_fd, covered;
++	/* The CRTC has no overlay plane (the RK3506's): the menu's buffer goes on the CRTC itself, and game is what the game
++	 * had on it. */
++	int no_overlays;
++	struct drm_mode_crtc game;
+ };
+ 
+ const char *pp_display_kms_seen(const struct pp_display *d) { return d ? d->seen : ""; }
+@@ -526,10 +530,16 @@ static int plane_set(int fd, uint32_t plane, uint32_t crtc, uint32_t fb, uint32_
+ }
+ 
+ /* The cover's plane on or off, in the blank; the caller is master already, so that nothing but the change comes after the
+- * wait. 0 or -errno. */
++ * wait. Without overlays the CRTC's own buffer, whose change waits for the blank by itself. 0 or -errno. */
+ static int cover_plane_set(struct pp_display *d, int on)
+ {
+ 	const uint32_t w = d->mode.hdisplay, h = d->mode.vdisplay;
++	if (d->no_overlays) {
++		d->plane_blank_us = -1;
++		d->game.set_connectors_ptr = (uintptr_t)&d->conn_id;
++		d->game.count_connectors = 1;
++		return (on ? kms_set(d) : ioctl(d->fd, DRM_IOCTL_MODE_SETCRTC, &d->game)) < 0 ? -errno : 0;
++	}
+ 	rt_switch(1);
+ 	d->plane_blank_us = blank_wait(d);
+ 	int rc = on ? plane_set(d->fd, d->plane, d->crtc_id, d->fb_id, w, h, w, h) : plane_set(d->fd, d->plane, 0, 0, 0, 0, 0, 0);
+@@ -563,8 +573,30 @@ static int plane_prop(int fd, uint32_t plane, const char *name, uint64_t *value)
  	return -1;
  }
  
@@ -1799,23 +2628,102 @@ index 3028f693dd22eecf0c046ea316446a8cb498eb1a..f8a81b717fd3f7464e0e072207ef23a1
 +}
 +
 +/* An overlay plane for the CRTC in use, free, that takes the menu's buffer (XR24, linear): the highest one. The answer is
-+ * kept for the CRTC it was found for. */
++ * kept for the CRTC it was found for. no_overlays: the CRTC has none at all. */
  static uint32_t cover_plane(struct pp_display *d)
  {
  	uint32_t planes[32], crtcs[8];
-@@ -601,6 +623,7 @@ static uint32_t cover_plane(struct pp_display *d)
+@@ -589,6 +621,7 @@ static uint32_t cover_plane(struct pp_display *d)
+ 			d->plane_pipe = k;
+ 		}
+ 	uint64_t best = 0;
++	d->no_overlays = 1;
+ 	for (uint32_t i = 0; i < pr.count_planes && i < 32; i++) {
+ 		uint32_t fmts[128];
+ 		struct drm_mode_get_plane gp;
+@@ -597,10 +630,12 @@ static uint32_t cover_plane(struct pp_display *d)
+ 		gp.plane_id = planes[i];
+ 		gp.format_type_ptr = (uintptr_t)fmts;
+ 		gp.count_format_types = 128;
+-		if (ioctl(d->fd, DRM_IOCTL_MODE_GETPLANE, &gp) < 0 || !(gp.possible_crtcs & bit) || gp.fb_id) continue;
++		if (ioctl(d->fd, DRM_IOCTL_MODE_GETPLANE, &gp) < 0 || !(gp.possible_crtcs & bit)) continue;
++		if (plane_prop(d->fd, planes[i], "type", &type) < 0 || type != PP_DRM_PLANE_OVERLAY) continue;
++		d->no_overlays = 0;
  		int takes = 0;
  		for (uint32_t k = 0; k < gp.count_format_types && k < 128; k++) takes |= fmts[k] == PP_FOURCC('X', 'R', '2', '4');
- 		if (!takes || plane_prop(d->fd, planes[i], "type", &type) < 0 || type != PP_DRM_PLANE_OVERLAY) continue;
-+		if (!plane_linear(d->fd, planes[i])) continue;
+-		if (!takes || plane_prop(d->fd, planes[i], "type", &type) < 0 || type != PP_DRM_PLANE_OVERLAY) continue;
++		if (gp.fb_id || !takes || !plane_linear(d->fd, planes[i])) continue;
  		plane_prop(d->fd, planes[i], "zpos", &zpos);
  		if (d->plane && zpos < best) continue;
  		best = zpos;
+@@ -661,6 +696,7 @@ static int frame_copy(struct pp_display *d, struct pp_resume_screen *pic, char *
+ 	c.crtc_id = d->crtc_id;
+ 	memset(&fb, 0, sizeof fb);
+ 	if (ioctl(d->fd, DRM_IOCTL_MODE_GETCRTC, &c) < 0 || !c.fb_id) { snprintf(report, len, "no frame on the CRTC"); return -1; }
++	d->game = c;
+ 	fb.fb_id = c.fb_id;
+ 	if (ioctl(d->fd, DRM_IOCTL_MODE_GETFB2, &fb) < 0 || !fb.handles[0]) { fail(report, len, "GETFB2"); return -1; }
+ 	const uint32_t f = fb.pixel_format;
+@@ -712,7 +748,7 @@ int pp_display_game_take(struct pp_display *d, int pid, int group, struct pp_res
+ 	struct stat st;
+ 	pic->px = NULL;
+ 	if (!pp_display_is_kms(d) || d->covered) { snprintf(report, len, "not on KMS"); return -1; }
+-	if (!cover_plane(d)) { snprintf(report, len, "no overlay plane"); return -1; }
++	if (!cover_plane(d) && !d->no_overlays) { snprintf(report, len, "no overlay plane"); return -1; }
+ 	pp_display_cover_let_go(d);
+ 	if (fstat(d->fd, &st) < 0 || (d->game_fd = game_file(pid, group, st.st_rdev)) < 0) {
+ 		snprintf(report, len, "the game's DRM master was not found");
+@@ -740,12 +776,14 @@ static int return_master(struct pp_display *d)
+ 	return d->game_fd >= 0 ? ioctl(d->game_fd, DRM_IOCTL_SET_MASTER, 0) : 0;
+ }
+ 
+-/* The cover's plane on or off, over a game that has DRM master. 0 or -1. */
++/* The cover's plane on or off, over a game that has DRM master. Without overlays the menu keeps master under the cover:
++ * a game that saves and quits then cannot put its picture up again. 0 or -1. */
+ static int cover_set(struct pp_display *d, int on, char *report, size_t len)
+ {
+-	if (borrow_master(d) < 0) { fail(report, len, "master"); return -1; }
+-	int rc = cover_plane_set(d, on), back = return_master(d);
++	if ((on || !d->no_overlays) && borrow_master(d) < 0) { fail(report, len, "master"); return -1; }
++	int rc = cover_plane_set(d, on);
+ 	if (rc == 0) d->covered = on;
++	int back = d->no_overlays && d->covered ? 0 : return_master(d);
+ 	snprintf(report, len, "plane=%u %s=%s blank_us=%ld master_back=%s", d->plane, on ? "on" : "off", rc == 0 ? "ok" : strerror(-rc),
+ 	         d->plane_blank_us, back == 0 ? "ok" : strerror(errno));
+ 	return rc == 0 ? 0 : -1;
+@@ -753,7 +791,10 @@ static int cover_set(struct pp_display *d, int on, char *report, size_t len)
+ 
+ int pp_display_cover(struct pp_display *d, char *report, size_t len)
+ {
+-	if (!pp_display_is_kms(d) || d->covered || !d->plane || d->game_fd < 0) { snprintf(report, len, "no game taken"); return -1; }
++	if (!pp_display_is_kms(d) || d->covered || (!d->plane && !d->no_overlays) || d->game_fd < 0) {
++		snprintf(report, len, "no game taken");
++		return -1;
++	}
+ 	return cover_set(d, 1, report, len);
+ }
+ 
+@@ -789,7 +830,7 @@ int pp_display_take_back(struct pp_display *d, char *report, size_t len)
+ 	/* A game that quit under the menu's picture (pp_display_cover): the plane off now that the CRTC shows the same
+ 	 * buffer. If SETCRTC failed the plane stays, and with it the picture: the retry has another go. */
+ 	if (d->covered && set == 0) {
+-		cover_plane_set(d, 0);
++		if (!d->no_overlays) cover_plane_set(d, 0);
+ 		d->covered = 0;
+ 		pp_display_cover_let_go(d);
+ 	}
 diff --git a/src/platform/linux/platform_linux.c b/src/platform/linux/platform_linux.c
-index 13d4de69e80da3332d20f5357e585092bfa2bc58..8d8fee93850e6ae84f5624c81ed38d437584de1c 100644
+index 13d4de69e80da3332d20f5357e585092bfa2bc58..df6d4587575f628d58f7531b8d69b9a1adc49454 100644
 --- a/src/platform/linux/platform_linux.c
 +++ b/src/platform/linux/platform_linux.c
-@@ -22,11 +22,11 @@
+@@ -13,6 +13,7 @@
+ #include <sys/ioctl.h>
+ #include <sys/mount.h>
+ #include <sys/klog.h>
++#include <sys/sysinfo.h>
+ #include <linux/kd.h>
+ #include <sys/stat.h>
+ #include <unistd.h>
+@@ -22,11 +23,11 @@
  #include "platform.h"
  
  /* The RK3326's light, sound, CPU and rtc0 alarm (chip.h: pp_rk3326_*, called on that chip only; the H700's are
@@ -1829,7 +2737,7 @@ index 13d4de69e80da3332d20f5357e585092bfa2bc58..8d8fee93850e6ae84f5624c81ed38d43
  
  static int write_str(const char *path, const char *s)
  {
-@@ -362,11 +362,11 @@ void pp_console_text_from_signal(void)
+@@ -362,11 +363,11 @@ void pp_console_text_from_signal(void)
  void pp_rk3326_performance_on(void)
  {
  	char buf[32];
@@ -1844,3 +2752,18 @@ index 13d4de69e80da3332d20f5357e585092bfa2bc58..8d8fee93850e6ae84f5624c81ed38d43
  
  	/* GPU and memory: the performance governor, as for the CPU above. Their ceilings come
  	 * from the device tree's OPP tables; nothing here changes them. */
+@@ -383,6 +384,14 @@ void pp_rk3326_performance_on(void)
+ 	closedir(d);
+ }
+ 
++int pp_small_ram(void)
++{
++	static int small = -1;
++	struct sysinfo s;
++	if (small < 0) small = !sysinfo(&s) && (uint64_t)s.totalram * s.mem_unit < 256u << 20;
++	return small;
++}
++
+ void pp_request(const char *what)
+ {
+ 	char buf[32];

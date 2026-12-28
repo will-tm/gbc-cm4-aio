@@ -2,20 +2,25 @@
 
 A patch series on [PaperPlane](https://github.com/PaperPlaneOS/paperplane)
 and its [menu](https://github.com/PaperPlaneOS/paperplane-menu), both
-`v0.2.0`, that adds a device for each compute module the GBC CM4 AIO
-mainboard takes: `gbc-rpi-cm4-aio` for the Raspberry Pi CM4 (BCM2711) and
-`gbc-opi-cm4-aio` for the Orange Pi CM4 (RK3566). `paperplane-src/` and
-`paperplane-menu/` are gitignored clones; `patches/` is the source of truth.
+`v0.2.0`, that adds three devices: `gbc-rpi-cm4-aio` and `gbc-opi-cm4-aio`,
+the mainboard with a Raspberry Pi CM4 (BCM2711) or an Orange Pi CM4 (RK3566),
+and `gbc-rk3506-aio`, the mainboard v2.0 with its own RK3506G2.
+`paperplane-src/` and `paperplane-menu/` are gitignored clones; `patches/` is
+the source of truth.
 
 ```sh
 ./setup.sh      # clone PaperPlane and its menu and apply patches/
 ./build.sh      # build the gbc-rpi-cm4-aio image
 ./build.sh gbc-opi-cm4-aio
+./build.sh gbc-rk3506-aio
 ```
 
-The image goes to `images/`, with its SHA-256 and a manifest. The build needs
-an arm64 computer with Docker and Python 3.12 or later: a Mac with the Xcode
-command line tools and
+The image goes to `images/`, with its SHA-256 and a manifest. For
+`gbc-rk3506-aio`, a folder `*-flash` beside it has the same system for the
+mainboard's flash.
+
+The build needs an arm64 computer with Docker and Python 3.12 or later: a Mac
+with the Xcode command line tools and
 `brew install e2fsprogs mtools lz4 ffmpeg freetype librsvg`, or Ubuntu 24.04
 with what `packages.sh` installs, where both scripts run as root.
 
@@ -31,6 +36,8 @@ Writing an image erases what it is written to. The image holds the system
 only: the first start makes the `GAMES` partition over the rest of the
 storage. Games go in its `Roms/`, a folder for each system, and BIOS files in
 `Bios/`. A downloaded image is unpacked first: `xz -d FILE.img.xz`.
+PaperPlane's updates have no files for these devices: a new version is a new
+image.
 
 On the Raspberry Pi CM4 Lite, write the image to a microSD card.
 
@@ -59,8 +66,30 @@ The loader is packed in [rkbin](https://github.com/rockchip-linux/rkbin) by
 
 A card can hold the games instead of the eMMC, as FAT32 or exFAT.
 
-PaperPlane's updates have no files for these devices: a new version is a new
-image.
+### Mainboard v2.0
+
+The image starts from a microSD card, or the system goes on the mainboard's
+flash and the card holds games only.
+
+A card with the image starts when the flash is blank or holds PaperPlane, whose
+loader prefers a card with a system. If the flash holds something else, press
+BOOT (SW4) while powering on.
+
+The flash is written over USB-C. Power on with BOOT pressed and no card in the
+socket; when `rkdeveloptool ld` lists a device in `Maskrom` mode, run this in
+the unpacked `*-flash` folder:
+
+```sh
+rkdeveloptool db MiniLoaderAll.bin
+rkdeveloptool gpt parameter.txt
+rkdeveloptool ul MiniLoaderAll.bin
+rkdeveloptool wlx uboot uboot.img
+rkdeveloptool wlx system system.img
+rkdeveloptool rd
+```
+
+This erases the games and saves on the flash. What the system leaves of the
+256 MB is `GAMES`; games also come from a card, as FAT32 or exFAT.
 
 ## Changing the series
 
@@ -71,24 +100,26 @@ python3 -I tools/make_patches.py
 ```
 
 Each file belongs to one patch, by the table in that script. `patches/common/`
-has what both modules use, `patches/bcm2711/` and `patches/rk3566/` what only
-one of them uses; the patches named `NN-menu-*` are the menu's.
+has what more than one device uses, `patches/bcm2711/`, `patches/rk3566/` and
+`patches/rk3506/` what only one of them uses; the patches named `NN-menu-*`
+are the menu's.
 
 PaperPlane takes a kernel or loader only with the hash in its `locks/`. After
 a change to one, run its `tools/build_*.sh` in `paperplane-src/`, then
-`python3 -I tools/lock_cm4.py rk3566` (or `bcm2711`), and review what changed
-in `locks/`.
+`python3 -I tools/lock_cm4.py rk3566` (or `bcm2711`, `rk3506`), and review
+what changed in `locks/`.
 
 ## What the devices share
 
-Both chips are of one family, `cm4-extlinux` (`image/boot/cm4.py`): U-Boot
-reads which of the two system partitions to start and boots Linux 7.2 from
-its `/boot`. One Mesa build has both GPUs' drivers, Panfrost and V3D with vc4;
-RetroArch, its cores and PPSSPP are built for each module's CPU.
+The three chips are of one family, `cm4-extlinux` (`image/boot/cm4.py`):
+U-Boot reads which of the two system partitions to start and boots Linux 7.2
+from its `/boot`. RetroArch, its cores and PPSSPP are built for each chip's
+CPU. One Mesa build has the drivers of both Compute Modules' GPUs, Panfrost and
+V3D with vc4.
 
 The shell's lens shows 640 × 576 of the 720 × 720 panel, 37 pixels from its
 left and 54 from its top. The panel's `visible-area` in the device tree
-makes it report that part as its mode, and a patch to each module's display
+makes it report that part as its mode, and a patch to each chip's display
 driver (vc4, Rockchip) drives the whole panel and places every plane at that
 offset over black: the console, the menu and the games all draw a 640 × 576
 screen.
@@ -97,7 +128,7 @@ The D-pad, A, B, Start, Select and the navigation switch's click are one
 gpio-keys gamepad. The click is PaperPlane's Menu button, the hotkey:
 Menu+Start quits a game, Menu+Up and Menu+Down save and load its state. The
 switch's other two ways are Volume Up/Down, and opening the SW1 power switch
-(GPIO5) shuts down, in a game too, then releases the power latch (GPIO11).
+shuts down, in a game too, then releases the power latch.
 
 The shell covers the board's X and Y switches and has no shoulder buttons.
 Select held turns the others into these, in the menu and in every game:
@@ -120,16 +151,17 @@ switches between the two in every game. The Nintendo 64's L is Select.
 The DAC has no volume control: the menu makes one, which alsa-lib's softvol
 applies to every program's sound.
 
-Three more kernel patches are in both series. The max17040 driver leaves out
-the battery temperature when there is no thermistor channel and tells charging
-from discharging. The gpio-keys driver has the Select layer, from a second
-code for each button in the device tree, and lets the D-pad act as the left
-stick. And brcmfmac has its vendor code in the module itself, as there is no
-`/sbin/modprobe` for the kernel to load it with.
+Two more kernel patches are in all three series. The max17040 driver leaves
+out the battery temperature when there is no thermistor channel and tells
+charging from discharging. The gpio-keys driver has the Select layer, from a
+second code for each button in the device tree, and lets the D-pad act as the
+left stick. On the Compute Modules brcmfmac has its vendor code in the module
+itself, as there is no `/sbin/modprobe` for the kernel to load it with.
 
 ## What the images hold
 
-The menu has the systems of PaperPlane's other devices:
+The menu has these systems, `gbc-rk3506-aio` without Nintendo 64, Dreamcast
+and PSP, as the RK3506 has no GPU:
 
 | System | Emulator |
 | --- | --- |
@@ -146,9 +178,11 @@ The menu has the systems of PaperPlane's other devices:
 | PC Engine | Beetle PCE Fast |
 | Arcade, Neo Geo | FinalBurn Neo |
 
-Neo Geo Pocket, WonderSwan, Supervision, Atari 2600, Lynx, Pokémon Mini,
-PICO-8 and PortMaster's ports are there too. Wi-Fi, SSH and SFTP, Tailscale and
-Syncthing are in, off until switched on in Settings; Bluetooth is not.
+Neo Geo Pocket, WonderSwan, Supervision, Atari 2600, Lynx, Pokémon Mini and
+PICO-8 are there too. Wi-Fi, SSH and SFTP are in, off until switched on in
+Settings. The Compute Modules' images also have PortMaster's ports, Tailscale
+and Syncthing, `gbc-rk3506-aio` has Bluetooth.
+
 `PP_NONCOMMERCIAL=0 ./build.sh` leaves out what may not be used commercially:
 Snes9x, PicoDrive, FinalBurn Neo, ParaLLEl N64 and two themes.
 
@@ -176,3 +210,27 @@ The serial console on the GPIO14/15 test points runs at 1500000 baud.
 
 Both device trees have the fuel gauge on both I2C buses it can be on, one for
 the mainboard v1.1 and one for v1.2.
+
+## `gbc-rk3506-aio`
+
+The RK3506G2 has three Cortex-A7 cores, 128 MB of memory and no GPU: its
+programs are 32-bit, built with the compilers of `sdk/armhf/`, and the menu and
+RetroArch draw with the CPU. A game has about 90 MB of the memory: a larger one,
+as some of the Neo Geo's are, stops with an error in the menu.
+
+- `chips/rk3506/kernel/`: the kernel's configuration, the mainboard's device
+  tree, pin by pin (`hardware/board-map.md`), and the patches: the panel, the
+  `visible-area` for the Rockchip DSI host and VOP, the two above, what
+  Linux 7.2 lacks of the chip (pin matrix, USB PHY, PWM, temperature sensor,
+  fuses, the CPU's clock from the PLLs) and the driver of the AIC8800D80
+  Wi-Fi and Bluetooth chip.
+- `chips/rk3506/loader/`: U-Boot, OP-TEE and Rockchip's memory setup and SPL,
+  one build for the card and the flash.
+- `packages/aic8800-firmware/`: the firmware of the Wi-Fi and Bluetooth chip.
+- `packages/retroarch/`: its video driver `ppkms`, which scales and
+  shows the games without a GPU.
+- `tools/make_flash_rk3506.py`: the files for the flash, from the card image.
+  The flash holds one UBI partition with two volumes, the read-only system and
+  `GAMES`.
+
+The serial console on the test points RX1 and TX1 runs at 1500000 baud.

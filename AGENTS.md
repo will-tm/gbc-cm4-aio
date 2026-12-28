@@ -6,16 +6,17 @@ has its own guide in `qemu/AGENTS.md`.
 ## Layout
 
 - `hardware/`: KiCad projects: the mainboards `mainboard/` (v1.2 for a Compute
-  Module 4, which the images are for) and `mainboard-rk3506/` (v2.0 with an
-  RK3506G2) in KiCad 10, and the two display adapters in KiCad 8;
+  Module 4) and `mainboard-rk3506/` (v2.0 with an RK3506G2) in KiCad 10, and
+  the two display adapters in KiCad 8;
   `board-map.md` says which GPIO drives what on both mainboards.
 - `qemu/`: the emulator, a patch series on QEMU v11.0.0 (`qemu/AGENTS.md`).
 - `batocera/`: the `gbc-rpi-cm4-aio` and `gbc-opi-cm4-aio` (Orange Pi CM4)
   images, a patch series on Batocera 44 (`batocera/README.md`).
 - `recalbox/`: the same two boards' Recalbox images, a patch series on
   Recalbox 10.1.2 (`recalbox/README.md`).
-- `paperplane/`: the same two boards' PaperPlane images, a patch series on
-  PaperPlane 0.2.0 and its menu (`paperplane/README.md`).
+- `paperplane/`: PaperPlane images for the same two boards and for mainboard
+  v2.0 (`gbc-rk3506-aio`), a patch series on PaperPlane 0.2.0 and its menu
+  (`paperplane/README.md`).
 - `assets/hero.png`: the README's device picture, rendered from the web UI.
 - `<module>/.circleci/config.yml`: the module's CI jobs and workflows, on the
   self-hosted runner `will-tm/artemis`; PaperPlane's images build on

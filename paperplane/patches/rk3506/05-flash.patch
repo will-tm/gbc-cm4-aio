@@ -1,0 +1,253 @@
+rk3506: the package for the SPI NAND
+
+make_flash_rk3506.py writes the files that Rockchip's USB flash tools take from
+a card image: the loader, the partitions and a UBI image with the system and
+GAMES.
+
+diff --git a/tests/unit/test_flash_rk3506.py b/tests/unit/test_flash_rk3506.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..5df673b8c91824432e71ce7d9f28944cb126971d
+--- /dev/null
++++ b/tests/unit/test_flash_rk3506.py
+@@ -0,0 +1,70 @@
++#!/usr/bin/env python3
++"""The flash package of the RK3506 board (tools/make_flash_rk3506.py) has the partitions of the board's device trees,
++and nothing in it is of the run that made it.
++
++Run with: python3 -I tests/unit/test_flash_rk3506.py
++"""
++
++import importlib.util
++import os
++import re
++import struct
++import sys
++import unittest
++
++sys.dont_write_bytecode = True
++ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
++spec = importlib.util.spec_from_file_location("make_flash_rk3506", os.path.join(ROOT, "tools", "make_flash_rk3506.py"))
++flash = importlib.util.module_from_spec(spec)
++spec.loader.exec_module(flash)
++
++
++class Partitions(unittest.TestCase):
++    def test_the_package_and_both_device_trees_agree(self):
++        want = {"loader": (0, flash.UBOOT_START),
++                "uboot": (flash.UBOOT_START, flash.SYSTEM_START - flash.UBOOT_START),
++                "system": (flash.SYSTEM_START, flash.SYSTEM_END - flash.SYSTEM_START)}
++        for folder in ("loader", "kernel/dts"):
++            with self.subTest(folder=folder):
++                with open(os.path.join(ROOT, "chips/rk3506", folder, "rk3506-pp-gbc-rk3506-aio.dts")) as fh:
++                    found = re.findall(r'label = "(\w+)";\s+reg = <(0x[0-9a-f]+) (0x[0-9a-f]+)>', fh.read())
++                self.assertEqual({label: (int(start, 16), int(size, 16)) for label, start, size in found}, want)
++
++    def test_the_system_leaves_the_last_five_blocks(self):
++        """The backup partition table's block and the four of the bad block table."""
++        self.assertEqual(flash.SYSTEM_END, (2048 - 5) * flash.BLOCK)
++
++
++def node(kind: int, body: bytes) -> bytes:
++    out = bytearray(flash.NODE_MAGIC + struct.pack("<IQIB3x", 0, 1, 24 + len(body), kind) + body)
++    out[4:8] = struct.pack("<I", flash.node_crc(out, 0, len(out)))
++    return bytes(out)
++
++
++class SameEveryRun(unittest.TestCase):
++    @staticmethod
++    def image(uuid: bytes, time: int, text: bytes = bytes(64)) -> bytearray:
++        superblock = node(flash.SUPERBLOCK, bytes(84) + uuid + bytes(3972))
++        inode = node(flash.INODE, bytes(32) + struct.pack("<3Q3I", 5, time, 7, 1, 2, 3) + bytes(68))
++        return bytearray(superblock + inode + node(1, text) + b"\xff" * 64)
++
++    def test_the_uuid_and_the_times_are_the_cards(self):
++        one, two = self.image(b"\x11" * 16, 100), self.image(b"\x22" * 16, 200)
++        flash.normalize_ubifs(one)
++        flash.normalize_ubifs(two)
++        self.assertEqual(one, two)
++        epoch = flash.common.FIXED_EPOCH
++        self.assertEqual(struct.unpack_from("<3Q3I", one, 4096 + 56), (epoch, epoch, epoch, 0, 0, 0))
++        for at in (0, 4096):
++            _, crc, _, size, _ = flash.NODE.unpack_from(one, at)
++            self.assertEqual(flash.node_crc(one, at, size), crc)
++
++    def test_a_files_content_stays(self):
++        inside = flash.NODE_MAGIC + struct.pack("<IQIB3x", 0, 1, 160, flash.INODE) + bytes(range(136))
++        image = self.image(b"\x11" * 16, 100, inside)
++        flash.normalize_ubifs(image)
++        self.assertIn(inside, image)
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tools/make_flash_rk3506.py b/tools/make_flash_rk3506.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..1fb1b86d3a7a19d0bf299e3328d93e027cf52d7f
+--- /dev/null
++++ b/tools/make_flash_rk3506.py
+@@ -0,0 +1,165 @@
++#!/usr/bin/env python3
++"""The package for the SPI NAND flash of a GBC AIO mainboard v2.0, from its card image. Run with python3 -I.
++
++  python3 -I tools/make_flash_rk3506.py IMAGE OUT
++
++IMAGE is what tools/build_image.py --device gbc-rk3506-aio wrote, OUT the folder to make, with the files Rockchip's
++USB flash tools take:
++  MiniLoaderAll.bin  the DDR blob and the program that writes the flash, and the ID block it writes
++  parameter.txt      the partitions: the ones of the device trees (chips/rk3506/loader and kernel/dts)
++  uboot.img          OP-TEE and U-Boot, twice: the SPL takes the second copy when the first is damaged
++  system.img         the partition "system", a UBI image with two volumes: "system", the card's system as a UBIFS that
++                     is only read, and "games", GAMES with its skeleton, which takes the rest of the flash at the
++                     first start
++
++The system is the card's except for what is about the card: extlinux.conf gives the kernel the volume as its root, and
++the loader's record, ppbootctl and ppupdate are left out, because the flash has one system and a new one is flashed
++like the first. The loader is the card's (chips/rk3506/loader). The same card image gives the same files.
++"""
++
++import os
++import struct
++import subprocess
++import sys
++import uuid
++import zlib
++
++ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
++sys.path.insert(0, ROOT)
++sys.dont_write_bytecode = True
++from image import common  # noqa: E402
++from image.boot import cm4  # noqa: E402
++
++MIB = 1 << 20
++SECTOR = common.SECTOR
++UBOOT_START, SYSTEM_START = 4 * MIB, 8 * MIB
++UBOOT_COPIES = 2                # rkbin's SPL: CONFIG_SPL_FIT_IMAGE_MULTIPLE, of CONFIG_SPL_FIT_IMAGE_KB
++SYSTEM_END = 0xFF60000          # the device trees': below the backup partition table and the bad block table
++PAGE, BLOCK = 2048, 128 << 10   # of the W25N02KVZEIR
++LEB = BLOCK - 2 * PAGE
++# What UBI keeps for itself: 20 blocks in 1024 of the whole flash for bad ones (CONFIG_MTD_UBI_BEB_LIMIT), 4 others.
++RESERVED = 2048 * 20 // 1024 + 4
++
++PARAMETER = f"""FIRMWARE_VER:1.0
++MACHINE_MODEL:RK3506
++MACHINE_ID:007
++MANUFACTURER: RK3506
++MAGIC: 0x5041524B
++ATAG: 0x00200800
++MACHINE: 3506
++CHECK_MASK: 0x80
++PWR_HLD: 0,0,A,0,1
++TYPE: GPT
++GROW_ALIGN: 0
++CMDLINE:mtdparts=:0x{(SYSTEM_START - UBOOT_START) // SECTOR:08x}@0x{UBOOT_START // SECTOR:08x}(uboot),\
++-@0x{SYSTEM_START // SECTOR:08x}(system:grow)
++"""
++
++# In the armhf SDK's set "flash". The root comes out of the card image as root, with the modes the image has. /w is a
++# tmpfs: mkfs.ubifs numbers the files in the order the folders list them, which on a disk differs from one to the next.
++SCRIPT = r"""
++set -eu
++mkdir /w/root
++cd /w
++debugfs -R 'rdump / /w/root' "/card.img?offset=$OFFSET" 2>rdump.err
++rm -r root/lost+found
++conf=root/boot/extlinux/extlinux.conf
++sed -i 's|root=/dev/mmcblk0p${pp_slot} ${pp_bc} rootfstype=ext4 rootwait|ubi.mtd=system root=ubi0:system rootfstype=ubifs|' $conf
++grep -q ' ubi.mtd=system root=ubi0:system rootfstype=ubifs ro ' $conf
++rm root/etc/paperplane-loader root/usr/sbin/ppbootctl root/usr/sbin/ppupdate
++ubifs() { mkfs.ubifs -m "$PAGE" -e "$LEB" -c "$LEBS" -x zstd "$@"; }
++ubifs -j 1MiB -r root -o system.ubifs
++ubifs -F -r root/usr/share/paperplane/games -o games.ubifs
++cat >ubi.ini <<INI
++[system]
++mode=ubi
++image=system.ubifs
++vol_id=0
++vol_type=dynamic
++vol_name=system
++
++[games]
++mode=ubi
++image=games.ubifs
++vol_id=1
++vol_type=dynamic
++vol_name=games
++vol_flags=autoresize
++INI
++ubinize -m "$PAGE" -p "$BLOCK" -Q "$NUMBER" -o /out/system.img ubi.ini
++stat -c %s system.ubifs
++"""
++
++# The start of a UBIFS node (fs/ubifs/ubifs-media.h): its magic number, the CRC of what comes after it, a sequence
++# number, the node's length and its type.
++NODE = struct.Struct("<IIQIB")
++NODE_MAGIC = struct.pack("<I", 0x06101831)
++INODE, SUPERBLOCK = 0, 6
++
++
++def node_crc(data: bytearray, at: int, size: int) -> int:
++    return zlib.crc32(data[at + 8:at + size]) ^ 0xFFFFFFFF
++
++
++def normalize_ubifs(data: bytearray) -> None:
++    """Gives the UBIFS file systems in data the UUID and the fixed timestamp of the card's root: mkfs.ubifs makes a UUID
++    up and takes the change times of the files it reads."""
++    at = data.find(NODE_MAGIC)
++    while at >= 0:
++        _, crc, _, size, kind = NODE.unpack_from(data, at)
++        if kind in (INODE, SUPERBLOCK) and node_crc(data, at, size) == crc:
++            if kind == SUPERBLOCK:
++                data[at + 108:at + 124] = uuid.UUID(common.FS_UUID).bytes
++            else:   # access, change and modification, then their sub-second parts
++                struct.pack_into("<3Q3I", data, at + 56, *[common.FIXED_EPOCH] * 3, 0, 0, 0)
++            struct.pack_into("<I", data, at + 4, node_crc(data, at, size))
++        at = data.find(NODE_MAGIC, at + 1)
++
++
++def main(argv: list) -> int:
++    if len(argv) != 2 or not os.path.isfile(argv[0]):
++        print(__doc__, file=sys.stderr)
++        return 2
++    image, out = map(os.path.abspath, argv)
++    cm4.MANIFEST = os.path.join("manifest", "gbc-rk3506-aio-image-inputs.json")
++    pins = cm4.load_pins()
++    fit = cm4.built_loader(pins, "u-boot.itb")[0]
++    copy = (SYSTEM_START - UBOOT_START) // UBOOT_COPIES
++    if len(fit) > copy:
++        raise common.BuildError(f"u-boot.itb is {len(fit)} bytes, over {copy}")
++    os.makedirs(out, exist_ok=True)
++    for name, data in (("MiniLoaderAll.bin", cm4.built_loader(pins, "usbloader.bin")[0]),
++                       ("parameter.txt", PARAMETER.encode()), ("uboot.img", fit.ljust(copy, b"\0") * UBOOT_COPIES)):
++        with open(os.path.join(out, name), "wb") as fh:
++            fh.write(data)
++    sdk = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "tools", "sdk.py"), "image", "armhf", "flash"],
++                         check=True, stdout=subprocess.PIPE, text=True).stdout.split()[-1]
++    blocks = (SYSTEM_END - SYSTEM_START) // BLOCK
++    # UBI refuses a flash whose blocks have different numbers, as one with parts of two images has.
++    env = {"OFFSET": common.LAYOUT.p2_start * SECTOR, "PAGE": PAGE, "BLOCK": BLOCK, "LEB": LEB, "LEBS": blocks,
++           "NUMBER": int(common.sha256_file(image)[:8], 16)}
++    done = subprocess.run(["docker", "run", "--rm", "-i", "--network", "none", "--platform", "linux/arm64",
++                           "--tmpfs", "/w", "-v", f"{image}:/card.img:ro", "-v", f"{out}:/out",
++                           *(word for key, value in env.items() for word in ("-e", f"{key}={value}")),
++                           sdk, "sh", "-s"], input=SCRIPT, check=True, stdout=subprocess.PIPE, text=True).stdout
++    path = os.path.join(out, "system.img")
++    with open(path, "rb") as fh:
++        data = bytearray(fh.read())
++    normalize_ubifs(data)
++    os.remove(path)     # on Linux it is root's, as the container wrote it
++    with open(path, "wb") as fh:
++        fh.write(data)
++    system = -(-int(done.split()[-1]) // LEB)
++    games = (blocks - RESERVED - system) * LEB
++    if games < 16 * MIB:
++        raise common.BuildError(f"the system is {system * LEB // MIB} MiB: that leaves GAMES {games // MIB} MiB")
++    print(f"{out}: the system {system * LEB / MIB:.1f} MiB, GAMES {games / MIB:.1f} MiB")
++    return 0
++
++
++if __name__ == "__main__":
++    try:
++        sys.exit(main(sys.argv[1:]))
++    except common.BuildError as exc:
++        print(f"Build refused: {exc}", file=sys.stderr)
++        sys.exit(2)

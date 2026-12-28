@@ -49,8 +49,8 @@ The diagram shows the Raspberry Pi CM4; the Orange Pi CM4 takes its place on the
   <img src="https://will-tm.github.io/gbc-cm4-aio/pcb-3d-rk3506.png" alt="3D render of the back of mainboard v2.0, with the RK3506G2, Wi-Fi module and antenna, display connector, USB-C and audio parts" width="49%">
 </p>
 
-There are two mainboards. v1.2, on the left, takes a Compute Module, and the images below are for it. v2.0 carries its
-own SoC, memory and radio instead.
+There are two mainboards. v1.2, on the left, takes a Compute Module. v2.0 carries its own SoC, memory and radio instead,
+and has a PaperPlane image.
 
 | Part    | v1.2                                                                    | v2.0                                                                   |
 | ------- | ----------------------------------------------------------------------- | ---------------------------------------------------------------------- |
@@ -81,6 +81,8 @@ Each Compute Module has its own image and its own QEMU machine:
 
 On the Orange Pi CM4, a bootloader in the module's SPI flash or eMMC runs instead of the card's.
 
+Mainboard v2.0's image target and QEMU machine are both `gbc-rk3506-aio`. It boots from its NAND flash or microSD.
+
 The KiCad projects are in [`hardware/`](hardware/), the mainboards in KiCad 10 and the adapters in KiCad 8:
 
 - [`mainboard`](hardware/mainboard/gbc-cm4-aio.kicad_pro): the GBC mainboard, v1.2. Its schematic is a block
@@ -97,8 +99,9 @@ Which GPIO drives what is in the [board map](hardware/board-map.md).
 ## Software
 
 [`batocera/`](batocera/) is a patch series on Batocera 44, [`recalbox/`](recalbox/) one on Recalbox 10.1.2 and
-[`paperplane/`](paperplane/) one on PaperPlane 0.2.0, each with a target for each module. Each configures the
-LT031MDZ4000 panel, the I2S DAC, the gamepad, the fuel gauge, and the power switch and latch.
+[`paperplane/`](paperplane/) one on PaperPlane 0.2.0, each with a target for each module; PaperPlane has one for
+mainboard v2.0 too. Each configures the LT031MDZ4000 panel, the I2S DAC, the gamepad, the fuel gauge, and the power
+switch and latch.
 
 ```sh
 cd batocera
@@ -119,10 +122,11 @@ cd paperplane
 ./setup.sh                         # clone PaperPlane 0.2.0 and its menu, apply the patch series
 ./build.sh gbc-rpi-cm4-aio         # Raspberry Pi CM4
 ./build.sh gbc-opi-cm4-aio         # Orange Pi CM4
+./build.sh gbc-rk3506-aio          # Mainboard v2.0
 ```
 
-PaperPlane builds on an arm64 Mac or Ubuntu 24.04, and its Orange Pi CM4 image goes on the module's eMMC
-([installing](paperplane/README.md#installing)).
+PaperPlane builds on an arm64 Mac or Ubuntu 24.04. Its Orange Pi CM4 image goes on the module's eMMC, mainboard v2.0's on
+a microSD card or the board's flash ([installing](paperplane/README.md#installing)).
 
 ## Emulator
 
@@ -135,14 +139,15 @@ audio, the buttons, the battery and charger, Wi-Fi and Bluetooth.
 - **Orange Pi CM4:** the boot ROM loads U-Boot from SPI flash, eMMC or the card, which loads Linux on the A55 cores.
   The Mali-G52 GPU runs on the host CPU.
 - **Mainboard v2.0:** `gbc-rk3506-aio`. The boot ROM loads U-Boot from the NAND flash or the card, which loads Linux on
-  the A7 cores. It boots Luckfox's Lyra images; audio is not modelled.
+  the A7 cores. It boots PaperPlane's and Luckfox's Lyra images.
 
 ```sh
 cd qemu
 ./setup.sh                         # clone QEMU v11.0.0, apply the patch series, build
 ./run.sh --ui --sd IMAGE           # Raspberry Pi CM4; the board UI opens at http://127.0.0.1:8079
 ./run.sh --opi --ui --sd IMAGE     # Orange Pi CM4
-./run.sh --rk3506 --ui --flash DIR # Mainboard v2.0, DIR an unpacked SPI NAND firmware package
+./run.sh --rk3506 --ui --sd IMAGE  # Mainboard v2.0
+./run.sh --rk3506 --ui --flash DIR # its flash instead, DIR an unpacked SPI NAND firmware package
 ```
 
 The UI draws the board in a clear Game Boy Color shell with the console beside it, and takes the buttons from the

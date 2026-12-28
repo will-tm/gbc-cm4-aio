@@ -1,0 +1,714 @@
+rk3506: the gbc-rk3506-aio device
+
+The chip's data, its locks and the device: the mainboard v2.0, with the
+RK3506G2 in place of a Compute Module.
+
+diff --git a/chips/rk3506/chip.json b/chips/rk3506/chip.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..467e25960e4385b1130a1a2c91336d53398f7b3f
+--- /dev/null
++++ b/chips/rk3506/chip.json
+@@ -0,0 +1,422 @@
++{
++ "comment": "The RK3506G2 (the GBC AIO mainboard v2.0, which carries the SoC itself): the chip-wide part of the image builder's pins (image/boot/cm4.py) and the device data's defaults (device_defaults). Three Cortex-A7 cores, 128 MB of RAM in the package and no GPU: a 32-bit root (arch), its packages built with sdk/armhf (packages.json), no Mesa, no Ports, no Tailscale and Syncthing.",
++ "format": 1,
++ "family": "cm4-extlinux",
++ "arch": "arm",
++ "device_defaults": {
++  "input": {
++   "joypad": "GBC AIO Gamepad",
++   "power_key": "GBC AIO Power Switch",
++   "select_code": 314,
++   "start_code": 315,
++   "x_code": 307,
++   "y_code": 308,
++   "gamepad": {
++    "comment": "The gamepad as SDL sees it (Linux's gpio-keys defaults: bus 0x19, vendor 0x0001, product 0x0001, version 0x0100) and each button by its printed label with the code it sends (the device tree's gamepad node); image/ports.py gamepad_line makes gamecontrollerdb.txt from it.",
++    "bus": "0x0019",
++    "vendor": "0x0001",
++    "product": "0x0001",
++    "version": "0x0100",
++    "buttons": {
++     "a": 305,
++     "b": 304,
++     "x": 307,
++     "y": 308,
++     "leftshoulder": 310,
++     "rightshoulder": 311,
++     "lefttrigger": 312,
++     "righttrigger": 313,
++     "back": 314,
++     "start": 315,
++     "guide": 316,
++     "dpup": 544,
++     "dpdown": 545,
++     "dpleft": 546,
++     "dpright": 547
++    },
++    "axes": {
++     "leftx": 0,
++     "lefty": 1
++    }
++   }
++  },
++  "display": {
++   "text_size": 1
++  },
++  "restart_word": "Restarting",
++  "loader": {
++   "kind": "sha256",
++   "read": "test_first_record_or_failure_poweroff"
++  },
++  "capabilities": {
++   "jack_speaker": false,
++   "sleep_on_charger": false,
++   "power_switch": true,
++   "readahead": true,
++   "speaker_warmup": false,
++   "text_menu": false,
++   "sd_tuning_cache": false,
++   "reboot_test": false,
++   "hdmi": false,
++   "lid": false,
++   "sticks": 0,
++   "rumble": false
++  },
++  "wifi": {
++   "keep_lease": true,
++   "ask_address": true,
++   "channel_first": true
++  },
++  "gpu_modules": [],
++  "sleep_stub_regs": [],
++  "record": {
++   "devfreq": [],
++   "mixer_libpath": [],
++   "nodes": [],
++   "regulators": [],
++   "supplies": [
++    "battery/capacity",
++    "battery/status",
++    "battery/voltage_now"
++   ],
++   "always": [
++    "backlight"
++   ]
++  },
++  "boot": {
++   "kernel_args": [
++    "root=/dev/mmcblk0p2",
++    "rootfstype=ext4",
++    "rootwait",
++    "ro",
++    "init=/init",
++    "fbcon=logo-pos:center,logo-count:1",
++    "console=ttyS0,1500000n8",
++    "console=tty0",
++    "quiet",
++    "loglevel=3",
++    "print-fatal-signals=1",
++    "consoleblank=0",
++    "vt.global_cursor_default=0"
++   ]
++  },
++  "wireless": {
++   "chip": "AIC8800D80",
++   "bus": "usb",
++   "usb_id": "a69c:8d81",
++   "usb_path": "1-1",
++   "host": "ff780000.usb",
++   "driver": "aic8800",
++   "bluetooth": {
++    "chip": "AIC8800D80",
++    "radio_module": "btusb",
++    "modules": [
++     {
++      "name": "ecc",
++      "path": "kernel/crypto/ecc.ko"
++     },
++     {
++      "name": "kpp",
++      "path": "kernel/crypto/kpp.ko"
++     },
++     {
++      "name": "ecdh_generic",
++      "path": "kernel/crypto/ecdh_generic.ko"
++     },
++     {
++      "name": "bluetooth",
++      "path": "kernel/net/bluetooth/bluetooth.ko"
++     },
++     {
++      "name": "btusb",
++      "path": "kernel/drivers/bluetooth/btusb.ko"
++     },
++     {
++      "name": "hid",
++      "path": "kernel/drivers/hid/hid.ko"
++     },
++     {
++      "name": "hidp",
++      "path": "kernel/net/bluetooth/hidp/hidp.ko"
++     },
++     {
++      "name": "uhid",
++      "path": "kernel/drivers/hid/uhid.ko"
++     },
++     {
++      "name": "hid_generic",
++      "path": "kernel/drivers/hid/hid-generic.ko"
++     },
++     {
++      "name": "ff_memless",
++      "path": "kernel/drivers/input/ff-memless.ko"
++     },
++     {
++      "name": "led_class_multicolor",
++      "path": "kernel/drivers/leds/led-class-multicolor.ko"
++     },
++     {
++      "name": "hid_playstation",
++      "path": "kernel/drivers/hid/hid-playstation.ko"
++     },
++     {
++      "name": "hid_nintendo",
++      "path": "kernel/drivers/hid/hid-nintendo.ko"
++     },
++     {
++      "name": "hid_microsoft",
++      "path": "kernel/drivers/hid/hid-microsoft.ko"
++     }
++    ]
++   },
++   "interface": "wlan0",
++   "wpa_driver": "nl80211",
++   "modules": [
++    {
++     "name": "usbcore",
++     "path": "kernel/drivers/usb/core/usbcore.ko"
++    },
++    {
++     "name": "dwc2",
++     "path": "kernel/drivers/usb/dwc2/dwc2.ko"
++    },
++    {
++     "name": "aic8800_load",
++     "path": "kernel/drivers/net/wireless/aic8800/aic8800_load.ko"
++    },
++    {
++     "name": "cfg80211",
++     "path": "kernel/net/wireless/cfg80211.ko"
++    },
++    {
++     "name": "aic8800",
++     "path": "kernel/drivers/net/wireless/aic8800/aic8800.ko"
++    }
++   ],
++   "module_parameters": {},
++   "firmware_files": [
++    "aic8800d80/fw_patch_table_8800d80_u02.bin",
++    "aic8800d80/fw_adid_8800d80_u02.bin",
++    "aic8800d80/fw_patch_8800d80_u02.bin",
++    "aic8800d80/fw_patch_8800d80_u02_ext0.bin",
++    "aic8800d80/fmacfw_8800d80_u02.bin",
++    "aic8800d80/fmacfw_8800d80_h_u02.bin",
++    "aic8800d80/mcu1/fw_patch_table_8800d80_u02.bin",
++    "aic8800d80/mcu1/fw_adid_8800d80_u02.bin",
++    "aic8800d80/mcu1/fw_patch_8800d80_u02.bin",
++    "aic8800d80/mcu1/fmacfw_8800d80_u02.bin"
++   ]
++  }
++ },
++ "system": "system",
++ "busybox": {
++  "package": "busybox-static",
++  "version": "1:1.37.0-6+b9",
++  "suite": "Debian 13.8 (trixie) main, armhf",
++  "url": "https://deb.debian.org/debian/pool/main/b/busybox/busybox-static_1.37.0-6+b9_armhf.deb",
++  "deb_sha256": "8b35210e08d559ecc0ddb660dd96f6f9694f69eb27f1dc608f5eeda56d94509e",
++  "deb_member": "./usr/bin/busybox",
++  "binary_sha256": "0a58280553462be5d8064f510a8abceef2610fb549d82f52027bcfc9cbdf9d1d",
++  "version_string": "BusyBox v1.37.0 (Debian 1:1.37.0-6+b9)",
++  "provenance": "SHA-256 matches the busybox-static stanza in the cached Packages.xz, whose hash matches the cached InRelease (its signature not checked)."
++ },
++ "busybox_boot": {
++  "comment": "The small musl start-up BusyBox (packages/busybox), installed as /bin/busybox-boot for the start-up scripts' #! lines; /bin/busybox and /bin/sh stay the full BusyBox.",
++  "package": "busybox",
++  "chip": "rk3506",
++  "output": "busybox-boot",
++  "variant": "musl-armhf",
++  "pins_file": "packages/busybox/pins.json"
++ },
++ "games_setup": {
++  "comment": "The static ppgrow.",
++  "binaries": {
++   "ppgrow": {
++    "package": "ppgrow",
++    "chip": "rk3506",
++    "output": "ppgrow"
++   }
++  }
++ },
++ "boot_control": {
++  "comment": "The static ppbootctl.",
++  "binaries": {
++   "ppbootctl": {
++    "package": "ppbootctl",
++    "chip": "rk3506",
++    "output": "ppbootctl"
++   }
++  }
++ },
++ "update": {
++  "comment": "The static ppupdate.",
++  "binaries": {
++   "ppupdate": {
++    "package": "ppupdate",
++    "chip": "rk3506",
++    "output": "ppupdate"
++   }
++  }
++ },
++ "fat_repair": {
++  "comment": "The static fsck.fat and fsck.exfat.",
++  "binaries": {
++   "fsck_fat": {
++    "package": "dosfstools",
++    "chip": "rk3506",
++    "output": "fsck.fat"
++   },
++   "fsck_exfat": {
++    "package": "exfatprogs",
++    "chip": "rk3506",
++    "output": "fsck.exfat"
++   }
++  }
++ },
++ "frontend_static": [
++  {
++   "path": "/frontend/paperplane/pp-media",
++   "why": "The menu's box art and clip helper, kept static so that it starts with no library lookups; checked as the Wi-Fi tools are (check_static_program)."
++  }
++ ],
++ "loader": {
++  "comment": "rkbin's DDR blob and SPL as the boot ROM's ID block, and the FIT with OP-TEE and U-Boot v2026.10 (ppslot), built by tools/build_loader_rk3506.sh: one file at sector 64, where the boot ROM looks, with the FIT at sector 16384, where rkbin's SPL looks.",
++  "kind": "raw",
++  "pins_file": "chips/rk3506/loader/pins.json",
++  "default_dir": "work/loader-build/rk3506",
++  "variant": "aio",
++  "file": "loader.img",
++  "env": "chips/rk3506/loader/paperplane.env",
++  "built_by": "tools/build_loader_rk3506.sh"
++ },
++ "kernel": {
++  "default_dir": "work/kernel-build/rk3506",
++  "image": "aio/Image",
++  "boot_image": "aio/zImage",
++  "tree": "aio/gbc-rk3506-aio.dtb",
++  "config": "chips/rk3506/kernel/linux.config",
++  "uname_r": {
++   "aio/Image": "7.2.0-pp1-aio"
++  },
++  "required_strings": [
++   "pp_boot: cntfrq="
++  ],
++  "required_strings_why": "The shared stamp patch (packages/linux/patches/0001): without it a boot record measures nothing.",
++  "built_by": "tools/build_kernel.sh rk3506 aio (recipes: packages/linux/package.json, chips/rk3506/kernel/kernels.json)"
++ },
++ "games": {
++  "comment": "Games: what image/games.py stages with a frontend: the pinned Debian trixie libraries (armhf). RetroArch draws with the CPU, so there is no Mesa and no GPU module; the sound and exFAT drivers are in the kernel.",
++  "libs": {
++   "manifest": "packages/debian-sets/games-libs-armhf.json",
++   "default_dir": "work/armhf-libs/root"
++  },
++  "modules": {
++   "aio": {
++    "archive": "aio/modules.tgz",
++    "kernel_raw": "aio/Image",
++    "uname_r": "7.2.0-pp1-aio",
++    "vermagic": "7.2.0-pp1-aio SMP preempt pp1 mod_unload modversions ARMv7 thumb2 p2v8 "
++   }
++  }
++ },
++ "wireless": {
++  "bus": "usb",
++  "bus_evidence": "The FCU760KAAMD's AIC8800D80 is on the second USB host (hardware/board-map.md, U20).",
++  "comment": "Wi-Fi: what image/wireless.py stages for an image with the device data's wireless section: the kernel build's Wi-Fi modules, the static tools and the CA bundle (chips/h700/chip.json's); ppwifi loads the modules when asked.",
++  "tools": {
++   "comment": "wpa_supplicant and wpa_cli, ppsntp, ppxferd, dropbear and sftp-server, musl static for the chip (packages.json), from the build cache.",
++   "binaries": {
++    "wpa_supplicant": {
++     "package": "wpa-supplicant",
++     "chip": "rk3506",
++     "output": "wpa_supplicant"
++    },
++    "wpa_cli": {
++     "package": "wpa-supplicant",
++     "chip": "rk3506",
++     "output": "wpa_cli"
++    },
++    "ppsntp": {
++     "package": "ppsntp",
++     "chip": "rk3506",
++     "output": "ppsntp"
++    },
++    "ppxferd": {
++     "package": "ppxferd",
++     "chip": "rk3506",
++     "output": "ppxferd"
++    },
++    "dropbear": {
++     "package": "dropbear",
++     "chip": "rk3506",
++     "output": "dropbear"
++    },
++    "sftp-server": {
++     "package": "openssh-sftp",
++     "chip": "rk3506",
++     "output": "sftp-server"
++    }
++   }
++  },
++  "ca_bundle": {
++   "installed_as": "/etc/ssl/certs/ca-certificates.crt",
++   "in_images": "With Wi-Fi (the device data's wireless section)",
++   "sha256": "427c064216761a1e72a8b30f0d954d08cb6e4435a82091fb865afd20c8497285",
++   "bytes": 200116,
++   "certificates": 118,
++   "mozilla_as_of": "2026-11-05",
++   "url": "https://curl.se/ca/cacert-2026-11-05.pem",
++   "published_sha256": "https://curl.se/ca/cacert-2026-11-05.pem.sha256",
++   "downloaded": "2026-11-10",
++   "refresh": "With the RK3326's two ca_bundle pins (chips/rk3326/chip.json tls and wireless): curl's newest dated bundle and its .sha256, its roots counted by image/common.py parse_ca_bundle (80 to 400)."
++  },
++  "modules_evidence": "Each set read from its kernel build's modules.tgz, in the order of the archive's modules.dep."
++ },
++ "bluetooth": {
++  "comment": "Bluetooth: what image/bluetooth.py stages: BlueZ, dbus and their libraries, ppbt-agent and the kernel build's Bluetooth and HID modules; nothing loads at boot.",
++  "libs": {
++   "manifest": "packages/debian-sets/bt-libs-armhf.json",
++   "default_dir": "work/armhf-bt-libs/root"
++  },
++  "agent": {
++   "path": "work/ppbt-agent/armhf/ppbt-agent",
++   "source": "packages/ppbt-agent/ppbt-agent.c",
++   "build": "tools/build_ppbt_agent.sh armhf",
++   "toolchain": "binutils 2.44-3; gcc-14 14.2.0-19; libc6-dev 2.41-12+deb13u4"
++  }
++ },
++ "bt_audio": {
++  "comment": "Bluetooth audio: what image/btaudio.py stages in every image with Bluetooth and the games set: BlueALSA, the ppbt-audio relay, their libraries and snd-aloop.ko, which ppbt loads when an audio stream appears.",
++  "libs": {
++   "manifest": "packages/debian-sets/btaudio-libs-armhf.json",
++   "default_dir": "work/armhf-btaudio-libs/root"
++  },
++  "binaries": {
++   "bluealsad": {
++    "package": "bluez-alsa",
++    "chip": "rk3506",
++    "output": "bluealsad"
++   },
++   "bluealsactl": {
++    "package": "bluez-alsa",
++    "chip": "rk3506",
++    "output": "bluealsactl"
++   },
++   "pcm_plugin": {
++    "package": "bluez-alsa",
++    "chip": "rk3506",
++    "output": "libasound_module_pcm_bluealsa.so"
++   },
++   "ppbt-audio": {
++    "package": "ppbt-audio",
++    "chip": "rk3506",
++    "output": "ppbt-audio"
++   },
++   "licence": {
++    "package": "bluez-alsa",
++    "chip": "rk3506",
++    "output": "LICENSE"
++   }
++  }
++ }
++}
+diff --git a/chips/rk3506/packages.json b/chips/rk3506/packages.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..66e7f7b7edb6f0154338b51ad808a69746ce47e8
+--- /dev/null
++++ b/chips/rk3506/packages.json
+@@ -0,0 +1,79 @@
++{
++ "comment": "How tools/pkg.py builds the packages for the RK3506 (NAME:rk3506), whose Cortex-A7 is 32-bit: in the armhf SDK. builds: the SDK's set and the environment of each kind: with /opt/pp in front of PATH a recipe finds the target's tools by their plain names, and without it (cross) the recipe names them itself; packages: each package's kind.",
++ "format": 1,
++ "builds": {
++  "cross": {
++   "sdk": "armhf",
++   "set": "musl",
++   "env": {
++    "DEB_HOST_ARCH": "armhf"
++   }
++  },
++  "musl": {
++   "sdk": "armhf",
++   "set": "musl",
++   "env": {
++    "CONFIG_SITE": "/opt/pp/config.site",
++    "PATH": "/opt/pp/musl/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
++   }
++  },
++  "glibc": {
++   "sdk": "armhf",
++   "set": "retroarch",
++   "env": {
++    "CONFIG_SITE": "/opt/pp/config.site",
++    "PATH": "/opt/pp/glibc/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
++    "PP_CPU": "-marm -mcpu=cortex-a7 -mfpu=neon-vfpv4 -mfloat-abi=hard"
++   }
++  },
++  "bluetooth": {
++   "sdk": "armhf",
++   "set": "btaudio",
++   "env": {
++    "CONFIG_SITE": "/opt/pp/config.site",
++    "PATH": "/opt/pp/glibc/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
++   }
++  }
++ },
++ "packages": {
++  "bluez-alsa": {"build": "bluetooth"},
++  "busybox": {"build": "cross"},
++  "dosfstools": {"build": "musl"},
++  "dropbear": {"build": "musl"},
++  "exfatprogs": {"build": "musl"},
++  "libretro-beetle-pce-fast": {"build": "glibc"},
++  "libretro-beetle-wswan": {"build": "glibc"},
++  "libretro-fake08": {"build": "glibc"},
++  "libretro-fbneo": {"build": "glibc"},
++  "libretro-fceumm": {"build": "glibc"},
++  "libretro-gambatte": {"build": "glibc"},
++  "libretro-gpsp": {"build": "glibc"},
++  "libretro-handy": {"build": "glibc"},
++  "libretro-mgba": {"build": "glibc"},
++  "libretro-pcsx-rearmed": {"build": "glibc"},
++  "libretro-picodrive": {"build": "glibc"},
++  "libretro-pokemini": {"build": "glibc"},
++  "libretro-potator": {"build": "glibc"},
++  "libretro-race": {"build": "glibc"},
++  "libretro-snes9x": {"build": "glibc"},
++  "libretro-stella": {"build": "glibc"},
++  "openssh-sftp": {"build": "musl"},
++  "ppbootctl": {"build": "musl"},
++  "ppbt-audio": {"build": "bluetooth"},
++  "ppgrow": {"build": "musl"},
++  "ppsntp": {"build": "musl"},
++  "ppupdate": {"build": "musl"},
++  "ppxferd": {"build": "musl"},
++  "retroarch": {
++   "comment": "BR_64: BearSSL's AES and GHASH for 64-bit words, the only ones in RetroArch's source list, which a 32-bit CPU runs too. PKG_CONF_PATH: its configure prefers pkgconf, which is the build computer's.",
++   "build": "glibc",
++   "deps": [],
++   "env": {
++    "CPU": "-mcpu=cortex-a7 -mfpu=neon-vfpv4 -mfloat-abi=hard -DBR_64=1",
++    "PKG_CONF_PATH": "pkg-config",
++    "VARIANT": "cpu"
++   }
++  },
++  "wpa-supplicant": {"build": "musl"}
++ }
++}
+diff --git a/devices/gbc-rk3506-aio/device.json b/devices/gbc-rk3506-aio/device.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..7bd5e6ea379736c0986ad5203e50ff59df5bb2d9
+--- /dev/null
++++ b/devices/gbc-rk3506-aio/device.json
+@@ -0,0 +1,12 @@
++{
++  "format": 2,
++  "chip": "rk3506",
++  "name": "GBC AIO RK3506G2",
++  "title": "GBC AIO",
++  "pins": "manifest/gbc-rk3506-aio-image-inputs.json",
++  "display": {
++    "backlight_fallback": 100,
++    "width_px": 640,
++    "height_px": 576
++  }
++}
+diff --git a/locks/chips/rk3506/chip.json b/locks/chips/rk3506/chip.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..94b25de292cf06e8953d8fcc93f2860795ff24da
+--- /dev/null
++++ b/locks/chips/rk3506/chip.json
+@@ -0,0 +1,154 @@
++{
++ "format": 1,
++ "of": "chips/rk3506/chip.json",
++ "comment": "The expected outputs of chips/rk3506/chip.json's builds (tools/lock_cm4.py, tools/locks.py)",
++ "locked": {
++  "kernel": {
++   "pins": {
++    "aio/Image": "a00814087efb676f0ac9d9d0beb4c7d0e0fab8af8c86d4be1a3250e1df642f83",
++    "aio/zImage": "a70e70f56b13ddb5efc3961b660e54637ba4b7acbac8e6eed4af26d4498c06f5",
++    "aio/gbc-rk3506-aio.dtb": "83e9918dab47990349d06fb227c25860dcb86dcbf74237014c7ba2849ff95ef9"
++   },
++   "config_sha256": "d4fe4793df835844759ef2dffcb571f775fb5bea1360593456c27540e77ff889"
++  },
++  "busybox_boot": {
++   "sha256": "e0750aa67f9676b881d7fc434dab5d9acb223cbcdab92ade37eecdec185a6b2e",
++   "bytes": 263460
++  },
++  "games_setup": {
++   "binaries": {
++    "ppgrow": {
++     "sha256": "530441aacd02e0fd4b4330b7816755493bb9e0060e6c038125a1c579f797a400",
++     "bytes": 66804
++    }
++   }
++  },
++  "boot_control": {
++   "binaries": {
++    "ppbootctl": {
++     "sha256": "b78a7b81fbd247915e1a65f138eb158c91474dae28aa1fab379478fd3142e101",
++     "bytes": 66800
++    }
++   }
++  },
++  "update": {
++   "binaries": {
++    "ppupdate": {
++     "sha256": "a749f7c37777093c7c0c5cbb2b95e0171d0d9aa249a331a7c1ad7561f461ea8f",
++     "bytes": 132364
++    }
++   }
++  },
++  "fat_repair": {
++   "binaries": {
++    "fsck_fat": {
++     "sha256": "16aaf570ab31e863c469a4b645904ddd1a31bf8e00ddcbee0eef896eef1f4e4e",
++     "bytes": 132548
++    },
++    "fsck_exfat": {
++     "sha256": "8fe8a414b447ccd46c7c18feca6d38c0527f4d04b8c63a95725504bcddf17b71",
++     "bytes": 133388
++    }
++   }
++  },
++  "games": {
++   "modules": {
++    "aio": {
++     "archive_sha256": "fb8d46e8e70fe29fc1876362b4515b5b773f0540932f328602c2590c06ea9721"
++    }
++   }
++  },
++  "wireless": {
++   "modules": {
++    "aio": {
++     "kernel/drivers/usb/core/usbcore.ko": "4e7e7641d4b9533936c98ec9bfc10b85c0e3c08f0b19d4a477907cd7a7232d36",
++     "kernel/drivers/usb/dwc2/dwc2.ko": "8881f9f4a207580ad706783a738377b673ae3c3885a678ef89fa87d3efa9410c",
++     "kernel/drivers/net/wireless/aic8800/aic8800_load.ko": "d57f5d147dac8e5803707a023edb1dd9550ad889b1975c10fe7e122f31510ca7",
++     "kernel/net/wireless/cfg80211.ko": "a0fb1b17f5207443687a22f7b469d30508a5a5574524903ed51dc222768049fc",
++     "kernel/drivers/net/wireless/aic8800/aic8800.ko": "6b7da2cb6d10dc4ba109cb202cb416b9063ad0066ab5072f540031ea8c9bd672"
++    }
++   },
++   "tools": {
++    "binaries": {
++     "wpa_supplicant": {
++      "sha256": "6f39ba9e444ed330f85931499a4991d8c3bb89834d4c1f169bf25b14d265f437",
++      "bytes": 596340
++     },
++     "wpa_cli": {
++      "sha256": "3235db58fe40ed06748e25600afbe32d44a47a9a98c27f3f58c7443659fc3bbd",
++      "bytes": 132588
++     },
++     "ppsntp": {
++      "sha256": "a3e95bfec206302d2ade02a4bf586b1c29a42e3c452680aa0d2d057f5f010a6a",
++      "bytes": 66836
++     },
++     "ppxferd": {
++      "sha256": "4f35c9c57caf91c55b45d1709ec659eb51d4d09f68045a123c24a69da604eef6",
++      "bytes": 132248
++     },
++     "dropbear": {
++      "sha256": "2364321492052ef73abb25b6bf1197542f5cc3047dcaf502d8ab5ae493a9f696",
++      "bytes": 329692
++     },
++     "sftp-server": {
++      "sha256": "b43668fb05c73d81500cf86925cfdd084416f0816adabdadc2aa062c6ee65db3",
++      "bytes": 132428
++     }
++    }
++   }
++  },
++  "bluetooth": {
++   "agent": {
++    "sha256": "891731a4ee6c512d85c6797bcbe8ed2a89008c091d3979d0508eafefcb3091c0",
++    "bytes": 67084
++   },
++   "modules": {
++    "aio": {
++     "kernel/crypto/ecc.ko": "a470058e0e9fa80b988961ea5e4367644d1f4277643ad837ca3e97d9d8f9699b",
++     "kernel/crypto/kpp.ko": "427fecf554c63b8b2900c714a0700a3a7cd3fc46fb128bd162def95693fb30bc",
++     "kernel/crypto/ecdh_generic.ko": "f2802f5abbd57e8d31b7b4fb94bb23b4e8c6f398f3ab154b7c184a7bb8245d8c",
++     "kernel/net/bluetooth/bluetooth.ko": "a9c95a2b47d9f4039f424fc4faadcb0d7efbb6a6fd99d25b241729d967fed0c2",
++     "kernel/drivers/bluetooth/btusb.ko": "d341a669a761af1cb65ef66530bafb268712ad27f9c612bc2bca0bf96742e913",
++     "kernel/drivers/hid/hid.ko": "273dfcaf37ecdf83180879dbb6ab20bacfdc32223b7d5c55838c56c196dff292",
++     "kernel/net/bluetooth/hidp/hidp.ko": "7bcd81fb0d1cb1256cec340ae1ac10d028b0686c708fbcae43922d56b9a30cb4",
++     "kernel/drivers/hid/uhid.ko": "1ae526ceace839dbacab11496641446ab81867dbf06e476842de1794f060fde2",
++     "kernel/drivers/hid/hid-generic.ko": "8d5beb46e3b8dbe081f459f3a1f4f7d2f5db26edc2f910660dc0dba9ce455a23",
++     "kernel/drivers/input/ff-memless.ko": "97b219c4ef6a9b546c4e600f52f292cc74884cb5701f93bef2f70f1b85fe423d",
++     "kernel/drivers/leds/led-class-multicolor.ko": "703d30956fd547333b3e7b790400c0a441beb0b9021b956e2ddd2108d080b870",
++     "kernel/drivers/hid/hid-playstation.ko": "c714405d94d658095cfabb4f2ddbe5fac50093e66e0ee7bb74dc4c8ed4f8d649",
++     "kernel/drivers/hid/hid-nintendo.ko": "6a27ce75cdea290a61ffcfd1a050daa1425df5938ee32eeb8910d0ed7d18c215",
++     "kernel/drivers/hid/hid-microsoft.ko": "1812c2d17ea09238f651815abfcd1aedad29beaf4edc58b4087d08fd93b5d6b2"
++    }
++   }
++  },
++  "bt_audio": {
++   "modules": {
++    "aio": {
++     "kernel/sound/drivers/snd-aloop.ko": "906493c67e8e52768a18c8ca5e77b2689d03b157ba281a03df70e0236e6d78b4"
++    }
++   },
++   "binaries": {
++    "bluealsad": {
++     "sha256": "754e0ad385d1b01d8805600094b4ac3b2693dc74b55363910ebb13c80caaaf32",
++     "bytes": 133020
++    },
++    "bluealsactl": {
++     "sha256": "3fb53d18c0181a03c36ca3514b31a317485576bf049125f29fd2b5e1e548a078",
++     "bytes": 67064
++    },
++    "pcm_plugin": {
++     "sha256": "daf3959bdc57c92898b433ca1fd79cb673cb2f10575ea923094739cf05b65f81",
++     "bytes": 66860
++    },
++    "ppbt-audio": {
++     "sha256": "307a3233d5e6de9619f4b8f0e8e59ea4a04aeeadd26916ef5523b60066c60b3f",
++     "bytes": 66956
++    },
++    "licence": {
++     "sha256": "47a67fe6b44d4aff90c837ebce38814bf89fdf5efd6bc6c9c078f960c35f61b8",
++     "bytes": 1085
++    }
++   }
++  }
++ }
++}
+diff --git a/manifest/gbc-rk3506-aio-image-inputs.json b/manifest/gbc-rk3506-aio-image-inputs.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..a03c5695c9ac07ba2eef486330a38923b877006e
+--- /dev/null
++++ b/manifest/gbc-rk3506-aio-image-inputs.json
+@@ -0,0 +1,12 @@
++{
++ "comment": "The GBC AIO mainboard v2.0 with its RK3506G2: its own part of the image builder's pins (devices/gbc-rk3506-aio/device.json \"pins\"); the loader, kernel and module sets are chip-wide (chips/rk3506/chip.json, merged by load_pins).",
++ "format": 1,
++ "chip": "chips/rk3506/chip.json",
++ "image_prefix": "gbcrk3506",
++ "device": {
++  "path": "devices/gbc-rk3506-aio",
++  "files": [
++   "device.json"
++  ]
++ }
++}
