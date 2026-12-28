@@ -789,15 +789,16 @@ index 6078aac7f5ef8f28dd069cbad433a709ed1566cb..e29985907f78eee9364e81b037ffb633
                  for kernel in json.load(fh)["kernels"]:
                      self.assertTrue(pinned[f"kernel-{chip}-{kernel}"].pins, kernel)
 diff --git a/tests/unit/test_repo.py b/tests/unit/test_repo.py
-index cf056ffb0b30beab7919673d1c4dc2302a79dc92..4af9f30d5c3838c290f305ee9d43caaf1274b0e5 100644
+index cf056ffb0b30beab7919673d1c4dc2302a79dc92..20f6bc3f33e29d26d86a1d717cdea1b425695045 100644
 --- a/tests/unit/test_repo.py
 +++ b/tests/unit/test_repo.py
-@@ -38,6 +38,9 @@ AUTHORS_KEPT = (
+@@ -38,6 +38,10 @@ AUTHORS_KEPT = (
      "packages/linux/patches/0005-regulator-core-use-system_freezable_wq-for-init-complete-work.patch",
      "chips/h700/kernel/patches/",
      "chips/rk3326/kernel/patches/",
 +    "chips/bcm2711/kernel/patches/",
 +    # The panel driver has its author's MODULE_AUTHOR line.
++    "chips/rk3506/kernel/patches/5001-drm-panel-add-the-jdi-lt031mdz4000-driver.patch",
 +    "chips/rk3566/kernel/patches/3001-drm-panel-add-the-jdi-lt031mdz4000-driver.patch",
      "devices/rg-sp/dts/",
      "packages/u-boot-sunxi/patches/",
