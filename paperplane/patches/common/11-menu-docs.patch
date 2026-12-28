@@ -3,7 +3,7 @@ docs: the mainboards' chips
 The lists of chips and platforms have the three.
 
 diff --git a/docs/architecture.md b/docs/architecture.md
-index 50610df13fbb00e5387aeeaad9a287731f26884b..15c0b685df60af835f353413734506ad7077f6d6 100644
+index 50610df13fbb00e5387aeeaad9a287731f26884b..9bf506155ead96c12091e46d60f4c899fc035c23 100644
 --- a/docs/architecture.md
 +++ b/docs/architecture.md
 @@ -15,7 +15,7 @@ in PaperPlane's [architecture.md](https://github.com/PaperPlaneOS/paperplane/blo
@@ -48,9 +48,9 @@ index 50610df13fbb00e5387aeeaad9a287731f26884b..15c0b685df60af835f353413734506ad
 +
 +The RK3506 is on the GBC AIO, the same board with the chip in place of the Compute Module, so it runs the same code. It
 +has no GPU: RetroArch draws with the CPU, through PaperPlane's driver `ppkms` (`frontend/chips/rk3506.json`), and the
-+frontend has neither shaders nor RetroArch's assets. Its list of systems (`systems` in its table) leaves out Nintendo 64,
-+Dreamcast, PSP and Ports. It has 128 MB of memory, so the menu keeps fewer covers there, and none while a game runs
-+(`pp_small_ram`, `src/core/platform.h`).
++frontend has neither shaders nor RetroArch's assets. Its ParaLLEl N64 has a renderer for the CPU. Its list of systems
++(`systems` in its table) leaves out Dreamcast, PSP and Ports. It has 128 MB of memory, so the menu keeps fewer covers
++there, and none while a game runs (`pp_small_ram`, `src/core/platform.h`).
 +
  ## Helper processes
  

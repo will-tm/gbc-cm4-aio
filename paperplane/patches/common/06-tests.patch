@@ -724,7 +724,7 @@ index c27aea717eb9a4b40826626b47e4fe758cd25400..2dddb5ee7749346c4f3717f758677f1c
  
      def test_u_boot_tf_a_and_the_stub(self):
 diff --git a/tests/unit/test_pkg.py b/tests/unit/test_pkg.py
-index d1076dce754f2e10140a245862bbe60b93f46c1d..5c79687ef4673047ffdd3596949b17d247466d09 100644
+index d1076dce754f2e10140a245862bbe60b93f46c1d..c345b7fff3e667cc581b3dd186fbf577389b313a 100644
 --- a/tests/unit/test_pkg.py
 +++ b/tests/unit/test_pkg.py
 @@ -47,7 +47,10 @@ PER_CHIP = {"retroarch": ["retroarch"], **{name: [out] for name, out in CORES.it
@@ -735,7 +735,7 @@ index d1076dce754f2e10140a245862bbe60b93f46c1d..5c79687ef4673047ffdd3596949b17d2
 +CHIPS = ["bcm2711", "h700", "rk3326", "rk3566"]
 +# The chip that builds packages in another SDK (chips/<chip>/packages.json, a 32-bit CPU), and those it does not take.
 +OWN_CHIP = "rk3506"
-+OWN_WITHOUT = {"pphold", "ppsspp-standalone", "libretro-parallel-n64", "libretro-flycastvl", "libretro-ppsspp"}
++OWN_WITHOUT = {"pphold", "ppsspp-standalone", "libretro-flycastvl", "libretro-ppsspp"}
  
  
  def load(rel):

@@ -5,12 +5,12 @@ chip without a GPU and with 128 MB of memory runs.
 
 diff --git a/frontend/chips/rk3506.json b/frontend/chips/rk3506.json
 new file mode 100644
-index 0000000000000000000000000000000000000000..03af100799895e522e83457db1936fb0d30b74f7
+index 0000000000000000000000000000000000000000..977f91c31bedc140e7a6bef1fd8fd2474563b0fb
 --- /dev/null
 +++ b/frontend/chips/rk3506.json
-@@ -0,0 +1,61 @@
+@@ -0,0 +1,64 @@
 +{
-+  "comment": "The RK3506's values for the frontend's templates (frontend/templates/*.in, scripts/render_frontend.py): the GBC AIO mainboard with an RK3506G2, whose case, screen, buttons and sound are the GBC CM4 AIO's, so the RK3566's values (\"like\") but for what it lacks: a GPU, Nintendo 64, Dreamcast, PSP, Ports, Tailscale and Syncthing.",
++  "comment": "The RK3506's values for the frontend's templates (frontend/templates/*.in, scripts/render_frontend.py): the GBC AIO mainboard with an RK3506G2, whose case, screen, buttons and sound are the GBC CM4 AIO's, so the RK3566's values (\"like\") but for what it lacks: a GPU, Dreamcast, PSP, Ports, Tailscale and Syncthing.",
 +  "like": "rk3566",
 +  "values": {
 +    "header": [
@@ -61,21 +61,24 @@ index 0000000000000000000000000000000000000000..03af100799895e522e83457db1936fb0
 +      "  Menu+Start back to the menu. Menu+Up save state. Menu+Down load state.",
 +      "  Menu+Select pause and switch between recent games (B goes back to the game).",
 +      "  Menu+B fast forward on or off. Menu+Left/Right state slot.",
-+      "  Menu+A D-pad as left stick, on or off (PS1).",
++      "  Menu+A D-pad as left stick, on or off (N64, PS1).",
 +      "  Menu+Select+B FPS on or off. Settings, Hotkeys changes these buttons.",
 +      "  Menu+Select+A RetroArch's menu (the same again, or Resume, to go back to the game). Settings changed",
 +      "  there are kept only after Main Menu > Configuration File > Save Current Configuration.",
 +      "  Game Boy Advance: Select+B is L, Select+A is R.",
++      "  Nintendo 64: Select+B is Z, Select+A is R, Select with the D-pad the C buttons, Select alone L.",
++      "  The D-pad is the stick; Menu+A makes it the D-pad.",
++      "  Nintendo 64 games of more than 16 MB have to be unpacked, not in a .zip.",
 +      "  Other systems: Select+Left is L, Select+Right is R, Select+Down is L2, Select+Up is R2."
 +    ]
 +  }
 +}
 diff --git a/src/chip/rk3506/chip_rk3506.c b/src/chip/rk3506/chip_rk3506.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..e2f665c67ed98b68579d4a68d962ea32f087658e
+index 0000000000000000000000000000000000000000..15b94b5ebc0287cd9505c897b4263f75ec22b0a6
 --- /dev/null
 +++ b/src/chip/rk3506/chip_rk3506.c
-@@ -0,0 +1,48 @@
+@@ -0,0 +1,49 @@
 +/* SPDX-License-Identifier: GPL-3.0-or-later */
 +/* PaperPlane menu: the RK3506's table (chip.h): the GBC AIO mainboard v2.0, which carries an RK3506G2, on PaperPlane's
 + * Linux 7.2. The board's values and their evidence are in kernel_cm4_mainline.h. Three Cortex-A7 cores, so the menu
@@ -111,7 +114,8 @@ index 0000000000000000000000000000000000000000..e2f665c67ed98b68579d4a68d962ea32
 +	.ra_log_keep = 12,
 +	.ra_log_mesa = 0,
 +	.ra_gba = PP_CM4_RA_GBA,
-+	.n64_options = NULL,
++	/* its ParaLLEl N64 has one renderer, for the CPU (PaperPlane's libretro-parallel-n64, patch 0002) */
++	.n64_options = "parallel-n64-pak1 = \"memory\"\n",
 +	.game_wake_light_first = 0,
 +	.wake_alarm_rtc1 = 0,
 +	.sleep_tests = 0,

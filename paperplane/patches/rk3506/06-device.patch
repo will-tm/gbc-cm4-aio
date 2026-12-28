@@ -433,10 +433,10 @@ index 0000000000000000000000000000000000000000..467e25960e4385b1130a1a2c91336d53
 +}
 diff --git a/chips/rk3506/packages.json b/chips/rk3506/packages.json
 new file mode 100644
-index 0000000000000000000000000000000000000000..66e7f7b7edb6f0154338b51ad808a69746ce47e8
+index 0000000000000000000000000000000000000000..1b6ff704b6579647d5298923f166d57327573f0f
 --- /dev/null
 +++ b/chips/rk3506/packages.json
-@@ -0,0 +1,79 @@
+@@ -0,0 +1,84 @@
 +{
 + "comment": "How tools/pkg.py builds the packages for the RK3506 (NAME:rk3506), whose Cortex-A7 is 32-bit: in the armhf SDK. builds: the SDK's set and the environment of each kind: with /opt/pp in front of PATH a recipe finds the target's tools by their plain names, and without it (cross) the recipe names them itself; packages: each package's kind.",
 + "format": 1,
@@ -489,6 +489,11 @@ index 0000000000000000000000000000000000000000..66e7f7b7edb6f0154338b51ad808a697
 +  "libretro-gpsp": {"build": "glibc"},
 +  "libretro-handy": {"build": "glibc"},
 +  "libretro-mgba": {"build": "glibc"},
++  "libretro-parallel-n64": {
++   "build": "glibc",
++   "deps": [],
++   "env": {"PP_NO_SHOULDERS": "1", "VARIANT": "cpu"}
++  },
 +  "libretro-pcsx-rearmed": {"build": "glibc"},
 +  "libretro-picodrive": {"build": "glibc"},
 +  "libretro-pokemini": {"build": "glibc"},

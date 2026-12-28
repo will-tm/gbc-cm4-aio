@@ -1,13 +1,17 @@
 packages: RetroArch, the cores and PPSSPP for the mainboards
 
 PaperPlane builds them once per chip, with its CPU's flags: the RK3566 has
-the Cortex-A55, the BCM2711 the Cortex-A72. For both, ParaLLEl N64 has a patch
-that puts the C buttons on the shoulder buttons, as there is no right stick.
+the Cortex-A55, the BCM2711 the Cortex-A72. For the mainboards, ParaLLEl N64
+has a patch that puts the C buttons on the shoulder buttons, as there is no
+right stick.
 
 The RK3506's Cortex-A7 is 32-bit. A chip's packages.json can give its packages
 another SDK and environment, so the same recipes build them. It has no GPU:
 RetroArch gets the video driver ppkms, which scales the games on the CPU as
 PaperPlane's shader does on the other chips, and shows them through KMS.
+ParaLLEl N64 gets a renderer that draws with NEON on a processor core of its
+own. As the chip has 128 MB of memory, the cartridge stays in its file, and
+RetroArch keeps no copies of a save state to undo one.
 
 gpSP, on every chip, runs code in video memory as the CPU's pipeline fetched
 it. The Classic NES Series games check that before they start. PPSSPP, on
@@ -31,7 +35,7 @@ index 78614903c0f5225453a13b820e39a47334fc44ac..470b73cfd1523c252ceb66ec22f26b0b
    }
   }
 diff --git a/locks/packages/libretro/pins.json b/locks/packages/libretro/pins.json
-index c1744e57bf12a9fd8fd76a6b0951d273709231ce..d72b169091ab51ef0ed53505e7d7e68038892685 100644
+index c1744e57bf12a9fd8fd76a6b0951d273709231ce..c0117834a6bd5e37a557ec0126eace46b0976caf 100644
 --- a/locks/packages/libretro/pins.json
 +++ b/locks/packages/libretro/pins.json
 @@ -6,12 +6,24 @@
@@ -346,7 +350,7 @@ index c1744e57bf12a9fd8fd76a6b0951d273709231ce..d72b169091ab51ef0ed53505e7d7e680
      }
     },
     "libretro-parallel-n64": {
-@@ -172,6 +364,14 @@
+@@ -172,6 +364,18 @@
      "h700": {
       "sha256": "6e403eb7b68ddd49a559a996b2ebc8dbaa88c97cde9c8d32288998872bea6a0c",
       "bytes": 3998928
@@ -358,10 +362,14 @@ index c1744e57bf12a9fd8fd76a6b0951d273709231ce..d72b169091ab51ef0ed53505e7d7e680
 +    "bcm2711": {
 +     "sha256": "8f4a90dad902d00d43dca78815bfb16b06bf81019274d6fbd632fda2b87ae03e",
 +     "bytes": 3998992
++    },
++    "rk3506": {
++     "sha256": "cc3054284c4a9a19e2b27ad720467d45ecd3dd825639c14c7dd92510df937d8e",
++     "bytes": 2720456
      }
     },
     "libretro-flycastvl": {
-@@ -182,6 +382,14 @@
+@@ -182,6 +386,14 @@
      "h700": {
       "sha256": "3a850d5fca0b7eb9673bde3cb7fc52d3a3301025a2864db5e76c77f948cf583d",
       "bytes": 22617464
@@ -376,7 +384,7 @@ index c1744e57bf12a9fd8fd76a6b0951d273709231ce..d72b169091ab51ef0ed53505e7d7e680
      }
     },
     "libretro-ppsspp": {
-@@ -192,6 +400,14 @@
+@@ -192,6 +404,14 @@
      "h700": {
       "sha256": "719c7d495141acfb3f1a2587ef695ff7c35a5cd2a58564a279e31ce5690e8952",
       "bytes": 20116976
@@ -391,7 +399,7 @@ index c1744e57bf12a9fd8fd76a6b0951d273709231ce..d72b169091ab51ef0ed53505e7d7e680
      }
     }
    },
-@@ -204,6 +420,18 @@
+@@ -204,6 +424,18 @@
      "h700": {
       "sha256": "2542c8f0c77ff63659933aa99845d032405b48dce278cdcddef6994c77e4ad27",
       "bytes": 737280
@@ -410,7 +418,7 @@ index c1744e57bf12a9fd8fd76a6b0951d273709231ce..d72b169091ab51ef0ed53505e7d7e680
      }
     },
     "libretro-ppsspp": {
-@@ -214,6 +442,14 @@
+@@ -214,6 +446,14 @@
      "h700": {
       "sha256": "329e244a14ecbb0c68d3fa9a4976b832f8482f285ea0b7973a4ad9f0abcc85ca",
       "bytes": 12892160
@@ -445,7 +453,7 @@ index 03d3f32601149ec59ae2680266a003a1be9e1bf8..ee1690dd6d7607772a6eee3d4d9a8ab1
    }
   }
 diff --git a/locks/packages/retroarch/pins.json b/locks/packages/retroarch/pins.json
-index 468a4ea0a41a9517f71976874345fb788e0d5edc..1160794db7b35891e492ba70cbe58c34e13d25a2 100644
+index 468a4ea0a41a9517f71976874345fb788e0d5edc..1421877cf8a7332f5becdc0c016a3fd2b2f7675c 100644
 --- a/locks/packages/retroarch/pins.json
 +++ b/locks/packages/retroarch/pins.json
 @@ -11,6 +11,18 @@
@@ -462,7 +470,7 @@ index 468a4ea0a41a9517f71976874345fb788e0d5edc..1160794db7b35891e492ba70cbe58c34
 +    "bytes": 12633472
 +   },
 +   "rk3506": {
-+    "sha256": "edc86e378c3b10e7744838682e450c5fd87815456903a6f11253ad7d206396e4",
++    "sha256": "48f1b729a2f30f2459a770b258cf1b3a9157a3269f4ca77cc4fa972281005202",
 +    "bytes": 8682516
     }
    }
@@ -1010,40 +1018,52 @@ index 4394328f8de18301f2d64fd4faabc10c58a9e319..fc87a820d14623383e13bbca6c1fbac8
      },
      "outputs": [
 diff --git a/packages/libretro-parallel-n64/build.sh b/packages/libretro-parallel-n64/build.sh
-index 68a3356a8f561aae793a4dab31e89123484f3b58..09cd809605e19800f9f7b32e3764f5a9f2741a68 100644
+index 68a3356a8f561aae793a4dab31e89123484f3b58..aa0f1b2db9bf37d2a1ba23c14008b9c6ad24712c 100644
 --- a/packages/libretro-parallel-n64/build.sh
 +++ b/packages/libretro-parallel-n64/build.sh
-@@ -1,9 +1,17 @@
+@@ -1,9 +1,28 @@
 -# ParaLLEl N64, the libretro core parallel_n64_libretro.so, for one chip (tools/pkg.py: libretro-parallel-n64:rk3326, libretro-parallel-n64:h700):
 +# ParaLLEl N64, the libretro core parallel_n64_libretro.so, for one chip (tools/pkg.py: libretro-parallel-n64:rk3326, libretro-parallel-n64:h700,
-+# libretro-parallel-n64:rk3566, libretro-parallel-n64:bcm2711):
++# libretro-parallel-n64:rk3566, libretro-parallel-n64:bcm2711, libretro-parallel-n64:rk3506):
  # packages/libretro-parallel-n64/package.json. The helpers (unpack, run, check_flag, put, mesa) are
  # packages/libretro/core.sh's.
  . /in/packages/libretro/core.sh
- mesa parallel_n64
+-mesa parallel_n64
++# VARIANT=cpu (chips/rk3506/packages.json): a chip without a GPU.
++VARIANT=${VARIANT:-gles}
++[ "$VARIANT" = cpu ] || mesa parallel_n64
  unpack parallel_n64 'parallel_n64-*.tar.gz'; cd /build/parallel_n64
-+# PP_NO_SHOULDERS (the recipe's build.chips): the chip's device has shoulder buttons only with Select held.
-+if [ -n "${PP_NO_SHOULDERS:-}" ]; then
-+  patch -p1 < /in/packages/libretro-parallel-n64/patches/0001-layout-for-a-pad-without-shoulder-buttons.patch \
++apply() { # the patch's file
++  patch -p1 < "/in/packages/libretro-parallel-n64/patches/$1" \
 +    > /out/parallel_n64-patch.log 2>&1 || { cat /out/parallel_n64-patch.log; echo "FAILED parallel_n64: patch"; exit 1; }
 +  if grep -qiE 'fuzz|offset|reject|fail' /out/parallel_n64-patch.log; then
 +    cat /out/parallel_n64-patch.log; echo "FAILED parallel_n64: patch"; exit 1; fi
++}
++# PP_NO_SHOULDERS (the recipe's build.chips): the chip's device has shoulder buttons only with Select held.
++if [ -n "${PP_NO_SHOULDERS:-}" ]; then apply 0001-layout-for-a-pad-without-shoulder-buttons.patch; fi
++if [ "$VARIANT" = cpu ]; then
++  # The renderer that draws with NEON on a processor core of its own (HAVE_FASTRDP), the 32-bit ARM dynarec.
++  apply 0002-a-renderer-for-a-chip-without-a-gpu.patch
++  run parallel_n64 env CFLAGS="$CPU" CXXFLAGS="$CPU" ASFLAGS="$CPU" make -j"$J" platform=unix-armv-neon ARCH=arm \
++      HAVE_OPENGL=0 HAVE_PARALLEL=0 HAVE_PARALLEL_RSP=0 HAVE_FASTRDP=1 GIT_VERSION=" 7c5fcd0" V=1
++  check_flag parallel_n64; put parallel_n64_libretro.so parallel_n64_libretro.so
++  exit 0
 +fi
  # GLES 2 (gln64, glide64, rice, GLideN64), arm64 dynarec; ParaLLEl RDP and RSP (Vulkan) off.
  # Angrylion stays in (the unix block sets HAVE_THR_AL=1): with HAVE_THR_AL=0 the link fails,
  # since rsp-hle calls angrylion_streaming_dlist and rs_set_fog_block unconditionally.
 diff --git a/packages/libretro-parallel-n64/package.json b/packages/libretro-parallel-n64/package.json
-index 6b544b6ffd17435a5b07a4fcdaeed60f7c722274..e1490b9fff864c7877b11e2e3910196b2f8747d1 100644
+index 6b544b6ffd17435a5b07a4fcdaeed60f7c722274..835b6ab737c8fa5f5ef84f44e2a66f578f582d73 100644
 --- a/packages/libretro-parallel-n64/package.json
 +++ b/packages/libretro-parallel-n64/package.json
 @@ -1,5 +1,5 @@
  {
 -  "comment": "ParaLLEl N64, a libretro core of the custom menu (parallel_n64_libretro.so): the pinned upstream source, built per chip by tools/pkg.py (libretro-parallel-n64:rk3326, libretro-parallel-n64:h700) into the build cache: build.sh with packages/libretro/core.sh in the glibc SDK, set retroarch, with PaperPlane's Mesa and glvnd's trees (deps), the chip's -mcpu the only difference. SOURCE_DATE_EPOCH: PCSX ReARMed's commit time, the same for every core (it writes __DATE__). Expected outputs: packages/libretro/pins.json and its lock.",
-+  "comment": "ParaLLEl N64, a libretro core of the custom menu (parallel_n64_libretro.so): the pinned upstream source, built per chip by tools/pkg.py (libretro-parallel-n64:rk3326, libretro-parallel-n64:h700, libretro-parallel-n64:rk3566, libretro-parallel-n64:bcm2711) into the build cache: build.sh with packages/libretro/core.sh in the glibc SDK, set retroarch, with PaperPlane's Mesa and glvnd's trees (deps), the chip's -mcpu the only difference, but for the patch (packages/libretro-parallel-n64/patches), which only the chips with PP_NO_SHOULDERS get. SOURCE_DATE_EPOCH: PCSX ReARMed's commit time, the same for every core (it writes __DATE__). Expected outputs: packages/libretro/pins.json and its lock.",
++  "comment": "ParaLLEl N64, a libretro core of the custom menu (parallel_n64_libretro.so): the pinned upstream source, built per chip by tools/pkg.py (libretro-parallel-n64:rk3326, libretro-parallel-n64:h700, libretro-parallel-n64:rk3566, libretro-parallel-n64:bcm2711, libretro-parallel-n64:rk3506) into the build cache: build.sh with packages/libretro/core.sh in the glibc SDK, set retroarch, with PaperPlane's Mesa and glvnd's trees (deps), the chip's -mcpu the only difference, but for the patches (packages/libretro-parallel-n64/patches): 0001 only the chips with PP_NO_SHOULDERS get, 0002 the RK3506's build without GL (VARIANT=cpu, chips/rk3506/packages.json). SOURCE_DATE_EPOCH: PCSX ReARMed's commit time, the same for every core (it writes __DATE__). Expected outputs: packages/libretro/pins.json and its lock.",
    "format": 1,
    "name": "libretro-parallel-n64",
    "version": "7c5fcd0b3152",
-@@ -14,12 +14,23 @@
+@@ -14,12 +14,31 @@
      "licence": "GPL-2.0 (mupen64plus-core and mupen64plus-rsp-hle LICENSES; Glide64, Rice and GLideN64 file headers); gles2n64 LGPL-3.0 (src/COPYING); rsp-cxd4 CC0 (COPYING); Angrylion RDP: no licence file or header in this tree, Unknown"
    },
    "note": "Angrylion (its RDP) has no licence file in this tree: the build is treated as non-commercial (the menu names it in NONCOMMERCIAL.txt beside the cores).",
@@ -1055,6 +1075,14 @@ index 6b544b6ffd17435a5b07a4fcdaeed60f7c722274..e1490b9fff864c7877b11e2e3910196b
 +        "by": "ours"
 +      },
 +      "what": "the N64's buttons on a console whose X, Y and shoulder buttons are other buttons with Select held: Y is Z, X is R, Select is L and the shoulder buttons are the C buttons; for the chips with PP_NO_SHOULDERS (build.chips)"
++    },
++    {
++      "file": "0002-a-renderer-for-a-chip-without-a-gpu.patch",
++      "fuzz": 0,
++      "origin": {
++        "by": "ours"
++      },
++      "what": "a renderer that draws with NEON on a processor core of its own, in the place of Angrylion's, the audio lists' loops with NEON, and a cartridge that stays in its file, as the RK3506 has 128 MB of memory; for a build with VARIANT=cpu"
 +    }
 +  ],
    "build": {
@@ -1068,7 +1096,7 @@ index 6b544b6ffd17435a5b07a4fcdaeed60f7c722274..e1490b9fff864c7877b11e2e3910196b
      ],
      "deps": [
        {
-@@ -49,6 +60,14 @@
+@@ -49,6 +68,14 @@
        },
        "h700": {
          "PP_CPU": "-mcpu=cortex-a53"
@@ -1186,6 +1214,3555 @@ index 0000000000000000000000000000000000000000..2a33fd35294b3b23ba9a1e1e464a5104
 +    }
 + 
 +    // C buttons
+diff --git a/packages/libretro-parallel-n64/patches/0002-a-renderer-for-a-chip-without-a-gpu.patch b/packages/libretro-parallel-n64/patches/0002-a-renderer-for-a-chip-without-a-gpu.patch
+new file mode 100644
+index 0000000000000000000000000000000000000000..c9c7adf4cad10087946d6a899c9f591286394934
+--- /dev/null
++++ b/packages/libretro-parallel-n64/patches/0002-a-renderer-for-a-chip-without-a-gpu.patch
+@@ -0,0 +1,3543 @@
++Origin: ours (GBC CM4 AIO).
++Licence: GPL-2.0-or-later.
++A renderer for a chip without a GPU: make HAVE_FASTRDP=1 builds it in the place of Angrylion's. It draws on two
++processor cores: fastgsp.c does the front end's vertices and triangles in floating point on the game's thread, and
++fastrdp.c draws them on a thread of its own, four pixels at a time with NEON. The picture is 320 pixels wide, in RGB565.
++With parallel-n64-angrylion-sync at "Low", the default, a picture that a newer one has overtaken is left out.
++
++alist_neon.h has the loops of the audio lists eight samples at a time, with the same results.
++
++The build is for 128 MB of memory. A cartridge stays in its file, of which romfile.c keeps 4 MB in memory; one from an
++archive has to be in memory and may have 16 MB. There is no 64DD, whose disk takes 70 MB, and the recompiler's code
++takes 16 MB at most.
++
++--- a/Makefile.common
+++++ b/Makefile.common
++@@ -640,10 +640,19 @@
++ ifeq ($(HAVE_THR_AL), 1)
++ CFLAGS      += -DHAVE_THR_AL
++ CXXFLAGS    += -DHAVE_THR_AL
+++ifeq ($(HAVE_FASTRDP), 1)
+++### a quick renderer in its place ###
+++CFLAGS      += -DHAVE_FASTRDP
+++SOURCES_C   += $(VIDEODIR_ANGRYLION)/interface.c \
+++				   $(VIDEODIR_ANGRYLION)/fastgsp.c \
+++				   $(VIDEODIR_ANGRYLION)/fastrdp.c \
+++				   $(CORE_DIR)/src/main/romfile.c
+++else
++ ### Angrylion's renderer ###
++ SOURCES_C   += $(VIDEODIR_ANGRYLION)/parallel_al.c \
++ 				   $(VIDEODIR_ANGRYLION)/interface.c \
++ 				   $(VIDEODIR_ANGRYLION)/n64video.c
+++endif
++ HAVE_RDP_EMIT := 1
++ # Audio task capture for the cxd4 replay oracle (mupen64plus-rsp-hle/src/
++ # hle_audit_capture.h).  Off by default; the tool compiles out entirely.
++--- a/libretro/libretro.c
+++++ b/libretro/libretro.c
++@@ -10,6 +10,14 @@
++ 
++ #if defined(HAVE_OPENGL) || defined(HAVE_OPENGLES)
++ #include <glsm/glsmsym.h>
+++#elif defined(HAVE_FASTRDP)
+++/* Built where there are no GL headers: the names that the callers below use. */
+++enum glsm_state_ctl
+++{
+++   GLSM_CTL_STATE_SETUP, GLSM_CTL_STATE_BIND, GLSM_CTL_STATE_UNBIND,
+++   GLSM_CTL_STATE_CONTEXT_RESET, GLSM_CTL_STATE_CONTEXT_DESTROY
+++};
+++bool glsm_ctl(enum glsm_state_ctl state, void *data) { return false; }
++ #else
++ /* Targets built without a GL renderer - iOS, for one - still need a glsm_ctl
++  * for the callers below. glsmsym.h cannot be included for it: its prototypes
++@@ -43,6 +51,9 @@
++ #include "device/pif/cic.h"
++ #include "main/rom.h"
++ #include "libretro_memory.h"
+++#ifdef HAVE_FASTRDP
+++#include "main/romfile.h"
+++#endif
++ #include "libretro_core_options.h"
++ 
++ /* Cxd4 RSP */
++@@ -171,7 +182,7 @@
++ uint8_t* g_dd_disk;
++ void format_disk(uint8_t* disk)
++ {
++-   if (disk) memset(disk, 0, 0x0435B0C0);
+++   if (disk) memset(disk, 0, sizeof(((save_memory_data *)0)->disk));
++ }
++ uint32_t IgnoreTLBExceptions = 0;
++ 
++@@ -1875,7 +1886,11 @@
++ void retro_init(void)
++ {
++    struct retro_log_callback log;
+++#ifdef HAVE_FASTRDP
+++   unsigned colorMode = RETRO_PIXEL_FORMAT_RGB565;
+++#else
++    unsigned colorMode = RETRO_PIXEL_FORMAT_XRGB8888;
+++#endif
++    uint64_t serialization_quirks = RETRO_SERIALIZATION_QUIRK_MUST_INITIALIZE;
++ 
++    /* Bring up the config subsystem before any plugin tries to open its config
++@@ -1916,6 +1931,9 @@
++ {
++    mupen_main_stop();
++    mupen_main_exit();
+++#ifdef HAVE_FASTRDP
+++   romfile_end();
+++#endif
++ 
++    set_transfer_pak_path(&retro_transferpak_rom_path, NULL);
++    set_transfer_pak_path(&retro_transferpak_ram_path, NULL);
++@@ -2686,8 +2704,8 @@
++       if (var.value)
++       {
++ #if defined(HAVE_GLN64) || defined(HAVE_GLIDEN64) || defined(HAVE_RICE) || defined(HAVE_GLIDE64) || defined(HAVE_THR_AL) || defined(HAVE_PARALLEL)
++-         // TODO: This logic seems wrong?
++          if (!strcmp(var.value, "auto"))
+++            core_settings_autoselect_gfx_plugin();
++ #ifdef HAVE_GLN64
++          if (!strcmp(var.value, "gln64"))
++             gfx_plugin = GFX_GLN64;
++@@ -3682,7 +3700,7 @@
++    const char* member   = NULL;
++    uint8_t*    buf      = NULL;
++    bool        ret      = false;
++-   int64_t     size, got;
+++   int64_t     size, got, part;
++    int         kind;
++    RFILE*      fp       = filestream_open(path, RETRO_VFS_FILE_ACCESS_READ,
++          RETRO_VFS_FILE_ACCESS_HINT_NONE);
++@@ -3714,13 +3732,28 @@
++    {
++       ret = aleck64_load_archive_file(fp, (uint64_t)size, kind, member,
++             out, out_size) > 0;
+++#ifdef HAVE_FASTRDP
+++      /* one from an archive stays in memory, where a larger one leaves no room for a save state */
+++      if (ret && *out_size > 0x1000000)
+++      {
+++         free(*out);
+++         *out = NULL;
+++         ret  = false;
+++      }
+++#endif
++       goto done;
++    }
++ 
++-   if (!(buf = (uint8_t*)malloc((size_t)size)))
+++   part = size;
+++#ifdef HAVE_FASTRDP
+++   /* a cartridge stays in its file */
+++   if (romfile_name(path, head, (size_t)size))
+++      part = ROMFILE_START;
+++#endif
+++   if (!(buf = (uint8_t*)malloc((size_t)part)))
++       goto done;
++    memcpy(buf, head, (size_t)got);
++-   if (got < size && filestream_read(fp, buf + got, size - got) != size - got)
+++   if (got < part && filestream_read(fp, buf + got, part - got) != part - got)
++    {
++       free(buf);
++       goto done;
++@@ -4337,11 +4370,18 @@
++          + (g_aleck64_e90 ? (ALECK64_E90_VRAM_SIZE + ALECK64_E90_PAL_SIZE + 4) : 0);
++ }
++ 
+++#ifdef HAVE_FASTRDP
+++extern void n64video_finish(void);
+++#endif
+++
++ bool retro_serialize(void *data, size_t size)
++ {
++     if (initializing)
++        return false;
++ 
+++#ifdef HAVE_FASTRDP
+++    n64video_finish();
+++#endif
++     if (savestates_save_m64p(data, size))
++         return true;
++ 
++@@ -4353,6 +4393,9 @@
++     if (initializing)
++        return false;
++ 
+++#ifdef HAVE_FASTRDP
+++    n64video_finish();
+++#endif
++     if (savestates_load_m64p(data, size))
++     {
++ #if defined(HAVE_PARALLEL)
++--- a/libretro/libretro_memory.h
+++++ b/libretro/libretro_memory.h
++@@ -10,7 +10,11 @@
++    uint8_t mempack[4][0x8000];
++    uint8_t sram[0x8000];
++    uint8_t flashram[0x20000];
+++#ifdef HAVE_FASTRDP
+++   uint8_t disk[1];              /* no 64DD: a disk takes 70 MB */
+++#else
++    uint8_t disk[0x0435B0C0];
+++#endif
++ } save_memory_data;
++ 
++ extern save_memory_data saved_memory;
++--- a/mupen64plus-core/src/device/memory/m64p_memory.c
+++++ b/mupen64plus-core/src/device/memory/m64p_memory.c
++@@ -42,6 +42,9 @@
++ #include <stdint.h>
++ #include <stdlib.h>
++ 
+++#ifdef HAVE_FASTRDP
+++#include <sys/mman.h>
+++#endif
++ #if defined(_WIN32) || defined(HAVE_LIBNX)
++ #include <malloc.h>
++ #endif
++@@ -243,7 +246,12 @@
++     void* mem_base;
++ 
++     /* First try the full mem base alloc */
++-#ifdef _WIN32
+++#ifdef HAVE_FASTRDP
+++    /* address space, of which a game uses a small part: more than some chips have memory */
+++    mem_base = mmap(NULL, MB_MAX_SIZE_FULL, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+++    if (mem_base == MAP_FAILED)
+++        mem_base = NULL;
+++#elif defined(_WIN32)
++     mem_base = _aligned_malloc(MB_MAX_SIZE_FULL, MB_RDRAM_DRAM_ALIGNMENT_REQUIREMENT);
++ #else
++ #ifdef HAVE_LIBNX
++@@ -275,7 +283,11 @@
++ 
++ void release_mem_base(void* mem_base)
++ {
++-#ifdef _WIN32
+++#ifdef HAVE_FASTRDP
+++    if (MEM_BASE_MODE(mem_base) == 0)
+++        munmap(MEM_BASE_PTR(mem_base), MB_MAX_SIZE_FULL);
+++    else
+++#elif defined(_WIN32)
++     if (MEM_BASE_MODE(mem_base) == 0)
++         _aligned_free(MEM_BASE_PTR(mem_base));
++     else
++--- a/mupen64plus-core/src/device/r4300/new_dynarec/arm/assem_arm.h
+++++ b/mupen64plus-core/src/device/r4300/new_dynarec/arm/assem_arm.h
++@@ -40,7 +40,11 @@
++ // Note: FP is set to &dynarec_local when executing generated code.
++ // Thus the local variables are actually global and not on the stack.
++ 
+++#ifdef HAVE_FASTRDP
+++#define TARGET_SIZE_2 24 // 2^24 = 16 megabytes, for chips with little memory
+++#else
++ #define TARGET_SIZE_2 25 // 2^25 = 32 megabytes
+++#endif
++ #define JUMP_TABLE_SIZE (sizeof(jump_table_symbols)*2)
++ 
++ #endif /* M64P_DEVICE_R4300_NEW_DYNAREC_ARM_ASSEM_ARM_H */
++--- a/mupen64plus-core/src/device/r4300/tlb.c
+++++ b/mupen64plus-core/src/device/r4300/tlb.c
++@@ -32,12 +32,30 @@
++ 
++ extern unsigned int r4300_jit_backend;
++ 
+++#ifdef HAVE_FASTRDP
+++/* clears a table where it is not clear: pages that nothing wrote to yet take no memory */
+++static void clear_lut(uint32_t* lut)
+++{
+++    size_t i, j;
+++    for (i = 0; i < 0x100000; i += 1024)
+++    {
+++        for (j = 0; j < 1024 && !lut[i + j]; j++) ;
+++        if (j < 1024) memset(&lut[i], 0, 4096);
+++    }
+++}
+++#endif
+++
++ void poweron_tlb(struct tlb* tlb)
++ {
++     /* clear TLB entries */
++     memset(tlb->entries, 0, 32 * sizeof(tlb->entries[0]));
+++#ifdef HAVE_FASTRDP
+++    clear_lut(tlb->LUT_r);
+++    clear_lut(tlb->LUT_w);
+++#else
++     memset(tlb->LUT_r, 0, 0x100000 * sizeof(tlb->LUT_r[0]));
++     memset(tlb->LUT_w, 0, 0x100000 * sizeof(tlb->LUT_w[0]));
+++#endif
++ }
++ 
++ void tlb_unmap(struct tlb* tlb, size_t entry)
++--- a/mupen64plus-core/src/main/main.c
+++++ b/mupen64plus-core/src/main/main.c
++@@ -79,6 +79,9 @@
++ #include "profile.h"
++ #endif
++ #include "rom.h"
+++#ifdef HAVE_FASTRDP
+++#include "romfile.h"
+++#endif
++ #include "savestates.h"
++ #include "util.h"
++ 
++@@ -888,6 +891,9 @@
++ #if !defined(MSB_FIRST)
++     if (g_RomWordsLittleEndian == 0)
++     {
+++#ifdef HAVE_FASTRDP
+++        if (!romfile_native())
+++#endif
++         swap_buffer((uint8_t*)mem_base_u32(g_mem_base, MM_CART_ROM), 4, g_rom_size/4);
++         g_RomWordsLittleEndian = 1;
++     }
++--- a/mupen64plus-core/src/main/rom.c
+++++ b/mupen64plus-core/src/main/rom.c
++@@ -29,6 +29,10 @@
++ 
++ #define __STDC_FORMAT_MACROS
++ #include <inttypes.h>
+++#ifdef HAVE_FASTRDP
+++#include <sys/mman.h>
+++#include "romfile.h"
+++#endif
++ 
++ #define M64P_CORE_PROTOTYPES 1
++ #include "api/callbacks.h"
++@@ -145,10 +149,29 @@
++     }
++     else {
++         *imagetype = Z64IMAGE;
++-        memcpy(dst, src, len);
+++        if (dst != src) memcpy(dst, src, len);
++     }
++ }
++ 
+++#ifdef HAVE_FASTRDP
+++/* Copies the image a piece at a time and gives back the memory of each, as some chips have no room for a second copy.
+++ * The source is the front end's own buffer, which it frees next. */
+++static void move_rom(unsigned char* dst, unsigned char* src, size_t len)
+++{
+++    const size_t piece = 1024 * 1024;
+++    size_t at, n;
+++    for (at = 0; at < len; at += n)
+++    {
+++        unsigned char *from = (unsigned char*) (((uintptr_t) src + at + 4095) & ~(uintptr_t) 4095);
+++        unsigned char *to;
+++        n = len - at < piece ? len - at : piece;
+++        memcpy(dst + at, src + at, n);
+++        to = (unsigned char*) ((uintptr_t) (src + at + n) & ~(uintptr_t) 4095);
+++        if (to > from) madvise(from, to - from, MADV_DONTNEED);
+++    }
+++}
+++#endif
+++
++ m64p_error open_rom(const unsigned char* romimage, unsigned int size)
++ {
++     md5_state_t state;
++@@ -169,7 +192,14 @@
++     g_RomWordsLittleEndian = 0;
++     /* allocate new buffer for ROM and copy into this buffer */
++     g_rom_size = size;
+++#ifdef HAVE_FASTRDP
+++    i = romfile_open((uint8_t*)mem_base_u32(g_mem_base, MM_CART_ROM), size);
+++    if (i < 0) return M64ERR_FILES;
+++    swap_copy_rom((void*)romimage, romimage, i ? ROMFILE_START : size, &imagetype);
+++    if (!i) move_rom((uint8_t*)mem_base_u32(g_mem_base, MM_CART_ROM), (unsigned char*)romimage, size);
+++#else
++     swap_copy_rom((uint8_t*)mem_base_u32(g_mem_base, MM_CART_ROM), romimage, size, &imagetype);
+++#endif
++     /* ROM is now in N64 native (big endian) byte order */
++ 
++     memcpy(&ROM_HEADER, (uint8_t*)mem_base_u32(g_mem_base, MM_CART_ROM), sizeof(m64p_rom_header));
++@@ -264,6 +294,9 @@
++ 
++ m64p_error close_rom(void)
++ {
+++#ifdef HAVE_FASTRDP
+++    romfile_close();
+++#endif
++     /* Clear Byte-swapped flag, since ROM is now deleted. */
++     g_RomWordsLittleEndian = 0;
++     DebugMessage(M64MSG_STATUS, "Rom closed.");
++--- /dev/null
+++++ b/mupen64plus-core/src/main/romfile.c
++@@ -0,0 +1,130 @@
+++/* romfile.c - the cartridge stays in its file (HAVE_FASTRDP)
+++ *
+++ * A chip with little memory has no room for a cartridge of 32 or 64 MB. The cartridge's addresses are closed at first.
+++ * Touching one reads that piece of the file and turns its bytes into the order asked for, and the piece that came in
+++ * first goes. The system keeps as much of the file cached as the memory allows. */
+++#include <errno.h>
+++#include <fcntl.h>
+++#include <signal.h>
+++#include <stdlib.h>
+++#include <string.h>
+++#include <sys/mman.h>
+++#include <unistd.h>
+++
+++#include "romfile.h"
+++
+++#define PIECE  0x10000u
+++#define PIECES 64               /* in memory at a time */
+++
+++static struct
+++{
+++    char *name;
+++    int fd, watched;
+++    uint8_t *at;
+++    size_t size;                /* whole pieces; 0: no file is open */
+++    unsigned order;             /* a byte's address in the file is the one here with these bits turned over */
+++    size_t in[PIECES];          /* the pieces that are in, by number + 1 */
+++    unsigned next;
+++    struct sigaction was;
+++} rom;
+++
+++static void closed(uint8_t *at, size_t size, int prot)
+++{
+++    mmap(at, size, prot, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED, -1, 0);
+++}
+++
+++static void bring(size_t n)
+++{
+++    uint8_t *p = rom.at + n * PIECE;
+++    uint32_t *w = (uint32_t *)p;
+++    size_t have = 0, i;
+++    ssize_t got;
+++
+++    if (rom.in[rom.next]) closed(rom.at + (rom.in[rom.next] - 1) * PIECE, PIECE, PROT_NONE);
+++    rom.in[rom.next] = n + 1;
+++    rom.next = (rom.next + 1) % PIECES;
+++    mprotect(p, PIECE, PROT_READ | PROT_WRITE);
+++    while (have < PIECE && (got = pread(rom.fd, p + have, PIECE - have, n * PIECE + have)) != 0)
+++    {
+++        if (got > 0) have += got;
+++        else if (errno != EINTR) break;
+++    }
+++    if (rom.order & 1) for (i = 0; i < PIECE / 4; i++) w[i] = (w[i] & 0x00ff00ff) << 8 | (w[i] >> 8 & 0x00ff00ff);
+++    if (rom.order & 2) for (i = 0; i < PIECE / 4; i++) w[i] = w[i] << 16 | w[i] >> 16;
+++}
+++
+++static void missing(int sig, siginfo_t *info, void *context)
+++{
+++    const uintptr_t at = (uintptr_t)info->si_addr - (uintptr_t)rom.at;
+++    const int e = errno;
+++    if (at < rom.size) bring(at / PIECE);
+++    else if (rom.was.sa_flags & SA_SIGINFO) rom.was.sa_sigaction(sig, info, context);
+++    else if (rom.was.sa_handler != SIG_DFL && rom.was.sa_handler != SIG_IGN) rom.was.sa_handler(sig);
+++    else sigaction(SIGSEGV, &rom.was, NULL);
+++    errno = e;
+++}
+++
+++int romfile_name(const char *path, const uint8_t *first, size_t size)
+++{
+++    static const uint8_t z64[4] = { 0x80, 0x37, 0x12, 0x40 };
+++    unsigned i, order;
+++    free(rom.name);
+++    rom.name = NULL;
+++    if (!path || size < ROMFILE_START) return 0;
+++    for (order = 0; order < 4; order++)
+++    {
+++        for (i = 0; i < 4 && first[i ^ order] == z64[i]; i++) ;
+++        if (i == 4) break;
+++    }
+++    if (order == 4) return 0;
+++    rom.order = order;
+++    rom.name = strdup(path);
+++    return rom.name != NULL;
+++}
+++
+++int romfile_open(uint8_t *at, size_t size)
+++{
+++    struct sigaction sa;
+++
+++    if (!rom.name) return 0;
+++    if ((rom.fd = open(rom.name, O_RDONLY | O_CLOEXEC)) < 0) return -1;
+++    rom.at = at;
+++    rom.size = (size + PIECE - 1) & ~(size_t)(PIECE - 1);
+++    memset(rom.in, 0, sizeof rom.in);
+++    rom.next = 0;
+++    closed(rom.at, rom.size, PROT_NONE);
+++    if (!rom.watched)
+++    {
+++        memset(&sa, 0, sizeof sa);
+++        sa.sa_sigaction = missing;
+++        sa.sa_flags = SA_SIGINFO;
+++        rom.watched = !sigaction(SIGSEGV, &sa, &rom.was);
+++    }
+++    return 1;
+++}
+++
+++int romfile_native(void)
+++{
+++    if (!rom.size) return 0;
+++    closed(rom.at, rom.size, PROT_NONE);
+++    memset(rom.in, 0, sizeof rom.in);
+++    rom.order ^= 3;
+++    return 1;
+++}
+++
+++void romfile_close(void)
+++{
+++    if (!rom.size) return;
+++    closed(rom.at, rom.size, PROT_READ | PROT_WRITE);
+++    close(rom.fd);
+++    rom.size = 0;
+++}
+++
+++/* after the renderer, whose handler came later and goes first */
+++void romfile_end(void)
+++{
+++    romfile_close();
+++    romfile_name(NULL, NULL, 0);
+++    if (rom.watched) sigaction(SIGSEGV, &rom.was, NULL);
+++    rom.watched = 0;
+++}
++--- /dev/null
+++++ b/mupen64plus-core/src/main/romfile.h
++@@ -0,0 +1,20 @@
+++/* romfile.h - the cartridge stays in its file (HAVE_FASTRDP): romfile.c */
+++#ifndef ROMFILE_H
+++#define ROMFILE_H
+++
+++#include <stddef.h>
+++#include <stdint.h>
+++
+++#define ROMFILE_START 0x1000    /* what is read of a cartridge that stays in its file, to know it by */
+++
+++/* the file of the next cartridge, by its first four bytes; 0: it is none, and the next one is in memory */
+++int romfile_name(const char *path, const uint8_t *first, size_t size);
+++/* puts the named file at the cartridge's addresses, in the N64's byte order; 0: none is named, -1: it does not open */
+++int romfile_open(uint8_t *at, size_t size);
+++/* the file in the processor's byte order from now on; 0: it is not open */
+++int romfile_native(void);
+++void romfile_close(void);
+++/* the core ends */
+++void romfile_end(void);
+++
+++#endif
++--- a/mupen64plus-rsp-hle/src/alist.c
+++++ b/mupen64plus-rsp-hle/src/alist.c
++@@ -556,6 +556,10 @@
++         *alist_s16(hle, (uint16_t)((dmem + 2*i) & 0xffe)) = vr[i];
++ }
++ 
+++#ifdef __ARM_NEON
+++#include "alist_neon.h"
+++#endif
+++
++ void alist_envmix_audio1(
++         struct hle_t* hle,
++         bool init,
++@@ -710,6 +714,13 @@
++     ev_vmadn(v21, v31_ones, v0_zero, 0);
++ 
++     /* ---- 0x1d04: block loop; the body always runs at least once ---- */
+++#ifdef __ARM_NEON
+++    if (an_envmix_audio1(hle, v20, v21, v18, v19, v24, p_in, p_dl, p_dr, p_wl, p_wr, aux, remaining)) {
+++        ev_sqv(hle, v20, ALIST_AUDIO_STATE_SLAB);
+++        ev_sqv(hle, v21, ALIST_AUDIO_STATE_SLAB + 0x10);
+++    }
+++    else
+++#endif
++     for (;;) {
++         ev_lqv(hle, v17, p_in); /* bgtz delay slot */
++         if (rate_hi_l > 0)
++@@ -1282,7 +1293,12 @@
++         int16_t wet_scale0 = alist_envmix_premix(0x7fff, wet_phase);
++         int16_t dry_mask = (dry & 1) ? -1 : 0;
++         int16_t wet_mask = (wet & 1) ? -1 : 0;
+++#ifdef __ARM_NEON
+++        const unsigned out[4] = { dmem_dl, dmem_dr, dmem_wl, dmem_wr };
++ 
+++        if (!an_envmix_lin(hle, lane, rt, tgt, init, blocks, dmemi, out, dry, wet, input_mode,
+++                           dry_scale0, wet_scale0, dry_phase, wet_phase))
+++#endif
++         for (m = 0; m < blocks; ++m) {
++             int c;
++             int16_t l_vol[8], r_vol[8];
++@@ -1463,6 +1479,18 @@
++ 
++     count >>= 1;
++ 
+++#ifdef __ARM_NEON
+++    while (count >= 8 && (o & 0xffe) <= 0xff0 && (i & 0xffe) <= 0xff0
+++           && (((o - i) & 0xffe) == 0 || (((o - i) & 0xffe) >= 16 && ((o - i) & 0xffe) <= 0xff0))) {
+++        int16_t* d = (int16_t*)(hle->alist_buffer + (o & 0xffe));
+++        const int16_t* s = (const int16_t*)(hle->alist_buffer + (i & 0xffe));
+++        vst1q_s16(d, an_mix(vld1q_s16(d), vld1q_s16(s), vdupq_n_s16(gain)));
+++        o += 16;
+++        i += 16;
+++        count -= 8;
+++    }
+++#endif
+++
++     while(count != 0) {
++         sample_mix((int16_t*)(hle->alist_buffer + (o & 0xffe)),
++                    *(const int16_t*)(hle->alist_buffer + (i & 0xffe)),
++@@ -1483,11 +1511,15 @@
++  * mixes depend on that order. */
++ static void mix8(int16_t* r, const int16_t* d, const int16_t* s, int16_t gain)
++ {
+++#ifdef __ARM_NEON
+++    vst1q_s16(r, an_mix(vld1q_s16(d), vld1q_s16(s), vdupq_n_s16(gain)));
+++#else
++     unsigned i;
++     for (i = 0; i < 8; ++i) {
++         r[i] = d[i];
++         sample_mix(&r[i], s[i], gain);
++     }
+++#endif
++ }
++ 
++ static void load8(struct hle_t* hle, int16_t* v, uint16_t dmem)
++@@ -1869,6 +1901,14 @@
++         int16_t block[8];
++         unsigned lane, batch = count < 8 ? count : 8;
++ 
+++#ifdef __ARM_NEON
+++        if (batch == 8 && !resample_hq_taps(pitch, pitch_accu)
+++            && an_resample8(hle, &ipos, &pitch_accu, pitch, opos)) {
+++            opos += 8;
+++            count -= 8;
+++            continue;
+++        }
+++#endif
++         for (lane = 0; lane < batch; ++lane) {
++             const int16_t* lut = RESAMPLE_LUT + ((pitch_accu & 0xfc00) >> 8);
++             int16_t hq_out;
++@@ -2079,6 +2119,14 @@
++         uint16_t ipos_snap = ipos;
++         unsigned n = (count < 8) ? count : 8;
++ 
+++#ifdef __ARM_NEON
+++        if (n == 8 && !resample_hq_taps(pitch, pitch_accu)
+++            && an_resample8(hle, &ipos, &pitch_accu, pitch, opos)) {
+++            opos += 8;
+++            count -= 8;
+++            continue;
+++        }
+++#endif
++         for (b = 0; b < n; ++b) {
++             p[b]      = (uint16_t)((pitch_accu & 0xfc00) >> 8);
++             accu[b]   = pitch_accu;
++--- /dev/null
+++++ b/mupen64plus-rsp-hle/src/alist_neon.h
++@@ -0,0 +1,197 @@
+++/* SPDX-License-Identifier: GPL-2.0-or-later */
+++/*
+++ * NEON forms of the audio loops in alist.c: the same results, eight samples at
+++ * a time. DMEM is kept as words in the machine's order, so the two halfwords
+++ * of a word change places on the way in and out.
+++ */
+++#ifndef ALIST_NEON_H
+++#define ALIST_NEON_H
+++
+++#include <arm_neon.h>
+++
+++static inline int16x8_t an_load(const void *buf, unsigned at)
+++{
+++    return vrev32q_s16(vld1q_s16((const int16_t *)((const uint8_t *)buf + at)));
+++}
+++
+++static inline void an_store(void *buf, unsigned at, int16x8_t v)
+++{
+++    vst1q_s16((int16_t *)((uint8_t *)buf + at), vrev32q_s16(v));
+++}
+++
+++/* sample_mix */
+++static inline int16x8_t an_mix(int16x8_t d, int16x8_t s, int16x8_t gain)
+++{
+++    const int16x4_t keep = vdup_n_s16(0x7fff);
+++    int32x4_t l = vmlal_s16(vmull_s16(vget_low_s16(d), keep), vget_low_s16(s), vget_low_s16(gain));
+++    int32x4_t h = vmlal_s16(vmull_s16(vget_high_s16(d), keep), vget_high_s16(s), vget_high_s16(gain));
+++    return vcombine_s16(vqrshrn_n_s32(l, 15), vqrshrn_n_s32(h, 15));
+++}
+++
+++/* a volume times its rate, both 16.16 */
+++static inline int32x4_t an_ramp(int32x4_t v, int32x2_t rate)
+++{
+++    return vcombine_s32(vqshrn_n_s64(vmull_lane_s32(vget_low_s32(v), rate, 0), 16),
+++                        vqshrn_n_s64(vmull_lane_s32(vget_high_s32(v), rate, 0), 16));
+++}
+++
+++/* halves of eight 32-bit lanes held to a target: the way it is approached decides how they compare */
+++static inline int16x8_t an_hold(int32x4x2_t *v, int16x8_t target, int up)
+++{
+++    int16x8x2_t p = vuzpq_s16(vreinterpretq_s16_s32(v->val[0]), vreinterpretq_s16_s32(v->val[1])), z;
+++    p.val[1] = up ? vreinterpretq_s16_u16(vminq_u16(vreinterpretq_u16_s16(p.val[1]), vreinterpretq_u16_s16(target)))
+++                  : vmaxq_s16(p.val[1], target);
+++    z = vzipq_s16(p.val[0], p.val[1]);
+++    v->val[0] = vreinterpretq_s32_s16(z.val[0]);
+++    v->val[1] = vreinterpretq_s32_s16(z.val[1]);
+++    return p.val[1];
+++}
+++
+++static inline int32x4x2_t an_join(const int16_t *hi, const int16_t *lo)
+++{
+++    int16x8x2_t z = vzipq_s16(vld1q_s16(lo), vld1q_s16(hi));
+++    int32x4x2_t v;
+++    v.val[0] = vreinterpretq_s32_s16(z.val[0]);
+++    v.val[1] = vreinterpretq_s32_s16(z.val[1]);
+++    return v;
+++}
+++
+++static inline void an_split(int32x4x2_t v, int16_t *hi, int16_t *lo)
+++{
+++    int16x8x2_t p = vuzpq_s16(vreinterpretq_s16_s32(v.val[0]), vreinterpretq_s16_s32(v.val[1]));
+++    vst1q_s16(lo, p.val[0]);
+++    vst1q_s16(hi, p.val[1]);
+++}
+++
+++/* the block loop of alist_envmix_audio1; false if the buffers do not lie as it needs them */
+++static bool an_envmix_audio1(struct hle_t *hle, int16_t *v20, int16_t *v21, int16_t *v18, int16_t *v19, const int16_t *v24,
+++                             unsigned in, unsigned dl, unsigned dr, unsigned wl, unsigned wr, bool aux, int32_t count)
+++{
+++    void *b = hle->alist_buffer;
+++    const int32x2_t rl = vdup_n_s32((int32_t)((uint32_t)v24[1] << 16 | (uint16_t)v24[2])), rr = vdup_n_s32((int32_t)((uint32_t)v24[4] << 16 | (uint16_t)v24[5]));
+++    const int16x8_t tl = vdupq_n_s16(v24[0]), tr = vdupq_n_s16(v24[3]);
+++    const int16_t dry = v24[6], wet = v24[7];
+++    int32x4x2_t l = an_join(v20, v21), r = an_join(v18, v19), was;
+++    const unsigned most = 0x1000 - (count < 16 ? 16 : (count + 15) & ~15);
+++
+++    if (((in | dl | dr | wl | wr) & 3) || in > most || dl > most || dr > most || (aux && (wl > most || wr > most)))
+++        return false;
+++    for (;;)
+++    {
+++        int16x8_t gl, gr, i = an_load(b, in), a, c, d, e;
+++        gl = an_hold(&l, tl, v24[1] > 0);
+++        r.val[0] = an_ramp(r.val[0], rr);
+++        r.val[1] = an_ramp(r.val[1], rr);
+++        a = an_mix(an_load(b, dl), i, vqrdmulhq_n_s16(gl, dry));
+++        c = an_load(b, dr);
+++        if (aux)
+++        {
+++            d = an_mix(an_load(b, wl), i, vqrdmulhq_n_s16(gl, wet));
+++            e = an_load(b, wr);
+++        }
+++        an_store(b, dl, a);
+++        was = l;
+++        gr = an_hold(&r, tr, v24[4] > 0);
+++        if (aux) an_store(b, wl, d);
+++        l.val[0] = an_ramp(l.val[0], rl);
+++        l.val[1] = an_ramp(l.val[1], rl);
+++        an_store(b, dr, an_mix(c, i, vqrdmulhq_n_s16(gr, dry)));
+++        if (aux) an_store(b, wr, an_mix(e, i, vqrdmulhq_n_s16(gr, wet)));
+++        count -= 16;
+++        if (count <= 0) break;
+++        in += 16; dl += 16; dr += 16;
+++        if (aux) { wl += 16; wr += 16; }
+++    }
+++    an_split(was, v20, v21);
+++    an_split(r, v18, v19);
+++    return true;
+++}
+++
+++/* the block loop of alist_envmix_lin */
+++static bool an_envmix_lin(struct hle_t *hle, int32_t lane[2][8], const int32_t rt[2], const int16_t tgt[2], bool init, size_t blocks,
+++                          unsigned in, const unsigned out[4], int16_t dry, int16_t wet, enum alist_envmix_input mode,
+++                          int16_t dry_scale0, int16_t wet_scale0, int16_t dry_phase, int16_t wet_phase)
+++{
+++    void *b = hle->alist_buffer;
+++    const uint32x4_t top = vdupq_n_u32(0xffff0000u);
+++    int32x4x2_t v[2];
+++    size_t m;
+++    unsigned i, j;
+++    const unsigned most = 0x1000 - blocks * 16;
+++
+++    if (in & 3 || blocks == 0 || in > most) return false;
+++    for (i = 0; i < 4; i++)
+++    {
+++        if (out[i] & 3 || out[i] > most || (out[i] < in + 16 && in < out[i] + 16)) return false;
+++        for (j = 0; j < i; j++)
+++            if (out[i] < out[j] + 16 && out[j] < out[i] + 16) return false;
+++    }
+++    for (i = 0; i < 2; i++) { v[i].val[0] = vld1q_s32(lane[i]); v[i].val[1] = vld1q_s32(lane[i] + 4); }
+++    for (m = 0; m < blocks; m++)
+++    {
+++        const unsigned at = m * 16;
+++        int16x8_t g[2], s = an_load(b, in + at), sl = s, sr = s;
+++        for (i = 0; i < 2; i++)
+++        {
+++            int16x8x2_t p, z;
+++            if (!init || m)
+++                for (j = 0; j < 2; j++)
+++                    /* the high half stops at its limits, the low one goes round */
+++                    v[i].val[j] = vbslq_s32(top, vqaddq_s32(v[i].val[j], vdupq_n_s32(rt[i])), vaddq_s32(v[i].val[j], vdupq_n_s32(rt[i])));
+++            p = vuzpq_s16(vreinterpretq_s16_s32(v[i].val[0]), vreinterpretq_s16_s32(v[i].val[1]));
+++            g[i] = rt[i] >= 0 ? vminq_s16(p.val[1], vdupq_n_s16(tgt[i])) : vmaxq_s16(p.val[1], vdupq_n_s16(tgt[i]));
+++            z = vzipq_s16(p.val[0], g[i]);
+++            v[i].val[0] = vreinterpretq_s32_s16(z.val[0]);
+++            v[i].val[1] = vreinterpretq_s32_s16(z.val[1]);
+++        }
+++        if (mode == ALIST_ENVMIX_IN_VMULF)
+++        {
+++            sl = vqrdmulhq_n_s16(s, m ? dry_phase : dry_scale0);
+++            sr = vqrdmulhq_n_s16(s, m ? wet_phase : wet_scale0);
+++        }
+++        else if (mode == ALIST_ENVMIX_IN_VXOR)
+++        {
+++            sl = veorq_s16(s, vdupq_n_s16(dry & 1 ? -1 : 0));
+++            sr = veorq_s16(s, vdupq_n_s16(wet & 1 ? -1 : 0));
+++        }
+++        an_store(b, out[0] + at, an_mix(an_load(b, out[0] + at), sl, vqrdmulhq_n_s16(g[0], dry)));
+++        an_store(b, out[1] + at, an_mix(an_load(b, out[1] + at), sr, vqrdmulhq_n_s16(g[1], dry)));
+++        an_store(b, out[2] + at, an_mix(an_load(b, out[2] + at), sl, vqrdmulhq_n_s16(g[0], wet)));
+++        an_store(b, out[3] + at, an_mix(an_load(b, out[3] + at), sr, vqrdmulhq_n_s16(g[1], wet)));
+++    }
+++    for (i = 0; i < 2; i++) { vst1q_s32(lane[i], v[i].val[0]); vst1q_s32(lane[i] + 4, v[i].val[1]); }
+++    return true;
+++}
+++
+++/* eight outputs of the four-tap resampler, all read before any is stored */
+++static bool an_resample8(struct hle_t *hle, uint16_t *ipos, uint32_t *accu, uint32_t pitch, uint16_t opos)
+++{
+++    int16_t w[40];
+++    int16x4_t q[8];
+++    int16x4x2_t t[4];
+++    int32x2x2_t u[2];
+++    int16x8_t o;
+++    unsigned p = *ipos, a = *accu, first = p & ~1u, span = ((a + 7 * pitch) >> 16) + 6, i;
+++
+++    if (span > 32 || first + span + 8 > 0x800 || opos & 1 || opos + 8 > 0x800) return false;
+++    for (i = 0; i < span; i += 8) vst1q_s16(w + i, an_load(hle->alist_buffer, (first + i) * 2));
+++    for (i = 0; i < 8; i++)
+++    {
+++        q[i] = vqrdmulh_s16(vld1_s16(w + (p - first)), vld1_s16(RESAMPLE_LUT + ((a & 0xfc00) >> 8)));
+++        a += pitch;
+++        p += a >> 16;
+++        a &= 0xffff;
+++    }
+++    for (i = 0; i < 4; i++) t[i] = vtrn_s16(q[2 * i], q[2 * i + 1]);
+++    for (i = 0; i < 2; i++)
+++        u[i] = vtrn_s32(vreinterpret_s32_s16(vqadd_s16(t[2 * i].val[0], t[2 * i].val[1])),
+++                        vreinterpret_s32_s16(vqadd_s16(t[2 * i + 1].val[0], t[2 * i + 1].val[1])));
+++    o = vcombine_s16(vqadd_s16(vreinterpret_s16_s32(u[0].val[0]), vreinterpret_s16_s32(u[0].val[1])),
+++                     vqadd_s16(vreinterpret_s16_s32(u[1].val[0]), vreinterpret_s16_s32(u[1].val[1])));
+++    an_store(hle->alist_buffer, opos * 2, o);
+++    *ipos = p;
+++    *accu = a;
+++    return true;
+++}
+++
+++#endif
++--- a/mupen64plus-rsp-hle/src/audio.c
+++++ b/mupen64plus-rsp-hle/src/audio.c
++@@ -132,10 +132,14 @@
++          * to the wrong sign - a click, on any voice loud enough to reach it,
++          * in every title that plays ADPCM.  This is the same defect
++          * alist_polef was rewritten to fix; ADPCM kept it. */
++-        int64_t accu = (int64_t)src[i] * 2048;
+++        uint32_t accu = (uint32_t)src[i] * 2048u;
++         int32_t narrowed;
+++        size_t j;
++ 
++-        accu += (int64_t)book1[i]*l1 + (int64_t)book2[i]*l2 + rdot(i, book2, src);
+++        /* 32 bits, as only those of the sum are kept (below) */
+++        accu += (uint32_t)(book1[i]*l1) + (uint32_t)(book2[i]*l2);
+++        for (j = 0; j < i; ++j)
+++            accu += (uint32_t)(book2[j] * src[i - 1 - j]);
++ 
++         /* cmd_ADPCM accumulates every product with vmudh/vmadh, i.e. at
++          * bit 16 of the 48-bit accumulator, so the sum itself wraps
++@@ -160,7 +164,7 @@
++          * vectors against a 64-bit accumulator without the narrowing
++          * diverge with sign-inverted rails (0x8000 for 0x7fff) exactly
++          * where the sum crosses 2^31. */
++-        narrowed = (int32_t)(uint32_t)((uint64_t)accu & 0xffffffffu);
+++        narrowed = (int32_t)accu;
++ 
++         dst[i] = clamp_s16(narrowed >> 11);
++    }
++--- /dev/null
+++++ b/mupen64plus-video-angrylion/fastgsp.c
++@@ -0,0 +1,366 @@
+++/* SPDX-License-Identifier: GPL-2.0-or-later */
+++/*
+++ * The front end's vertex and triangle work in floating point, for the quick
+++ * renderer (fastrdp.c). A vertex goes through matrix, light, fog and viewport
+++ * in one pass; a triangle is thrown away, cut or passed on whole as three
+++ * corners. The stored vertices keep the front end's fixed-point fields, so the
+++ * display list walkers read and patch them as before.
+++ */
+++#include "fastgsp.h"
+++#include "fastrdp.h"
+++
+++#include <arm_neon.h>
+++#include <math.h>
+++#include <string.h>
+++
+++#define GM_SHADE        0x00000004u
+++#define GM_FOG          0x00010000u
+++#define GM_LIGHTING     0x00020000u
+++#define GM_TEXGEN       0x00040000u
+++#define GM_TEXGEN_LIN   0x00080000u
+++#define GM_SMOOTH       0x00200000u
+++
+++#define NEAR_Z  (1u << 6)
+++#define NEAR_W  (1u << 7)
+++#define FAR_Z   (1u << 14)
+++#define GUARD   (1u << 20 | 1u << 21 | 1u << 28 | 1u << 29)
+++
+++/* marks a vertex whose rsp_invw holds 1/w as a float */
+++#define FLOAT_W 2
+++
+++struct view
+++{
+++    float32x4_t scale, trans;   /* x, y, z on the screen */
+++    float guard;
+++};
+++
+++static void view_of(const GSPState *s, struct view *v)
+++{
+++    const BridgeViewport *p = &s->viewport;
+++    v->scale = vcvtq_n_f32_s32(vsetq_lane_s32(0, vld1q_s32(&p->vscale_x), 3), 16);
+++    v->scale = vsetq_lane_f32(-vgetq_lane_f32(v->scale, 1), v->scale, 1);
+++    v->trans = vcvtq_n_f32_s32(vsetq_lane_s32(0, vld1q_s32(&p->vtrans_x), 3), 16);
+++    v->guard = s->clip_ratio;
+++    if (s->scis_valid && !s->clip_reject)
+++    {
+++        /* a scissor inside the viewport cuts what sticks out for nothing */
+++        float w = fabsf(vgetq_lane_f32(v->scale, 0)), h = fabsf(vgetq_lane_f32(v->scale, 1));
+++        float x = vgetq_lane_f32(v->trans, 0), y = vgetq_lane_f32(v->trans, 1);
+++        if (x - w <= ((s->scis_w0 >> 12 & 0xfff) >> 2) && y - h <= ((s->scis_w0 & 0xfff) >> 2)
+++            && x + w >= ((s->scis_w1 >> 12 & 0xfff) >> 2) && y + h >= ((s->scis_w1 & 0xfff) >> 2))
+++            v->guard = 8;
+++    }
+++}
+++
+++static inline __attribute__((always_inline)) unsigned outcode(float32x4_t c, float guard)
+++{
+++    static const uint32_t bits[4][4] =
+++    {
+++        { 1u << 4, 1u << 5, 1u << 6, 1u << 7 }, { 1u << 12, 1u << 13, 1u << 14, 0 },
+++        { 1u << 20, 1u << 21, 0, 0 }, { 1u << 28, 1u << 29, 0, 0 }
+++    };
+++    float32x4_t w = vdupq_lane_f32(vget_high_f32(c), 1), g = vmulq_n_f32(w, guard);
+++    uint32x4_t o = vandq_u32(vcleq_f32(c, vnegq_f32(w)), vld1q_u32(bits[0]));
+++    uint32x2_t p;
+++    o = vbslq_u32(vcgeq_f32(c, w), vorrq_u32(o, vld1q_u32(bits[1])), o);
+++    o = vbslq_u32(vcleq_f32(c, vnegq_f32(g)), vorrq_u32(o, vld1q_u32(bits[2])), o);
+++    o = vbslq_u32(vcgeq_f32(c, g), vorrq_u32(o, vld1q_u32(bits[3])), o);
+++    p = vorr_u32(vget_low_u32(o), vget_high_u32(o));
+++    return vget_lane_u32(p, 0) | vget_lane_u32(p, 1);
+++}
+++
+++/* where a point is on the screen, in the vertex's own form; returns z / w */
+++static inline __attribute__((always_inline)) float place(const struct view *v, float32x4_t c, int32_t scr[4], int32_t *invw)
+++{
+++    static const int32_t quarter[4] = { ~0x3fff, ~0x3fff, ~0, 0 };
+++    float w = vgetq_lane_f32(c, 3), iw = w > 0 ? 1 / w : 0;
+++    float32x4_t n = vmulq_n_f32(c, iw);
+++    vst1q_s32(scr, vandq_s32(vcvtq_n_s32_f32(vmlaq_f32(v->trans, n, v->scale), 16), vld1q_s32(quarter)));
+++    memcpy(invw, &iw, 4);
+++    return vgetq_lane_f32(n, 2);
+++}
+++
+++void fastgsp_place(GSPState *s, GSPVertex *vt)
+++{
+++    struct view v;
+++    float32x4_t c = vcvtq_n_f32_s32(vld1q_s32(&vt->cx), 16);
+++    int32_t scr[4];
+++    view_of(s, &v);
+++    vt->clip = outcode(c, v.guard);
+++    if (s->clip_no_far) vt->clip &= ~FAR_Z;
+++    place(&v, c, scr, &vt->rsp_invw);
+++    vt->scr_x = scr[0]; vt->scr_y = scr[1]; vt->scr_z = scr[2];
+++    vt->rsp_ok = FLOAT_W;
+++}
+++
+++int fastgsp_can(const GSPState *s)
+++{
+++    const unsigned gm = s->geometry_mode;
+++    if (s->viewport.rs_model || s->cbfd || (s->acclaim && gm & 0x80)) return 0;
+++    if (gm & GM_LIGHTING && (gm & 0x00400000u || (s->no_texgen && gm & GM_TEXGEN))) return 0;
+++    return 1;
+++}
+++
+++static int texgen(int d, int linear)
+++{
+++    if (d > 0x4000) d = 0x4000;
+++    if (d < -0x4000) d = -0x4000;
+++    if (linear)
+++    {
+++        int sq = (d * d + 0x4000) >> 15, k = (d * ((0x7fff + 0x6cb3) >> 1) + 0x2000) >> 14;
+++        d = (d * 0x44d3 >> 15) + (sq * k >> 15);
+++    }
+++    d += 0x4000;
+++    return d > 32767 ? 32767 : d;
+++}
+++
+++void fastgsp_vertices(GSPState *s, const unsigned char *rdram, unsigned addr, int n, int v0)
+++{
+++    const unsigned gm = s->geometry_mode;
+++    const float32x4_t m0 = vcvtq_n_f32_s32(vld1q_s32(s->combined[0]), 16), m1 = vcvtq_n_f32_s32(vld1q_s32(s->combined[1]), 16);
+++    const float32x4_t m2 = vcvtq_n_f32_s32(vld1q_s32(s->combined[2]), 16), m3 = vcvtq_n_f32_s32(vld1q_s32(s->combined[3]), 16);
+++    const int lit = (gm & GM_LIGHTING) != 0, fog = gm & GM_FOG && !s->fog_off, gen = lit && gm & GM_TEXGEN;
+++    const int nl = lit ? s->num_lights : 0;
+++    const float fm = s->fog_m, fo = s->fog_o;
+++    int16x4_t lx[4], ly[4], lz[4], lc[16];
+++    int32x4_t ambient = vdupq_n_s32(0);
+++    struct view view;
+++    int i, k;
+++
+++    view_of(s, &view);
+++    if (lit)
+++    {
+++        int16_t d[3][16] = { { 0 } }, col[16][4] = { { 0 } };
+++        for (i = 0; i <= nl; i++)
+++            for (k = 0; k < 3; k++)
+++            {
+++                if (i < nl) d[k][i] = s->light_dir[i][k];
+++                col[i][k] = s->light_rgb[i][k] & 255;
+++            }
+++        for (i = 0; i < 4; i++) { lx[i] = vld1_s16(d[0] + i * 4); ly[i] = vld1_s16(d[1] + i * 4); lz[i] = vld1_s16(d[2] + i * 4); }
+++        for (i = 0; i < nl; i++) lc[i] = vld1_s16(col[i]);
+++        for (; i < 16; i++) lc[i] = vdup_n_s16(0);
+++        ambient = vshll_n_s16(vld1_s16(col[nl]), 14);
+++    }
+++
+++    for (i = 0; i < n; i++)
+++    {
+++        const uint32_t *v = (const uint32_t *)(rdram + addr + i * (s->pd_ci ? 12 : 16));
+++        GSPVertex *vt = &s->vtx[v0 + i];
+++        int st_s, st_t;
+++        uint32_t rgba;
+++        float32x4_t p, c;
+++        int32x4_t col;
+++        float z;
+++        if (v0 + i < 0 || v0 + i >= GSP_MAX_VERTICES) continue;
+++
+++        /* y x flag z: halfwords lie the other way round in a word */
+++        p = vcvtq_f32_s32(vmovl_s16(vld1_s16((const int16_t *)v)));
+++        c = vmlaq_lane_f32(m3, m0, vget_low_f32(p), 1);
+++        c = vmlaq_lane_f32(c, m1, vget_low_f32(p), 0);
+++        c = vmlaq_lane_f32(c, m2, vget_high_f32(p), 1);
+++        vst1q_s32(&vt->cx, vcvtq_n_s32_f32(c, 16));
+++
+++        st_s = (int32_t)v[2] >> 16;
+++        st_t = (int16_t)v[2];
+++        rgba = s->pd_ci ? *(const uint32_t *)(rdram + s->pd_cbase + (v[1] & 0xff)) : v[3];
+++        if (lit)
+++        {
+++            const int16x4_t nv = vget_low_s16(vmovl_s8(vreinterpret_s8_u32(vdup_n_u32(rgba))));     /* a z y x */
+++            col = ambient;
+++            for (k = 0; k < nl; k += 4)
+++            {
+++                int32x4_t d = vmull_lane_s16(lx[k >> 2], nv, 3);
+++                int16x4_t e;
+++                d = vmlal_lane_s16(d, ly[k >> 2], nv, 2);
+++                d = vmlal_lane_s16(d, lz[k >> 2], nv, 1);
+++                e = vmin_s16(vmax_s16(vqmovn_s32(d), vdup_n_s16(0)), vdup_n_s16(16383));
+++                col = vmlal_lane_s16(col, lc[k], e, 0);
+++                col = vmlal_lane_s16(col, lc[k + 1], e, 1);
+++                col = vmlal_lane_s16(col, lc[k + 2], e, 2);
+++                col = vmlal_lane_s16(col, lc[k + 3], e, 3);
+++            }
+++            col = vshlq_n_s32(vminq_s32(vshrq_n_s32(col, 14), vdupq_n_s32(255)), 16);
+++            col = vsetq_lane_s32((rgba & 255) << 16, col, 3);
+++            if (gen)
+++            {
+++                const int nx = (int8_t)(rgba >> 24), ny = (int8_t)(rgba >> 16), nz = (int8_t)(rgba >> 8), lin = (gm & GM_TEXGEN_LIN) != 0;
+++                st_s = texgen(nx * s->lookat[0][0] + ny * s->lookat[0][1] + nz * s->lookat[0][2], lin);
+++                st_t = texgen(nx * s->lookat[1][0] + ny * s->lookat[1][1] + nz * s->lookat[1][2], lin);
+++            }
+++        }
+++        else
+++            col = vreinterpretq_s32_u32(vshll_n_u16(vget_low_u16(vmovl_u8(vrev32_u8(vreinterpret_u8_u32(vdup_n_u32(rgba))))), 16));
+++        vt->sv = st_s * (int)s->tex_scale_s >> 16;
+++        vt->tv = st_t * (int)s->tex_scale_t >> 16;
+++
+++        vt->clip = outcode(c, view.guard);
+++        if (s->clip_no_far) vt->clip &= ~FAR_Z;
+++        {
+++            int32_t scr[4];
+++            z = place(&view, c, scr, &vt->rsp_invw);
+++            vt->scr_x = scr[0]; vt->scr_y = scr[1]; vt->scr_z = scr[2];
+++            vt->rsp_ok = FLOAT_W;
+++        }
+++        if (fog)
+++        {
+++            float f = z * fm + fo;
+++            col = vsetq_lane_s32((f <= 0 ? 0 : f >= 255 ? 255 : (int)f) << 16, col, 3);
+++        }
+++        vst1q_s32(&vt->r, col);
+++        vt->flat2d = 0;
+++    }
+++}
+++
+++/* one corner for the renderer */
+++static inline __attribute__((always_inline)) void corner(struct fastrdp_vertex *o, const int32_t scr[3], float w, float s, float t)
+++{
+++    o->s = s; o->t = t; o->w = w;
+++    o->z = scr[2] * (1.0f / 256);
+++    o->x = scr[0] >> 14; o->y = scr[1] >> 14;
+++}
+++
+++/* which way it faces, as twice its area; the front end's mode says what goes */
+++static inline __attribute__((always_inline)) int faces_away(const struct fastrdp_vertex *v, int cull)
+++{
+++    int64_t a = (int64_t)(v[0].x - v[1].x) * (v[0].y - v[2].y) + (int64_t)(v[0].x - v[2].x) * (v[1].y - v[0].y);
+++    return a == 0 || (cull & 2 && a > 0) || (cull & 1 && a < 0);
+++}
+++
+++static inline __attribute__((always_inline)) uint32_t bytes(int32x4_t c)
+++{
+++    uint8x8_t b = vmovn_u16(vcombine_u16(vshrn_n_u32(vreinterpretq_u32_s32(c), 16), vdup_n_u16(0)));
+++    return vget_lane_u32(vreinterpret_u32_u8(b), 0);
+++}
+++
+++struct point
+++{
+++    float32x4_t p, c, st;
+++    const GSPVertex *from;      /* one of the triangle's own corners */
+++};
+++
+++/* A triangle cut by seven planes has ten corners at most; rounding can add some to a very thin one. */
+++#define CORNERS 12
+++
+++static int cut(struct point *out, const struct point *in, int n, float32x4_t plane, float32x4_t off)
+++{
+++    int i, m = 0;
+++    float d[CORNERS];
+++    for (i = 0; i < n; i++)
+++    {
+++        float32x4_t q = vmlaq_f32(off, in[i].p, plane);
+++        float32x2_t h = vadd_f32(vget_low_f32(q), vget_high_f32(q));
+++        d[i] = vget_lane_f32(vpadd_f32(h, h), 0);
+++    }
+++    for (i = 0; i < n && m <= CORNERS - 2; i++)
+++    {
+++        int j = i + 1 == n ? 0 : i + 1;
+++        if (d[i] >= 0) out[m++] = in[i];
+++        if ((d[i] >= 0) != (d[j] >= 0))
+++        {
+++            /* from the inside out, so that both sides of an edge get the same point */
+++            const struct point *a = d[i] >= 0 ? &in[i] : &in[j], *b = d[i] >= 0 ? &in[j] : &in[i];
+++            float da = d[i] >= 0 ? d[i] : d[j], db = d[i] >= 0 ? d[j] : d[i], t = da / (da - db);
+++            out[m].p = vmlaq_n_f32(a->p, vsubq_f32(b->p, a->p), t);
+++            out[m].c = vmlaq_n_f32(a->c, vsubq_f32(b->c, a->c), t);
+++            out[m].st = vmlaq_n_f32(a->st, vsubq_f32(b->st, a->st), t);
+++            out[m++].from = NULL;
+++        }
+++    }
+++    return m;
+++}
+++
+++static int clipped(GSPState *s, uint32_t *cmd, uint32_t head, const GSPVertex *const v[3], unsigned any, int textured, int cull, const uint32_t *flat)
+++{
+++    struct point a[CORNERS], b[CORNERS], *in = a, *out = b, *t;
+++    struct fastrdp_vertex o[CORNERS];
+++    struct view view;
+++    int n = 3, i, words = 0;
+++    float g;
+++
+++    view_of(s, &view);
+++    g = view.guard;
+++    for (i = 0; i < 3; i++)
+++    {
+++        a[i].p = vcvtq_n_f32_s32(vld1q_s32(&v[i]->cx), 16);
+++        a[i].c = vcvtq_f32_s32(vld1q_s32(&v[i]->r));
+++        a[i].st = (float32x4_t){ textured ? v[i]->sv : 0, textured ? v[i]->tv : 0, 0, 0 };
+++        a[i].from = v[i];
+++    }
+++#define CUT(x, y, z, w, add) do { \
+++        n = cut(out, in, n, (float32x4_t){ x, y, z, w }, vdupq_n_f32(add)); \
+++        if (n < 3) return 0; \
+++        t = in; in = out; out = t; } while (0)
+++    if (s->clip_near_z && any & (NEAR_Z | NEAR_W)) CUT(0, 0, 1, 1, 0);
+++    if (any & NEAR_W) CUT(0, 0, 0, 1, -1.0f / 4096);
+++    if (any & FAR_Z) CUT(0, 0, -1, 1, 0);
+++    if (any & (1u << 28)) CUT(-1, 0, 0, g, 0);
+++    if (any & (1u << 20)) CUT(1, 0, 0, g, 0);
+++    if (any & (1u << 29)) CUT(0, -1, 0, g, 0);
+++    if (any & (1u << 21)) CUT(0, 1, 0, g, 0);
+++#undef CUT
+++    for (i = 0; i < n; i++)
+++    {
+++        int32_t scr[4], w;
+++        float iw;
+++        uint32_t c;
+++        if (in[i].from)
+++        {
+++            scr[0] = in[i].from->scr_x; scr[1] = in[i].from->scr_y; scr[2] = in[i].from->scr_z;
+++            w = in[i].from->rsp_invw;
+++        }
+++        else place(&view, in[i].p, scr, &w);
+++        memcpy(&iw, &w, 4);
+++        corner(&o[i], scr, iw, vgetq_lane_f32(in[i].st, 0), vgetq_lane_f32(in[i].st, 1));
+++        c = flat ? *flat : bytes(vcvtq_s32_f32(in[i].c));
+++        memcpy(o[i].c, &c, 4);
+++    }
+++    for (i = 1; i + 1 < n; i++)
+++    {
+++        struct fastrdp_vertex *f = fastrdp_corners(cmd + words);
+++        f[0] = o[0]; f[1] = o[i]; f[2] = o[i + 1];
+++        if (faces_away(f, cull)) continue;
+++        cmd[words] = head;
+++        words += FASTRDP_WORDS;
+++    }
+++    return words;
+++}
+++
+++int fastgsp_triangle(GSPState *s, int32_t *cmd, const GSPVertex *a, const GSPVertex *b, const GSPVertex *c, int textured, int z)
+++{
+++    const GSPVertex *const v[3] = { a, b, c };
+++    const unsigned gm = s->geometry_mode, any = a->clip | b->clip | c->clip, near = s->clip_near_z ? NEAR_Z | NEAR_W : NEAR_W;
+++    const unsigned reject = 1u << 4 | 1u << 5 | 1u << 12 | 1u << 13 | FAR_Z | (s->clip_near_z ? NEAR_Z : NEAR_W);
+++    const uint32_t head = (uint32_t)FASTRDP_TRI << 24 | (s->tex_level & 7) << 19 | (s->tex_tile & 7) << 16 | (z != 0);
+++    const int cull = gm >> 9 & 3;
+++    uint32_t flat = 0, *flatp = NULL;
+++    struct fastrdp_vertex *o = fastrdp_corners((uint32_t *)cmd);
+++    int i;
+++
+++    if (a->clip & b->clip & c->clip & reject) return 0;
+++    if (!(gm & GM_SHADE)) flatp = &flat;
+++    else if (!(gm & GM_SMOOTH))
+++    {
+++        const GSPVertex *f = s->viewport.f3d_tri_rev && s->viewport.f3d_flat_select ? v[s->viewport.f3d_flat_vtx % 3] : a;
+++        flat = bytes(vld1q_s32(&f->r));
+++        flatp = &flat;
+++    }
+++    if (any & (GUARD | FAR_Z | near))
+++        return s->clip_reject ? 0 : clipped(s, (uint32_t *)cmd, head, v, any, textured, cull, flatp);
+++
+++    for (i = 0; i < 3; i++) { o[i].x = v[i]->scr_x >> 14; o[i].y = v[i]->scr_y >> 14; }
+++    if (faces_away(o, cull)) return 0;
+++    for (i = 0; i < 3; i++)
+++    {
+++        float w = 1;
+++        uint32_t col = flatp ? flat : bytes(vld1q_s32(&v[i]->r));
+++        if (v[i]->rsp_ok == FLOAT_W) memcpy(&w, &v[i]->rsp_invw, 4);
+++        o[i].s = textured ? v[i]->sv : 0;
+++        o[i].t = textured ? v[i]->tv : 0;
+++        o[i].w = w;
+++        o[i].z = v[i]->scr_z * (1.0f / 256);
+++        memcpy(o[i].c, &col, 4);
+++    }
+++    cmd[0] = head;
+++    return FASTRDP_WORDS;
+++}
++--- /dev/null
+++++ b/mupen64plus-video-angrylion/fastgsp.h
++@@ -0,0 +1,16 @@
+++/* SPDX-License-Identifier: GPL-2.0-or-later */
+++#ifndef FASTGSP_H
+++#define FASTGSP_H
+++
+++#include "rdp_emit_frontend.h"
+++
+++/* whether the lights and coordinates in force are ones it knows */
+++int fastgsp_can(const GSPState *s);
+++/* loads vertices; the matrix and the lights' directions are ready */
+++void fastgsp_vertices(GSPState *s, const unsigned char *rdram, unsigned addr, int n, int v0);
+++/* the clip flags and the screen position of a vertex loaded another way */
+++void fastgsp_place(GSPState *s, GSPVertex *vt);
+++/* a triangle's command words, for fastrdp.c; returns their number */
+++int fastgsp_triangle(GSPState *s, int32_t *cmd, const GSPVertex *a, const GSPVertex *b, const GSPVertex *c, int textured, int z);
+++
+++#endif
++--- /dev/null
+++++ b/mupen64plus-video-angrylion/fastrdp.c
++@@ -0,0 +1,2204 @@
+++/* SPDX-License-Identifier: GPL-2.0-or-later */
+++/*
+++ * A quick RDP for machines without a GPU, in the place of n64video.c.
+++ *
+++ * It takes the same commands and draws into the same memory in the same
+++ * formats, so whatever a game does with its pictures afterwards works. It
+++ * leaves out what a small screen does not show: there is no coverage, so no
+++ * antialiasing and no filter in the video interface, and a texture's level of
+++ * detail is chosen for a whole triangle.
+++ *
+++ * Pixels go through in groups of four in a row. A triangle's groups pass the
+++ * depth test first; those with a pixel left are collected in a batch. The rest
+++ * of the work, texels, shades, the colour combiner's two cycles, the blender,
+++ * then runs over the batch one step after the other. A step's values are 16
+++ * bytes a group: four reds, four greens, four blues, four alphas.
+++ *
+++ * All of this happens on a thread of its own, so the game and its pictures
+++ * share the work between two processor cores ("two threads" below).
+++ */
+++#define _GNU_SOURCE
+++#include "n64video.h"
+++#include "common.h"
+++#include "fastrdp.h"
+++#include "vdac.h"
+++
+++#include <arm_neon.h>
+++#include <linux/futex.h>
+++#include <math.h>
+++#include <pthread.h>
+++#include <signal.h>
+++#include <stdlib.h>
+++#include <string.h>
+++#include <sys/mman.h>
+++#include <sys/syscall.h>
+++#include <unistd.h>
+++
+++#define GROUPS 64
+++#define INLINE_ALWAYS static inline __attribute__((always_inline))
+++
+++enum { FMT_RGBA, FMT_YUV, FMT_CI, FMT_IA, FMT_I };
+++enum { CYCLE_1, CYCLE_2, CYCLE_COPY, CYCLE_FILL };
+++
+++int angrylion_sync_full_seen;
+++struct rgba prescale[640 * 625];
+++
+++static struct n64video_config config;
+++static uint8_t *mem;                    /* the console's memory, as the drawing thread sees it */
+++
+++struct tile
+++{
+++    uint8_t fmt, siz, pal, clamp[2], mirror[2], mask[2], shift[2];
+++    uint16_t line, tmem;
+++    uint16_t lo[2], hi[2];
+++};
+++
+++/* a tile's texels, and how a coordinate finds one; coordinates are in 16ths */
+++struct texture
+++{
+++    uint32_t key[3];
+++    int tlut, first, last;      /* the TMEM words it was made from */
+++    int valid;
+++    uint32_t *px;
+++    int pitch;
+++    int16_t max[2], and[2], mir[2];
+++    int mode;                   /* 0 wrap only, 1 clamp only, 2 anything */
+++};
+++
+++typedef uint8_t reg[GROUPS][16] __attribute__((aligned(16)));
+++
+++struct op
+++{
+++    void (*fn)(uint8_t *out, const uint8_t *const in[4], const int step[4], int n);
+++    uint8_t *out;
+++    const uint8_t *in[4];
+++    int step[4];
+++};
+++
+++/* attributes as planes over the screen, from a reference point */
+++struct planes
+++{
+++    float32x4_t col, colx, coly;        /* red, green, blue, alpha */
+++    float32x4_t tex, texx, texy;        /* s, t, 1/w */
+++    float z, zx, zy;                    /* 2^18 less the depth */
+++    float zmin, zmax;                   /* of the same */
+++    float x, y;                         /* the point */
+++    int flat, persp;                    /* one colour; 1/w varies */
+++    int whole;                          /* a texel for a pixel: nothing to filter */
+++};
+++
+++/* two halves of a triangle: the long edge and one short edge each */
+++struct edges
+++{
+++    int y[3];
+++    int32_t xlong, dlong, xshort[2], dshort[2];
+++    int long_left;
+++};
+++
+++struct ctx
+++{
+++    /* registers */
+++    uint32_t om0, om1, cc0, cc1;
+++    uint32_t prim, env, blend, fog, fill, k45;
+++    uint32_t primz;
+++    struct tile tile[8];
+++    uint32_t ti_addr, ti_width, ti_siz;
+++    uint32_t cb_addr, cb_width, cb_siz, zb_addr;
+++    int sc[4], sc_field, sc_odd;        /* x0 y0 x1 y1 */
+++    int level, tri_tile;
+++    uint32_t drawn;                     /* counts finished pictures */
+++
+++    /* pictures left out because drawing is behind */
+++    uint32_t at_word;                   /* the command's place in the ring */
+++    int skip, skips;                    /* leaves out what comes; pictures in a row */
+++    struct { uint32_t first, last, until; int skipped; } picture[4];    /* until: where it is complete */
+++    int npicture;
+++    int which;                          /* the picture for the screen that it makes */
+++
+++    /* what the registers come down to */
+++    int stale;
+++    int cycle, zmode, ztest, zwrite, zprim, late, atest, blendkind, dither, filter, persp;
+++    uint8_t athr;
+++    int use_t0, use_t1, use_shade, use_noise;
+++    int nops;
+++    struct op ops[12];
+++    const uint8_t *color;
+++    int color_step;
+++    uint8_t konst[16][16] __attribute__((aligned(16)));
+++    int nkonst;
+++    const uint8_t *bl[4];               /* the blender's inputs: p a m b */
+++    int blstep[4];
+++
+++    /* the batch, and where the primitive being drawn starts in it */
+++    int n, from, tilenum;
+++    uint32_t at[GROUPS];                /* pixel number of the first of the four */
+++    float xy[GROUPS][2];
+++    uint16_t mask[GROUPS][4] __attribute__((aligned(8)));
+++    uint16_t z[GROUPS][4] __attribute__((aligned(8)));
+++    uint8_t row[GROUPS];
+++    reg t0, t1, shade, r0, r1, r2, r3, mem, noise;
+++    uint32_t random;
+++
+++    /* textures */
+++    uint8_t tmem[4096] __attribute__((aligned(16)));
+++    struct texture tex[16];
+++    int texnext, poolpos;
+++    uint32_t pool[32768] __attribute__((aligned(16)));
+++};
+++
+++static struct ctx ctx0;
+++
+++/* ------------------------------------------------------------- texels --- */
+++
+++static uint32_t pal_rgba(uint16_t c)
+++{
+++    uint32_t r = c >> 11, g = c >> 6 & 31, b = c >> 1 & 31;
+++    return (r << 3 | r >> 2) | (g << 3 | g >> 2) << 8 | (b << 3 | b >> 2) << 16 | (c & 1 ? 0xff000000u : 0);
+++}
+++
+++/* four texels of 16 bits: red, green, blue at 5 bits, alpha at one */
+++INLINE_ALWAYS uint8x16_t four_rgba(uint16x4_t c)
+++{
+++    const uint16x4_t five = vdup_n_u16(31);
+++    uint16x4_t r = vshr_n_u16(c, 11), g = vand_u16(vshr_n_u16(c, 6), five), b = vand_u16(vshr_n_u16(c, 1), five);
+++    uint16x4_t a = vand_u16(vtst_u16(c, vdup_n_u16(1)), vdup_n_u16(0xff00));
+++    uint16x4x2_t o;
+++    r = vorr_u16(vshl_n_u16(r, 3), vshr_n_u16(r, 2));
+++    g = vorr_u16(vshl_n_u16(g, 3), vshr_n_u16(g, 2));
+++    b = vorr_u16(vshl_n_u16(b, 3), vshr_n_u16(b, 2));
+++    o = vzip_u16(vorr_u16(r, vshl_n_u16(g, 8)), vorr_u16(b, a));
+++    return vreinterpretq_u8_u16(vcombine_u16(o.val[0], o.val[1]));
+++}
+++
+++/* a word of TMEM with its bytes in the console's order; odd rows have the halves swapped */
+++INLINE_ALWAYS uint8x8_t word8(const struct ctx *c, uint32_t at, int odd)
+++{
+++    uint8x8_t v = vld1_u8(c->tmem + (at & 511) * 8);
+++    return odd ? vrev64_u8(v) : vrev32_u8(v);
+++}
+++
+++/* The texels of a tile, w by h, with one more column and row for the filter.
+++ * Rows are made in whole words: what goes over is overwritten by the next. */
+++static void decode(struct ctx *c, const struct tile *t, struct texture *x, int w, int h)
+++{
+++    const uint16_t *tm16 = (const uint16_t *)c->tmem, *lut = tm16 + 1024;
+++    const int tlut = c->om0 >> 15 & 1, ia = c->om0 >> 14 & 1, pitch = x->pitch;
+++    const int words = ((w << t->siz) + 15) >> 4;
+++    int wrap[2], i, j;
+++    uint32_t pal[256];
+++    uint8x8x2_t table[4] = { { { vdup_n_u8(0) } } };
+++
+++    if (tlut)
+++    {
+++        /* four copies of an entry lie in a word: the first will do */
+++        const int first = t->siz ? 0 : t->pal * 16, count = t->siz ? 256 : 16;
+++        for (i = first; i < first + count; i += 4)
+++        {
+++            uint16x4_t e = vld4_u16(lut + i * 4).val[1];
+++            uint8x16_t v;
+++            if (ia)
+++            {
+++                uint16x4_t k = vand_u16(e, vdup_n_u16(0xff00));
+++                uint16x4x2_t z = vzip_u16(vorr_u16(k, vshr_n_u16(k, 8)), vorr_u16(vshl_n_u16(e, 8), vshr_n_u16(k, 8)));
+++                v = vreinterpretq_u8_u16(vcombine_u16(z.val[0], z.val[1]));
+++            }
+++            else v = four_rgba(e);
+++            vst1q_u8((uint8_t *)(pal + i), v);
+++        }
+++        if (!t->siz)
+++        {
+++            uint8x16x4_t q = vld4q_u8((const uint8_t *)(pal + first));
+++            for (i = 0; i < 4; i++) { table[i].val[0] = vget_low_u8(q.val[i]); table[i].val[1] = vget_high_u8(q.val[i]); }
+++        }
+++    }
+++
+++    for (j = 0; j < h; j++)
+++    {
+++        uint32_t *out = x->px + j * pitch, at = t->tmem + t->line * j;
+++        const int odd = j & 1;
+++        uint8x8x4_t o;
+++        if (t->siz == 0)
+++            for (i = 0; i < words; i++, at++)
+++            {
+++                const uint8x8_t v = word8(c, at, odd);
+++                const uint8x8x2_t n = vzip_u8(vshr_n_u8(v, 4), vand_u8(v, vdup_n_u8(15)));
+++                int k;
+++                for (k = 0; k < 2; k++, out += 8)
+++                {
+++                    const uint8x8_t e = n.val[k];
+++                    if (tlut)
+++                    {
+++                        o.val[0] = vtbl2_u8(table[0], e); o.val[1] = vtbl2_u8(table[1], e);
+++                        o.val[2] = vtbl2_u8(table[2], e); o.val[3] = vtbl2_u8(table[3], e);
+++                    }
+++                    else if (t->fmt == FMT_IA)
+++                    {
+++                        const uint8x8_t b = vshr_n_u8(e, 1);
+++                        o.val[0] = o.val[1] = o.val[2] = vorr_u8(vorr_u8(vshl_n_u8(b, 5), vshl_n_u8(b, 2)), vshr_n_u8(b, 1));
+++                        o.val[3] = vtst_u8(e, vdup_n_u8(1));
+++                    }
+++                    else if (t->fmt == FMT_CI) o.val[0] = o.val[1] = o.val[2] = o.val[3] = vadd_u8(e, vdup_n_u8(t->pal * 16));
+++                    else o.val[0] = o.val[1] = o.val[2] = o.val[3] = vsli_n_u8(e, e, 4);
+++                    vst4_u8((uint8_t *)out, o);
+++                }
+++            }
+++        else if (t->siz == 1 && tlut)
+++            for (i = 0; i < words; i++, at++, out += 8)
+++            {
+++                const uint32_t *tm = (const uint32_t *)c->tmem + (at & 511) * 2, a = tm[odd], b = tm[!odd];
+++                out[0] = pal[a >> 24]; out[1] = pal[a >> 16 & 255]; out[2] = pal[a >> 8 & 255]; out[3] = pal[a & 255];
+++                out[4] = pal[b >> 24]; out[5] = pal[b >> 16 & 255]; out[6] = pal[b >> 8 & 255]; out[7] = pal[b & 255];
+++            }
+++        else if (t->siz == 1)
+++            for (i = 0; i < words; i++, at++, out += 8)
+++            {
+++                const uint8x8_t v = word8(c, at, odd);
+++                if (t->fmt == FMT_IA)
+++                {
+++                    o.val[0] = o.val[1] = o.val[2] = vsri_n_u8(v, v, 4);
+++                    o.val[3] = vsli_n_u8(v, v, 4);
+++                }
+++                else o.val[0] = o.val[1] = o.val[2] = o.val[3] = v;
+++                vst4_u8((uint8_t *)out, o);
+++            }
+++        else if (t->siz == 2 && tlut)
+++            for (i = 0; i < w; i++) out[i] = pal[tm16[((at * 4 + i) ^ (odd ? 3 : 1)) & 2047] >> 8];
+++        else if (t->siz == 2)
+++            for (i = 0; i < words; i++, at++, out += 4)
+++            {
+++                const uint8x8_t v = word8(c, at, odd);
+++                if (t->fmt == FMT_RGBA) vst1q_u8((uint8_t *)out, four_rgba(vreinterpret_u16_u8(vrev16_u8(v))));
+++                else
+++                {
+++                    /* the first byte three times, then the second */
+++                    static const uint8_t from[2][8] = { { 0, 0, 0, 1, 2, 2, 2, 3 }, { 4, 4, 4, 5, 6, 6, 6, 7 } };
+++                    vst1_u8((uint8_t *)out, vtbl1_u8(v, vld1_u8(from[0])));
+++                    vst1_u8((uint8_t *)(out + 2), vtbl1_u8(v, vld1_u8(from[1])));
+++                }
+++            }
+++        else
+++            for (i = 0; i < w; i++)
+++            {
+++                uint32_t k = ((at * 4 + i) ^ (odd ? 3 : 1)) & 1023, rg = tm16[k], ba = tm16[k | 1024];
+++                if (tlut) out[i] = pal[rg >> 8];
+++                else out[i] = rg >> 8 | (rg & 255) << 8 | (ba >> 8) << 16 | (ba & 255) << 24;
+++            }
+++    }
+++
+++    /* what the filter finds beyond the last column and row */
+++    for (i = 0; i < 2; i++)
+++        wrap[i] = t->mask[i] && !t->mirror[i] && (i ? h : w) == 1 << t->mask[i];
+++    for (j = 0; j < h; j++)
+++        x->px[j * pitch + w] = x->px[j * pitch + (wrap[0] ? 0 : w - 1)];
+++    memcpy(x->px + h * pitch, x->px + (wrap[1] ? 0 : h - 1) * pitch, (w + 1) * 4);
+++}
+++
+++static struct texture *texture(struct ctx *c, int n)
+++{
+++    const struct tile *t = &c->tile[n];
+++    struct texture *x;
+++    uint32_t key[3];
+++    int i, size[2], need, words;
+++
+++    key[0] = t->fmt | t->siz << 3 | t->pal << 5 | t->line << 9 | t->tmem << 18 | (c->om0 >> 14 & 3) << 28;
+++    key[1] = t->clamp[0] | t->mirror[0] << 1 | t->mask[0] << 2 | t->clamp[1] << 6 | t->mirror[1] << 7 | t->mask[1] << 8 | 1u << 31;
+++    key[2] = (((t->hi[0] >> 2) - (t->lo[0] >> 2)) & 1023) | (((t->hi[1] >> 2) - (t->lo[1] >> 2)) & 1023) << 10;
+++    for (i = 0; i < 16; i++)
+++        if (c->tex[i].valid && c->tex[i].key[0] == key[0] && c->tex[i].key[1] == key[1] && c->tex[i].key[2] == key[2])
+++            return &c->tex[i];
+++
+++    x = &c->tex[c->texnext];
+++    c->texnext = (c->texnext + 1) & 15;
+++    x->valid = 1;
+++    memcpy(x->key, key, sizeof key);
+++    x->mode = 0;
+++    for (i = 0; i < 2; i++)
+++    {
+++        int mask = t->mask[i] > 10 ? 10 : t->mask[i], clamp = t->clamp[i] || !mask;
+++        int last = i ? key[2] >> 10 : key[2] & 1023;
+++        size[i] = mask ? 1 << mask : last + 1;
+++        x->max[i] = 32767;
+++        x->and[i] = 32767;
+++        x->mir[i] = 32767;
+++        if (clamp)
+++        {
+++            x->max[i] = last * 16 > 32767 ? 32767 : last * 16;
+++            if (last + 1 < size[i]) size[i] = last + 1;
+++        }
+++        if (mask)
+++        {
+++            x->and[i] = (t->mirror[i] ? 32 : 16) * (1 << mask) - 1;
+++            if (t->mirror[i]) x->mir[i] = ((2 << mask) - 1) * 16;
+++        }
+++    }
+++    /* rows past the end of TMEM only repeat it */
+++    if (t->line)
+++    {
+++        int rows = (t->siz == 3 ? 256 : 512) / t->line;
+++        if (rows < 1) rows = 1;
+++        if (size[1] > rows)
+++        {
+++            size[1] = rows;
+++            if (x->max[1] > (rows - 1) * 16) x->max[1] = (rows - 1) * 16;
+++        }
+++    }
+++    else if (size[1] > 1)
+++    {
+++        size[1] = 1;
+++        x->max[1] = 0;
+++    }
+++    if (size[0] > 1024) size[0] = 1024;
+++    {
+++        int clamped[2], masked[2];
+++        for (i = 0; i < 2; i++)
+++        {
+++            clamped[i] = x->max[i] != 32767;
+++            masked[i] = x->and[i] != 32767 && (!clamped[i] || x->max[i] > x->and[i] || x->mir[i] != 32767);
+++        }
+++        if (!clamped[0] && !clamped[1] && x->mir[0] == 32767 && x->mir[1] == 32767) x->mode = 0;
+++        else if (clamped[0] && clamped[1] && !masked[0] && !masked[1]) x->mode = 1;
+++        else x->mode = 2;
+++    }
+++
+++    x->pitch = size[0] + 1;
+++    need = x->pitch * (size[1] + 1) + 16;
+++    if (need > (int)(sizeof c->pool / sizeof *c->pool))
+++    {
+++        size[1] = (int)(sizeof c->pool / sizeof *c->pool - 16) / x->pitch - 1;
+++        need = x->pitch * (size[1] + 1) + 16;
+++        if (x->max[1] > (size[1] - 1) * 16) { x->max[1] = (size[1] - 1) * 16; x->mode = 2; }
+++    }
+++    if (c->poolpos + need > (int)(sizeof c->pool / sizeof *c->pool))
+++    {
+++        for (i = 0; i < 16; i++) c->tex[i].valid = 0;
+++        x->valid = 1;
+++        c->poolpos = 0;
+++    }
+++    x->px = c->pool + c->poolpos;
+++    c->poolpos += need;
+++
+++    words = t->line * size[1];
+++    if (!words) words = 1;
+++    x->first = t->tmem;
+++    x->last = t->tmem + words - 1;
+++    if (t->siz == 3) x->first = 0, x->last = 511;
+++    x->tlut = c->om0 >> 15 & 1;
+++    decode(c, t, x, size[0], size[1]);
+++    return x;
+++}
+++
+++static void tmem_written(struct ctx *c, int first, int last)
+++{
+++    int i;
+++    for (i = 0; i < 16; i++)
+++        if (c->tex[i].valid && ((c->tex[i].first <= last && c->tex[i].last >= first)
+++                                || c->tex[i].last > 511 || (c->tex[i].tlut && last >= 256)))
+++            c->tex[i].valid = 0;
+++}
+++
+++/* -------------------------------------------------------------- steps --- */
+++
+++/* The combiner's (a - b) * c + d, and the shapes of it that take less. */
+++#define STEP(name, body) \
+++static void name(uint8_t *out, const uint8_t *const in[4], const int step[4], int n) \
+++{ \
+++    const uint8_t *a = in[0], *b = in[1], *c = in[2], *d = in[3]; \
+++    (void)a; (void)b; (void)c; (void)d; \
+++    do { \
+++        body \
+++        a += step[0]; b += step[1]; c += step[2]; d += step[3]; out += 16; \
+++    } while (--n > 0); \
+++}
+++#define MULL(x, y) uint16x8_t x##y##l = vmull_u8(vget_low_u8(x), vget_low_u8(y)), x##y##h = vmull_u8(vget_high_u8(x), vget_high_u8(y))
+++
+++STEP(op_copy, vst1q_u8(out, vld1q_u8(d));)
+++STEP(op_mul, uint8x16_t A = vld1q_u8(a); uint8x16_t C = vld1q_u8(c); MULL(A, C);
+++     vst1q_u8(out, vcombine_u8(vrshrn_n_u16(ACl, 8), vrshrn_n_u16(ACh, 8)));)
+++STEP(op_mad, uint8x16_t A = vld1q_u8(a); uint8x16_t C = vld1q_u8(c); MULL(A, C);
+++     vst1q_u8(out, vqaddq_u8(vld1q_u8(d), vcombine_u8(vrshrn_n_u16(ACl, 8), vrshrn_n_u16(ACh, 8))));)
+++STEP(op_lerp, uint8x16_t A = vld1q_u8(a); uint8x16_t B = vld1q_u8(b); uint8x16_t C = vld1q_u8(c);
+++     uint16x8_t l = vshll_n_u8(vget_low_u8(B), 8); uint16x8_t h = vshll_n_u8(vget_high_u8(B), 8);
+++     l = vmlal_u8(l, vget_low_u8(A), vget_low_u8(C)); h = vmlal_u8(h, vget_high_u8(A), vget_high_u8(C));
+++     l = vmlsl_u8(l, vget_low_u8(B), vget_low_u8(C)); h = vmlsl_u8(h, vget_high_u8(B), vget_high_u8(C));
+++     vst1q_u8(out, vcombine_u8(vshrn_n_u16(l, 8), vshrn_n_u16(h, 8)));)
+++STEP(op_full, uint8x16_t A = vld1q_u8(a); uint8x16_t B = vld1q_u8(b); uint8x16_t C = vld1q_u8(c); uint8x16_t D = vld1q_u8(d);
+++     int16x8_t l = vreinterpretq_s16_u16(vsubl_u8(vget_low_u8(A), vget_low_u8(B)));
+++     int16x8_t h = vreinterpretq_s16_u16(vsubl_u8(vget_high_u8(A), vget_high_u8(B)));
+++     l = vqrdmulhq_s16(vshlq_n_s16(l, 4), vreinterpretq_s16_u16(vshll_n_u8(vget_low_u8(C), 3)));
+++     h = vqrdmulhq_s16(vshlq_n_s16(h, 4), vreinterpretq_s16_u16(vshll_n_u8(vget_high_u8(C), 3)));
+++     l = vreinterpretq_s16_u16(vaddw_u8(vreinterpretq_u16_s16(l), vget_low_u8(D)));
+++     h = vreinterpretq_s16_u16(vaddw_u8(vreinterpretq_u16_s16(h), vget_high_u8(D)));
+++     vst1q_u8(out, vcombine_u8(vqmovun_s16(l), vqmovun_s16(h)));)
+++/* a's red, green and blue with b's alpha */
+++STEP(op_alpha, uint8x16_t A = vld1q_u8(a);
+++     vst1q_u8(out, vreinterpretq_u8_u32(vsetq_lane_u32(vgetq_lane_u32(vreinterpretq_u32_u8(vld1q_u8(b)), 3), vreinterpretq_u32_u8(A), 3)));)
+++/* d's alpha in every place */
+++STEP(op_splat, vst1q_u8(out, vreinterpretq_u8_u32(vdupq_lane_u32(vreinterpret_u32_u8(vld1_u8(d + 8)), 1)));)
+++
+++static void step_shade(struct ctx *c, const struct planes *p, int from, int to)
+++{
+++    static const float ramp[4] = { 0, 1, 2, 3 };
+++    const float32x4_t r = vld1q_f32(ramp);
+++    /* 5 bits of fraction are enough for the three steps inside a group */
+++    int16x8_t rg = vcombine_s16(vqmovn_s32(vcvtq_n_s32_f32(vmulq_lane_f32(r, vget_low_f32(p->colx), 0), 5)),
+++                                vqmovn_s32(vcvtq_n_s32_f32(vmulq_lane_f32(r, vget_low_f32(p->colx), 1), 5)));
+++    int16x8_t ba = vcombine_s16(vqmovn_s32(vcvtq_n_s32_f32(vmulq_lane_f32(r, vget_high_f32(p->colx), 0), 5)),
+++                                vqmovn_s32(vcvtq_n_s32_f32(vmulq_lane_f32(r, vget_high_f32(p->colx), 1), 5)));
+++    int i;
+++    for (i = from; i < to; i++)
+++    {
+++        float32x2_t xy = vld1_f32(c->xy[i]);
+++        int16x4_t b = vqmovn_s32(vcvtq_n_s32_f32(vmlaq_lane_f32(vmlaq_lane_f32(p->col, p->colx, xy, 0), p->coly, xy, 1), 5));
+++        int16x8_t l = vqaddq_s16(vcombine_s16(vdup_lane_s16(b, 0), vdup_lane_s16(b, 1)), rg);
+++        int16x8_t h = vqaddq_s16(vcombine_s16(vdup_lane_s16(b, 2), vdup_lane_s16(b, 3)), ba);
+++        vst1q_u8(c->shade[i], vcombine_u8(vqshrun_n_s16(l, 5), vqshrun_n_s16(h, 5)));
+++    }
+++}
+++
+++/* four texels from their place in memory order to a group's order */
+++INLINE_ALWAYS uint8x16_t to_group(uint8x8_t a, uint8x8_t b)
+++{
+++    uint8x8x2_t t = vuzp_u8(a, b);
+++    t = vuzp_u8(t.val[0], t.val[1]);
+++    return vcombine_u8(t.val[0], t.val[1]);
+++}
+++
+++INLINE_ALWAYS int16x4_t wrapped(int32x4_t v, int mode, int16x4_t max, int16x4_t and, int16x4_t mir)
+++{
+++    int16x4_t u;
+++    if (mode == 0)
+++        return vand_s16(vmovn_s32(v), and);
+++    u = vmin_s16(vmax_s16(vqmovn_s32(v), vdup_n_s16(mode == 1 ? 0 : -32768)), max);
+++    if (mode == 2)
+++    {
+++        /* a clamp starts at nought, a wrap does not */
+++        u = vand_s16(u, and);
+++        u = vmax_s16(vmin_s16(u, vsub_s16(mir, u)), vdup_n_s16(0));
+++    }
+++    return u;
+++}
+++
+++INLINE_ALWAYS void texels(struct ctx *c, const struct planes *p, const struct tile *t, const struct texture *x,
+++                          uint8_t (*out)[16], int from, int to, const int persp, const int filter, const int mode)
+++{
+++    static const float ramp[4] = { 0, 1, 2, 3 };
+++    const float32x4_t r = vld1q_f32(ramp);
+++    /* coordinates come in 32nds of a texel; shifts and the tile's corner go into the planes */
+++    float ks = t->shift[0] < 11 ? 0.5f / (1 << t->shift[0]) : 0.5f * (1 << (16 - t->shift[0]));
+++    float kt = t->shift[1] < 11 ? 0.5f / (1 << t->shift[1]) : 0.5f * (1 << (16 - t->shift[1]));
+++    float os = t->lo[0] * 4.0f, ot = t->lo[1] * 4.0f;
+++    float32x4_t k = { ks, kt, 1, 1 };
+++    float32x4_t base = vmulq_f32(p->tex, k), bx = vmulq_f32(p->texx, k), by = vmulq_f32(p->texy, k);
+++    float32x4_t rs, rt, rw;
+++    const int16x4_t maxs = vdup_n_s16(x->max[0]), maxt = vdup_n_s16(x->max[1]);
+++    const int16x4_t ands = vdup_n_s16(x->and[0]), andt = vdup_n_s16(x->and[1]);
+++    const int16x4_t mirs = vdup_n_s16(x->mir[0]), mirt = vdup_n_s16(x->mir[1]);
+++    const uint16x4_t pitch = vdup_n_u16(x->pitch);
+++    const uint32_t *px = x->px;
+++    const int down = x->pitch;
+++    int zero[2] = { t->clamp[0] || !t->mask[0], t->clamp[1] || !t->mask[1] };
+++    const int32x4_t los = vdupq_n_s32(zero[0] ? 0 : -0x40000000), lot = vdupq_n_s32(zero[1] ? 0 : -0x40000000);
+++    int i;
+++
+++    if (persp)
+++    {
+++        /* s - corner = (S - corner * W) / W */
+++        float32x4_t off = { os, ot, 0, 0 };
+++        base = vmlsq_f32(base, off, vdupq_lane_f32(vget_high_f32(base), 0));
+++        bx = vmlsq_f32(bx, off, vdupq_lane_f32(vget_high_f32(bx), 0));
+++        by = vmlsq_f32(by, off, vdupq_lane_f32(vget_high_f32(by), 0));
+++    }
+++    else
+++    {
+++        float32x4_t off = { os, ot, 0, 0 };
+++        base = vsubq_f32(base, off);
+++    }
+++    rs = vmulq_lane_f32(r, vget_low_f32(bx), 0);
+++    rt = vmulq_lane_f32(r, vget_low_f32(bx), 1);
+++    rw = vmulq_lane_f32(r, vget_high_f32(bx), 0);
+++
+++    for (i = from; i < to; i++)
+++    {
+++        float32x2_t xy = vld1_f32(c->xy[i]);
+++        float32x4_t b = vmlaq_lane_f32(vmlaq_lane_f32(base, bx, xy, 0), by, xy, 1);
+++        float32x4_t s = vaddq_f32(vdupq_lane_f32(vget_low_f32(b), 0), rs);
+++        float32x4_t v = vaddq_f32(vdupq_lane_f32(vget_low_f32(b), 1), rt);
+++        int16x4_t us, ut;
+++        uint32x2_t at;
+++        uint32_t a01, a23;
+++        if (persp)
+++        {
+++            float32x4_t w = vaddq_f32(vdupq_lane_f32(vget_high_f32(b), 0), rw);
+++            float32x4_t inv = vrecpeq_f32(w);
+++            inv = vmulq_f32(inv, vrecpsq_f32(w, inv));
+++            s = vmulq_f32(s, inv);
+++            v = vmulq_f32(v, inv);
+++        }
+++        if (mode == 2)
+++        {
+++            us = wrapped(vmaxq_s32(vcvtq_s32_f32(s), los), 2, maxs, ands, mirs);
+++            ut = wrapped(vmaxq_s32(vcvtq_s32_f32(v), lot), 2, maxt, andt, mirt);
+++        }
+++        else
+++        {
+++            us = wrapped(vcvtq_s32_f32(s), mode, maxs, ands, mirs);
+++            ut = wrapped(vcvtq_s32_f32(v), mode, maxt, andt, mirt);
+++        }
+++        at = vreinterpret_u32_u16(vmla_u16(vshr_n_u16(vreinterpret_u16_s16(us), 4), vshr_n_u16(vreinterpret_u16_s16(ut), 4), pitch));
+++        a01 = vget_lane_u32(at, 0);
+++        a23 = vget_lane_u32(at, 1);
+++        if (filter)
+++        {
+++            const uint16x4_t fs = vand_u16(vreinterpret_u16_s16(us), vdup_n_u16(15)), gs = vsub_u16(vdup_n_u16(16), fs);
+++            const uint8x8_t ft = vreinterpret_u8_u16(vand_u16(vreinterpret_u16_s16(ut), vdup_n_u16(15)));
+++            const uint8x8_t gt = vsub_u8(vdup_n_u8(16), ft);
+++            uint16x4_t o[4];
+++#define TEXEL(j, idx) { \
+++            const uint32_t *q = px + (idx); \
+++            uint16x8_t m = vmull_u8(vreinterpret_u8_u32(vld1_u32(q)), vdup_lane_u8(gt, 2 * j)); \
+++            m = vmlal_u8(m, vreinterpret_u8_u32(vld1_u32(q + down)), vdup_lane_u8(ft, 2 * j)); \
+++            o[j] = vmla_lane_u16(vmul_lane_u16(vget_low_u16(m), gs, j), vget_high_u16(m), fs, j); }
+++            TEXEL(0, a01 & 0xffff)
+++            TEXEL(1, a01 >> 16)
+++            TEXEL(2, a23 & 0xffff)
+++            TEXEL(3, a23 >> 16)
+++#undef TEXEL
+++            vst1q_u8(out[i], to_group(vshrn_n_u16(vcombine_u16(o[0], o[1]), 8), vshrn_n_u16(vcombine_u16(o[2], o[3]), 8)));
+++        }
+++        else
+++        {
+++            uint32x2_t lo = vld1_dup_u32(px + (a01 & 0xffff)), hi = vld1_dup_u32(px + (a23 & 0xffff));
+++            lo = vld1_lane_u32(px + (a01 >> 16), lo, 1);
+++            hi = vld1_lane_u32(px + (a23 >> 16), hi, 1);
+++            vst1q_u8(out[i], to_group(vreinterpret_u8_u32(lo), vreinterpret_u8_u32(hi)));
+++        }
+++    }
+++}
+++
+++#define TEXELS(name, persp, filter, mode) \
+++static void name(struct ctx *c, const struct planes *p, const struct tile *t, const struct texture *x, uint8_t (*out)[16], int from, int to) \
+++{ texels(c, p, t, x, out, from, to, persp, filter, mode); }
+++TEXELS(tex_000, 0, 0, 0) TEXELS(tex_001, 0, 0, 1) TEXELS(tex_002, 0, 0, 2)
+++TEXELS(tex_010, 0, 1, 0) TEXELS(tex_011, 0, 1, 1) TEXELS(tex_012, 0, 1, 2)
+++TEXELS(tex_100, 1, 0, 0) TEXELS(tex_101, 1, 0, 1) TEXELS(tex_102, 1, 0, 2)
+++TEXELS(tex_110, 1, 1, 0) TEXELS(tex_111, 1, 1, 1) TEXELS(tex_112, 1, 1, 2)
+++static void (*const texel_steps[2][2][3])(struct ctx *, const struct planes *, const struct tile *, const struct texture *, uint8_t (*)[16], int, int) =
+++{
+++    { { tex_000, tex_001, tex_002 }, { tex_010, tex_011, tex_012 } },
+++    { { tex_100, tex_101, tex_102 }, { tex_110, tex_111, tex_112 } }
+++};
+++
+++/* ------------------------------------------------------------- output --- */
+++
+++static const uint8_t dither_magic[4][8] = { { 7, 1, 6, 0, 7, 1, 6, 0 }, { 3, 5, 2, 4, 3, 5, 2, 4 }, { 4, 2, 5, 3, 4, 2, 5, 3 }, { 0, 6, 1, 7, 0, 6, 1, 7 } };
+++static const uint8_t dither_bayer[4][8] = { { 7, 3, 6, 2, 7, 3, 6, 2 }, { 3, 7, 2, 6, 3, 7, 2, 6 }, { 4, 0, 5, 1, 4, 0, 5, 1 }, { 0, 4, 1, 5, 0, 4, 1, 5 } };
+++
+++enum { BLEND_NONE, BLEND_ALPHA, BLEND_ANY };
+++
+++/* the pixels of a group whose alpha is high enough; thr has it where col has alpha */
+++INLINE_ALWAYS uint16x4_t alpha_mask(uint16x4_t m, const uint8_t *col, uint8x8_t thr)
+++{
+++    const uint8x8_t a = vcge_u8(vld1_u8(col + 8), thr);
+++    return vand_u16(m, vreinterpret_u16_s16(vget_high_s16(vmovl_s8(vreinterpret_s8_u8(a)))));
+++}
+++
+++INLINE_ALWAYS void late_z(struct ctx *c, int i, uint16x4_t m, uint16_t *zb)
+++{
+++    uint16_t *z = zb + c->at[i];
+++    vst1_u16(z, vrev32_u16(vbsl_u16(m, vld1_u16(c->z[i]), vrev32_u16(vld1_u16(z)))));
+++}
+++
+++INLINE_ALWAYS void out16(struct ctx *c, const int blend, const int test)
+++{
+++    uint16_t *fb = (uint16_t *)(mem + c->cb_addr), *zb = (uint16_t *)(mem + c->zb_addr);
+++    const uint8_t *col = c->color;
+++    const int cs = c->color_step, n = c->n;
+++    const uint8x8_t thr = vdup_n_u8(c->athr);
+++    const uint8_t (*dit)[8] = c->dither == 0 ? dither_magic : dither_bayer;
+++    const uint8x8_t dand = vdup_n_u8(c->dither < 2 ? 7 : 0);
+++    int i;
+++    for (i = 0; i < n; i++, col += cs)
+++    {
+++        uint16_t *f = fb + c->at[i];
+++        uint16x4_t m = vld1_u16(c->mask[i]), old = vrev32_u16(vld1_u16(f)), px;
+++        uint8x8_t rg = vld1_u8(col), ba = vld1_u8(col + 8), d = vand_u8(vld1_u8(dit[c->row[i]]), dand);
+++        uint16x8_t w;
+++        if (test)
+++        {
+++            m = alpha_mask(m, col, test == 2 ? vld1_u8(c->noise[i] + 8) : thr);
+++            if (c->late) late_z(c, i, m, zb);
+++        }
+++        if (blend == BLEND_ALPHA)
+++        {
+++            /* in 32nds: no alpha leaves memory as it was, all of it nothing of memory */
+++            uint8x8_t f = vreinterpret_u8_u32(vdup_lane_u32(vreinterpret_u32_u8(ba), 1));
+++            uint8x8_t a = vsub_u8(vshr_n_u8(f, 3), vceq_u8(f, vdup_n_u8(255))), na = vsub_u8(vdup_n_u8(32), a);
+++            uint8x8_t mrg = vshrn_n_u16(vcombine_u16(old, vshl_n_u16(old, 5)), 8), mb = vshrn_n_u16(vcombine_u16(vshl_n_u16(old, 10), old), 8);
+++            const uint8x8_t top = vdup_n_u8(0xf8);
+++            uint16x8_t x = vmull_u8(rg, a), y = vmull_u8(ba, a);
+++            x = vmlal_u8(x, vand_u8(mrg, top), na);
+++            y = vmlal_u8(y, vand_u8(mb, top), na);
+++            rg = vshrn_n_u16(x, 5);
+++            ba = vshrn_n_u16(y, 5);
+++        }
+++        rg = vqadd_u8(rg, d);
+++        ba = vqadd_u8(ba, d);
+++        w = vshll_n_u8(rg, 8);                                  /* red, green in the top byte */
+++        px = vsri_n_u16(vget_low_u16(w), vget_high_u16(w), 5);
+++        px = vsri_n_u16(px, vget_low_u16(vshll_n_u8(ba, 8)), 10);
+++        px = vorr_u16(px, vdup_n_u16(1));
+++        vst1_u16(f, vrev32_u16(vbsl_u16(m, px, old)));
+++    }
+++}
+++
+++static void out16_none(struct ctx *c) { out16(c, BLEND_NONE, 0); }
+++static void out16_none_test(struct ctx *c) { out16(c, BLEND_NONE, 1); }
+++static void out16_none_noise(struct ctx *c) { out16(c, BLEND_NONE, 2); }
+++static void out16_alpha(struct ctx *c) { out16(c, BLEND_ALPHA, 0); }
+++static void out16_alpha_test(struct ctx *c) { out16(c, BLEND_ALPHA, 1); }
+++static void out16_alpha_noise(struct ctx *c) { out16(c, BLEND_ALPHA, 2); }
+++
+++static void (*const out16s[2][3])(struct ctx *) =
+++{
+++    { out16_none, out16_none_test, out16_none_noise }, { out16_alpha, out16_alpha_test, out16_alpha_noise }
+++};
+++
+++/* the picture's own colours as a step's values */
+++static void read_memory(struct ctx *c)
+++{
+++    int i, j;
+++    for (i = 0; i < c->n; i++)
+++        for (j = 0; j < 4; j++)
+++        {
+++            uint32_t v;
+++            if (c->cb_siz == 2)
+++                v = pal_rgba(((uint16_t *)(mem + c->cb_addr))[(c->at[i] + j) ^ 1]) & 0xf8f8f8;
+++            else if (c->cb_siz == 3)
+++                v = __builtin_bswap32(((uint32_t *)(mem + c->cb_addr))[c->at[i] + j]);
+++            else
+++                v = mem[(c->cb_addr + c->at[i] + j) ^ 3] * 0x010101u;
+++            c->mem[i][j] = v; c->mem[i][4 + j] = v >> 8; c->mem[i][8 + j] = v >> 16;
+++            c->mem[i][12 + j] = 255;
+++        }
+++}
+++
+++/* any blend, any size of pixel */
+++static void out_any(struct ctx *c)
+++{
+++    const uint8_t *col = c->color;
+++    int cs = c->color_step, i, j, k;
+++    uint8_t res[16];
+++    if (c->blendkind != BLEND_NONE) read_memory(c);
+++    for (i = 0; i < c->n; i++, col += cs)
+++    {
+++        uint16x4_t m = vld1_u16(c->mask[i]);
+++        uint16_t mk[4];
+++        const uint8_t *o = col;
+++        if (c->atest)
+++        {
+++            m = alpha_mask(m, col, c->atest == 2 ? vld1_u8(c->noise[i] + 8) : vdup_n_u8(c->athr));
+++            if (c->late) late_z(c, i, m, (uint16_t *)(mem + c->zb_addr));
+++        }
+++        vst1_u16(mk, m);
+++        if (c->blendkind != BLEND_NONE)
+++        {
+++            const uint8_t *p = c->bl[0] + c->blstep[0] * i, *a = c->bl[1] + c->blstep[1] * i;
+++            const uint8_t *q = c->bl[2] + c->blstep[2] * i, *b = c->bl[3] ? c->bl[3] + c->blstep[3] * i : NULL;
+++            for (k = 0; k < 12; k++)
+++            {
+++                int av = a[12 + (k & 3)] >> 3, bv = b ? b[12 + (k & 3)] >> 3 : 31 - av;
+++                int v = (p[k] * av + q[k] * (bv + 1)) >> 5;
+++                res[k] = v > 255 ? 255 : v;
+++            }
+++            memcpy(res + 12, col + 12, 4);
+++            o = res;
+++        }
+++        for (j = 0; j < 4; j++)
+++        {
+++            if (!mk[j]) continue;
+++            if (c->cb_siz == 2)
+++            {
+++                int d = c->dither == 0 ? dither_magic[c->row[i]][j] : c->dither == 1 ? dither_bayer[c->row[i]][j] : 0, v[3];
+++                for (k = 0; k < 3; k++) { v[k] = o[k * 4 + j] + d; if (v[k] > 255) v[k] = 255; }
+++                ((uint16_t *)(mem + c->cb_addr))[(c->at[i] + j) ^ 1] = (v[0] >> 3) << 11 | (v[1] >> 3) << 6 | (v[2] >> 3) << 1 | 1;
+++            }
+++            else if (c->cb_siz == 3)
+++                ((uint32_t *)(mem + c->cb_addr))[c->at[i] + j] = (uint32_t)o[j] << 24 | o[4 + j] << 16 | o[8 + j] << 8 | 0xe0;
+++            else if (c->cb_siz == 1)
+++                mem[(c->cb_addr + c->at[i] + j) ^ 3] = o[j];
+++        }
+++    }
+++}
+++
+++/* The combiner's noise goes in steps of 64 and is the same for a pixel's three
+++ * colours. In the place of alpha is what a dithered alpha is held against. */
+++static uint32_t next_random(struct ctx *c)
+++{
+++    uint32_t r = c->random;
+++    r ^= r << 13; r ^= r >> 17; r ^= r << 5;
+++    return c->random = r;
+++}
+++
+++static void noise(struct ctx *c)
+++{
+++    int i;
+++    for (i = 0; i < c->n; i++)
+++    {
+++        const uint8x8_t v = vreinterpret_u8_u32(vdup_n_u32(next_random(c)));
+++        const uint8x8_t k = vbsl_u8(vtst_u8(v, vdup_n_u8(4)), vdup_n_u8(255), vadd_u8(vshl_n_u8(v, 6), vdup_n_u8(0x20)));
+++        vst1q_u8(c->noise[i], vcombine_u8(k, vreinterpret_u8_u32(vset_lane_u32(next_random(c) | 0x01010101, vreinterpret_u32_u8(k), 1))));
+++    }
+++}
+++
+++static void flush(struct ctx *c)
+++{
+++    int i;
+++    if (!c->n) return;
+++    if (c->use_noise) noise(c);
+++    for (i = 0; i < c->nops; i++)
+++        c->ops[i].fn(c->ops[i].out, c->ops[i].in, c->ops[i].step, c->n);
+++    if (c->cb_siz != 2 || c->blendkind == BLEND_ANY) out_any(c);
+++    else out16s[c->blendkind == BLEND_ALPHA][c->atest](c);
+++    c->n = c->from = 0;
+++}
+++
+++/* --------------------------------------------------------------- modes --- */
+++
+++struct src { const uint8_t *p; int step; };
+++
+++static struct src konst(struct ctx *c, uint32_t rgba)
+++{
+++    struct src s = { c->konst[c->nkonst & 15], 0 };
+++    uint8_t *k = c->konst[c->nkonst++ & 15];
+++    memset(k, rgba >> 24, 4); memset(k + 4, rgba >> 16, 4); memset(k + 8, rgba >> 8, 4); memset(k + 12, rgba, 4);
+++    return s;
+++}
+++
+++static int same(struct src a, struct src b) { return a.p == b.p; }
+++
+++static struct src emit(struct ctx *c, void (*fn)(uint8_t *, const uint8_t *const *, const int *, int), uint8_t *out,
+++                       struct src a, struct src b, struct src m, struct src d)
+++{
+++    struct op *o = &c->ops[c->nops];
+++    struct src r = { out, 16 };
+++    o->fn = fn; o->out = out;
+++    o->in[0] = a.p; o->in[1] = b.p; o->in[2] = m.p; o->in[3] = d.p;
+++    o->step[0] = a.step; o->step[1] = b.step; o->step[2] = m.step; o->step[3] = d.step;
+++    if (!a.step && !b.step && !m.step && !d.step)
+++    {
+++        /* all the same for every pixel: work it out now */
+++        r = konst(c, 0);
+++        fn((uint8_t *)r.p, o->in, o->step, 1);
+++        return r;
+++    }
+++    c->nops++;
+++    return r;
+++}
+++
+++/* (a - b) * m + d by the shortest way; z is the source that is all noughts */
+++static struct src combine(struct ctx *c, uint8_t *out, struct src a, struct src b, struct src m, struct src d, struct src z)
+++{
+++    if (same(m, z) || same(a, b)) return d;
+++    if (same(b, z) && same(d, z)) return emit(c, op_mul, out, a, z, m, z);
+++    if (same(b, z)) return emit(c, op_mad, out, a, z, m, d);
+++    if (same(b, d)) return emit(c, op_lerp, out, a, b, m, d);
+++    return emit(c, op_full, out, a, b, m, d);
+++}
+++
+++static int uses(struct ctx *c, const void *what)
+++{
+++    const uint8_t *r = what;
+++    int i, j;
+++    for (i = 0; i < c->nops; i++)
+++        for (j = 0; j < 4; j++)
+++            if (c->ops[i].in[j] == r) return 1;
+++    return c->color == r || (c->blendkind == BLEND_ANY && (c->bl[0] == r || c->bl[1] == r || c->bl[2] == r || c->bl[3] == r));
+++}
+++
+++/* Turns the mode registers into the list of steps a batch goes through. */
+++static void prepare(struct ctx *c)
+++{
+++    const uint32_t m0 = c->om0, m1 = c->om1;
+++    struct src zero, one, t[2], shade = { c->shade[0], 16 }, grain = { c->noise[0], 16 }, prim, env, lodfrac, primlod, k4, k5, comb, cur;
+++    int cyc, last, alpha_used, force = m1 >> 14 & 1, cvg_sel = m1 >> 13 & 1, cvg_alpha = (m1 >> 12 & 1) && (m1 >> 3 & 1);
+++    int bl1, need_atest;
+++
+++    c->stale = 0;
+++    c->cycle = m0 >> 20 & 3;
+++    c->persp = m0 >> 19 & 1;
+++    c->filter = c->cycle < 2 && (m0 >> 13 & 1);
+++    c->dither = c->cycle < 2 ? m0 >> 6 & 3 : 3;
+++    c->zmode = m1 >> 10 & 3;
+++    c->zwrite = c->cycle < 2 && (m1 >> 5 & 1);
+++    c->ztest = c->cycle < 2 && (m1 >> 4 & 1);
+++    c->zprim = m1 >> 2 & 1;
+++    c->nops = 0;
+++    c->nkonst = 0;
+++    c->blendkind = BLEND_NONE;
+++    zero = konst(c, 0);
+++    t[0].p = c->t0[0]; t[0].step = 16;
+++    t[1].p = c->t1[0]; t[1].step = 16;
+++
+++    if (c->cycle == CYCLE_COPY)
+++    {
+++        c->color = t[0].p;
+++        c->color_step = 16;
+++        c->atest = m1 & 1;
+++        c->athr = 1;
+++        c->late = 0;
+++        c->use_t0 = 1; c->use_t1 = c->use_shade = c->use_noise = 0;
+++        return;
+++    }
+++
+++    one = konst(c, 0xffffffff);
+++    prim = konst(c, c->prim);
+++    env = konst(c, c->env);
+++    lodfrac = konst(c, 0);
+++    primlod = konst(c, (c->k45 >> 16 & 255) * 0x01010101u);
+++    k4 = konst(c, (c->k45 & 255) * 0x01010101u);
+++    k5 = konst(c, (c->k45 >> 8 & 255) * 0x01010101u);
+++    comb = zero;
+++
+++    /* which alpha matters: a test on it, or a blend with it */
+++    bl1 = c->cycle == CYCLE_2;
+++    {
+++        int a = m1 >> (bl1 ? 24 : 26) & 3;
+++        alpha_used = (m1 & 1) || (force && a == 0) || cvg_alpha || (bl1 && (m1 >> 26 & 3) == 0);
+++    }
+++
+++    last = c->cycle == CYCLE_2 ? 2 : 1;
+++    for (cyc = 0; cyc < last; cyc++)
+++    {
+++        /* the second set of inputs belongs to the last cycle */
+++        int second = cyc == last - 1;
+++        int ra = second ? c->cc0 >> 5 & 15 : c->cc0 >> 20 & 15, rb = second ? c->cc1 >> 24 & 15 : c->cc1 >> 28 & 15;
+++        int rc = second ? c->cc0 & 31 : c->cc0 >> 15 & 31, rd = second ? c->cc1 >> 6 & 7 : c->cc1 >> 15 & 7;
+++        int aa = second ? c->cc1 >> 21 & 7 : c->cc0 >> 12 & 7, ab = second ? c->cc1 >> 3 & 7 : c->cc1 >> 12 & 7;
+++        int ac = second ? c->cc1 >> 18 & 7 : c->cc0 >> 9 & 7, ad = second ? c->cc1 & 7 : c->cc1 >> 9 & 7;
+++        struct src t0 = cyc ? t[1] : t[0], t1 = cyc || last == 1 ? t[0] : t[1];
+++        struct src basic[8], a, b, m, d, rgb, al;
+++        uint8_t *out = cyc ? c->r1[0] : c->r0[0];
+++        int splat = 0;
+++        basic[0] = comb; basic[1] = t0; basic[2] = t1; basic[3] = prim; basic[4] = shade; basic[5] = env; basic[6] = one; basic[7] = zero;
+++        a = ra < 7 ? basic[ra] : ra == 7 ? grain : zero;
+++        b = rb < 6 ? basic[rb] : rb == 7 ? k4 : zero;
+++        d = basic[rd];
+++        if (rc < 6) m = basic[rc];
+++        else if (rc >= 7 && rc <= 12)
+++        {
+++            m = basic[rc - 7];
+++            splat = 1;
+++        }
+++        else if (rc == 13) m = lodfrac;
+++        else if (rc == 14) m = primlod;
+++        else if (rc == 15) m = k5;
+++        else m = zero;
+++        if (splat && !same(m, zero) && !same(a, b))
+++            m = emit(c, op_splat, cyc ? c->r3[0] : c->r2[0], zero, zero, zero, m);
+++        rgb = combine(c, out, a, b, m, d, zero);
+++
+++        a = basic[aa]; b = basic[ab]; d = basic[ad];
+++        m = ac == 0 ? lodfrac : ac == 6 ? primlod : ac == 7 ? zero : basic[ac];
+++        if (alpha_used || !second)
+++        {
+++            /* the same step may have made the right alpha already */
+++            if (c->nops && c->ops[c->nops - 1].out == rgb.p && rgb.step && c->ops[c->nops - 1].in[0] == a.p && c->ops[c->nops - 1].in[2] == m.p
+++                && (c->ops[c->nops - 1].fn == op_mul ? same(b, zero) && same(d, zero) && !same(m, zero)
+++                    : c->ops[c->nops - 1].in[1] == b.p && c->ops[c->nops - 1].in[3] == d.p))
+++                al = rgb;
+++            else
+++                al = combine(c, c->mem[0], a, b, m, d, zero);
+++            if (!same(al, rgb))
+++                rgb = emit(c, op_alpha, out, rgb, al, zero, zero);
+++        }
+++        comb = rgb;
+++    }
+++    cur = comb;
+++
+++    /* The alpha test, and the modes that cut a shape out by its alpha. */
+++    need_atest = 0;
+++    c->athr = 0;
+++    if (m1 & 1) { need_atest = m1 & 2 ? 2 : 1; c->athr = m1 & 2 ? 1 : c->blend & 255; }
+++    if (cvg_alpha && need_atest != 2) { need_atest = 1; if (c->athr < 0x60) c->athr = 0x60; }
+++    if (!c->athr) need_atest = 0;
+++
+++    {
+++        struct src fogc = konst(c, c->fog), blendc = konst(c, c->blend), in_a = cur;
+++        struct src mem = { c->mem[0], 16 };
+++        int k, sets = bl1 ? 2 : 1;
+++        for (k = 0; k < sets; k++)
+++        {
+++            int p = m1 >> (30 - 2 * k) & 3, a = m1 >> (26 - 2 * k) & 3, m = m1 >> (22 - 2 * k) & 3, b = m1 >> (18 - 2 * k) & 3;
+++            struct src P = p == 0 ? cur : p == 1 ? mem : p == 2 ? blendc : fogc;
+++            struct src M = m == 0 ? cur : m == 1 ? mem : m == 2 ? blendc : fogc;
+++            struct src A = a == 0 ? (cvg_sel && !cvg_alpha ? one : in_a) : a == 1 ? fogc : a == 2 ? shade : zero;
+++            int final = k == sets - 1;
+++            if (final && !force) { cur = P; if (p == 1) { c->blendkind = BLEND_ANY; c->bl[0] = mem.p; c->bl[1] = one.p; c->bl[2] = zero.p; c->bl[3] = zero.p; c->blstep[0] = 16; c->blstep[1] = c->blstep[2] = c->blstep[3] = 0; } break; }
+++            if (b == 3 || (b == 0 && same(A, one))) cur = P;
+++            else if (a == 3 && (b == 2 || b == 0)) cur = M;
+++            else if (p != 1 && m != 1 && b == 0)
+++            {
+++                struct src s = emit(c, op_splat, c->r2[0], zero, zero, zero, A);
+++                struct src was = cur;
+++                cur = emit(c, op_lerp, k ? c->r0[0] : cur.p == c->r0[0] ? c->r1[0] : c->r0[0], P, M, s, M);
+++                if (alpha_used && was.step) in_a = was;
+++            }
+++            else if (final)
+++            {
+++                c->bl[0] = P.p; c->blstep[0] = P.step; c->bl[1] = A.p; c->blstep[1] = A.step; c->bl[2] = M.p; c->blstep[2] = M.step;
+++                if (b == 0) c->bl[3] = NULL; else { c->bl[3] = b == 3 ? zero.p : one.p; c->blstep[3] = 0; }
+++                c->blendkind = BLEND_ANY;
+++                if (p == 0 && m == 1 && b == 0 && (a == 0 || a == 1 || a == 2))
+++                {
+++                    /* the usual one: its alpha travels with the colour */
+++                    if (!same(A, cur)) cur = emit(c, op_alpha, c->r3[0], cur, A, zero, zero);
+++                    c->blendkind = BLEND_ALPHA;
+++                }
+++                break;
+++            }
+++            else cur = P;
+++        }
+++        if (need_atest && !same(cur, in_a) && c->blendkind == BLEND_NONE)
+++            cur = emit(c, op_alpha, c->r3[0], cur, in_a, zero, zero);
+++    }
+++    c->color = cur.p;
+++    c->color_step = cur.step;
+++    c->atest = need_atest;
+++    c->late = c->atest && c->zwrite;
+++    c->use_t0 = uses(c, c->t0);
+++    c->use_t1 = uses(c, c->t1);
+++    c->use_shade = uses(c, c->shade);
+++    c->use_noise = c->atest == 2 || uses(c, c->noise);
+++}
+++
+++/* ------------------------------------------------------------- drawing --- */
+++
+++static const uint16_t mask_from[4][4] = { { 65535, 65535, 65535, 65535 }, { 0, 65535, 65535, 65535 }, { 0, 0, 65535, 65535 }, { 0, 0, 0, 65535 } };
+++static const uint16_t mask_to[4][4] = { { 65535, 65535, 65535, 65535 }, { 65535, 0, 0, 0 }, { 65535, 65535, 0, 0 }, { 65535, 65535, 65535, 0 } };
+++
+++/* the filter changes nothing where every pixel meets a texel's corner */
+++static int filtered(const struct ctx *c, const struct planes *p, int n)
+++{
+++    const struct tile *t = &c->tile[n];
+++    return c->filter && !(p->whole && !(t->shift[0] | t->shift[1]) && !((t->lo[0] | t->lo[1]) & 3));
+++}
+++
+++/* the colour side of the groups a triangle or rectangle added */
+++static void attributes(struct ctx *c, const struct planes *p)
+++{
+++    int persp = c->persp && c->cycle < 2 && p->persp, from = c->from;
+++    if (from == c->n) return;
+++    if (c->use_t0)
+++    {
+++        const struct texture *x = texture(c, c->tilenum);
+++        texel_steps[persp][filtered(c, p, c->tilenum)][x->mode](c, p, &c->tile[c->tilenum], x, c->t0, from, c->n);
+++    }
+++    if (c->use_t1)
+++    {
+++        int n = (c->tilenum + 1) & 7;
+++        const struct texture *x = texture(c, n);
+++        texel_steps[persp][filtered(c, p, n)][x->mode](c, p, &c->tile[n], x, c->t1, from, c->n);
+++    }
+++    if (c->use_shade)
+++    {
+++        if (p->flat)
+++        {
+++            /* rgba four times over, sorted into four of each */
+++            int16x4_t b = vqmovn_s32(vcvtq_s32_f32(p->col));
+++            uint8x8_t v = vqmovun_s16(vcombine_s16(b, b));
+++            uint8x16_t k = to_group(v, v);
+++            int i;
+++            for (i = from; i < c->n; i++) vst1q_u8(c->shade[i], k);
+++        }
+++        else step_shade(c, p, from, c->n);
+++    }
+++    c->from = c->n;
+++}
+++
+++/*
+++ * Walks a primitive's lines, tests the depth of its pixels four at a time and
+++ * puts the groups with something left to draw into the batch.
+++ *
+++ * Depth is kept the way the console does: 14 bits, 3 of them an exponent, that
+++ * get finer towards the far end. As 2^18 less the depth that is the top of a
+++ * float's bits, until the last 2048 steps, which are even.
+++ */
+++INLINE_ALWAYS void walk(struct ctx *c, const struct planes *p, const struct edges *e, const int test, const int write, const int far)
+++{
+++    static const float ramp4[4] = { 0, 1, 2, 3 };
+++    const float32x4_t ramp = vmulq_n_f32(vld1q_f32(ramp4), p->zx);
+++    const uint32x4_t top = vdupq_n_u32(145u << 23);
+++    const uint32_t cbase = c->cb_siz == 3 ? c->cb_addr >> 2 : c->cb_siz == 2 ? c->cb_addr >> 1 : c->cb_addr;
+++    const uint32_t end = config.gfx.rdram_size >> (c->cb_siz == 3 ? 2 : c->cb_siz == 2 ? 1 : 0);
+++    const uint32_t zend = config.gfx.rdram_size >> 1;
+++    uint16_t *zb = (uint16_t *)(mem + c->zb_addr);
+++    const float zstep = p->zx * 4;
+++    const float tol = 2 * (fabsf(p->zx) + fabsf(p->zy)) + 32;
+++    int h;
+++
+++    for (h = 0; h < 2; h++)
+++    {
+++        int y = e->y[h], y1 = e->y[h + 1];
+++        uint32_t lg = (uint32_t)e->xlong + (uint32_t)(y - e->y[0]) * (uint32_t)e->dlong, sh = e->xshort[h];
+++        const uint32_t dlg = e->dlong, dsh = e->dshort[h];
+++        if (y < c->sc[1])
+++        {
+++            uint32_t k = c->sc[1] - y;
+++            lg += k * dlg; sh += k * dsh; y = c->sc[1];
+++        }
+++        if (y1 > c->sc[3]) y1 = c->sc[3];
+++        for (; y < y1; y++, lg += dlg, sh += dsh)
+++        {
+++            int32_t l = e->long_left ? lg : sh, r = e->long_left ? sh : lg;
+++            int a = (l >> 16) + ((l & 0xffff) != 0), b = (r >> 16) + ((r & 0xffff) != 0), x;
+++            uint32_t at;
+++            float fx, fy, z;
+++            uint16x4_t m;
+++            if (a < c->sc[0]) a = c->sc[0];
+++            if (b > c->sc[2]) b = c->sc[2];
+++            if (a >= b || (c->sc_field && (y & 1) != c->sc_odd)) continue;
+++            at = y * c->cb_width;
+++            x = a - ((a + at) & 3);
+++            if (cbase + at + b > end || ((test || write) && (c->zb_addr >> 1) + at + b > zend)) return;
+++            m = vld1_u16(mask_from[a - x]);
+++            at += x;
+++            fx = x - p->x;
+++            fy = y - p->y;
+++            z = p->z + fy * p->zy + fx * p->zx;
+++            for (;;)
+++            {
+++                uint16x4_t enc = vdup_n_u16(0), old = enc;
+++                if (x + 4 >= b) m = vand_u16(m, vld1_u16(mask_to[(b - x) & 3]));
+++                if (test || write)
+++                {
+++                    float32x4_t v = vaddq_f32(vdupq_n_f32(z), ramp), w = v;
+++                    if (far)
+++                    {
+++                        v = vmaxq_f32(v, vdupq_n_f32(2));
+++                        w = vmaxq_f32(v, vdupq_n_f32(2048));
+++                    }
+++                    w = vminq_f32(w, vdupq_n_f32(262144));
+++                    enc = vshrn_n_u32(vsubq_u32(top, vreinterpretq_u32_f32(w)), 10);
+++                    if (far) enc = vadd_u16(enc, vmovn_u32(vcvtq_n_u32_f32(vsubq_f32(vdupq_n_f32(2048), v), 2)));
+++                    enc = vorr_u16(enc, vdup_n_u16(3));
+++                    old = vrev32_u16(vld1_u16(zb + at));
+++                    if (test == 1) m = vand_u16(m, vcgt_u16(old, enc));
+++                    if (test == 2)
+++                    {
+++                        uint32x4_t o = vmovl_u16(vshr_n_u16(old, 2));
+++                        float32x4_t f = vreinterpretq_f32_u32(vsubq_u32(top, vshlq_n_u32(o, 12)));
+++                        float32x4_t g = vcvtq_f32_u32(vsubq_u32(vdupq_n_u32(16384), o));
+++                        f = vbslq_f32(vcgeq_u32(o, vdupq_n_u32(14336)), g, f);
+++                        m = vand_u16(m, vmovn_u32(vcleq_f32(vabdq_f32(v, f), vmlaq_n_f32(vdupq_n_f32(tol), f, 1.0f / 1024))));
+++                        m = vand_u16(m, vclt_u16(old, vdup_n_u16(0xfffc)));
+++                    }
+++                }
+++                if (!test || vget_lane_u64(vreinterpret_u64_u16(m), 0))
+++                {
+++                    int n = c->n;
+++                    if (n == GROUPS)
+++                    {
+++                        attributes(c, p);
+++                        flush(c);
+++                        n = 0;
+++                    }
+++                    if (write == 1) vst1_u16(zb + at, vrev32_u16(vbsl_u16(m, enc, old)));
+++                    if (write == 2) vst1_u16(c->z[n], enc);
+++                    vst1_u16(c->mask[n], m);
+++                    c->at[n] = at;
+++                    c->xy[n][0] = fx;
+++                    c->xy[n][1] = fy;
+++                    c->row[n] = y & 3;
+++                    c->n = n + 1;
+++                }
+++                x += 4;
+++                if (x >= b) break;
+++                at += 4;
+++                fx += 4;
+++                z += zstep;
+++                m = vdup_n_u16(65535);
+++            }
+++        }
+++    }
+++}
+++
+++#define WALK(name, test, write, far) \
+++static void name(struct ctx *c, const struct planes *p, const struct edges *e) { walk(c, p, e, test, write, far); }
+++WALK(walk_000, 0, 0, 0) WALK(walk_010, 0, 1, 0) WALK(walk_020, 0, 2, 0) WALK(walk_011, 0, 1, 1) WALK(walk_021, 0, 2, 1)
+++WALK(walk_100, 1, 0, 0) WALK(walk_110, 1, 1, 0) WALK(walk_120, 1, 2, 0) WALK(walk_101, 1, 0, 1) WALK(walk_111, 1, 1, 1) WALK(walk_121, 1, 2, 1)
+++WALK(walk_200, 2, 0, 0) WALK(walk_210, 2, 1, 0) WALK(walk_220, 2, 2, 0) WALK(walk_201, 2, 0, 1) WALK(walk_211, 2, 1, 1) WALK(walk_221, 2, 2, 1)
+++static void (*const walks[3][3][2])(struct ctx *, const struct planes *, const struct edges *) =
+++{
+++    { { walk_000, walk_000 }, { walk_010, walk_011 }, { walk_020, walk_021 } },
+++    { { walk_100, walk_101 }, { walk_110, walk_111 }, { walk_120, walk_121 } },
+++    { { walk_200, walk_201 }, { walk_210, walk_211 }, { walk_220, walk_221 } }
+++};
+++
+++/* puts a primitive into the batch, with the level of detail and the depth that go with it */
+++static void draw(struct ctx *c, struct planes *p, const struct edges *e, int has_z, int tile)
+++{
+++    int test = 0, write = 0;
+++    if (c->stale) prepare(c);
+++    if (c->use_t0 | c->use_t1 && c->om0 >> 16 & 1 && c->cycle < 2 && p->persp >= 0)
+++    {
+++        /* the level of detail that suits the primitive's reference point */
+++        float w = vgetq_lane_f32(p->tex, 2), s = vgetq_lane_f32(p->tex, 0), t = vgetq_lane_f32(p->tex, 1), k = 0;
+++        if (!p->persp) w = 1;
+++        if (w > 0)
+++        {
+++            float wx = p->persp ? vgetq_lane_f32(p->texx, 2) : 0, wy = p->persp ? vgetq_lane_f32(p->texy, 2) : 0;
+++            float d[4] = { vgetq_lane_f32(p->texx, 0) - s / w * wx, vgetq_lane_f32(p->texx, 1) - t / w * wx,
+++                           vgetq_lane_f32(p->texy, 0) - s / w * wy, vgetq_lane_f32(p->texy, 1) - t / w * wy };
+++            int i, level = 0;
+++            for (i = 0; i < 4; i++) if (fabsf(d[i]) > k) k = fabsf(d[i]);
+++            k = k / w / 32;
+++            while (level < c->level && k >= 1.5f) { k /= 2; level++; }
+++            tile = (tile + level + (c->om0 >> 18 & 1)) & 7;
+++        }
+++    }
+++    if (c->n && (tile != c->tilenum || c->blendkind != BLEND_NONE || c->late)) flush(c);
+++    c->tilenum = tile;
+++    c->from = c->n;
+++    if (c->zprim)
+++    {
+++        p->z = p->zmin = 262144 - (float)(c->primz >> 16 & 0x7fff) * 8;
+++        p->zx = p->zy = 0;
+++        has_z = 1;
+++    }
+++    if (has_z)
+++    {
+++        test = !c->ztest ? 0 : c->zmode == 3 ? 2 : 1;
+++        write = !c->zwrite ? 0 : c->late ? 2 : 1;
+++    }
+++    walks[test][write][p->zmin < 4096](c, p, e);
+++    attributes(c, p);
+++}
+++
+++/* ----------------------------------------------------------- triangles --- */
+++
+++INLINE_ALWAYS int32_t sext(uint32_t v, int bits) { return (int32_t)(v << (32 - bits)) >> (32 - bits); }
+++
+++INLINE_ALWAYS float32x4_t four(const uint32_t *i, const uint32_t *f)
+++{
+++    /* 16 bits whole and 16 bits of fraction in separate words */
+++    int32_t v[4] = { (int32_t)((i[0] & 0xffff0000u) | f[0] >> 16), (int32_t)(i[0] << 16 | (f[0] & 0xffff)),
+++                     (int32_t)((i[1] & 0xffff0000u) | f[1] >> 16), (int32_t)(i[1] << 16 | (f[1] & 0xffff)) };
+++    return vcvtq_n_f32_s32(vld1q_s32(v), 16);
+++}
+++
+++/* a triangle as the console's own command describes it */
+++static void tri_edges(struct ctx *c, const uint32_t *w)
+++{
+++    static const float32x4_t wscale = { 1, 1, 1.0f / 32768, 0 };
+++    struct planes p;
+++    struct edges e;
+++    int id = w[0] >> 24 & 63, yl = sext(w[0], 14), ym = sext(w[1] >> 16, 14), yh = sext(w[1], 14), base = yh >> 2;
+++    int32_t xl = sext(w[2], 28), xh = sext(w[4], 28), xm = sext(w[6], 28), dl = sext(w[3], 30), dh = sext(w[5], 30), dm = sext(w[7], 30);
+++    float slope = dh / 65536.0f;
+++
+++    memset(&p, 0, sizeof p);
+++    e.y[0] = (yh + 3) >> 2; e.y[1] = (ym + 3) >> 2; e.y[2] = (yl + 3) >> 2;
+++    e.dlong = dh; e.dshort[0] = dm; e.dshort[1] = dl;
+++    e.xlong = xh + (e.y[0] - base) * dh;
+++    e.xshort[0] = xm + (e.y[0] - base) * dm;
+++    e.xshort[1] = xl + (int32_t)((int64_t)dl * (e.y[1] * 4 - ym) >> 2);
+++    e.long_left = w[0] >> 23 & 1;
+++    p.x = xh / 65536.0f;
+++    p.y = base;
+++    c->level = w[0] >> 19 & 7;
+++    w += 8;
+++    if (id & 4)
+++    {
+++        p.col = four(w, w + 4);
+++        p.colx = four(w + 2, w + 6);
+++        p.coly = vmlsq_n_f32(four(w + 8, w + 12), p.colx, slope);
+++        w += 16;
+++    }
+++    else p.flat = 1;
+++    if (id & 2)
+++    {
+++        p.tex = vmulq_f32(four(w, w + 4), wscale);
+++        p.texx = vmulq_f32(four(w + 2, w + 6), wscale);
+++        p.texy = vmlsq_n_f32(vmulq_f32(four(w + 8, w + 12), wscale), p.texx, slope);
+++        p.persp = 1;
+++        w += 16;
+++    }
+++    if (id & 1)
+++    {
+++        p.z = 262144 - (int32_t)w[0] / 8192.0f;
+++        p.zx = (int32_t)w[1] / -8192.0f;
+++        p.zy = (int32_t)w[2] / -8192.0f - p.zx * slope;
+++    }
+++    draw(c, &p, &e, id & 1, c->tri_tile);
+++}
+++
+++/* a triangle as three points, from the front end */
+++static void tri_points(struct ctx *c, const uint32_t *w)
+++{
+++    const struct fastrdp_vertex *a = (const struct fastrdp_vertex *)(w + 2), *b = a + 1, *d = a + 2;
+++    struct planes p;
+++    struct edges e;
+++    float x1, y1, x2, y2, inv, area;
+++    float32x4_t t0, t1, t2;
+++    int i;
+++
+++    if (b->y < a->y) { const struct fastrdp_vertex *t = a; a = b; b = t; }
+++    if (d->y < a->y) { const struct fastrdp_vertex *t = a; a = d; d = t; }
+++    if (d->y < b->y) { const struct fastrdp_vertex *t = b; b = d; d = t; }
+++    e.y[0] = (a->y + 3) >> 2; e.y[1] = (b->y + 3) >> 2; e.y[2] = (d->y + 3) >> 2;
+++    if (e.y[0] == e.y[2] || e.y[2] <= c->sc[1] || e.y[0] >= c->sc[3]) return;
+++    x1 = (b->x - a->x) * 0.25f; y1 = (b->y - a->y) * 0.25f;
+++    x2 = (d->x - a->x) * 0.25f; y2 = (d->y - a->y) * 0.25f;
+++    area = x1 * y2 - x2 * y1;
+++    if (area == 0) return;
+++    inv = 1 / area;
+++    e.long_left = area > 0;
+++    for (i = 0; i < 3; i++)
+++    {
+++        const struct fastrdp_vertex *f = i == 2 ? b : a, *g = i == 1 ? b : d;
+++        int dy = g->y - f->y;
+++        int32_t slope = dy ? (int32_t)((float)(g->x - f->x) / dy * 65536) : 0, at = (f->x << 14) + (int32_t)((int64_t)slope * (((f->y + 3) & ~3) - f->y) >> 2);
+++        if (i == 0) { e.dlong = slope; e.xlong = at; }
+++        else { e.dshort[i - 1] = slope; e.xshort[i - 1] = at; }
+++    }
+++
+++    p.x = a->x * 0.25f; p.y = a->y * 0.25f;
+++#define PLANE(A, B, C, at, dx, dy) do { \
+++        float32x4_t e1 = vsubq_f32(B, A), e2 = vsubq_f32(C, A); \
+++        at = A; \
+++        dx = vmulq_n_f32(vmlsq_n_f32(vmulq_n_f32(e1, y2), e2, y1), inv); \
+++        dy = vmulq_n_f32(vmlsq_n_f32(vmulq_n_f32(e2, x1), e1, x2), inv); } while (0)
+++    {
+++        uint32_t ca, cb, cd;
+++        memcpy(&ca, a->c, 4); memcpy(&cb, b->c, 4); memcpy(&cd, d->c, 4);
+++#define COLOUR(n) vcvtq_f32_u32(vmovl_u16(vget_low_u16(vmovl_u8(vcreate_u8(n)))))
+++        p.flat = ca == cb && ca == cd;
+++        p.col = COLOUR(ca);
+++        if (p.flat) p.colx = p.coly = vdupq_n_f32(0);
+++        else { t1 = COLOUR(cb); t2 = COLOUR(cd); PLANE(p.col, t1, t2, p.col, p.colx, p.coly); }
+++#undef COLOUR
+++    }
+++    {
+++        /* s/w, t/w, 1/w, and the depth with them */
+++        float32x4_t wa = { a->w, a->w, 1, 1 }, wb = { b->w, b->w, 1, 1 }, wd = { d->w, d->w, 1, 1 };
+++        float32x4_t dx, dy;
+++        p.persp = a->w != b->w || a->w != d->w;
+++        t0 = vld1q_f32(&a->s); t1 = vld1q_f32(&b->s); t2 = vld1q_f32(&d->s);
+++        if (p.persp) { t0 = vmulq_f32(t0, wa); t1 = vmulq_f32(t1, wb); t2 = vmulq_f32(t2, wd); }
+++        PLANE(t0, t1, t2, p.tex, dx, dy);
+++        p.texx = dx; p.texy = dy;
+++        p.z = 262144 - vgetq_lane_f32(t0, 3); p.zx = -vgetq_lane_f32(dx, 3); p.zy = -vgetq_lane_f32(dy, 3);
+++        p.zmin = 262144 - fmaxf(a->z, fmaxf(b->z, d->z));
+++    }
+++#undef PLANE
+++    c->level = w[0] >> 19 & 7;
+++    draw(c, &p, &e, w[0] & 1, w[0] >> 16 & 7);
+++}
+++
+++static void rect_edges(struct ctx *c, struct edges *e, uint32_t w0, uint32_t w1, int whole)
+++{
+++    int xl = w0 >> 12 & 0xfff, yl = w0 & 0xfff, xh = w1 >> 12 & 0xfff, yh = w1 & 0xfff;
+++    if (whole) { xl = (xl | 3) + 1; yl = (yl | 3) + 1; xh &= ~3; }
+++    e->y[0] = (yh + 3) >> 2; e->y[1] = e->y[2] = (yl + 3) >> 2;
+++    e->xlong = xh << 14; e->xshort[0] = e->xshort[1] = xl << 14;
+++    e->dlong = e->dshort[0] = e->dshort[1] = 0;
+++    e->long_left = 1;
+++}
+++
+++static void rect_tex(struct ctx *c, const uint32_t *w, int flip)
+++{
+++    struct planes p;
+++    struct edges e;
+++    int cycle = c->om0 >> 20 & 3;
+++    float s = (int16_t)(w[2] >> 16), t = (int16_t)w[2], dsdx = (int16_t)(w[3] >> 16) / 1024.0f * 32, dtdy = (int16_t)w[3] / 1024.0f * 32;
+++    memset(&p, 0, sizeof p);
+++    rect_edges(c, &e, w[0], w[1], cycle >= CYCLE_COPY);
+++    if (cycle == CYCLE_COPY) { if (flip) dtdy /= 4; else dsdx /= 4; }
+++    p.x = (w[1] >> 12 & 0xfff) * 0.25f;
+++    p.y = (w[1] & 0xfff) >> 2;
+++    if (cycle == CYCLE_COPY) p.x = floorf(p.x);
+++    p.tex = (float32x4_t){ s, t, 1, 0 };
+++    if (flip) { p.texx = (float32x4_t){ 0, dtdy, 0, 0 }; p.texy = (float32x4_t){ dsdx, 0, 0, 0 }; }
+++    else { p.texx = (float32x4_t){ dsdx, 0, 0, 0 }; p.texy = (float32x4_t){ 0, dtdy, 0, 0 }; }
+++    p.flat = 1;
+++    p.whole = !((w[1] >> 12 & 3) | (w[2] & 0x001f001f) | (w[3] & 0x03ff03ff));
+++    c->level = 0;
+++    p.persp = 0;
+++    draw(c, &p, &e, 0, w[1] >> 24 & 7);
+++}
+++
+++static void rect_fill(struct ctx *c, const uint32_t *w)
+++{
+++    struct edges e;
+++    int cycle = c->om0 >> 20 & 3;
+++    rect_edges(c, &e, w[0], w[1], cycle >= CYCLE_COPY);
+++    if (cycle == CYCLE_FILL)
+++    {
+++        int x0 = e.xlong >> 16, x1 = e.xshort[0] >> 16, y0 = e.y[0], y1 = e.y[2], y;
+++        flush(c);
+++        if (x0 < c->sc[0]) x0 = c->sc[0];
+++        if (x1 > c->sc[2]) x1 = c->sc[2];
+++        if (y0 < c->sc[1]) y0 = c->sc[1];
+++        if (y1 > c->sc[3]) y1 = c->sc[3];
+++        if (x0 >= x1) return;
+++        for (y = y0; y < y1; y++)
+++        {
+++            uint32_t at = y * c->cb_width + x0, n = x1 - x0;
+++            if (c->sc_field && (y & 1) != c->sc_odd) continue;
+++            if (c->cb_siz == 2)
+++            {
+++                uint16_t *f = (uint16_t *)(mem + c->cb_addr);
+++                uint32_t *g;
+++                if (c->cb_addr + (at + n) * 2 > config.gfx.rdram_size) return;
+++                if (at & 1) { f[at ^ 1] = c->fill; at++; n--; }
+++                g = (uint32_t *)(f + at);
+++                for (; n > 7; n -= 8, g += 4) vst1q_u32(g, vdupq_n_u32(c->fill));
+++                for (; n > 1; n -= 2) *g++ = c->fill;
+++                if (n) f[((uint16_t *)g - f) ^ 1] = c->fill >> 16;
+++            }
+++            else if (c->cb_siz == 3)
+++            {
+++                uint32_t *f = (uint32_t *)(mem + c->cb_addr) + at;
+++                if (c->cb_addr + (at + n) * 4 > config.gfx.rdram_size) return;
+++                while (n--) *f++ = c->fill;
+++            }
+++            else
+++            {
+++                if (c->cb_addr + at + n > config.gfx.rdram_size) return;
+++                for (; n; n--, at++) mem[(c->cb_addr + at) ^ 3] = c->fill >> (~at & 3) * 8;
+++            }
+++        }
+++        return;
+++    }
+++    {
+++        struct planes p;
+++        memset(&p, 0, sizeof p);
+++        p.flat = 1;
+++        draw(c, &p, &e, 0, 0);
+++    }
+++}
+++
+++/* --------------------------------------------------------------- loads --- */
+++
+++/* what a load command reads: rows of words of 8 bytes */
+++struct load
+++{
+++    uint32_t src, stride;
+++    int rows, words;
+++};
+++
+++static struct load load_shape(const uint32_t *w, uint32_t addr, uint32_t width, int siz)
+++{
+++    int sl = w[0] >> 12 & 0xfff, tl = w[0] & 0xfff, sh = w[1] >> 12 & 0xfff, th = w[1] & 0xfff;
+++    struct load l = { 0, 0, 1, 0 };
+++    if ((w[0] >> 24 & 63) == 0x34)
+++    {
+++        sl >>= 2; tl >>= 2; sh >>= 2;
+++        l.rows = (th >> 2) - tl + 1;
+++    }
+++    if (sh < sl || l.rows < 1) return l;
+++    l.words = (((sh - sl + 1) << siz >> 1) + 7) >> 3;
+++    if (l.words > 512) l.words = 512;
+++    if (l.rows * l.words > 1024) l.rows = 1024 / l.words;
+++    l.src = addr + ((tl * width + sl) << siz >> 1);
+++    l.stride = width << siz >> 1;
+++    return l;
+++}
+++
+++/* one word of 8 bytes into TMEM */
+++INLINE_ALWAYS void put(struct ctx *c, int rgba32, uint32_t at, uint32_t a, uint32_t b, int odd)
+++{
+++    uint32_t *tm = (uint32_t *)c->tmem;
+++    if (rgba32)
+++    {
+++        /* red and green in the lower half, blue and alpha in the upper */
+++        uint16_t *th = (uint16_t *)c->tmem;
+++        uint32_t k = (at * 2) & 1022;       /* two texels a word */
+++        if (odd) k ^= 2;
+++        th[k ^ 1] = a >> 16; th[(k + 1) ^ 1] = b >> 16;
+++        th[(k ^ 1) | 1024] = a; th[((k + 1) ^ 1) | 1024] = b;
+++        return;
+++    }
+++    at = (at * 2) & 1022;
+++    tm[at + odd] = a;
+++    tm[at + 1 - odd] = b;
+++}
+++
+++static void load_block(struct ctx *c, const uint32_t *w, const uint32_t *d)
+++{
+++    struct tile *t = &c->tile[w[1] >> 24 & 7];
+++    const struct load l = load_shape(w, 0, 0, c->ti_siz);
+++    const int rgba32 = t->siz == 3 && t->fmt == FMT_RGBA;
+++    uint32_t acc = 0, dxt = w[1] & 0xfff;
+++    int first = t->tmem, last = first, i;
+++    flush(c);
+++    t->lo[0] = w[0] >> 12 & 0xfff; t->lo[1] = w[0] & 0xfff; t->hi[0] = w[1] >> 12 & 0xfff; t->hi[1] = dxt;
+++    if (!l.words) return;
+++    for (i = 0; i < l.words; i++, d += 2, acc += dxt)
+++    {
+++        int row = acc >> 11, at = first + row * t->line + i;
+++        put(c, rgba32, rgba32 ? (first + row * t->line) * 2 + i : at, d[0], d[1], row & 1);
+++        if (at > last) last = at;
+++    }
+++    tmem_written(c, t->siz == 3 ? 0 : first, t->siz == 3 ? 511 : last);
+++}
+++
+++static void load_tile(struct ctx *c, const uint32_t *w, const uint32_t *d)
+++{
+++    struct tile *t = &c->tile[w[1] >> 24 & 7];
+++    const struct load l = load_shape(w, 0, 0, c->ti_siz);
+++    const int rgba32 = t->siz == 3 && t->fmt == FMT_RGBA;
+++    int y, i;
+++    flush(c);
+++    t->lo[0] = w[0] >> 12 & 0xfff; t->lo[1] = w[0] & 0xfff; t->hi[0] = w[1] >> 12 & 0xfff; t->hi[1] = w[1] & 0xfff;
+++    if (!l.words) return;
+++    for (y = 0; y < l.rows; y++)
+++    {
+++        int row = (t->tmem + y * t->line) << rgba32;
+++        for (i = 0; i < l.words; i++, d += 2) put(c, rgba32, row + i, d[0], d[1], y & 1);
+++    }
+++    if (t->siz == 3) tmem_written(c, 0, 511);
+++    else tmem_written(c, t->tmem, t->tmem + (l.rows - 1) * t->line + l.words);
+++}
+++
+++static int tlut_count(const uint32_t *w)
+++{
+++    int n = (int)(w[1] >> 14 & 1023) - (int)(w[0] >> 14 & 1023) + 1;
+++    return n < 0 ? 0 : n > 512 ? 512 : n;
+++}
+++
+++static void load_tlut(struct ctx *c, const uint32_t *w, const uint32_t *d)
+++{
+++    struct tile *t = &c->tile[w[1] >> 24 & 7];
+++    const uint16_t *e = (const uint16_t *)d;
+++    const int n = tlut_count(w);
+++    uint32_t *tm = (uint32_t *)c->tmem;
+++    int i;
+++    flush(c);
+++    t->lo[0] = w[0] >> 12 & 0xfff; t->lo[1] = w[0] & 0xfff; t->hi[0] = w[1] >> 12 & 0xfff; t->hi[1] = w[1] & 0xfff;
+++    for (i = 0; i < n; i++)
+++    {
+++        uint32_t at = ((t->tmem + i) & 511) * 2;
+++        tm[at] = tm[at + 1] = e[i] * 0x10001u;
+++    }
+++    if (n) tmem_written(c, t->tmem, t->tmem + n - 1);
+++}
+++
+++/* ------------------------------------------------------------ commands --- */
+++
+++/* in words of 32 bits */
+++static const uint8_t lengths[64] =
+++{
+++    2, 2, 2, 2, 2, 2, 2, 2, 8, 12, 24, 28, 24, 28, 40, 44,
+++    FASTRDP_WORDS, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2,
+++    2, 2, 2, 2, 4, 4, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2,
+++    2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2
+++};
+++
+++/* what goes from thread to thread besides the console's commands; the lower bits are the length */
+++enum { OP_LOAD = 0x11, OP_SKIP, OP_SHOW, OP_STOP };
+++
+++static void show(struct ctx *c, const uint32_t *v);
+++static int outdated(struct ctx *c);
+++
+++/* carries one out and returns its length */
+++static uint32_t command(struct ctx *c, const uint32_t *w)
+++{
+++    const uint32_t a = w[0], b = w[1];
+++    struct tile *t;
+++#define SET(field, value) do { uint32_t v_ = (value); if (c->field != v_) { flush(c); c->field = v_; c->stale = 1; } } while (0)
+++    switch (a >> 24 & 63)
+++    {
+++    case 0x08: case 0x09: case 0x0a: case 0x0b: case 0x0c: case 0x0d: case 0x0e: case 0x0f:
+++        c->tri_tile = a >> 16 & 7;
+++        if (!c->skip) tri_edges(c, w);
+++        break;
+++    case FASTRDP_TRI: if (!c->skip) tri_points(c, w); break;
+++    case 0x24: if (!c->skip) rect_tex(c, w, 0); break;
+++    case 0x25: if (!c->skip) rect_tex(c, w, 1); break;
+++    case 0x29: c->drawn++; break;
+++    case 0x2c: SET(k45, (c->k45 & 0xff0000) | (b & 0xff) << 8 | (b >> 9 & 0xff)); break;
+++    case 0x2d:
+++        flush(c);
+++        c->sc[0] = ((a >> 12 & 0xfff) + 3) >> 2; c->sc[1] = ((a & 0xfff) + 3) >> 2;
+++        c->sc[2] = ((b >> 12 & 0xfff) + 3) >> 2; c->sc[3] = ((b & 0xfff) + 3) >> 2;
+++        c->sc_field = b >> 25 & 1; c->sc_odd = b >> 24 & 1;
+++        break;
+++    case 0x2e: SET(primz, b); break;
+++    case 0x2f: SET(om0, a & 0xffffff); SET(om1, b); break;
+++    case 0x32:
+++        t = &c->tile[b >> 24 & 7];
+++        flush(c);
+++        t->lo[0] = a >> 12 & 0xfff; t->lo[1] = a & 0xfff; t->hi[0] = b >> 12 & 0xfff; t->hi[1] = b & 0xfff;
+++        break;
+++    case 0x35:
+++        t = &c->tile[b >> 24 & 7];
+++        flush(c);
+++        t->fmt = a >> 21 & 7; t->siz = a >> 19 & 3; t->line = a >> 9 & 511; t->tmem = a & 511;
+++        t->pal = b >> 20 & 15;
+++        t->clamp[1] = b >> 19 & 1; t->mirror[1] = b >> 18 & 1; t->mask[1] = b >> 14 & 15; t->shift[1] = b >> 10 & 15;
+++        t->clamp[0] = b >> 9 & 1; t->mirror[0] = b >> 8 & 1; t->mask[0] = b >> 4 & 15; t->shift[0] = b & 15;
+++        break;
+++    case 0x36: if (!c->skip) rect_fill(c, w); break;
+++    case 0x37: c->fill = b; break;
+++    case 0x38: SET(fog, b); break;
+++    case 0x39: SET(blend, b); break;
+++    case 0x3a: SET(k45, (c->k45 & 0xffff) | (a & 255) << 16); SET(prim, b); break;
+++    case 0x3b: SET(env, b); break;
+++    case 0x3c: SET(cc0, a & 0xffffff); SET(cc1, b); break;
+++    case 0x3d: c->ti_addr = b & 0xffffff; c->ti_width = (a & 1023) + 1; c->ti_siz = a >> 19 & 3; break;
+++    case 0x3e: if (c->zb_addr != (b & 0xffffff)) { flush(c); c->zb_addr = b & 0xffffff; } break;
+++    case 0x3f:
+++        flush(c);
+++        c->cb_addr = b & 0xffffff; c->cb_width = (a & 1023) + 1; c->cb_siz = a >> 19 & 3;
+++        c->skip = outdated(c);
+++        break;
+++    case OP_LOAD:
+++        switch (b >> 24 & 63)
+++        {
+++        case 0x30: load_tlut(c, w + 1, w + 3); break;
+++        case 0x33: load_block(c, w + 1, w + 3); break;
+++        case 0x34: load_tile(c, w + 1, w + 3); break;
+++        }
+++        return a & 0xffffff;
+++    case OP_SHOW: flush(c); show(c, w + 1); return a & 0xffffff;
+++    case OP_SKIP: return a & 0xffffff;
+++    }
+++#undef SET
+++    return lengths[a >> 24 & 63];
+++}
+++
+++/* -------------------------------------------------------------- screen --- */
+++
+++/* one line of the picture in RGB565, from 16 or 32 bits a pixel */
+++static void line16(uint16_t *o, const uint16_t *f, uint32_t at, int n)
+++{
+++    const uint16x8_t rg = vdupq_n_u16(0xffc0), low = vdupq_n_u16(0x20), b = vdupq_n_u16(0x1f);
+++    for (; n && at & 1; n--, at++) { uint32_t v = f[at ^ 1]; *o++ = (v & 0xffc0) | (v >> 10 & 0x20) | (v >> 1 & 0x1f); }
+++    for (; n > 7; n -= 8, at += 8, o += 8)
+++    {
+++        uint16x8_t v = vrev32q_u16(vld1q_u16(f + at));
+++        vst1q_u16(o, vorrq_u16(vorrq_u16(vandq_u16(v, rg), vandq_u16(vshrq_n_u16(v, 10), low)), vandq_u16(vshrq_n_u16(v, 1), b)));
+++    }
+++    for (; n; n--, at++) { uint32_t v = f[at ^ 1]; *o++ = (v & 0xffc0) | (v >> 10 & 0x20) | (v >> 1 & 0x1f); }
+++}
+++
+++static uint32_t mix565(uint32_t a, uint32_t b)
+++{
+++    return ((a & 0xf7de) + (b & 0xf7de)) >> 1;
+++}
+++
+++/* Three pictures: one the drawing thread makes, one the core's thread has
+++ * handed over, and in between the last one made. */
+++#define FRESH 4
+++static struct { uint16_t px[320 * 288]; int lines; } out[3];
+++static int between;
+++
+++/*
+++ * The picture as the video interface would show it, 320 pixels wide. Its first
+++ * four pixels and its last four are black, as the console leaves them. Two
+++ * lines or pixels that fall on one are mixed. v holds the interface's status,
+++ * origin, width, horizontal and vertical start and scales, the lines, and
+++ * whether the game may have changed the picture itself.
+++ */
+++static void show(struct ctx *c, const uint32_t *v)
+++{
+++    static uint32_t before[8], drawn, age;
+++    const uint32_t end = config.gfx.rdram_size, status = v[0], origin = v[1], width = v[2], lines = v[7];
+++    const int hs = v[3] >> 16 & 0x3ff, he = v[3] & 0x3ff, vs = v[4] >> 16 & 0x3ff, ve = v[4] & 0x3ff;
+++    const uint32_t xs = v[5] & 0xfff, ys = v[6] & 0xfff;
+++    uint32_t x0 = v[5] >> 16 & 0xfff, y0 = v[6] >> 16 & 0xfff, need;
+++    const int deep = (status & 3) == 3;
+++    const uint32_t bytes = width << (deep ? 2 : 1);
+++    int y, w, h, left, right, top;
+++
+++    for (y = 0; y < c->npicture; y++)
+++        if (c->picture[y].skipped && origin >= c->picture[y].first && origin <= c->picture[y].last) return;
+++    /* its first and last lines may have changed unnoticed: they share their pages */
+++    if (!v[8] && !memcmp(v, before, sizeof before) && drawn == c->drawn && ++age < 6) return;
+++    memcpy(before, v, sizeof before);
+++    drawn = c->drawn; age = 0;
+++
+++    memset(out[c->which].px, 0, sizeof out[c->which].px);
+++    out[c->which].lines = lines;
+++    left = (hs - (lines == 288 ? 128 : 108)) / 2;
+++    w = (he - hs) / 2;
+++    h = (ve - vs) / 2;
+++    top = (vs - (lines == 288 ? 44 : 34)) / 2;
+++    if (top < 0) { h += top; y0 -= top * ys; top = 0; }
+++    if (top + h > (int)lines) h = lines - top;
+++    right = left + w - 4;
+++    x0 += 4 * 2 * xs;
+++    left += 4;
+++    if (left < 0) { x0 -= left * 2 * xs; left = 0; }
+++    if (right > 320) right = 320;
+++    w = right - left;
+++    if (!(status & 2) || w <= 0) h = 0;
+++    need = (((x0 + w * 2 * xs) >> 10) + 2) << (deep ? 2 : 1);
+++    for (y = 0; y < h; y++)
+++    {
+++        uint32_t at = origin + ((y0 + y * ys) >> 10) * bytes, next = at + (ys >= 0x800 ? bytes : 0);
+++        uint16_t *o = out[c->which].px + (top + y) * 320 + left;
+++        const uint16_t *f = (const uint16_t *)mem;
+++        uint32_t u = x0;
+++        int x;
+++        if (next + need > end) break;
+++        if (xs == 0x200 && !deep && next == at) line16(o, f, (at >> 1) + (x0 >> 10), w);
+++        else if (!deep)
+++            for (x = 0; x < w; x++, u += xs * 2)
+++            {
+++                uint32_t a = (at >> 1) + (u >> 10), b = (next >> 1) + (u >> 10) + (xs >= 0x400), p = f[a ^ 1], q = f[b ^ 1];
+++                p = (p & 0xffc0) | (p >> 1 & 0x1f);
+++                q = (q & 0xffc0) | (q >> 1 & 0x1f);
+++                o[x] = a == b ? p : mix565(p, q);
+++            }
+++        else
+++            for (x = 0; x < w; x++, u += xs * 2)
+++            {
+++                uint32_t p = *(uint32_t *)(mem + ((at & ~3u) + (u >> 10) * 4));
+++                o[x] = (p >> 16 & 0xf800) | (p >> 13 & 0x7e0) | (p >> 11 & 0x1f);
+++            }
+++    }
+++    c->which = __atomic_exchange_n(&between, c->which | FRESH, __ATOMIC_ACQ_REL) & 3;
+++}
+++
+++/* -------------------------------------------------------- two threads --- */
+++
+++/*
+++ * The core's thread puts the commands into a ring and goes on with the game;
+++ * a thread of our own draws. The game hears at once that its picture is
+++ * finished. It does not notice that this is early:
+++ *
+++ * - what a load command reads goes into the ring with it;
+++ * - the pages of the pictures that the ring draws or shows are closed to the
+++ *   core's thread. When it touches one, a signal handler lets the drawing catch
+++ *   up and opens them. The drawing thread has the same memory mapped a second
+++ *   time;
+++ * - the screen is a picture behind (n64video_update_screen).
+++ */
+++#define RING 0x40000u               /* words */
+++#define IMAGES 16
+++#define BEHIND 7                    /* frames the screen may be behind when drawing is slow; under 8 */
+++
+++static struct
+++{
+++    uint32_t head;                  /* the commands before it are there */
+++    uint32_t idle;                  /* the drawing thread sleeps until head moves */
+++    uint32_t done __attribute__((aligned(64)));     /* what they draw before it is in memory */
+++    uint32_t waiting;               /* the core's thread sleeps until done moves */
+++    struct { uint32_t image, at; } full[16] __attribute__((aligned(64)));   /* the ends of pictures for the screen */
+++    uint32_t fulls;
+++    uint32_t words[RING] __attribute__((aligned(64)));
+++} ring;
+++
+++/* the core's side of it */
+++static struct
+++{
+++    uint32_t at, told;              /* the end of what is in the ring, and of what head says */
+++    uint32_t ti_addr, ti_width, ti_siz, om1;
+++    uint32_t cb_addr, cb_width, cb_siz, zb_addr, top, bottom;
+++    int changed;                    /* 1: where the next command draws is not known yet, 2: nor its depth */
+++    struct { uint32_t base, first, last, mark; int closed; } image[IMAGES];     /* mark: drawn by then */
+++    int images, colour, depth;      /* how many, and the two in use */
+++    uint32_t show[8], shows;        /* the ends of the last OP_SHOWs */
+++    uint32_t origin[4], origins;    /* what was on the screen */
+++    struct { uint32_t origin, start; } field[8];    /* upper fields of interlaced pictures */
+++    uint32_t fields;
+++    pthread_t thread;
+++    int running;
+++    struct sigaction was;
+++} core;
+++
+++static void sleep_on(uint32_t *what, uint32_t value, uint32_t *flag)
+++{
+++    __atomic_store_n(flag, 1, __ATOMIC_SEQ_CST);
+++    if (__atomic_load_n(what, __ATOMIC_SEQ_CST) == value)
+++        syscall(SYS_futex, what, FUTEX_WAIT_PRIVATE, value, NULL, NULL, 0);
+++    __atomic_store_n(flag, 0, __ATOMIC_SEQ_CST);
+++}
+++
+++static void move_to(uint32_t *what, uint32_t value, uint32_t *flag)
+++{
+++    __atomic_store_n(what, value, __ATOMIC_SEQ_CST);
+++    if (__atomic_load_n(flag, __ATOMIC_SEQ_CST))
+++        syscall(SYS_futex, what, FUTEX_WAKE_PRIVATE, 1, NULL, NULL, 0);
+++}
+++
+++/* whether a place in the ring comes after a command; places wrap around */
+++static int after(uint32_t place, uint32_t command) { return place - command - 1 < RING; }
+++
+++/*
+++ * Whether the picture that is about to be drawn need not be, because the one
+++ * after it is complete in the ring already. Two in a row are left out at most.
+++ */
+++static int outdated(struct ctx *c)
+++{
+++    const uint32_t n = __atomic_load_n(&ring.fulls, __ATOMIC_ACQUIRE), first = c->cb_addr;
+++    uint32_t i, until = c->at_word;
+++    int k, later = 0;
+++    if (config.dp.compat != DP_COMPAT_LOW) return 0;
+++    for (k = 0; k < c->npicture; k++) if (c->picture[k].first == first) break;
+++    /* it may come in pieces */
+++    if (k < c->npicture && after(c->picture[k].until, c->at_word)) return c->picture[k].skipped;
+++    for (i = n > 16 ? n - 16 : 0; i != n && !later; i++)
+++        if (after(ring.full[i & 15].at, c->at_word))
+++        {
+++            if (ring.full[i & 15].image == first) until = ring.full[i & 15].at;
+++            else if (until == c->at_word) break;        /* not a picture for the screen */
+++            else later = 1;
+++        }
+++    if (k == c->npicture)
+++    {
+++        if (!later) return 0;
+++        if (k < 4) c->npicture++;
+++        else k = c->drawn & 3;
+++    }
+++    if (later && c->skips < 2) c->skips++;
+++    else c->skips = later = 0;
+++    c->picture[k].first = first; c->picture[k].last = first + (c->cb_width << c->cb_siz >> 1) * c->sc[3];
+++    c->picture[k].until = until; c->picture[k].skipped = later;
+++    return later;
+++}
+++
+++static void *drawing(void *arg)
+++{
+++    struct ctx *c = &ctx0;
+++    uint32_t at = ring.done, head = at, told = at;
+++    for (;;)
+++    {
+++        const uint32_t *w = ring.words + (at & (RING - 1));
+++        if (at == head)
+++        {
+++            head = __atomic_load_n(&ring.head, __ATOMIC_ACQUIRE);
+++            if (at == head)
+++            {
+++                flush(c);
+++                if (told != at) move_to(&ring.done, told = at, &ring.waiting);
+++                while ((head = __atomic_load_n(&ring.head, __ATOMIC_ACQUIRE)) == at) sleep_on(&ring.head, at, &ring.idle);
+++            }
+++        }
+++        if (w[0] >> 24 == OP_STOP) return arg;
+++        c->at_word = at;
+++        at += command(c, w);
+++        if (at - told >= RING / 8) flush(c);
+++        if (!c->n && (at - told >= 256 || w[0] >> 24 == OP_SHOW)) move_to(&ring.done, told = at, &ring.waiting);
+++    }
+++}
+++
+++static void tell(void)
+++{
+++    if (core.told != core.at) move_to(&ring.head, core.told = core.at, &ring.idle);
+++}
+++
+++/* waits until the commands before a place in the ring are drawn; safe in a
+++ * signal handler. What is further back than the ring is long has been drawn. */
+++static void catch_up(uint32_t to)
+++{
+++    uint32_t done = __atomic_load_n(&ring.done, __ATOMIC_ACQUIRE);
+++    if (core.at - to >= RING || (int32_t)(done - to) >= 0) return;
+++    tell();
+++    for (; (int32_t)(done - to) < 0; done = __atomic_load_n(&ring.done, __ATOMIC_ACQUIRE))
+++        sleep_on(&ring.done, done, &ring.waiting);
+++}
+++
+++/* room for a command, in one piece */
+++static uint32_t *room(uint32_t len)
+++{
+++    uint32_t left = RING - (core.at & (RING - 1));
+++    if (left < len)
+++    {
+++        catch_up(core.at + left - RING);
+++        ring.words[core.at & (RING - 1)] = (uint32_t)OP_SKIP << 24 | left;
+++        core.at += left;
+++    }
+++    catch_up(core.at + len - RING);
+++    return ring.words + (core.at & (RING - 1));
+++}
+++
+++static void added(uint32_t len)
+++{
+++    core.at += len;
+++    if (core.at - core.told >= 1024) tell();
+++}
+++
+++/* opens (or closes) an image's whole pages to the core's thread */
+++static void pages(int i, int closed)
+++{
+++    uint32_t page = sysconf(_SC_PAGESIZE), from = (core.image[i].first + page - 1) & -page, to = (core.image[i].last + 1) & -page;
+++    if (from < to && mem != config.gfx.rdram)
+++        mprotect(config.gfx.rdram + from, to - from, closed ? PROT_NONE : PROT_READ | PROT_WRITE);
+++    core.image[i].closed = closed;
+++}
+++
+++static int open_all(void)
+++{
+++    int i, any = 0;
+++    for (i = 0; i < core.images; i++)
+++        if (core.image[i].closed) { pages(i, 0); any = 1; }
+++    core.changed = 3;
+++    return any;
+++}
+++
+++static void touched(int sig, siginfo_t *info, void *context)
+++{
+++    uintptr_t at = (uintptr_t)info->si_addr - (uintptr_t)config.gfx.rdram;
+++    if (at < config.gfx.rdram_size)
+++    {
+++        int i;
+++        catch_up(core.at);
+++        /* a picture that was left out may now be one that the game makes itself */
+++        for (i = 0; i < ctx0.npicture; i++)
+++            if (at >= ctx0.picture[i].first && at <= ctx0.picture[i].last) ctx0.picture[i].skipped = 0;
+++        if (open_all()) return;
+++    }
+++    if (core.was.sa_flags & SA_SIGINFO) core.was.sa_sigaction(sig, info, context);
+++    else if (core.was.sa_handler != SIG_DFL && core.was.sa_handler != SIG_IGN) core.was.sa_handler(sig);
+++    else sigaction(SIGSEGV, &core.was, NULL);
+++}
+++
+++/* notes a stretch of an image that the ring works with, and closes it; returns the image's number */
+++static int image(uint32_t base, uint32_t first, uint32_t last)
+++{
+++    int i;
+++    if (last >= config.gfx.rdram_size) last = config.gfx.rdram_size - 1;
+++    if (last <= first) return -1;
+++    for (i = 0; i < core.images; i++) if (core.image[i].base == base) break;
+++    if (i == IMAGES)
+++    {
+++        catch_up(core.at);
+++        open_all();
+++        core.images = i = 0;
+++        core.colour = core.depth = -1;
+++    }
+++    if (i == core.images)
+++    {
+++        core.images++;
+++        core.image[i].base = base; core.image[i].first = first; core.image[i].last = last; core.image[i].closed = 0;
+++        core.image[i].mark = core.at;
+++    }
+++    if (first < core.image[i].first) { core.image[i].first = first; core.image[i].closed = 0; }
+++    if (last > core.image[i].last) { core.image[i].last = last; core.image[i].closed = 0; }
+++    if (!core.image[i].closed) pages(i, 1);
+++    return i;
+++}
+++
+++/* an image that is drawn into, between the scissor's top and bottom only:
+++ * games keep other things in the rows they do not draw */
+++static int drawn_image(uint32_t base, uint32_t stride)
+++{
+++    return core.top < core.bottom ? image(base, base + stride * core.top, base + stride * core.bottom - 1) : -1;
+++}
+++
+++/* what the next command draws into, and its depth if it looks at it */
+++static void aim(int depth)
+++{
+++    if (core.changed & 1)
+++    {
+++        core.colour = drawn_image(core.cb_addr, core.cb_width << core.cb_siz >> 1);
+++        core.changed &= ~1;
+++    }
+++    if (depth && core.changed & 2)
+++    {
+++        core.depth = drawn_image(core.zb_addr, core.cb_width * 2);
+++        core.changed &= ~2;
+++        /* the list of images may have started anew */
+++        if (core.colour < 0) core.colour = drawn_image(core.cb_addr, core.cb_width << core.cb_siz >> 1);
+++    }
+++}
+++
+++/* lets what is being drawn into a stretch of memory get finished */
+++static void settle(uint32_t first, uint32_t last)
+++{
+++    int i;
+++    for (i = 0; i < core.images; i++)
+++        if (first <= core.image[i].last && last >= core.image[i].first) catch_up(core.image[i].mark);
+++}
+++
+++/* 32 bits from any place; the memory holds words in the machine's order */
+++static uint32_t be32(uint32_t a)
+++{
+++    const uint32_t end = config.gfx.rdram_size - 1;
+++    if (!(a & 3)) return *(const uint32_t *)(mem + (a & end));
+++    return (uint32_t)mem[(a & end) ^ 3] << 24 | mem[((a + 1) & end) ^ 3] << 16 | mem[((a + 2) & end) ^ 3] << 8 | mem[((a + 3) & end) ^ 3];
+++}
+++
+++static void add_load(const uint32_t *w)
+++{
+++    uint32_t *o, *d, len;
+++    int i, y;
+++    if ((w[0] >> 24 & 63) == 0x30)
+++    {
+++        const int n = tlut_count(w);
+++        const uint32_t src = core.ti_addr + ((w[0] >> 2 & 1023) * core.ti_width + (w[0] >> 14 & 1023)) * 2;
+++        len = 3 + (n + 1) / 2;
+++        settle(src, src + n * 2);
+++        o = room(len);
+++        for (i = 0; i < n; i++) ((uint16_t *)(o + 3))[i] = *(uint16_t *)(mem + (((src + i * 2) & (config.gfx.rdram_size - 1)) ^ 2));
+++    }
+++    else
+++    {
+++        const struct load l = load_shape(w, core.ti_addr, core.ti_width, core.ti_siz);
+++        const uint32_t n = l.words * 2, end = l.src + (l.rows - 1) * l.stride + n * 4;
+++        len = 3 + l.rows * n;
+++        settle(l.src, end);
+++        o = room(len);
+++        d = o + 3;
+++        for (y = 0; y < l.rows; y++, d += n)
+++        {
+++            const uint32_t src = l.src + y * l.stride;
+++            if (!(src & 3) && end <= config.gfx.rdram_size) memcpy(d, mem + src, n * 4);
+++            else for (i = 0; i < (int)n; i++) d[i] = be32(src + i * 4);
+++        }
+++    }
+++    o[0] = (uint32_t)OP_LOAD << 24 | len;
+++    o[1] = w[0] & 0x3fffffff; o[2] = w[1];
+++    added(len);
+++}
+++
+++static void add(const uint32_t *w, uint32_t len)
+++{
+++    const uint32_t a = w[0], b = w[1], id = a >> 24 & 63;
+++    uint32_t *o, i;
+++    int draws = 0, depth = 0;
+++    switch (id)
+++    {
+++    case 0x26: case 0x27: case 0x28: return;    /* waits: the steps are in order as it is */
+++    case 0x2d: core.top = (a & 0xfff) >> 2; core.bottom = ((b & 0xfff) + 3) >> 2; core.changed = 3; break;
+++    case 0x2f: core.om1 = b; break;
+++    case 0x30: case 0x33: case 0x34: add_load(w); return;
+++    case 0x3d: core.ti_addr = b & 0xffffff; core.ti_width = (a & 1023) + 1; core.ti_siz = a >> 19 & 3; break;
+++    case 0x3e: core.zb_addr = b & 0xffffff; core.changed |= 2; break;
+++    case 0x3f: core.cb_addr = b & 0xffffff; core.cb_width = (a & 1023) + 1; core.cb_siz = a >> 19 & 3; core.changed = 3; break;
+++    case 0x24: case 0x25: case 0x36: draws = 1; break;
+++    default: if (id >= 0x08 && id <= FASTRDP_TRI) { draws = 1; depth = (id == FASTRDP_TRI ? a : id) & 1; }
+++    }
+++    if (draws)
+++    {
+++        depth = (core.om1 & 0x30) && (depth || core.om1 & 4);
+++        if (core.changed) aim(depth);
+++    }
+++    o = room(len);
+++    o[0] = a & 0x3fffffff; o[1] = b;
+++    for (i = 2; i < len; i += 2) vst1_u32(o + i, vld1_u32(w + i));
+++    added(len);
+++    if (draws && core.colour >= 0) core.image[core.colour].mark = core.at;
+++    if (depth && core.depth >= 0) core.image[core.depth].mark = core.at;
+++}
+++
+++static const uint32_t *hle_words;
+++static uint32_t hle_base, hle_len;
+++
+++void n64video_set_hle_cmd_buffer(const uint32_t *buf, uint32_t base, uint32_t len)
+++{
+++    hle_words = buf;
+++    hle_base = base >> 2;
+++    hle_len = len >> 2;
+++}
+++
+++void n64video_process_list(void)
+++{
+++    static uint32_t cmd[64], have;
+++    uint32_t **dp = config.gfx.dp_reg, at, end;
+++    if (!dp || !core.running) return;
+++    at = (*dp[DP_CURRENT] & 0xfffff8) >> 2;
+++    end = (*dp[DP_END] & 0xfffff8) >> 2;
+++    if (end <= at) return;
+++    while (at < end)
+++    {
+++        const uint32_t *w = cmd;
+++        uint32_t len;
+++        if (hle_words && !have && at - hle_base < hle_len)
+++        {
+++            w = hle_words + (at - hle_base);
+++            len = lengths[w[0] >> 24 & 63];
+++            if (at + len > end) break;
+++            at += len;
+++        }
+++        else
+++        {
+++            int xbus = *dp[DP_STATUS] & 1;
+++            cmd[have++] = xbus ? ((uint32_t *)config.gfx.dmem)[at & 0x3ff] : ((uint32_t *)config.gfx.rdram)[at & ((config.gfx.rdram_size >> 2) - 1)];
+++            at++;
+++            /* the numbers of our own commands mean nothing here */
+++            if ((cmd[0] >> 24 & 0x30) == 0x10) cmd[0] = 0;
+++            len = lengths[cmd[0] >> 24 & 63];
+++            if (have < len) continue;
+++            have = 0;
+++        }
+++        add(w, len);
+++        if ((w[0] >> 24 & 63) == 0x29)
+++        {
+++            const uint32_t bytes = (core.cb_width << core.cb_siz >> 1) * core.bottom;
+++            int i;
+++            for (i = 0; i < 4; i++) if (core.origin[i] - core.cb_addr <= bytes && core.origin[i]) break;
+++            if (i < 4)
+++            {
+++                ring.full[ring.fulls & 15].image = core.cb_addr;
+++                ring.full[ring.fulls & 15].at = core.at;
+++                __atomic_store_n(&ring.fulls, ring.fulls + 1, __ATOMIC_RELEASE);
+++            }
+++            angrylion_sync_full_seen = 1;
+++            *config.gfx.mi_intr_reg |= 0x20;
+++            config.gfx.mi_intr_cb();
+++        }
+++    }
+++    tell();
+++    *dp[DP_CURRENT] = *dp[DP_END];
+++}
+++
+++/* The lower field of an interlaced picture starts a line after the upper one.
+++ * The screen shows the upper one's lines for both, so the picture stands still. */
+++static void upper_field(uint32_t *origin, uint32_t *start, uint32_t line)
+++{
+++    int i, known = 0;
+++    for (i = 0; i < 8; i++)
+++    {
+++        const uint32_t d = *origin - core.field[i].origin;
+++        if (core.field[i].origin && (d == line || d == line / 2))
+++        {
+++            *origin = core.field[i].origin;
+++            *start = core.field[i].start;
+++            return;
+++        }
+++        if (!d) known = 1;
+++    }
+++    if (known) return;
+++    core.field[core.fields & 7].origin = *origin;
+++    core.field[core.fields++ & 7].start = *start;
+++}
+++
+++/* keeps the game from changing a picture that is not shown yet; returns whether it may have done so before */
+++static int hold(uint32_t first, uint32_t last)
+++{
+++    int i;
+++    for (i = 0; i < core.images; i++)
+++        if (core.image[i].closed && first >= core.image[i].first && last <= core.image[i].last) return mem == config.gfx.rdram;
+++    image(first, first, last);
+++    return 1;
+++}
+++
+++/*
+++ * Asks for the picture of now and hands over the last one that is ready. That
+++ * is the one asked for last time, so drawing may take until the next time
+++ * without the game waiting for it. When it takes longer the last picture stays,
+++ * unless the option for the thread's sync level says that none may be missed.
+++ */
+++void n64video_update_screen(void)
+++{
+++    static int which;
+++    uint32_t **vi = config.gfx.vi_reg, o[10], bytes, lines;
+++    const int strict = config.dp.compat != DP_COMPAT_LOW;
+++    const uint32_t behind = strict ? 1 : BEHIND;
+++    if (!vi || !core.running) return;
+++    if (core.shows == 0) which = 2;
+++    if (core.shows >= behind) catch_up(core.show[(core.shows - behind) & 7]);
+++    /* two whole pictures ahead are enough to leave the first one out */
+++    if (!strict && ring.fulls >= 3) catch_up(ring.full[(ring.fulls - 3) & 15].at);
+++    if (__atomic_load_n(&between, __ATOMIC_ACQUIRE) & FRESH)
+++    {
+++        struct frame_buffer fb;
+++        which = __atomic_exchange_n(&between, which, __ATOMIC_ACQ_REL) & 3;
+++        fb.pixels = (struct rgba *)out[which].px;
+++        fb.width = 320; fb.height = fb.height_out = out[which].lines; fb.pitch = 160;   /* in words */
+++        vdac_write(&fb);
+++        vdac_sync(false);
+++    }
+++
+++    bytes = (*vi[VI_WIDTH] & 0xfff) << ((*vi[VI_STATUS] & 3) == 3 ? 2 : 1);
+++    o[0] = (uint32_t)OP_SHOW << 24 | 10;
+++    o[1] = *vi[VI_STATUS];
+++    o[2] = *vi[VI_ORIGIN] & 0xffffff;
+++    o[3] = *vi[VI_WIDTH] & 0xfff;
+++    o[4] = *vi[VI_H_START]; o[5] = *vi[VI_V_START];
+++    o[6] = *vi[VI_X_SCALE]; o[7] = *vi[VI_Y_SCALE];
+++    o[8] = (*vi[VI_V_SYNC] & 0x3ff) > 550 ? 288 : 240;
+++    if (*vi[VI_STATUS] & 0x40)
+++    {
+++        upper_field(&o[2], &o[5], bytes);
+++        o[7] &= 0xffff;
+++    }
+++    if (o[2] != core.origin[core.origins & 3]) core.origin[++core.origins & 3] = o[2];
+++    lines = (((o[5] & 0x3ff) - (o[5] >> 16 & 0x3ff)) / 2 & 0x1ff) * (o[7] & 0xfff) >> 10;
+++    o[9] = hold(o[2], o[2] + lines * bytes - 1);
+++    memcpy(room(10), o, sizeof o);
+++    added(10);
+++    tell();
+++    core.show[core.shows++ & 7] = core.at;
+++}
+++
+++/* ------------------------------------------------- the rest of n64video --- */
+++
+++void n64video_config_init(struct n64video_config *c)
+++{
+++    memset(c, 0, sizeof *c);
+++    c->parallel = true;
+++}
+++
+++/* the console's memory a second time, for the drawing thread */
+++static void share(void)
+++{
+++    const size_t size = config.gfx.rdram_size, page = sysconf(_SC_PAGESIZE);
+++    uint8_t *here = config.gfx.rdram, *there = MAP_FAILED;
+++    int fd = syscall(SYS_memfd_create, "rdram", 0u);
+++    size_t i;
+++    mem = here;
+++    if (fd >= 0 && !((uintptr_t)here & (page - 1)) && !ftruncate(fd, size))
+++        there = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+++    if (there != MAP_FAILED)
+++    {
+++        for (i = 0; i < size / 4; i++)
+++            if (((uint32_t *)here)[i]) ((uint32_t *)there)[i] = ((uint32_t *)here)[i];
+++        if (mmap(here, size, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, fd, 0) == here) mem = there;
+++        else munmap(there, size);
+++    }
+++    if (fd >= 0) close(fd);
+++}
+++
+++void n64video_init(struct n64video_config *c)
+++{
+++    struct sigaction sa;
+++    if (c) config = *c;
+++    if (core.running || !config.gfx.rdram) return;
+++    memset(&core, 0, sizeof core);
+++    core.colour = core.depth = -1;
+++    core.changed = 3;
+++    memset(&ctx0, 0, sizeof ctx0);
+++    ctx0.stale = 1;
+++    ctx0.random = 1;
+++    ring.head = ring.done = ring.fulls = 0;
+++    between = 1;
+++    share();
+++    if (pthread_create(&core.thread, NULL, drawing, NULL)) return;
+++    core.running = 1;
+++    memset(&sa, 0, sizeof sa);
+++    sa.sa_sigaction = touched;
+++    sa.sa_flags = SA_SIGINFO;
+++    sigaction(SIGSEGV, &sa, &core.was);
+++}
+++
+++void n64video_finish(void)
+++{
+++    if (!core.running) return;
+++    catch_up(core.at);
+++    open_all();
+++}
+++
+++void n64video_close(void)
+++{
+++    if (!core.running) return;
+++    n64video_finish();
+++    *room(2) = (uint32_t)OP_STOP << 24;
+++    added(2);
+++    tell();
+++    pthread_join(core.thread, NULL);
+++    sigaction(SIGSEGV, &core.was, NULL);
+++    if (mem != config.gfx.rdram) munmap(mem, config.gfx.rdram_size);
+++    core.running = 0;
+++}
+++
+++uint8_t *n64video_hidden_store(size_t *size) { if (size) *size = 0; return NULL; }
+++void n64video_dps_arm(void) { }
+++int n64video_dps_take(uint32_t w[32]) { return 0; }
+++void n64video_set_native_lod(bool on) { }
+++void n64video_noise_save(uint32_t *o) { o[0] = o[1] = 0; }
+++void n64video_noise_load(const uint32_t *i) { }
++--- /dev/null
+++++ b/mupen64plus-video-angrylion/fastrdp.h
++@@ -0,0 +1,28 @@
+++/* SPDX-License-Identifier: GPL-2.0-or-later */
+++#ifndef FASTRDP_H
+++#define FASTRDP_H
+++
+++#include <stdint.h>
+++
+++/* A triangle by its corners: a command of our own, in a number the console
+++ * does not use. Bits 19-21 of the first word are the highest level of detail,
+++ * 16-18 the tile, 0 says that depth counts. */
+++#define FASTRDP_TRI 0x10
+++#define FASTRDP_WORDS 20
+++
+++struct fastrdp_vertex
+++{
+++    float s, t;             /* in 32nds of a texel */
+++    float w;                /* 1 / w */
+++    float z;                /* 0 to 2^18 */
+++    int16_t x, y;           /* in quarters of a pixel */
+++    uint8_t c[4];           /* red, green, blue, alpha */
+++};
+++
+++/* where they are in the command */
+++static inline struct fastrdp_vertex *fastrdp_corners(uint32_t *cmd) { return (struct fastrdp_vertex *)(cmd + 2); }
+++
+++/* draws what is outstanding and gives the core its memory back */
+++void n64video_finish(void);
+++
+++#endif
++--- a/mupen64plus-video-angrylion/rdp_emit_frontend.c
+++++ b/mupen64plus-video-angrylion/rdp_emit_frontend.c
++@@ -9,6 +9,9 @@
++  */
++ 
++ #include "rdp_emit_frontend.h"
+++#ifdef HAVE_FASTRDP
+++#include "fastgsp.h"
+++#endif
++ #include "rdp_emit_rsp.h"
++ #include <stdio.h>
++ #include <stdlib.h>
++@@ -740,6 +743,13 @@
++ static void gsp_vertex_screen(GSPState *s, GSPVertex *vt)
++ {
++     BridgeVertex bv;
+++#ifdef HAVE_FASTRDP
+++    if (!s->viewport.rs_model)
+++    {
+++        fastgsp_place(s, vt);
+++        return;
+++    }
+++#endif
++     bv.cx = vt->cx; bv.cy = vt->cy; bv.cz = vt->cz; bv.cw = vt->cw;
++     bridge_compute_screen(&bv, &s->viewport,
++                           &vt->scr_x, &vt->scr_y, &vt->scr_z,
++@@ -866,6 +876,15 @@
++     int i;
++     if (!s->combined_valid)
++         gsp_combine_matrices(s);
+++#ifdef HAVE_FASTRDP
+++    if (fastgsp_can(s))
+++    {
+++        if ((s->geometry_mode & 0x00020000u) && !s->lights_valid)
+++            gsp_light_dir_xfrm(s);
+++        fastgsp_vertices(s, rdram, addr, n, v0);
+++        return;
+++    }
+++#endif
++ 
++     for (i = 0; i < n; i++)
++     {
++@@ -1792,6 +1811,10 @@
++     int ax, le, ge;
++     unsigned int fl = 0;
++     int32_t w2;
+++#ifdef HAVE_FASTRDP
+++    if (!st->viewport.rs_model)
+++        return;     /* gsp_vertex_screen sets them */
+++#endif
++     ci[0] = (vt->cx >> 16) & 0xffff; cf[0] = vt->cx & 0xffff;
++     ci[1] = (vt->cy >> 16) & 0xffff; cf[1] = vt->cy & 0xffff;
++     ci[2] = (vt->cz >> 16) & 0xffff; cf[2] = vt->cz & 0xffff;
++@@ -2401,6 +2424,11 @@
++     /* Z bit comes from the G_ZBUFFER geometry-mode bit, not the othermode. */
++     z_buffered = (s->geometry_mode & GEOM_ZBUFFER) ? 1 : 0;
++ 
+++#ifdef HAVE_FASTRDP
+++    if (!s->rs_clip_model && !(a->flat2d | b->flat2d | c->flat2d))
+++        return fastgsp_triangle(s, cmd, a, b, c, textured, z_buffered);
+++#endif
+++
++     if (s->viewport.f3d_tri_rev != F3D_TRI_NONE)
++         return gsp_triangle_f3d(s, cmd, a, b, c, textured, z_buffered);
++ 
 diff --git a/packages/libretro-pcsx-rearmed/build.sh b/packages/libretro-pcsx-rearmed/build.sh
 index 5e56abb904e619c0b34f75f0dc855e9f6e4e4df9..f40792d692b049bcf767212540ae0d69100910e9 100644
 --- a/packages/libretro-pcsx-rearmed/build.sh
@@ -1525,7 +5102,7 @@ index a9a6304512c7dc778dcad31b2d85200f35407fa1..fad9317852776212c26adee8c2b18f81
  # Each core's full build output is in /out/<name>.log (a record, beside the core).
  set -eu
 diff --git a/packages/libretro/pins.json b/packages/libretro/pins.json
-index 90530fafcf1e3f5c8ebf5228a438376eb969b3a8..5e067b87e4d042f9db5860dd42707d2ec4c448d8 100644
+index 90530fafcf1e3f5c8ebf5228a438376eb969b3a8..c6937d47dc10a8faa33e2c45be1743656c7aba51 100644
 --- a/packages/libretro/pins.json
 +++ b/packages/libretro/pins.json
 @@ -1,5 +1,5 @@
@@ -1887,7 +5464,7 @@ index 90530fafcf1e3f5c8ebf5228a438376eb969b3a8..5e067b87e4d042f9db5860dd42707d2e
     }
    },
    "libretro-parallel-n64": {
-@@ -368,6 +608,29 @@
+@@ -368,6 +608,34 @@
       "GLIBC": "GLIBC_2.39",
       "GLIBCXX": "GLIBCXX_3.4"
      }
@@ -1914,10 +5491,15 @@ index 90530fafcf1e3f5c8ebf5228a438376eb969b3a8..5e067b87e4d042f9db5860dd42707d2e
 +     "GLIBC": "GLIBC_2.38",
 +     "GLIBCXX": "GLIBCXX_3.4"
 +    }
++   },
++   "rk3506": {
++    "package": "libretro-parallel-n64",
++    "chip": "rk3506",
++    "output": "parallel_n64_libretro.so"
     }
    },
    "libretro-flycastvl": {
-@@ -395,6 +658,16 @@
+@@ -395,6 +663,16 @@
       "GLIBC": "GLIBC_2.40",
       "GLIBCXX": "GLIBCXX_3.4.32"
      }
@@ -1934,7 +5516,7 @@ index 90530fafcf1e3f5c8ebf5228a438376eb969b3a8..5e067b87e4d042f9db5860dd42707d2e
     }
    },
    "libretro-ppsspp": {
-@@ -422,6 +695,16 @@
+@@ -422,6 +700,16 @@
       "GLIBC": "GLIBC_2.38",
       "GLIBCXX": "GLIBCXX_3.4.32"
      }
@@ -1951,7 +5533,7 @@ index 90530fafcf1e3f5c8ebf5228a438376eb969b3a8..5e067b87e4d042f9db5860dd42707d2e
     }
    }
   },
-@@ -437,6 +720,21 @@
+@@ -437,6 +725,21 @@
      "package": "libretro-fbneo",
      "chip": "h700",
      "output": "fbneo-system.tar"
@@ -1973,7 +5555,7 @@ index 90530fafcf1e3f5c8ebf5228a438376eb969b3a8..5e067b87e4d042f9db5860dd42707d2e
     }
    },
    "libretro-ppsspp": {
-@@ -450,6 +748,16 @@
+@@ -450,6 +753,16 @@
      "package": "libretro-ppsspp",
      "chip": "h700",
      "output": "ppsspp-system.tar"
@@ -2242,7 +5824,7 @@ index 20f8a4baab23370949dcf28c92b031d5e0d0ead6..33795837faa532a717ffcbcae59d7565
  rm -rf /build/ra && mkdir -p /build/ra
  tar xzf /dl/retroarch-69a4f0ea1e8aaf442ae4858f2e7f2b31a1776576.tar.gz -C /build/ra --strip-components=1
 diff --git a/packages/retroarch/package.json b/packages/retroarch/package.json
-index 9fc9f5f223d3c2d9fd0955ad0fac98a0100a80fb..15fee1998393dfcf2c8467c667a2fa65e2e3033c 100644
+index 9fc9f5f223d3c2d9fd0955ad0fac98a0100a80fb..aa4277515b6420b718d12b928da0a125c684235a 100644
 --- a/packages/retroarch/package.json
 +++ b/packages/retroarch/package.json
 @@ -1,5 +1,5 @@
@@ -2252,7 +5834,7 @@ index 9fc9f5f223d3c2d9fd0955ad0fac98a0100a80fb..15fee1998393dfcf2c8467c667a2fa65
    "format": 1,
    "name": "retroarch",
    "version": "1.22.2",
-@@ -54,7 +54,10 @@
+@@ -54,7 +54,12 @@
       "test": "only on the device: FinalBurn Neo's Vertical Mode changed during a game"},
      {"file": "0014-frame-log-on-test-boots.patch", "fuzz": 0, "origin": {"by": "ours"},
       "what": "runloop.c and pp_frame_log.h: with $PP_FRAME_LOG (the menu's, a test boot only) PP_FRAMES lines with the core's own time a frame and the late frames, and PP_TIMING marks when the core is open and its game loaded; without it nothing changes",
@@ -2260,11 +5842,13 @@ index 9fc9f5f223d3c2d9fd0955ad0fac98a0100a80fb..15fee1998393dfcf2c8467c667a2fa65
 +     "test": "tests/unit/test_retroarch_frame_log.py (pp_frame_log.h's sums on the host)"},
 +    {"file": "0015-ppkms-scales-without-a-gpu.patch", "fuzz": 0, "origin": {"by": "ours"},
 +     "what": "gfx/drivers/ppkms_gfx.c and ppkms_scale.h: the KMS video driver of the variant cpu, for a chip without a GPU: the CPU scales the game's picture as sharp-bilinear-simple does (plain bilinear with video_smooth) and draws RGUI, messages and statistics over it. Off in every other build (configure's --enable-ppkms)",
-+     "test": "tests/unit/test_retroarch_ppkms.py (ppkms_scale.h's pixels against the shader's formulas, on the host)"}
++     "test": "tests/unit/test_retroarch_ppkms.py (ppkms_scale.h's pixels against the shader's formulas, on the host)"},
++    {"file": "0016-states-without-copies-to-undo.patch", "fuzz": 0, "origin": {"by": "ours"},
++     "what": "tasks/task_save.c: in the variant cpu, saving or loading a state keeps no copy of the old one in memory to undo it with, as the RK3506 has 128 MB. Off in every other build"}
    ],
    "build": {
      "sdk": "glibc",
-@@ -69,7 +72,9 @@
+@@ -69,7 +74,9 @@
      "env": {"SOURCE_DATE_EPOCH": "1763597828", "TZ": "UTC", "LC_ALL": "C"},
      "chips": {
        "rk3326": {"CPU": "-mcpu=cortex-a35"},
@@ -4333,6 +7917,55 @@ index 0000000000000000000000000000000000000000..0bf6ddf3d1ac9b3d6c210cdd27749b40
 + #include <formats/rbmp.h>
 + #include <formats/rpng.h>
 + #include <formats/rjson.h>
+diff --git a/packages/retroarch/patches/0016-states-without-copies-to-undo.patch b/packages/retroarch/patches/0016-states-without-copies-to-undo.patch
+new file mode 100644
+index 0000000000000000000000000000000000000000..aee5286654be4b930ecfd1eb664b5346bd26704f
+--- /dev/null
++++ b/packages/retroarch/patches/0016-states-without-copies-to-undo.patch
+@@ -0,0 +1,43 @@
++Origin: ours (PaperPlane).
++Licence: GPL-3.0-or-later, as RetroArch.
++PaperPlane, chips without a GPU (rk3506): save states without the copies that RetroArch keeps to undo a save or a load.
++
++What: tasks/task_save.c, in a build with the video driver ppkms (0015): saving over a state does not read the old one
++into memory first, and loading one does not save the game's state in memory. RetroArch's menu entries "Undo Save State"
++and "Undo Load State" then have nothing to undo. Every other chip's build is as it was.
++
++Why: the RK3506 has 128 MB of memory. A Nintendo 64 state takes 17 MB, and with the copies up to four times that, more
++than a game leaves free.
++
++Applied by every chip's build, under the same patch.log rule. Against RetroArch v1.22.2 (69a4f0ea) with 0001-0015
++applied.
++
++--- a/tasks/task_save.c
+++++ b/tasks/task_save.c
++@@ -1077,8 +1077,10 @@
++       }
++    }
++ 
+++#ifndef HAVE_PPKMS
++    /* Backup the current state so we can undo this load */
++    content_save_state("RAM", false);
+++#endif
++ 
++    ret = content_deserialize_state(buf, _len);
++ 
++@@ -1433,6 +1435,7 @@
++ 
++    if (save_to_disk)
++    {
+++#ifndef HAVE_PPKMS
++       if (path_is_valid(path))
++       {
++          /* Before overwriting the savestate file, load it into a buffer
++@@ -1443,6 +1446,7 @@
++          task_push_load_and_save_state(path, data, _len, true, false);
++       }
++       else
+++#endif
++          task_push_save_state(path, data, _len, false);
++    }
++    else
 diff --git a/packages/retroarch/pins.json b/packages/retroarch/pins.json
 index 210bdd6b296a5892bfee4d29da8994d21a43e49f..0ea8b1eed6cff54d236779cf2df56b0a3d9b0c24 100644
 --- a/packages/retroarch/pins.json

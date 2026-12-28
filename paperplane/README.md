@@ -160,8 +160,8 @@ itself, as there is no `/sbin/modprobe` for the kernel to load it with.
 
 ## What the images hold
 
-The menu has these systems, `gbc-rk3506-aio` without Nintendo 64, Dreamcast
-and PSP, as the RK3506 has no GPU:
+The menu has these systems, `gbc-rk3506-aio` without Dreamcast and PSP, as the
+RK3506 has no GPU:
 
 | System | Emulator |
 | --- | --- |
@@ -170,7 +170,7 @@ and PSP, as the RK3506 has no GPU:
 | Super Game Boy | mGBA |
 | NES | FCEUmm |
 | Super Nintendo | Snes9x |
-| Nintendo 64 | ParaLLEl N64 with Glide64 |
+| Nintendo 64 | ParaLLEl N64 with Glide64, on `gbc-rk3506-aio` with a renderer for the CPU |
 | Mega Drive, Mega-CD, 32X, Master System, Game Gear, SG-1000 | PicoDrive |
 | Dreamcast | Flycast |
 | PlayStation | PCSX ReARMed |
@@ -229,6 +229,10 @@ as some of the Neo Geo's are, stops with an error in the menu.
 - `packages/aic8800-firmware/`: the firmware of the Wi-Fi and Bluetooth chip.
 - `packages/retroarch/`: its video driver `ppkms`, which scales and
   shows the games without a GPU.
+- `packages/libretro-parallel-n64/`: the Nintendo 64's renderer, which draws
+  with NEON on one core while the game runs on another. It leaves out pictures
+  when it falls behind. A game stays in its file, so 64 MB ones run too; one in
+  a `.zip` may have 16 MB.
 - `tools/make_flash_rk3506.py`: the files for the flash, from the card image.
   The flash holds one UBI partition with two volumes, the read-only system and
   `GAMES`.

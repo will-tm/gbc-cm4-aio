@@ -63,13 +63,17 @@ device, which hands a program that opens that device to V3D.
 packages: RetroArch, the cores and PPSSPP for the mainboards
 
 PaperPlane builds them once per chip, with its CPU's flags: the RK3566 has
-the Cortex-A55, the BCM2711 the Cortex-A72. For both, ParaLLEl N64 has a patch
-that puts the C buttons on the shoulder buttons, as there is no right stick.
+the Cortex-A55, the BCM2711 the Cortex-A72. For the mainboards, ParaLLEl N64
+has a patch that puts the C buttons on the shoulder buttons, as there is no
+right stick.
 
 The RK3506's Cortex-A7 is 32-bit. A chip's packages.json can give its packages
 another SDK and environment, so the same recipes build them. It has no GPU:
 RetroArch gets the video driver ppkms, which scales the games on the CPU as
 PaperPlane's shader does on the other chips, and shows them through KMS.
+ParaLLEl N64 gets a renderer that draws with NEON on a processor core of its
+own. As the chip has 128 MB of memory, the cartridge stays in its file, and
+RetroArch keeps no copies of a save state to undo one.
 
 gpSP, on every chip, runs code in video memory as the CPU's pipeline fetched
 it. The Classic NES Series games check that before they start. PPSSPP, on

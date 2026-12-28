@@ -834,10 +834,10 @@ index b7d0f6e98f14380057c24fb88c4fbcb2c88d0a68..3af7b82c8daf3ff4c06ee3d5a5a5749f
     "argv": [
 diff --git a/tests/test_cm4.py b/tests/test_cm4.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..7bd3ab8bcaecf6418a4980c60ee63948bee58553
+index 0000000000000000000000000000000000000000..878c20131525bee8fa45141d949daac1a23f31e4
 --- /dev/null
 +++ b/tests/test_cm4.py
-@@ -0,0 +1,275 @@
+@@ -0,0 +1,276 @@
 +#!/usr/bin/env python3
 +# SPDX-License-Identifier: GPL-3.0-or-later
 +"""The menu on the GBC CM4 AIO, a board that takes an Orange Pi CM4 (rk3566) or a Raspberry Pi CM4 (bcm2711), and on
@@ -1062,16 +1062,17 @@ index 0000000000000000000000000000000000000000..7bd3ab8bcaecf6418a4980c60ee63948
 +        tm.touch(os.path.join(self.games, "Roms", "n64", "Wave Race.z64"))
 +        path = os.path.join(self.games, "PaperPlane", "core-options-N64.cfg")
 +        for chip, plugin, accuracy in (("rk3566", "glide64", "medium"), ("bcm2711", "glide64", "medium"),
-+                                       ("rk3326", "gln64", "veryhigh"), ("h700", "gln64", "veryhigh")):
++                                       ("rk3326", "gln64", "veryhigh"), ("h700", "gln64", "veryhigh"), ("rk3506", None, None)):
 +            self.go("waitall\npress DOWN\npress DOWN\npress A\nwait\npress A\nwaitlog menu_back\nquit\n", chip)
-+            self.assertEqual(read(path), f'parallel-n64-gfxplugin = "{plugin}"\nparallel-n64-screensize = "640x480"\n'
-+                             f'parallel-n64-gfxplugin-accuracy = "{accuracy}"\nparallel-n64-pak1 = "memory"\n', chip)
++            gpu = (f'parallel-n64-gfxplugin = "{plugin}"\nparallel-n64-screensize = "640x480"\n'
++                   f'parallel-n64-gfxplugin-accuracy = "{accuracy}"\n') if plugin else ""
++            self.assertEqual(read(path), gpu + 'parallel-n64-pak1 = "memory"\n', chip)
 +            os.remove(path)
 +
-+    def test_the_rk3506_has_no_n64_dreamcast_psp_and_ports(self):
++    def test_the_rk3506_has_no_dreamcast_psp_and_ports(self):
 +        for folder, name in (("n64", "Wave Race.z64"), ("dreamcast", "Rez.chd"), ("psp", "Lumines.iso"), ("ports", "Game.sh")):
 +            tm.touch(os.path.join(self.games, "Roms", folder, name))
-+        for chip, count in (("rk3566", 6), ("rk3506", 2)):
++        for chip, count in (("rk3566", 6), ("rk3506", 3)):
 +            self.assertIn(f" systems_ready count={count} ", self.go("waitall\nquit\n", chip), chip)
 +
 +
@@ -1152,7 +1153,7 @@ index a662fc4db1086109fed66b3420b1566149a726b9..6daa20478191385f71e4df568b6e21d2
  
  def tv_write_png(path, data):
 diff --git a/tests/test_h700_package.py b/tests/test_h700_package.py
-index 141172711a4d9ee1ed109cd71b1f268d8db780f3..bb8c2d9f39a0e2ad5903253f34a533572e472ace 100644
+index 141172711a4d9ee1ed109cd71b1f268d8db780f3..48bee29ab4f03462fd168eac3c616353a88b1347 100644
 --- a/tests/test_h700_package.py
 +++ b/tests/test_h700_package.py
 @@ -850,7 +850,8 @@ class TestSoundBuffer(unittest.TestCase):
@@ -1198,7 +1199,7 @@ index 141172711a4d9ee1ed109cd71b1f268d8db780f3..bb8c2d9f39a0e2ad5903253f34a53357
 -        self.assertEqual(systems_list.chip_systems("rk3326"), systems_list.chip_systems("h700"))
 +        every = systems_list.chip_systems("rk3326")
 +        for chip in systems_list.CHIPS:
-+            left_out = ("N64", "DC", "PSP", "PORTS") if chip == "rk3506" else ()
++            left_out = ("DC", "PSP", "PORTS") if chip == "rk3506" else ()
 +            self.assertEqual(systems_list.chip_systems(chip), [s for s in every if s not in left_out], chip)
  
 -    def test_one_build_for_both_folders(self):
@@ -1251,7 +1252,7 @@ index 141172711a4d9ee1ed109cd71b1f268d8db780f3..bb8c2d9f39a0e2ad5903253f34a53357
 +            self.assertNotRegex(text, r"Mesa|Panfrost|GLES|glslp", name)
 +        self.assertIn('\nvideo_shader_enable = "false"\n', out["overlay/frontend/paperplane/retroarch.cfg"])
 +        self.assertNotRegex(out["games-readme.txt"],
-+                            r"(?i)\b(n64|nintendo 64|dreamcast|psp|ppsspp|ports?|portmaster|tailscale|syncthing)\b")
++                            r"(?i)\b(dreamcast|psp|ppsspp|ports?|portmaster|tailscale|syncthing)\b")
 +
  
  class TestRetroArchFromPaperPlane(unittest.TestCase):
@@ -1620,7 +1621,7 @@ index 951c46f77bcac018b8e6bb955a5f66c651b13316..1d00143b313dce3e6cddf5217d29ee72
  			raise(sig);
  		}
 diff --git a/tests/unit/systems_test.c b/tests/unit/systems_test.c
-index ab18efc15370833cece41be18947f7c090057c7e..0c97e6ba5902736428386d2e16a17fe4d560ec5e 100644
+index ab18efc15370833cece41be18947f7c090057c7e..98419daf940bb56e7aae559cf7b0ef302d20e287 100644
 --- a/tests/unit/systems_test.c
 +++ b/tests/unit/systems_test.c
 @@ -1,5 +1,6 @@
@@ -1640,9 +1641,9 @@ index ab18efc15370833cece41be18947f7c090057c7e..0c97e6ba5902736428386d2e16a17fe4
 +	const struct pp_system *all = pp_systems;
 +	const int n = pp_system_count;
 +	pp_systems_pick(pp_chip_rk3506.systems);
-+	CHECK_EQ(pp_system_count, n - 4);
++	CHECK_EQ(pp_system_count, n - 3);
 +	for (int i = 0, j = 0; i < n; i++) {
-+		if (!strcmp(all[i].key, "N64") || !strcmp(all[i].key, "DC") || !strcmp(all[i].key, "PSP") || !strcmp(all[i].key, "PORTS"))
++		if (!strcmp(all[i].key, "DC") || !strcmp(all[i].key, "PSP") || !strcmp(all[i].key, "PORTS"))
 +			CHECK(!find(all[i].key));
 +		else
 +			CHECK(j < pp_system_count && !memcmp(&pp_systems[j++], &all[i], sizeof all[i]));
