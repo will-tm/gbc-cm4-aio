@@ -88,7 +88,9 @@ Every patch must pass `perl scripts/checkpatch.pl --no-signoff -q`.
   RK3506 has its own `rk3506_*` and shares most of `rockchip_*` and `dw_*`.
 - `hw/arm/rk3506.c`, `include/hw/arm/rk3506.h` — the RK3506: CPUs, GIC-400,
   PL330s, USB, the boot ROM, and where every block sits.
-- `hw/arm/gbc-rk3506-aio.c` — mainboard v2.0.
+- `hw/arm/gbc-rk3506-aio.c` — mainboard v2.0. The machine's properties
+  `backlight-ppm` and `vdd-cpu-uv` have what the two PWMs set; a CPU clock
+  that VDD_CPU is too low for is a guest error in the log.
 - `hw/block/w25n02kv.c` — the NAND flash. Its drive has each page's 2048
   bytes followed by the 128 spare ones, as flash programmers take them;
   `tools/nand_image.py` makes one from a firmware package.
@@ -105,9 +107,9 @@ Every patch must pass `perl scripts/checkpatch.pl --no-signoff -q`.
 
 ## What the RK3506 lacks
 
-- Ethernet, audio, PWM (the backlight pin takes GPIO levels), watchdogs, the
-  RGA, CAN, the touch sensor, FlexBus and DSMC. The catch-all has their
-  registers.
+- Ethernet, watchdogs, the RGA, CAN, the touch sensor, FlexBus and DSMC; of
+  the sound blocks all but SAI3's transmitter, of the PWMs all but PWM0's
+  continuous mode. The catch-all has their registers.
 - In the crypto engine, the cipher and big number units; in the VOP, every
   output but MIPI DSI.
 - A host on USB OTG0, which QEMU's DWC2 runs as another host port.

@@ -132,7 +132,7 @@ index b187b94..d0dcd27 100644
  arm_common_ss.add(when: 'CONFIG_STM32F205_SOC', if_true: files('stm32f205_soc.c'))
  arm_common_ss.add(when: 'CONFIG_STM32F405_SOC', if_true: files('stm32f405_soc.c'))
 diff --git a/hw/audio/meson.build b/hw/audio/meson.build
-index 2154cbd..903bd72 100644
+index 2154cbd..43f87aa 100644
 --- a/hw/audio/meson.build
 +++ b/hw/audio/meson.build
 @@ -15,3 +15,5 @@ system_ss.add(when: 'CONFIG_VT82C686', if_true: files('via-ac97.c'))
@@ -140,7 +140,7 @@ index 2154cbd..903bd72 100644
  system_ss.add(when: ['CONFIG_VIRTIO_SND', 'CONFIG_VIRTIO'], if_true: files('virtio-snd.c'))
  system_ss.add(when: ['CONFIG_VIRTIO_SND', 'CONFIG_VIRTIO', 'CONFIG_VIRTIO_PCI'], if_true: files('virtio-snd-pci.c'))
 +system_ss.add(when: 'CONFIG_BCM2711', if_true: files('bcm2711_pcm.c'))
-+system_ss.add(when: 'CONFIG_RK3566', if_true: files('rockchip_i2s_tdm.c'))
++system_ss.add(when: 'CONFIG_ROCKCHIP_SOC', if_true: files('rockchip_i2s_tdm.c'))
 diff --git a/hw/display/meson.build b/hw/display/meson.build
 index e730c28..de861bd 100644
 --- a/hw/display/meson.build

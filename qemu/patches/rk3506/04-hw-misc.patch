@@ -2,10 +2,10 @@ hw/misc: RK3506 system blocks and Rockchip's hash engine
 
 diff --git a/hw/misc/rk3506_ddr.c b/hw/misc/rk3506_ddr.c
 new file mode 100644
-index 0000000..b6c54d7
+index 0000000..8a29b53
 --- /dev/null
 +++ b/hw/misc/rk3506_ddr.c
-@@ -0,0 +1,203 @@
+@@ -0,0 +1,208 @@
 +/*
 + * Rockchip RK3506 DRAM controller (Synopsys uMCTL2), its PHY and tester
 + *
@@ -37,6 +37,8 @@ index 0000000..b6c54d7
 +#define STAT_SELFREF_SW     0x23
 +#define PWRCTL_SELFREF_SW   BIT(5)
 +
++#define PHY_INIT            0x028
++#define PHY_INIT_STAT       0x138
 +#define PHY_TRAIN_CTL       0x314
 +#define PHY_TRAIN_STAT      0x318
 +
@@ -86,7 +88,10 @@ index 0000000..b6c54d7
 +{
 +    RK3506DDRState *s = opaque;
 +
-+    if (offset == PHY_TRAIN_STAT) {
++    switch (offset) {
++    case PHY_INIT_STAT:
++        return s->phy[PHY_INIT / 4] & 1;
++    case PHY_TRAIN_STAT:
 +        if (!(s->phy[PHY_TRAIN_CTL / 4] & TRAIN_CTL_START)) {
 +            return 0;
 +        }
@@ -211,12 +216,13 @@ index 0000000..b6c54d7
 +DEFINE_TYPES(rk3506_ddr_types)
 diff --git a/hw/misc/rk3506_misc.c b/hw/misc/rk3506_misc.c
 new file mode 100644
-index 0000000..ca80032
+index 0000000..3fe1f6a
 --- /dev/null
 +++ b/hw/misc/rk3506_misc.c
-@@ -0,0 +1,604 @@
+@@ -0,0 +1,740 @@
 +/*
-+ * Small Rockchip RK3506 blocks: OTP, key ladder, random numbers, SARADC, TSADC
++ * Small Rockchip RK3506 blocks: OTP, key ladder, random numbers, SARADC, TSADC,
++ * PWM
 + *
 + * Copyright (c) 2026 GBC CM4 AIO contributors
 + *
@@ -226,6 +232,8 @@ index 0000000..ca80032
 +#include "qemu/osdep.h"
 +#include "qemu/bitops.h"
 +#include "qemu/guest-random.h"
++#include "qemu/host-utils.h"
++#include "qemu/log.h"
 +#include "hw/core/irq.h"
 +#include "hw/core/qdev-properties.h"
 +#include "hw/misc/rk3506_misc.h"
@@ -780,6 +788,132 @@ index 0000000..ca80032
 +    device_class_set_props(DEVICE_CLASS(klass), tsadc_properties);
 +}
 +
++/*
++ * PWM, version 4 (Rockchip's Linux 6.1 drivers/pwm/pwm-rockchip.c), in the
++ * continuous mode. Of the version register's features there are none. A write
++ * to UPDATE takes effect at once, not at the end of the period.
++ */
++#define PWM_VERSION_ID      0x00
++#define PWM_VERSION_4       (4 << 24)
++#define PWM_ENABLE          0x04
++#define PWM_ENABLE_ON       (BIT(0) | BIT(1))   /* clock and output */
++#define PWM_ENABLE_UPDATE   BIT(2)
++#define PWM_CTRL            0x0c
++#define PWM_CTRL_MODE(ctrl) extract32(ctrl, 0, 2)
++#define PWM_CONTINUOUS      1
++#define PWM_CTRL_DUTY_HIGH  BIT(2)
++#define PWM_CTRL_IDLE_HIGH  BIT(3)
++#define PWM_PERIOD          0x10
++#define PWM_DUTY            0x14
++#define PWM_RPT             0x1c
++#define PWM_INT_EN          0x74
++
++unsigned rk3506_pwm_duty(RK3506PWMState *s)
++{
++    bool on = (s->regs[PWM_ENABLE / 4] & PWM_ENABLE_ON) == PWM_ENABLE_ON;
++    unsigned duty;
++
++    if (!on || !s->period || PWM_CTRL_MODE(s->ctrl) != PWM_CONTINUOUS) {
++        return s->ctrl & PWM_CTRL_IDLE_HIGH ? RK3506_PWM_DUTY_MAX : 0;
++    }
++    duty = muldiv64(MIN(s->duty, s->period), RK3506_PWM_DUTY_MAX, s->period);
++    return s->ctrl & PWM_CTRL_DUTY_HIGH ? duty : RK3506_PWM_DUTY_MAX - duty;
++}
++
++static uint64_t pwm_read(void *opaque, hwaddr offset, unsigned size)
++{
++    RK3506PWMState *s = opaque;
++
++    switch (offset) {
++    case PWM_VERSION_ID:
++        return PWM_VERSION_4 | s->id;
++    case PWM_ENABLE ... PWM_RPT:
++    case PWM_INT_EN:
++        return s->regs[offset / 4];
++    }
++    qemu_log_mask(LOG_UNIMP, "%s: read of 0x%" HWADDR_PRIx "\n",
++                  TYPE_RK3506_PWM, offset);
++    return 0;
++}
++
++static void pwm_write(void *opaque, hwaddr offset, uint64_t value,
++                      unsigned size)
++{
++    RK3506PWMState *s = opaque;
++    uint32_t *enable = &s->regs[PWM_ENABLE / 4];
++    uint32_t mask = value >> 16;
++
++    switch (offset) {
++    case PWM_ENABLE ... PWM_CTRL:
++    case PWM_INT_EN:
++        s->regs[offset / 4] = (s->regs[offset / 4] & ~mask) | (value & mask);
++        break;
++    case PWM_PERIOD ... PWM_RPT:
++        s->regs[offset / 4] = value;
++        break;
++    default:
++        qemu_log_mask(LOG_UNIMP, "%s: write of 0x%" PRIx64 " to 0x%"
++                      HWADDR_PRIx "\n", TYPE_RK3506_PWM, value, offset);
++    }
++    if (*enable & PWM_ENABLE_UPDATE) {
++        *enable &= ~PWM_ENABLE_UPDATE;
++        s->ctrl = s->regs[PWM_CTRL / 4];
++        s->period = s->regs[PWM_PERIOD / 4];
++        s->duty = s->regs[PWM_DUTY / 4];
++    }
++    qemu_set_irq(s->out, rk3506_pwm_duty(s));
++}
++
++static const MemoryRegionOps pwm_ops = {
++    .read = pwm_read,
++    .write = pwm_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++    .impl = { .min_access_size = 4, .max_access_size = 4 },
++};
++
++static void pwm_reset_hold(Object *obj, ResetType type)
++{
++    RK3506PWMState *s = RK3506_PWM(obj);
++
++    memset(s->regs, 0, sizeof(s->regs));
++    s->ctrl = s->period = s->duty = 0;
++    qemu_set_irq(s->out, rk3506_pwm_duty(s));
++}
++
++static void pwm_init(Object *obj)
++{
++    RK3506PWMState *s = RK3506_PWM(obj);
++
++    memory_region_init_io(&s->iomem, obj, &pwm_ops, s, TYPE_RK3506_PWM,
++                          0x1000);
++    sysbus_init_mmio(SYS_BUS_DEVICE(obj), &s->iomem);
++    qdev_init_gpio_out_named(DEVICE(obj), &s->out, "duty", 1);
++}
++
++static const VMStateDescription vmstate_pwm = {
++    .name = TYPE_RK3506_PWM,
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .fields = (const VMStateField[]) {
++        VMSTATE_UINT32_ARRAY(regs, RK3506PWMState, RK3506_PWM_REGS),
++        VMSTATE_UINT32(ctrl, RK3506PWMState),
++        VMSTATE_UINT32(period, RK3506PWMState),
++        VMSTATE_UINT32(duty, RK3506PWMState),
++        VMSTATE_END_OF_LIST()
++    },
++};
++
++static const Property pwm_properties[] = {
++    DEFINE_PROP_UINT8("id", RK3506PWMState, id, 0),
++};
++
++static void pwm_class_init(ObjectClass *klass, const void *data)
++{
++    DEVICE_CLASS(klass)->vmsd = &vmstate_pwm;
++    RESETTABLE_CLASS(klass)->phases.hold = pwm_reset_hold;
++    device_class_set_props(DEVICE_CLASS(klass), pwm_properties);
++}
++
 +static const TypeInfo rk3506_misc_types[] = {
 +    {
 +        .name = TYPE_RK3506_OTP,
@@ -816,15 +950,22 @@ index 0000000..ca80032
 +        .instance_init = tsadc_init,
 +        .class_init = tsadc_class_init,
 +    },
++    {
++        .name = TYPE_RK3506_PWM,
++        .parent = TYPE_SYS_BUS_DEVICE,
++        .instance_size = sizeof(RK3506PWMState),
++        .instance_init = pwm_init,
++        .class_init = pwm_class_init,
++    },
 +};
 +
 +DEFINE_TYPES(rk3506_misc_types)
 diff --git a/hw/misc/rk3506_syscon.c b/hw/misc/rk3506_syscon.c
 new file mode 100644
-index 0000000..2ac3a1a
+index 0000000..bae67da
 --- /dev/null
 +++ b/hw/misc/rk3506_syscon.c
-@@ -0,0 +1,401 @@
+@@ -0,0 +1,472 @@
 +/*
 + * Rockchip RK3506 system control: clocks and resets, pads, CPU power
 + *
@@ -844,7 +985,12 @@ index 0000000..2ac3a1a
 +#include "target/arm/multiprocessing.h"
 +
 +/* Linux drivers/clk/rockchip/clk.h and clk-rk3506.c */
++#define CRU_MODE_CON        0x280       /* 2 bits per PLL */
++#define MODE_PLL            1
 +#define CRU_CLKSEL_CON0     0x300
++#define CLKSEL15_PVTPLL     BIT(8)
++#define CRU_CLKGATE_CON18   0x848
++#define GATE18_MCLK_SAI3    (BIT(5) | BIT(7))   /* its source and itself */
 +#define CRU_SOFTRST_CON19   0xa4c
 +#define PRESETN_SARADC      BIT(0)
 +#define CRU_GLB_RST_ST      0xc04
@@ -854,6 +1000,72 @@ index 0000000..2ac3a1a
 +#define CRU_GLB_SRST_SND    0xc0c
 +#define CRU_SRST_FST_MAGIC  0xfdb9
 +#define CRU_SRST_SND_MAGIC  0xeca8
++
++/* The crystal and the PLLs, in the order of the PMU's CRU and of the muxes */
++enum { XIN24M, GPLL, V0PLL, V1PLL };
++
++static uint64_t root_hz(RockchipSysconState *cru, RockchipSysconState *pmucru,
++                        unsigned root)
++{
++    if (root == XIN24M ||
++        extract32(cru->regs[CRU_MODE_CON / 4], (root - 1) * 2, 2) != MODE_PLL) {
++        return ROCKCHIP_XIN24M_HZ;
++    }
++    return rockchip_pll_hz(pmucru, (root - 1) * ROCKCHIP_PLL_SIZE);
++}
++
++uint64_t rk3506_cpu_hz(RockchipSysconState *cru, RockchipSysconState *pmucru)
++{
++    uint32_t con = cru->regs[CRU_CLKSEL_CON0 / 4 + 15];
++
++    return con & CLKSEL15_PVTPLL ? 0 :
++           root_hz(cru, pmucru, GPLL + extract32(con, 5, 2)) /
++           (extract32(con, 0, 5) + 1);
++}
++
++uint64_t rk3506_mclk_sai3_hz(RockchipSysconState *cru,
++                             RockchipSysconState *pmucru)
++{
++    /* clk_frac_voice_matrix0 and 1, clk_frac_common_matrix0 to 2 */
++    static const struct {
++        uint8_t mux, shift, frac;
++    } fracs[] = {
++        { 3, 13, 7 }, { 4, 0, 9 }, { 4, 2, 11 }, { 4, 4, 12 }, { 4, 6, 13 },
++    };
++    const uint32_t *sel = &cru->regs[CRU_CLKSEL_CON0 / 4];
++    unsigned src = extract32(sel[52], 8, 4);
++    uint64_t hz;
++
++    if (cru->regs[CRU_CLKGATE_CON18 / 4] & GATE18_MCLK_SAI3) {
++        return 0;
++    }
++    switch (src) {
++    case 0:
++        hz = ROCKCHIP_XIN24M_HZ;
++        break;
++    case 1:                     /* clk_int_voice_matrix0 */
++        hz = root_hz(cru, pmucru, V0PLL) / (extract32(sel[1], 8, 5) + 1);
++        break;
++    case 2:                     /* clk_int_voice_matrix1 */
++        hz = root_hz(cru, pmucru, V1PLL) / (extract32(sel[2], 0, 5) + 1);
++        break;
++    case 3:                     /* clk_int_voice_matrix2 */
++        hz = root_hz(cru, pmucru, V0PLL) / (extract32(sel[2], 5, 5) + 1);
++        break;
++    case 4 ... 8: {
++        uint32_t frac = sel[fracs[src - 4].frac];
++        uint32_t mux = extract32(sel[fracs[src - 4].mux],
++                                 fracs[src - 4].shift, 2);
++
++        hz = frac & 0xffff ? root_hz(cru, pmucru, mux) * (frac >> 16) /
++                             (frac & 0xffff) : 0;
++        break;
++    }
++    default:                    /* a SAI's MCLK pin: nothing drives it */
++        return 0;
++    }
++    return hz / (extract32(sel[52], 0, 8) + 1);
++}
 +
 +/* The fractional dividers, clk-rk3506.c's COMPOSITE_FRAC, take 32 bits */
 +static bool cru_is_plain(hwaddr offset)
@@ -1839,12 +2051,13 @@ index 0000000..ff170a7
 +#endif
 diff --git a/include/hw/misc/rk3506_misc.h b/include/hw/misc/rk3506_misc.h
 new file mode 100644
-index 0000000..0cfb524
+index 0000000..1a49167
 --- /dev/null
 +++ b/include/hw/misc/rk3506_misc.h
-@@ -0,0 +1,92 @@
+@@ -0,0 +1,116 @@
 +/*
-+ * Small Rockchip RK3506 blocks: OTP, key ladder, random numbers, SARADC, TSADC
++ * Small Rockchip RK3506 blocks: OTP, key ladder, random numbers, SARADC, TSADC,
++ * PWM
 + *
 + * Copyright (c) 2026 GBC CM4 AIO contributors
 + *
@@ -1934,13 +2147,36 @@ index 0000000..0cfb524
 +    int32_t temperature;
 +};
 +
++/*
++ * One channel of a PWM. Named GPIO output "duty" has the share of time that
++ * its output is high, in units of 1 / RK3506_PWM_DUTY_MAX. Property "id" is
++ * the channel's number << 4 | the PWM's channels.
++ */
++#define TYPE_RK3506_PWM "rk3506-pwm"
++OBJECT_DECLARE_SIMPLE_TYPE(RK3506PWMState, RK3506_PWM)
++
++#define RK3506_PWM_REGS (0x80 / 4)
++#define RK3506_PWM_DUTY_MAX 1000000
++
++struct RK3506PWMState {
++    SysBusDevice parent_obj;
++
++    MemoryRegion iomem;
++    qemu_irq out;
++    uint8_t id;
++    uint32_t regs[RK3506_PWM_REGS];
++    uint32_t ctrl, period, duty;        /* in force since the last update */
++};
++
++unsigned rk3506_pwm_duty(RK3506PWMState *s);
++
 +#endif
 diff --git a/include/hw/misc/rk3506_syscon.h b/include/hw/misc/rk3506_syscon.h
 new file mode 100644
-index 0000000..cc6e202
+index 0000000..bf0ff16
 --- /dev/null
 +++ b/include/hw/misc/rk3506_syscon.h
-@@ -0,0 +1,63 @@
+@@ -0,0 +1,71 @@
 +/*
 + * Rockchip RK3506 system control: clocks and resets, pads, CPU power
 + *
@@ -1970,6 +2206,14 @@ index 0000000..cc6e202
 +    /* During a reset that the unit caused, its bit of GLB_RST_ST; else 0 */
 +    uint32_t reset_status;
 +};
++
++/*
++ * Clocks that the two units make: the CPUs', 0 for the PVTPLL, an oscillator
++ * whose rate follows the supply, and MCLK_SAI3, 0 while it stands still
++ */
++uint64_t rk3506_cpu_hz(RockchipSysconState *cru, RockchipSysconState *pmucru);
++uint64_t rk3506_mclk_sai3_hz(RockchipSysconState *cru,
++                             RockchipSysconState *pmucru);
 +
 +/* A bank of pad settings, whose pulls are those of the pins after reset */
 +#define TYPE_RK3506_IOC "rk3506-ioc"

@@ -2,10 +2,10 @@ hw/arm: the RK3506 SoC and the gbc-rk3506-aio board
 
 diff --git a/hw/arm/gbc-rk3506-aio.c b/hw/arm/gbc-rk3506-aio.c
 new file mode 100644
-index 0000000..62c3ff2
+index 0000000..753e9c9
 --- /dev/null
 +++ b/hw/arm/gbc-rk3506-aio.c
-@@ -0,0 +1,463 @@
+@@ -0,0 +1,530 @@
 +/*
 + * GBC AIO v2.0: a Game Boy Color replacement mainboard with a Rockchip
 + * RK3506G2 and no compute module
@@ -56,6 +56,8 @@ index 0000000..62c3ff2
 +    IRQState gauge_alrt;
 +    IRQState brownout;
 +    IRQState power_good;
++    IRQState pads;
++    qemu_irq backlight;
 +    QEMUBH *power_up;
 +    MAX17048State *gauge;
 +    GBCPowerState *power;
@@ -74,6 +76,7 @@ index 0000000..62c3ff2
 +#define PIN_LED_ACT     PIN(0, A, 1)
 +#define PIN_PWR_SW      PIN(0, A, 2)
 +#define PIN_LCD_BL      PIN(0, C, 2)
++#define PIN_CPU_PWM     PIN(0, C, 5)
 +#define PIN_LCD_RST     PIN(1, B, 2)
 +#define PIN_WIFI_PWR_EN PIN(1, B, 3)
 +#define PIN_PWR_ON      PIN(3, B, 3)
@@ -140,6 +143,49 @@ index 0000000..62c3ff2
 +static bool pin_sinks(GBCRK3506AIOState *s, unsigned pin)
 +{
 +    return (pin_bank(s, pin)->ddr & BIT(pin % 32)) && !pin_level(s, pin);
++}
++
++/* The share of time that the backlight is on, in millionths */
++static uint32_t backlight_ppm(GBCRK3506AIOState *s)
++{
++    return MAX(rk3506_pad_duty(&s->soc, PIN_LCD_BL), 0);
++}
++
++/*
++ * VDD_CPU, 0.95 V by its feedback divider: CPU_PWM pulls it up to 1.10 V when
++ * low and down to 0.87 V when high.
++ */
++static uint32_t vdd_cpu_uv(GBCRK3506AIOState *s)
++{
++    int duty = rk3506_pad_duty(&s->soc, PIN_CPU_PWM);
++
++    return duty < 0 ? 950000 :
++           1100000 - 230000LL * duty / RK3506_PWM_DUTY_MAX;
++}
++
++static void pads_changed(void *opaque, int n, int level)
++{
++    GBCRK3506AIOState *s = opaque;
++
++    qemu_set_irq(s->backlight, backlight_ppm(s) > 0);
++    qemu_set_irq(qdev_get_gpio_in_named(DEVICE(&s->soc), "vdd-cpu", 0),
++                 vdd_cpu_uv(s));
++}
++
++static void backlight_get(Object *obj, Visitor *v, const char *name,
++                          void *opaque, Error **errp)
++{
++    uint32_t ppm = backlight_ppm(GBC_RK3506_AIO_MACHINE(obj));
++
++    visit_type_uint32(v, name, &ppm, errp);
++}
++
++static void vdd_cpu_get(Object *obj, Visitor *v, const char *name,
++                        void *opaque, Error **errp)
++{
++    uint32_t uv = vdd_cpu_uv(GBC_RK3506_AIO_MACHINE(obj));
++
++    visit_type_uint32(v, name, &uv, errp);
 +}
 +
 +static void key_set(Object *obj, Visitor *v, const char *name, void *opaque,
@@ -326,7 +372,22 @@ index 0000000..62c3ff2
 +                             &error_abort);
 +    sysbus_realize_and_unref(SYS_BUS_DEVICE(lcd), &error_fatal);
 +    connect_pin(s, PIN_LCD_RST, qdev_get_gpio_in(lcd, 0));
-+    connect_pin(s, PIN_LCD_BL, qdev_get_gpio_in(lcd, 1));
++    s->backlight = qdev_get_gpio_in(lcd, 1);
++}
++
++/* The PWMs for the backlight's driver U2 and VDD_CPU's regulator U14 */
++static void init_pwm(GBCRK3506AIOState *s)
++{
++    Object *obj = OBJECT(s);
++
++    qemu_init_irq_child(obj, "pads", &s->pads, pads_changed, s, 0);
++    qdev_connect_gpio_out_named(DEVICE(&s->soc), "pads", 0, &s->pads);
++    connect_pin(s, PIN_LCD_BL, &s->pads);
++    connect_pin(s, PIN_CPU_PWM, &s->pads);
++    object_property_add(obj, "backlight-ppm", "uint32", backlight_get, NULL,
++                        NULL, NULL);
++    object_property_add(obj, "vdd-cpu-uv", "uint32", vdd_cpu_get, NULL, NULL,
++                        NULL);
 +}
 +
 +/*
@@ -397,9 +458,15 @@ index 0000000..62c3ff2
 +                             &error_abort);
 +    /* The test points RX1 and TX1 */
 +    qdev_prop_set_chr(DEVICE(&s->soc.uart[0]), "chardev", serial_hd(0));
++    /* What the PCM5100A (U5) plays */
++    if (qemu_chr_find("pcm-out")) {
++        qdev_prop_set_chr(DEVICE(&s->soc.sai3), "chardev",
++                          qemu_chr_find("pcm-out"));
++    }
 +    qdev_realize(DEVICE(&s->soc), NULL, &error_fatal);
 +    init_power(s);
 +    init_lcd(s);
++    init_pwm(s);
 +    init_storage(s);
 +    init_wlan(s);
 +
@@ -471,10 +538,10 @@ index 0000000..62c3ff2
 +DEFINE_TYPES(gbc_rk3506_aio_types)
 diff --git a/hw/arm/rk3506.c b/hw/arm/rk3506.c
 new file mode 100644
-index 0000000..f436494
+index 0000000..cf28cb1
 --- /dev/null
 +++ b/hw/arm/rk3506.c
-@@ -0,0 +1,785 @@
+@@ -0,0 +1,912 @@
 +/*
 + * Rockchip RK3506 SoC: three Cortex-A7 cores and the peripherals
 + *
@@ -496,6 +563,7 @@ index 0000000..f436494
 +#include "hw/arm/bsa.h"
 +#include "hw/arm/rk3506.h"
 +#include "hw/core/irq.h"
++#include "hw/core/qdev-clock.h"
 +#include "hw/core/qdev-properties.h"
 +#include "hw/intc/arm_gic_common.h"
 +#include "migration/vmstate.h"
@@ -529,6 +597,14 @@ index 0000000..f436494
 +};
 +enum { GRF_IOC = 1, GRF_IOC1 = 2, GRF_PMUGRF = 4, GRF_IOC0 = 5 };
 +
++/*
++ * The IO matrix (pinctrl-rockchip.c, HAL_PINCTRL_SetRMIO): a pad with this
++ * function carries the one that its register names, from GPIO0_A0 on
++ */
++#define MUX_MATRIX          7
++#define PMUGRF_MATRIX_CON0  0x80
++#define MATRIX_PWM0_CH0     0x1e
++
 +/* Software's own: the RAM size and the reboot mode live here */
 +#define PMUGRF_OS_REG0      0x200
 +#define PMUGRF_OS_REG11     0x22c
@@ -554,6 +630,10 @@ index 0000000..f436494
 +#define MSHC_SPI            86
 +#define SFC_BASE            0xff488000
 +#define SFC_SPI             85
++#define SAI3_BASE           0xff4a0000
++#define SAI3_SPI            53
++#define SAI3_TX_REQ         6           /* of the second DMAC */
++#define PWM0_BASE           0xff930000
 +
 +static const struct {
 +    uint32_t base;
@@ -884,6 +964,82 @@ index 0000000..f436494
 +    memory_region_set_enabled(&RK3506(opaque)->sram_vectors, level);
 +}
 +
++int rk3506_pad_duty(RK3506State *s, unsigned pin)
++{
++    RockchipGPIOState *gpio = &s->gpio[0];
++    unsigned function = rockchip_gpio_function(gpio, pin);
++    unsigned pwm = extract32(s->grf[GRF_PMUGRF].regs[PMUGRF_MATRIX_CON0 / 4 +
++                                                     pin], 0, 7) -
++                   MATRIX_PWM0_CH0;
++
++    if (function == MUX_MATRIX && pwm < RK3506_NUM_PWMS) {
++        return rk3506_pwm_duty(&s->pwm[pwm]);
++    }
++    if (function == 0 && (gpio->ddr & BIT(pin))) {
++        return gpio->dr & BIT(pin) ? RK3506_PWM_DUTY_MAX : 0;
++    }
++    return -1;
++}
++
++static void pwm_changed(void *opaque, int n, int level)
++{
++    qemu_irq_pulse(RK3506(opaque)->pads);
++}
++
++/*
++ * The VDD_CPU at which every chip runs at a clock: that of the slowest ones in
++ * Rockchip's rk3502.dtsi (opp-microvolt-L0), and beyond 800 MHz no less than
++ * the highest of its mbist-vmin. Its DRAM initialisation runs at 750 MHz.
++ */
++#define CPU_UV_STEP         2500        /* a PWM regulator comes this close */
++static const struct {
++    uint64_t hz;
++    uint32_t uv;
++} cpu_levels[] = {
++    { 0, 0 },                           /* the PVTPLL slows down by itself */
++    { 800000000, 900000 },
++    { 1179648000, 975000 },
++    { 1500000000, 1050000 },
++    { UINT64_MAX, 1100000 },
++};
++
++static void set_cpu(RK3506State *s, uint64_t hz, uint32_t uv)
++{
++    unsigned i = 0;
++
++    if (hz == s->cpu_hz && uv == s->cpu_uv) {
++        return;
++    }
++    s->cpu_hz = hz;
++    s->cpu_uv = uv;
++    while (hz > cpu_levels[i].hz) {
++        i++;
++    }
++    /* During a reset only one of the two may have its new value yet */
++    if (uv + CPU_UV_STEP < cpu_levels[i].uv && !device_is_in_reset(DEVICE(s))) {
++        qemu_log_mask(LOG_GUEST_ERROR, "rk3506: the CPUs run at %" PRIu64
++                      " Hz with %u uV, which takes %u uV\n", hz, uv,
++                      cpu_levels[i].uv);
++    }
++}
++
++static void set_vdd_cpu(void *opaque, int n, int level)
++{
++    RK3506State *s = opaque;
++
++    set_cpu(s, s->cpu_hz, level);
++}
++
++static void bank_written(Notifier *n, void *data)
++{
++    RK3506State *s = container_of(n, RK3506Watch, written)->soc;
++    RockchipSysconState *cru = ROCKCHIP_SYSCON(&s->cru);
++
++    clock_update_hz(s->sai3_mclk, rk3506_mclk_sai3_hz(cru, &s->pmucru));
++    set_cpu(s, rk3506_cpu_hz(cru, &s->pmucru), s->cpu_uv);
++    qemu_irq_pulse(s->pads);
++}
++
 +static void rk3506_init(Object *obj)
 +{
 +    RK3506State *s = RK3506(obj);
@@ -933,6 +1089,15 @@ index 0000000..f436494
 +    for (int i = 0; i < RK3506_NUM_USBS; i++) {
 +        object_initialize_child(obj, "usb[*]", &s->usb[i], TYPE_DWC2_USB);
 +    }
++    object_initialize_child(obj, "sai3", &s->sai3, TYPE_ROCKCHIP_SAI);
++    s->sai3_mclk = clock_new(obj, "sai3-mclk");
++    for (int i = 0; i < RK3506_NUM_PWMS; i++) {
++        object_initialize_child(obj, "pwm[*]", &s->pwm[i], TYPE_RK3506_PWM);
++    }
++    qdev_init_gpio_out_named(DEVICE(obj), &s->pads, "pads", 1);
++    qdev_init_gpio_in_named(DEVICE(obj), set_vdd_cpu, "vdd-cpu", 1);
++    qdev_init_gpio_in_named(DEVICE(obj), pwm_changed, "pwm-duty",
++                            RK3506_NUM_PWMS);
 +}
 +
 +/* Realize a child and put its region 0 on the bus, its interrupt on an SPI */
@@ -1178,6 +1343,32 @@ index 0000000..f436494
 +                                       OBJECT(get_system_memory()));
 +        place(s, &s->usb[i], usbs[i].base, usbs[i].spi);
 +    }
++    qdev_connect_clock_in(DEVICE(&s->sai3), "mclk", s->sai3_mclk);
++    place(s, &s->sai3, SAI3_BASE, SAI3_SPI);
++    qdev_connect_gpio_out_named(DEVICE(&s->sai3), "tx-busy", 0,
++                                qdev_get_gpio_in(s->dmac[1], SAI3_TX_REQ));
++    for (int i = 0; i < RK3506_NUM_PWMS; i++) {
++        qdev_prop_set_uint8(DEVICE(&s->pwm[i]), "id",
++                            i << 4 | RK3506_NUM_PWMS);
++        place(s, &s->pwm[i], PWM0_BASE + i * 0x1000, -1);
++        qdev_connect_gpio_out_named(DEVICE(&s->pwm[i]), "duty", 0,
++                                    qdev_get_gpio_in_named(DEVICE(s),
++                                                           "pwm-duty", i));
++    }
++}
++
++static void watch_banks(RK3506State *s)
++{
++    RockchipSysconState *const banks[ARRAY_SIZE(s->watch)] = {
++        ROCKCHIP_SYSCON(&s->cru), &s->pmucru, &s->grf[GRF_IOC0],
++        &s->grf[GRF_PMUGRF],
++    };
++
++    for (int i = 0; i < ARRAY_SIZE(banks); i++) {
++        s->watch[i].written.notify = bank_written;
++        s->watch[i].soc = s;
++        rockchip_syscon_add_notifier(banks[i], &s->watch[i].written);
++    }
 +}
 +
 +static void rk3506_realize(DeviceState *dev, Error **errp)
@@ -1192,6 +1383,7 @@ index 0000000..f436494
 +    realize_cpus(s);
 +    realize_system(s);
 +    realize_peripherals(s);
++    watch_banks(s);
 +    /* No bus to pass a reset on to us */
 +    qemu_register_resettable(OBJECT(s));
 +}
@@ -1228,6 +1420,8 @@ index 0000000..f436494
 +        VMSTATE_UINT32(boot_offset, RK3506State),
 +        VMSTATE_UINT32(boot_loaded, RK3506State),
 +        VMSTATE_UINT32(boot_entry, RK3506State),
++        VMSTATE_UINT32(cpu_uv, RK3506State),
++        VMSTATE_UINT64(cpu_hz, RK3506State),
 +        VMSTATE_END_OF_LIST()
 +    },
 +};
@@ -1262,10 +1456,10 @@ index 0000000..f436494
 +DEFINE_TYPES(rk3506_types)
 diff --git a/include/hw/arm/rk3506.h b/include/hw/arm/rk3506.h
 new file mode 100644
-index 0000000..651a60c
+index 0000000..755a137
 --- /dev/null
 +++ b/include/hw/arm/rk3506.h
-@@ -0,0 +1,112 @@
+@@ -0,0 +1,141 @@
 +/*
 + * Rockchip RK3506 SoC: three Cortex-A7 cores and the peripherals
 + *
@@ -1277,7 +1471,9 @@ index 0000000..651a60c
 +#ifndef HW_ARM_RK3506_H
 +#define HW_ARM_RK3506_H
 +
++#include "hw/audio/rockchip_i2s_tdm.h"
 +#include "hw/char/dw_apb_uart.h"
++#include "hw/core/clock.h"
 +#include "hw/core/or-irq.h"
 +#include "hw/core/sysbus.h"
 +#include "hw/display/dw_mipi_dsi.h"
@@ -1310,6 +1506,7 @@ index 0000000..651a60c
 +#define RK3506_NUM_DMACS    2
 +#define RK3506_DMAC_EVENTS  16
 +#define RK3506_NUM_USBS     2
++#define RK3506_NUM_PWMS     4           /* PWM0's channels */
 +
 +/* DRAM decodes from 0 up to here, the peripherals from RK3506_PERI_BASE */
 +#define RK3506_DRAM_WINDOW  0xc0000000ULL
@@ -1322,6 +1519,17 @@ index 0000000..651a60c
 +    RK3506_BOOT_MEDIA,
 +} RK3506BootMedium;
 +
++/* Tells the SoC of writes to a bank that its clocks or pads depend on */
++typedef struct RK3506Watch {
++    Notifier written;
++    RK3506State *soc;
++} RK3506Watch;
++
++/*
++ * Named GPIO input "vdd-cpu" takes the CPUs' supply in microvolts. Named GPIO
++ * output "pads" pulses when a PWM or the pad settings change, see
++ * rk3506_pad_duty().
++ */
 +struct RK3506State {
 +    DeviceState parent_obj;
 +
@@ -1359,6 +1567,11 @@ index 0000000..651a60c
 +    MemoryRegion dmac_mirror[RK3506_NUM_DMACS][3];
 +    OrIRQState dmac_irq[RK3506_NUM_DMACS];
 +    DWC2State usb[RK3506_NUM_USBS];
++    RockchipI2SState sai3;
++    Clock *sai3_mclk;
++    RK3506PWMState pwm[RK3506_NUM_PWMS];
++    RK3506Watch watch[4];
++    qemu_irq pads;
 +
 +    BlockBackend *boot_blk[RK3506_BOOT_MEDIA];
 +
@@ -1368,10 +1581,20 @@ index 0000000..651a60c
 +    uint32_t boot_offset;       /* of the ID block on the medium */
 +    uint32_t boot_loaded;
 +    uint32_t boot_entry;
++
++    uint32_t cpu_uv;            /* VDD_CPU */
++    uint64_t cpu_hz;            /* 0: the PVTPLL */
 +};
 +
 +/* GIC SPI input n */
 +qemu_irq rk3506_spi(RK3506State *s, unsigned n);
++
++/*
++ * The share of time that the SoC drives one of GPIO0's pads A0 to C7 high, in
++ * units of 1 / RK3506_PWM_DUTY_MAX: as a GPIO or by way of the IO matrix from
++ * a PWM. -1: it does not drive the pad.
++ */
++int rk3506_pad_duty(RK3506State *s, unsigned pin);
 +
 +/* The drive behind a boot medium, before the machine resets */
 +void rk3506_set_boot_drive(RK3506State *s, RK3506BootMedium medium,

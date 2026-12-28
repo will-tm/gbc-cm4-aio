@@ -1,16 +1,17 @@
-hw/audio: Rockchip I2S/TDM
+hw/audio: Rockchip I2S/TDM and SAI
 
 diff --git a/hw/audio/rockchip_i2s_tdm.c b/hw/audio/rockchip_i2s_tdm.c
 new file mode 100644
-index 0000000..8452040
+index 0000000..1eddbaa
 --- /dev/null
 +++ b/hw/audio/rockchip_i2s_tdm.c
-@@ -0,0 +1,320 @@
+@@ -0,0 +1,522 @@
 +/*
-+ * Rockchip I2S/TDM controller, its transmitter
++ * Rockchip I2S/TDM controller and SAI, their transmitters
 + *
-+ * Registers as Linux sound/soc/rockchip/rockchip_i2s_tdm.[ch] uses them. The
-+ * receiver gets no data. Of more than two channels the first two are heard.
++ * Registers as Linux sound/soc/rockchip/rockchip_i2s_tdm.[ch] and
++ * rockchip_sai.[ch] use them. The receivers get no data. Of more than two
++ * channels the first two are heard.
 + *
 + * Copyright (c) 2026 GBC CM4 AIO contributors
 + *
@@ -48,36 +49,100 @@ index 0000000..8452040
 +#define I2S_TDM_RXCR        0x34
 +#define I2S_CLKDIV          0x38        /* MCLKs per TX bit clock - 1 7:0 */
 +
++/*
++ * The SAI, version 2401. What it has in common with the above, the width,
++ * DMACR, INTCR, INTSR and CLR, has the same bits.
++ */
++#define SAI_TXCR            0x00        /* slots - 1 17:11, lanes - 1 21:20 */
++#define SAI_FSCR            0x04        /* bit clocks per frame - 1 11:0 */
++#define SAI_RXCR            0x08
++#define SAI_XFER            0x10
++#define SAI_XFER_CLK        BIT(0)
++#define SAI_XFER_FSS        BIT(1)
++#define SAI_XFER_TXS        BIT(2)
++#define SAI_XFER_RXS        BIT(3)
++#define SAI_CLR             0x14
++#define SAI_CKR             0x18        /* MCLKs per bit clock - 1 14:3 */
++#define CKR_MSS_SLAVE       BIT(2)
++#define SAI_TXFIFOLR        0x1c
++#define SAI_RXFIFOLR        0x20
++#define SAI_DMACR           0x24
++#define SAI_INTCR           0x28
++#define SAI_INTSR           0x2c
++#define SAI_TXDR            0x30
++#define SAI_RXDR            0x34
++#define SAI_PATH_SEL        0x38
++#define SAI_RX_SLOT_MASK3   0x58
++#define SAI_TX_SHIFT        0x64
++#define SAI_RX_SHIFT        0x68
++#define SAI_STATUS          0x6c
++#define STATUS_FS_IDLE      BIT(0)
++#define STATUS_TX_IDLE      BIT(1)
++#define STATUS_RX_IDLE      BIT(2)
++#define SAI_VERSION         0x70
++#define SAI_VERSION_2401    0x24013506
++#define SAI_FSXN            0x74
++#define SAI_LOOPBACK_LR     0x7c
++
 +/* How late data may be: the main loop runs the DMA when it gets to it */
-+#define GRACE_NS            (4 * SCALE_MS)
++#define GRACE_NS            (100 * SCALE_MS)
 +
 +static void i2s_update(RockchipI2SState *s)
 +{
-+    uint32_t *r = s->regs;
-+    bool wants = (r[I2S_DMACR / 4] & DMACR_TDE) &&
-+                 s->count <= extract32(r[I2S_DMACR / 4], 0, 5);
++    RockchipI2SClass *c = ROCKCHIP_I2S_GET_CLASS(s);
++    uint32_t dmacr = s->regs[c->dmacr / 4], intcr = s->regs[c->intcr / 4];
++    uint32_t *intsr = &s->regs[c->intsr / 4];
++    bool wants = (dmacr & DMACR_TDE) && s->count <= extract32(dmacr, 0, 5);
 +
-+    if (s->count <= extract32(r[I2S_INTCR / 4], 4, 5)) {
-+        r[I2S_INTSR / 4] |= INT_TXE;
++    if (s->count <= extract32(intcr, 4, 5)) {
++        *intsr |= INT_TXE;
 +    } else {
-+        r[I2S_INTSR / 4] &= ~INT_TXE;
++        *intsr &= ~INT_TXE;
 +    }
 +    qemu_set_irq(s->busy, !wants);
-+    qemu_set_irq(s->irq, r[I2S_INTSR / 4] & r[I2S_INTCR / 4] &
-+                         (INT_TXE | INT_TXU));
++    qemu_set_irq(s->irq, *intsr & intcr & (INT_TXE | INT_TXU));
++}
++
++static unsigned i2s_mclks(RockchipI2SState *s)
++{
++    return s->regs[I2S_XFER / 4] & XFER_TXS ?
++           (extract32(s->regs[I2S_CKR / 4], 0, 8) + 1) *
++           (extract32(s->regs[I2S_CLKDIV / 4], 0, 8) + 1) : 0;
++}
++
++static unsigned i2s_pairs(RockchipI2SState *s)
++{
++    return extract32(s->regs[I2S_TXCR / 4], 15, 2) + 1;
++}
++
++/* A slave stands still: nothing drives its bit clock */
++static unsigned sai_mclks(RockchipI2SState *s)
++{
++    uint32_t running = SAI_XFER_CLK | SAI_XFER_FSS | SAI_XFER_TXS;
++    uint32_t ckr = s->regs[SAI_CKR / 4];
++
++    return (s->regs[SAI_XFER / 4] & running) == running &&
++           !(ckr & CKR_MSS_SLAVE) ?
++           (extract32(s->regs[SAI_FSCR / 4], 0, 12) + 1) *
++           (extract32(ckr, 3, 12) + 1) : 0;
++}
++
++static unsigned sai_pairs(RockchipI2SState *s)
++{
++    uint32_t txcr = s->regs[SAI_TXCR / 4];
++
++    return DIV_ROUND_UP((extract32(txcr, 11, 7) + 1) *
++                        (extract32(txcr, 20, 2) + 1), 2);
 +}
 +
 +static unsigned i2s_rate(RockchipI2SState *s)
 +{
-+    uint64_t bits = extract32(s->regs[I2S_CKR / 4], 0, 8) + 1;
-+    uint64_t div = extract32(s->regs[I2S_CLKDIV / 4], 0, 8) + 1;
++    uint64_t mclks = ROCKCHIP_I2S_GET_CLASS(s)->mclks(s);
 +
-+    if (!(s->regs[I2S_XFER / 4] & XFER_TXS)) {
-+        return 0;
-+    }
-+    return (clock_get_hz(s->mclk) + bits * div / 2) / (bits * div);
++    return mclks ? (clock_get_hz(s->mclk) + mclks / 2) / mclks : 0;
 +}
 +
++/* TXCR is the first register of both */
 +static bool packed(RockchipI2SState *s)
 +{
 +    return extract32(s->regs[I2S_TXCR / 4], 0, 5) < 16;
@@ -85,7 +150,7 @@ index 0000000..8452040
 +
 +static unsigned words_per_frame(RockchipI2SState *s)
 +{
-+    unsigned pairs = extract32(s->regs[I2S_TXCR / 4], 15, 2) + 1;
++    unsigned pairs = ROCKCHIP_I2S_GET_CLASS(s)->pairs(s);
 +
 +    return packed(s) ? pairs : pairs * 2;
 +}
@@ -160,7 +225,7 @@ index 0000000..8452040
 +    lost = frames_due(s, now - GRACE_NS);
 +    if (s->sent < lost) {
 +        s->sent = lost;
-+        s->regs[I2S_INTSR / 4] |= INT_TXU;
++        s->regs[ROCKCHIP_I2S_GET_CLASS(s)->intsr / 4] |= INT_TXU;
 +    }
 +    i2s_update(s);
 +
@@ -178,6 +243,33 @@ index 0000000..8452040
 +static void i2s_clock(void *opaque, ClockEvent event)
 +{
 +    i2s_run(opaque);
++}
++
++static void write_txdr(RockchipI2SState *s, uint32_t word)
++{
++    if (s->count < ROCKCHIP_I2S_FIFO) {
++        s->fifo[(s->head + s->count++) % ROCKCHIP_I2S_FIFO] = word;
++    } else {
++        qemu_log_mask(LOG_GUEST_ERROR, "%s: FIFO overflow\n",
++                      object_get_typename(OBJECT(s)));
++    }
++}
++
++static void write_clr(RockchipI2SState *s, uint32_t value)
++{
++    if (value & CLR_TXC) {
++        s->head = s->count = s->frames = 0;
++    }
++}
++
++static void write_intcr(RockchipI2SState *s, uint32_t value)
++{
++    RockchipI2SClass *c = ROCKCHIP_I2S_GET_CLASS(s);
++
++    if (value & INTCR_TXUIC) {
++        s->regs[c->intsr / 4] &= ~INT_TXU;
++    }
++    s->regs[c->intcr / 4] = value & ~INTCR_TXUIC;
 +}
 +
 +static uint64_t i2s_read(void *opaque, hwaddr offset, unsigned size)
@@ -210,23 +302,13 @@ index 0000000..8452040
 +
 +    switch (offset) {
 +    case I2S_TXDR:
-+        if (s->count < ROCKCHIP_I2S_FIFO) {
-+            s->fifo[(s->head + s->count++) % ROCKCHIP_I2S_FIFO] = value;
-+        } else {
-+            qemu_log_mask(LOG_GUEST_ERROR, "%s: FIFO overflow\n",
-+                          TYPE_ROCKCHIP_I2S_TDM);
-+        }
++        write_txdr(s, value);
 +        break;
 +    case I2S_CLR:
-+        if (value & CLR_TXC) {
-+            s->head = s->count = s->frames = 0;
-+        }
++        write_clr(s, value);
 +        break;
 +    case I2S_INTCR:
-+        if (value & INTCR_TXUIC) {
-+            s->regs[I2S_INTSR / 4] &= ~INT_TXU;
-+        }
-+        s->regs[I2S_INTCR / 4] = value & ~INTCR_TXUIC;
++        write_intcr(s, value);
 +        break;
 +    case I2S_TXCR ... I2S_CKR:
 +    case I2S_DMACR:
@@ -249,30 +331,112 @@ index 0000000..8452040
 +    .impl = { .min_access_size = 4, .max_access_size = 4 },
 +};
 +
++/* rockchip_i2s_tdm_reg_defaults[] */
++static const uint32_t i2s_defaults[ROCKCHIP_I2S_REGS] = {
++    [I2S_TXCR / 4] = 0x7200000f,
++    [I2S_RXCR / 4] = 0x01c8000f,
++    [I2S_CKR / 4] = 0x00001f1f,
++    [I2S_DMACR / 4] = 0x001f0000,
++    [I2S_INTCR / 4] = 0x01f00000,
++    [I2S_TDM_TXCR / 4] = 0x00003eff,
++    [I2S_TDM_RXCR / 4] = 0x00003eff,
++    [I2S_CLKDIV / 4] = 0x00000707,
++};
++
++static uint64_t sai_read(void *opaque, hwaddr offset, unsigned size)
++{
++    RockchipI2SState *s = opaque;
++    uint32_t xfer = s->regs[SAI_XFER / 4];
++
++    i2s_run(s);
++    switch (offset) {
++    case SAI_TXFIFOLR:
++        return s->count;
++    case SAI_STATUS:            /* what stops is idle at once */
++        return (xfer & (SAI_XFER_CLK | SAI_XFER_FSS) ? 0 : STATUS_FS_IDLE) |
++               (xfer & SAI_XFER_TXS ? 0 : STATUS_TX_IDLE) |
++               (xfer & SAI_XFER_RXS ? 0 : STATUS_RX_IDLE);
++    case SAI_VERSION:
++        return SAI_VERSION_2401;
++    case SAI_CLR:               /* clears at once */
++    case SAI_TXDR:
++    case SAI_RXDR:
++    case SAI_RXFIFOLR:
++        return 0;
++    case SAI_TXCR ... SAI_XFER:
++    case SAI_CKR:
++    case SAI_DMACR ... SAI_INTSR:
++    case SAI_PATH_SEL ... SAI_RX_SLOT_MASK3:
++    case SAI_TX_SHIFT ... SAI_RX_SHIFT:
++    case SAI_FSXN ... SAI_LOOPBACK_LR:
++        return s->regs[offset / 4];
++    }
++    qemu_log_mask(LOG_UNIMP, "%s: read of 0x%" HWADDR_PRIx "\n",
++                  TYPE_ROCKCHIP_SAI, offset);
++    return 0;
++}
++
++static void sai_write(void *opaque, hwaddr offset, uint64_t value,
++                      unsigned size)
++{
++    RockchipI2SState *s = opaque;
++
++    switch (offset) {
++    case SAI_TXDR:
++        write_txdr(s, value);
++        break;
++    case SAI_CLR:
++        write_clr(s, value);
++        break;
++    case SAI_INTCR:
++        write_intcr(s, value);
++        break;
++    case SAI_TXCR ... SAI_XFER:
++    case SAI_CKR:
++    case SAI_DMACR:
++    case SAI_PATH_SEL ... SAI_RX_SLOT_MASK3:
++    case SAI_TX_SHIFT ... SAI_RX_SHIFT:
++    case SAI_FSXN ... SAI_LOOPBACK_LR:
++        s->regs[offset / 4] = value;
++        break;
++    default:
++        qemu_log_mask(LOG_UNIMP, "%s: write of 0x%" PRIx64 " to 0x%"
++                      HWADDR_PRIx "\n", TYPE_ROCKCHIP_SAI, value, offset);
++        return;
++    }
++    i2s_run(s);
++}
++
++static const MemoryRegionOps sai_ops = {
++    .read = sai_read,
++    .write = sai_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++    .impl = { .min_access_size = 4, .max_access_size = 4 },
++};
++
++/* rockchip_sai_reg_defaults[] */
++static const uint32_t sai_defaults[ROCKCHIP_I2S_REGS] = {
++    [SAI_TXCR / 4] = 0x00000bff,
++    [SAI_FSCR / 4] = 0x0001f03f,
++    [SAI_RXCR / 4] = 0x00000bff,
++    [SAI_PATH_SEL / 4] = 0x0000e4e4,
++};
++
 +static void i2s_reset_hold(Object *obj, ResetType type)
 +{
-+    RockchipI2SState *s = ROCKCHIP_I2S_TDM(obj);
++    RockchipI2SState *s = ROCKCHIP_I2S(obj);
 +
-+    /* rockchip_i2s_tdm_reg_defaults[] */
-+    memset(s->regs, 0, sizeof(s->regs));
-+    s->regs[I2S_TXCR / 4] = 0x7200000f;
-+    s->regs[I2S_RXCR / 4] = 0x01c8000f;
-+    s->regs[I2S_CKR / 4] = 0x00001f1f;
-+    s->regs[I2S_DMACR / 4] = 0x001f0000;
-+    s->regs[I2S_INTCR / 4] = 0x01f00000;
-+    s->regs[I2S_TDM_TXCR / 4] = 0x00003eff;
-+    s->regs[I2S_TDM_RXCR / 4] = 0x00003eff;
-+    s->regs[I2S_CLKDIV / 4] = 0x00000707;
++    memcpy(s->regs, ROCKCHIP_I2S_GET_CLASS(s)->defaults, sizeof(s->regs));
 +    s->head = s->count = s->frames = 0;
 +    i2s_run(s);
 +}
 +
 +static void i2s_init(Object *obj)
 +{
-+    RockchipI2SState *s = ROCKCHIP_I2S_TDM(obj);
++    RockchipI2SState *s = ROCKCHIP_I2S(obj);
 +
-+    memory_region_init_io(&s->iomem, obj, &i2s_ops, s, TYPE_ROCKCHIP_I2S_TDM,
-+                          0x1000);
++    memory_region_init_io(&s->iomem, obj, ROCKCHIP_I2S_GET_CLASS(s)->ops, s,
++                          object_get_typename(obj), 0x1000);
 +    sysbus_init_mmio(SYS_BUS_DEVICE(obj), &s->iomem);
 +    sysbus_init_irq(SYS_BUS_DEVICE(obj), &s->irq);
 +    qdev_init_gpio_out_named(DEVICE(obj), &s->busy, "tx-busy", 1);
@@ -282,7 +446,7 @@ index 0000000..8452040
 +}
 +
 +static const VMStateDescription vmstate_i2s = {
-+    .name = TYPE_ROCKCHIP_I2S_TDM,
++    .name = TYPE_ROCKCHIP_I2S,
 +    .version_id = 1,
 +    .minimum_version_id = 1,
 +    .fields = (const VMStateField[]) {
@@ -315,25 +479,63 @@ index 0000000..8452040
 +    device_class_set_props(dc, i2s_properties);
 +}
 +
++static void i2s_tdm_class_init(ObjectClass *klass, const void *data)
++{
++    RockchipI2SClass *c = ROCKCHIP_I2S_CLASS(klass);
++
++    c->ops = &i2s_ops;
++    c->defaults = i2s_defaults;
++    c->dmacr = I2S_DMACR;
++    c->intcr = I2S_INTCR;
++    c->intsr = I2S_INTSR;
++    c->mclks = i2s_mclks;
++    c->pairs = i2s_pairs;
++}
++
++static void sai_class_init(ObjectClass *klass, const void *data)
++{
++    RockchipI2SClass *c = ROCKCHIP_I2S_CLASS(klass);
++
++    c->ops = &sai_ops;
++    c->defaults = sai_defaults;
++    c->dmacr = SAI_DMACR;
++    c->intcr = SAI_INTCR;
++    c->intsr = SAI_INTSR;
++    c->mclks = sai_mclks;
++    c->pairs = sai_pairs;
++}
++
 +static const TypeInfo i2s_types[] = {
 +    {
-+        .name = TYPE_ROCKCHIP_I2S_TDM,
++        .name = TYPE_ROCKCHIP_I2S,
 +        .parent = TYPE_SYS_BUS_DEVICE,
++        .abstract = true,
 +        .instance_size = sizeof(RockchipI2SState),
 +        .instance_init = i2s_init,
++        .class_size = sizeof(RockchipI2SClass),
 +        .class_init = i2s_class_init,
++    },
++    {
++        .name = TYPE_ROCKCHIP_I2S_TDM,
++        .parent = TYPE_ROCKCHIP_I2S,
++        .class_init = i2s_tdm_class_init,
++    },
++    {
++        .name = TYPE_ROCKCHIP_SAI,
++        .parent = TYPE_ROCKCHIP_I2S,
++        .class_init = sai_class_init,
 +    },
 +};
 +
 +DEFINE_TYPES(i2s_types)
 diff --git a/include/hw/audio/rockchip_i2s_tdm.h b/include/hw/audio/rockchip_i2s_tdm.h
 new file mode 100644
-index 0000000..6b8c35c
+index 0000000..2d0a3ab
 --- /dev/null
 +++ b/include/hw/audio/rockchip_i2s_tdm.h
-@@ -0,0 +1,50 @@
+@@ -0,0 +1,64 @@
 +/*
-+ * Rockchip I2S/TDM controller, its transmitter
++ * Rockchip I2S/TDM controller and SAI, their transmitters
 + *
 + * Copyright (c) 2026 GBC CM4 AIO contributors
 + *
@@ -355,10 +557,12 @@ index 0000000..6b8c35c
 + * DAC hears in packets: "PCM1", the sample rate, 256 stereo frames of signed
 + * 16-bit samples, all little endian.
 + */
++#define TYPE_ROCKCHIP_I2S "rockchip-i2s"        /* abstract */
 +#define TYPE_ROCKCHIP_I2S_TDM "rockchip-i2s-tdm"
-+OBJECT_DECLARE_SIMPLE_TYPE(RockchipI2SState, ROCKCHIP_I2S_TDM)
++#define TYPE_ROCKCHIP_SAI "rockchip-sai"
++OBJECT_DECLARE_TYPE(RockchipI2SState, RockchipI2SClass, ROCKCHIP_I2S)
 +
-+#define ROCKCHIP_I2S_REGS       (0x40 / 4)
++#define ROCKCHIP_I2S_REGS       (0x80 / 4)
 +#define ROCKCHIP_I2S_FIFO       32      /* words */
 +#define ROCKCHIP_I2S_FRAMES     256
 +
@@ -379,6 +583,18 @@ index 0000000..6b8c35c
 +    uint64_t sent;              /* frames sent or lost since */
 +    uint32_t frames;            /* in the packet */
 +    uint8_t packet[8 + ROCKCHIP_I2S_FRAMES * 4];
++};
++
++struct RockchipI2SClass {
++    SysBusDeviceClass parent_class;
++
++    const MemoryRegionOps *ops;
++    const uint32_t *defaults;   /* the registers after reset */
++    /* Where the registers are that have the same bits in both types */
++    hwaddr dmacr, intcr, intsr;
++    /* MCLKs in a frame, 0 while stopped, and pairs of channels in it */
++    unsigned (*mclks)(RockchipI2SState *s);
++    unsigned (*pairs)(RockchipI2SState *s);
 +};
 +
 +#endif

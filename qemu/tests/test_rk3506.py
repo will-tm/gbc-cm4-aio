@@ -16,6 +16,8 @@ GPIO = [0xff940000, 0xff870000, 0xff1c0000, 0xff1d0000]
 PULL = [0xff950200, 0xff660210, 0xff4d8220, 0xff4d8230]
 DR, DDR, EXT_PORT = 0x00, 0x08, 0x70
 I2C1, SFC, SARADC, CRU = 0xff050000, 0xff488000, 0xff4e8000, 0xff9a0000
+PMUGRF, IOC0, PMUCRU, PWM0 = 0xff910000, 0xff950000, 0xff9b0000, 0xff930000
+SAI3, DMAC1 = 0xff4a0000, 0xff008000
 CRYPTO, VOP, DSI = 0xff700000, 0xff600000, 0xff640000
 DRAM_CONTROLLER, RAM = 0xff270000, 0x1000000
 # hardware/board-map.md of mainboard v2.0: bank, group and number
@@ -24,6 +26,7 @@ KEYS = {'up': '1C4', 'down': '1C2', 'left': '1C0', 'right': '1C6',
         'nav_up': '1B4', 'nav_down': '1B6', 'nav_click': '1B5'}
 POWER_SWITCH, POWER_HOLD, ACT_LED = '0A2', '3B3', '0A1'
 LCD_RESET, BACKLIGHT, SD_DETECT, WIFI_POWER = '1B2', '0C2', '3B4', '1B3'
+CPU_PWM = '0C5'
 LED_ON, LED_ACT = 0b111, 0b1000     # 3V3, 5V and PWR; ACT
 PAGE, SPARE, PAGES, BLOCKS = 2048, 128, 64, 2048
 # An unpacked firmware package for SPI NAND: tools/nand_image.py's FIRMWARE
@@ -112,6 +115,15 @@ class Machine:
     def pull_up(self, name):
         bank, n = self.pin(name)
         self.write(PULL[bank] + n // 8 * 4, (3 << 16 | 1) << n % 8 * 2)
+
+    def pwm(self, name, channel, duty):
+        """Start a channel of PWM0, period 1000, on a pad of bank 0 by way of the IO matrix"""
+        n = self.pin(name)[1]
+        self.write(PMUGRF + 0x80 + n * 4, 0x7f << 16 | 0x1e + channel)
+        self.write(IOC0 + n // 4 * 4, (0xf << 16 | 7) << n % 4 * 4)
+        self.write(PWM0 + channel * 0x1000 + 0x10, 1000, duty)
+        self.write(PWM0 + channel * 0x1000 + 0x04, 7 << 16 | 7, 0, 0xf << 16 | 1 << 2 | 1)
+        self.write(PWM0 + channel * 0x1000 + 0x04, 1 << 18 | 1 << 2)
 
 
 class RK3506(unittest.TestCase):
@@ -216,6 +228,95 @@ class RK3506(unittest.TestCase):
             for y in (0, 1, 255, 300, 719):
                 got = pixels[y * size * 3:(y + 1) * size * 3]
                 self.assertEqual(got, line + bytes((0, y >> 8, y & 255)), y)
+
+    def test_backlight(self):
+        with Machine() as m:
+            def lit():
+                return m.get('backlight-ppm')
+
+            self.assertEqual(lit(), 0)
+            for level in (1, 0):
+                m.drive(BACKLIGHT, level)
+                self.assertEqual(lit(), level * 1000000)
+            m.pwm(BACKLIGHT, 0, 200)
+            self.assertEqual(lit(), 200000)
+            m.write(PWM0 + 0x14, 700)               # waits for the update
+            self.assertEqual(lit(), 200000)
+            m.write(PWM0 + 0x04, 1 << 18 | 1 << 2)
+            self.assertEqual(lit(), 700000)
+            m.write(PWM0 + 0x0c, 0xc << 16 | 1 << 3)    # inverted
+            m.write(PWM0 + 0x04, 1 << 18 | 1 << 2)
+            self.assertEqual(lit(), 300000)
+            m.write(PWM0 + 0x04, 3 << 16)           # off: at its idle level
+            self.assertEqual(lit(), 1000000)
+
+    def test_cpu_supply(self):
+        with Machine('-d', 'guest_errors', '-D', 'log') as m:
+            def supply():
+                return m.get('vdd-cpu-uv')
+
+            def complaints():
+                return Path(m.dir.name, 'log').read_text().count('the CPUs run at')
+
+            self.assertEqual(supply(), 950000)
+            m.write(PMUCRU, 0xffff << 16 | 2 << 12 | 125, 0xffff << 16 | 1 << 6 | 1)
+            m.write(CRU + 0x280, 3 << 16 | 1)       # the GPLL, 1500 MHz
+            self.assertEqual(complaints(), 1)
+            for level, uv in ((0, 1100000), (1, 870000)):
+                m.drive(CPU_PWM, level)
+                self.assertEqual(supply(), uv)
+            self.assertEqual(complaints(), 2)
+            m.pwm(CPU_PWM, 1, 220)                  # 1050 mV, less a step
+            self.assertEqual(supply(), 1049400)
+            m.write(CRU + 0x33c, 0x1f << 16 | 1)    # half the clock
+            m.pwm(CPU_PWM, 1, 850)
+            self.assertEqual(supply(), 904500)
+            self.assertEqual(complaints(), 2)
+            m.write(CRU + 0x33c, 0x1f << 16)
+            self.assertEqual(complaints(), 3)
+            m.write(CRU + 0x33c, 1 << 24 | 1 << 8)  # the PVTPLL
+            self.assertEqual(complaints(), 3)
+
+    def test_sound(self):
+        frames = bytes(i * 7 + i // 256 & 255 for i in range(4 * 1024))
+        with Machine('-chardev', 'file,id=pcm-out,path=pcm') as m:
+            m.load(RAM + 0x1000, frames)
+            # 128 times: wait for request 6, move 8 words to TXDR
+            program = (b'\xbc\x01' + (1 | 2 << 1 | 7 << 4 | 2 << 15 | 7 << 18).to_bytes(4, 'little') +
+                       b'\xbc\x00' + (RAM + 0x1000).to_bytes(4, 'little') +
+                       b'\xbc\x02' + (SAI3 + 0x30).to_bytes(4, 'little') +
+                       b'\x20\x7f' b'\x32\x30\x04\x2b\x30' b'\x38\x05' b'\x00')
+            m.load(RAM, program)
+            m.write(DMAC1 + 0xd08, 0xa0 << 16, RAM)
+            m.write(DMAC1 + 0xd04, 0)
+            # MCLK is V0PLL / 96, 12.288 MHz, a bit clock 8 of them and a frame 32 of those
+            m.write(CRU + 0x280, 3 << 18 | 1 << 2)
+            m.write(CRU + 0x3d0, 0xfff << 16 | 1 << 8 | 95)
+            m.write(SAI3, 1 << 11 | 15 << 5 | 15, 31)
+            m.write(SAI3 + 0x18, 7 << 3)
+            self.assertEqual(m.read(SAI3 + 0x70), 0x24013506)
+            self.assertEqual(m.read(SAI3 + 0x6c), 0b111)    # all idle
+            m.write(SAI3 + 0x24, 1 << 8 | 16)
+            m.step(1000)
+            self.assertEqual(m.read(SAI3 + 0x1c), 24)       # above 16 words it asks for none
+            m.write(SAI3 + 0x10, 0b111)
+            self.assertEqual(m.read(SAI3 + 0x6c), 0b100)
+            m.step(10 ** 9 * 1023 // 48000)
+            self.assertLess(m.read(SAI3 + 0x1c), 3)
+            m.step(10 ** 9 * 3 // 48000)
+            self.assertEqual(m.read(SAI3 + 0x1c), 0)
+            sound = Path(m.dir.name, 'pcm').read_bytes()
+            self.assertEqual(sound, b''.join(
+                b'PCM1' + (48000).to_bytes(4, 'little') + frames[i:i + 1024]
+                for i in range(0, 4096, 1024)))
+            # No more data: an underrun, until it is cleared
+            m.write(SAI3 + 0x28, 1 << 1)
+            m.step(200000000)
+            self.assertEqual(m.read(SAI3 + 0x2c) & 2, 2)
+            m.write(SAI3 + 0x10, 0b011)
+            m.write(SAI3 + 0x28, 1 << 2)
+            self.assertEqual(m.read(SAI3 + 0x2c) & 2, 0)
+            self.assertEqual(m.read(SAI3 + 0x6c), 0b110)
 
     def test_flash(self):
         def command(opcode, address=None, bits=0, dummy=0, data=b'', size=0):
